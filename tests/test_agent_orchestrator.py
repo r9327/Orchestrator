@@ -603,6 +603,26 @@ class ImplementAcceptanceTests(unittest.TestCase):
                 recorded = bridge.record_outcome(
                     {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
                 self.assertIn("accepted", recorded)
+                with mock.patch.dict(os.environ, CHANGED_VALIDATION_INPUT="yes"):
+                    with self.assertRaisesRegex(RuntimeError, "environment"):
+                        bridge.finish_task(repo, "task-acc", "integrate")
+                original = bridge.integrate_tree
+                def crash(*args):
+                    original(*args)
+                    raise KeyboardInterrupt
+                with mock.patch.object(bridge, "integrate_tree", side_effect=crash):
+                    with self.assertRaises(KeyboardInterrupt):
+                        bridge.finish_task(repo, "task-acc", "integrate")
+                with mock.patch.object(bridge, "integrate_tree") as apply:
+                    state = bridge.finish_task(repo, "task-acc", "integrate")
+                    self.assertEqual(state["phase"], "integrated")
+                    apply.assert_not_called()
+                with self.assertRaises(RuntimeError):
+                    bridge.cleanup_task(repo, "task-acc")
+                bridge.git(repo, "commit", "-m", "validated")
+                bridge.git(state["worktree"], "commit", "-m", "retained")
+                bridge.cleanup_task(repo, "task-acc")
+                self.assertFalse(os.path.exists(state["worktree"]))
                 detail = bridge.usage_report({"task_id": "task-acc"})
             self.assertIn("verdict accepted", detail)
             self.assertIn("acceptance passed 1/1 run", detail)
@@ -633,6 +653,63 @@ class ImplementAcceptanceTests(unittest.TestCase):
                                                ORCHESTRATOR_POLICY="{}"), True, "")):
                         report, okay = bridge.implement(*args, acceptance_commands=[command])
                         self.assertFalse(okay)
+
+    def test_resume_worktree_and_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.realpath(tmp)
+            repo = self.make_repo(home)
+            command = [sys.executable, "-c", "assert open('result.txt').read().strip() == 'done'"]
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [command]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
+                    mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")):
+                args = ("codex", "edit", repo, None, "stable", "chat")
+                def interrupted(*a, **kw):
+                    self.fake_execute(*a)
+                    bridge.progress("stable", session="real-id")
+                    raise KeyboardInterrupt
+                with mock.patch.object(bridge, "execute", side_effect=interrupted):
+                    with self.assertRaises(KeyboardInterrupt):
+                        bridge.implement(*args, acceptance_commands=[command])
+                before = bridge.progress("stable")
+                with mock.patch.object(bridge, "execute", return_value=(0, "", False, {}, False)) as execute:
+                    with mock.patch.object(bridge, "run_acceptance_commands", side_effect=KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):
+                            bridge.implement(*args, acceptance_commands=[command])
+                    report, ok = bridge.implement(*args, acceptance_commands=[command])
+                    self.assertTrue(ok, report)
+                    self.assertEqual(execute.call_args.kwargs["checkpoint"]["session"], "real-id")
+                    self.assertEqual(before["worktree"], bridge.progress("stable")["worktree"])
+                    self.assertIn("2/4", bridge.session_budget_line("stable"))
+                    report, ok = bridge.implement(*args, acceptance_commands=[command])
+                    self.assertTrue(ok, report)
+                    self.assertIn("Reused", report)
+                    execute.assert_called_once()
+                    bridge.git(repo, "commit", "--allow-empty", "-m", "advance")
+                    with self.assertRaisesRegex(RuntimeError, "base"):
+                        bridge.implement(*args, acceptance_commands=[command])
+
+    def test_expired_session_preserves_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "usage.sqlite3")
+            bridge.reserve_agent_calls("ticket", ["codex"], path)
+            command = [sys.executable, "-c", "print('session not found');exit(1)"]
+            with mock.patch.object(bridge, "USAGE_DB", path), \
+                    mock.patch.object(bridge, "cli_command", return_value=command + ["--", "task"]):
+                bridge.progress("ticket", session="expired")
+                bridge.execute("codex", "task", "implement", tmp, 10, task_id="ticket",
+                               defer_store=True, checkpoint=bridge.progress("ticket"))
+                self.assertIsNone(bridge.progress("ticket")["session"])
+                self.assertIn("1/4", bridge.session_budget_line("ticket"))
+
+    def test_observed_sessions(self):
+        self.assertEqual(bridge.observed_session("codex", '{"type":"thread.started","thread_id":"abc"}'), "abc")
+        self.assertEqual(bridge.observed_session("claude", '{"type":"result","session_id":"def"}'), "def")
+        self.assertIsNone(bridge.observed_session("codex", '{"thread_id":"untrusted"}'))
+        self.assertEqual(bridge.session_command("codex", ["codex", "exec", "--ephemeral", "--", "fix"], "abc"),
+                         ["codex", "exec", "resume", "abc", "--", "fix"])
+        self.assertEqual(bridge.session_command("claude", ["claude", "--", "fix"], "def"),
+                         ["claude", "--resume", "def", "--", "fix"])
 
     def test_failed_acceptance_marks_implementation_as_error(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -993,7 +993,7 @@ def drain_reader(reader, pid):
 
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
-            request_id=None, cancel_event=None, usage_extra=None, defer_store=False):
+            request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None):
     """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
 
     При defer_store строка журнала не пишется здесь: implement дополнит её
@@ -1009,7 +1009,10 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     env.pop("ORCHESTRATOR_POLICY", None)
     env["NO_COLOR"] = "1"
     env["ORCHESTRATOR_CHILD"] = "1"
-    process = launch(cli_command(agent, task, mode, profile), cwd, env, request_id)
+    argv = cli_command(agent, task, mode, profile)
+    if checkpoint is not None:
+        argv = session_command(agent, argv, checkpoint.get("session"))
+    process = launch(argv, cwd, env, request_id)
     collect, read_text = read_bounded_stream(process.stdout)
     reader = threading.Thread(target=collect, daemon=True)
     reader.start()
@@ -1017,6 +1020,12 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if cancelled_at_launch:
         signal_child_group(process.pid, signal.SIGTERM)
     def finish(code, output, timed_out):
+        if checkpoint is not None:
+            session = observed_session(agent, output) or checkpoint.get("session")
+            if code and any(message in output.lower() for message in (
+                    "session not found", "no conversation found", "thread not found")):
+                session = None
+            progress(task_id, session=session, phase="returned", exit_code=code if not timed_out else 124)
         output, usage = extract_usage(agent, output)
         if defer_store:
             return code, output[-MAX_OUTPUT:], timed_out, usage, False
@@ -1212,6 +1221,114 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     return report, ok
 
 
+def progress(task_id, **changes):
+    """Update a single task atomically without replacing legacy usage or budgets."""
+    os.makedirs(os.path.dirname(USAGE_DB), exist_ok=True)
+    with open_db() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS progress(task_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
+        row = db.execute("SELECT state FROM progress WHERE task_id=?", (task_id,)).fetchone()
+        state = json.loads(row[0]) if row else {}
+        if changes:
+            state.update(changes)
+            db.execute("INSERT OR REPLACE INTO progress VALUES (?,?)", (task_id, json.dumps(state)))
+        return state
+
+
+def session_command(agent, argv, session):
+    argv = list(argv)
+    if agent == "codex":
+        if "--ephemeral" in argv:
+            argv.remove("--ephemeral")
+        if session:
+            argv[-2:-2] = ["resume", session]
+    elif agent == "claude" and session:
+        argv[-2:-2] = ["--resume", session]
+    return argv
+
+
+def observed_session(agent, output):
+    for event in json_events(output):
+        value = None
+        if agent == "codex" and event.get("type") == "thread.started":
+            value = event.get("thread_id")
+        if agent == "claude" and event.get("type") == "result":
+            value = event.get("session_id")
+        if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", value):
+            return value
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def environment_key(policy):
+    binaries = []
+    for argv in json.loads(policy)["commands"]:
+        path = shutil.which(argv[0])
+        if path:
+            stat = os.stat(path)
+            binaries.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns])
+        else:
+            binaries.append(None)
+    return fingerprint([sys.version, sys.executable, os.name, dict(os.environ), binaries])
+
+
+def validation_key(root, worktree, base, tree, policy, task, profile, timeout):
+    # Changes outside the Git tree (including ignored dependencies) disable reuse.
+    if git(worktree, "ls-files", "--others", "--ignored", "--exclude-standard"):
+        return None
+    return fingerprint([root, worktree, base, tree, policy, task, profile, timeout,
+                        environment_key(policy)])
+
+
+def finish_task(root, task_id, action):
+    """Host only. Never remove modified worktrees, including after a crash."""
+    with developer_lock(root):
+        state = progress(task_id)
+        if not state or state["root"] != root:
+            raise ValueError("Unknown task for this checkout")
+        if action == "abandon" and state["phase"] not in ("integrated", "integrating"):
+            return progress(task_id, phase="abandoned")
+        if action != "integrate" or state["phase"] not in ("validated", "integrating", "integrated"):
+            raise ValueError("Task is not ready for integration")
+        if state["phase"] == "integrated":
+            return state
+        policy = os.environ.get("ORCHESTRATOR_POLICY", "")
+        if fingerprint(policy) != state["policy_hash"]:
+            raise ValueError("Changed host policy")
+        if state["phase"] == "validated" and state["environment"] != environment_key(policy):
+            raise RuntimeError("Validation environment changed")
+        branch = json.loads(policy)["branch"]
+        tree, base, worktree = state["tree"], state["base"], state["worktree"]
+        if (git(root, "symbolic-ref", "--short", "HEAD").strip() != branch
+                or git(root, "rev-parse", "HEAD").strip() != base
+                or snapshot(git, worktree, base, state["branch"]) != tree):
+            raise RuntimeError("HEAD or validated tree changed")
+        if state["phase"] == "validated" or git(root, "write-tree").strip() != tree:
+            progress(task_id, phase="integrating")
+            integrate_tree(root, branch, base, tree)
+        if (git(root, "diff", "--name-only") or git(root, "ls-files", "--others", "--exclude-standard")
+                or git(root, "write-tree").strip() != tree):
+            raise RuntimeError("Checkout does not match validated tree")
+        return progress(task_id, phase="integrated")
+
+
+def cleanup_task(root, task_id):
+    with developer_lock(root):
+        state = progress(task_id)
+        if state.get("phase") != "integrated" or state["root"] != root:
+            raise ValueError("Not integrated")
+        path = state["worktree"]
+        if not os.path.exists(path):
+            return
+        if (git(root, "rev-parse", "HEAD^{tree}").strip() != state["tree"]
+                or git(path, "symbolic-ref", "--short", "HEAD").strip() != state["branch"]
+                or git(path, "status", "--porcelain", "--ignored").strip()):
+            raise RuntimeError("Preserving worktree until committed and clean")
+        git(root, "worktree", "remove", path)
+
+
 def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
                      request_id, cancel_event, acceptance_commands, acceptance_timeout):
     relative_path = os.path.relpath(path, root)
@@ -1229,7 +1346,17 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     worktree = os.path.join(HOME, ".agent-orchestrator", "worktrees", os.path.basename(root) + "-" + stamp + "-" + unique)
     os.makedirs(os.path.dirname(worktree), exist_ok=True)
     augmented = task + "\n\nWork in this worktree only. Do not push, merge, or alter other worktrees. Do not commit; leave changes for the orchestrator to review. Summarize implementation and checks."
-    reserve_agent_calls(task_id, [agent])
+    previous = progress(task_id)
+    identity = fingerprint([root, relative_path, source_branch, base, policy, session_id])
+    if previous:
+        if previous["identity"] != identity:
+            raise RuntimeError("Task base, checkout, host session or policy changed; preserved worktree")
+        branch, worktree = previous["branch"], previous["worktree"]
+        if previous["phase"] in ("abandoned", "integrated", "integrating", "blocked"):
+            raise RuntimeError("Task is " + previous["phase"])
+        if previous["agent"] != agent:
+            previous["session"] = None
+            augmented += " Previous developer stopped at tree " + str(previous.get("tree"))
     # Журнал пишется после diff и приёмки, которых при запуске ещё нет;
     # состояние нужно обработчику ошибок ниже, чтобы завершённый вызов не
     # потерялся из журнала при сбое сбора diff.
@@ -1262,15 +1389,44 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         return state["saved"]
 
     try:
-        run_git(root, "worktree", "add", "-b", branch, worktree, base)
-        agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
-        os.makedirs(agent_cwd, exist_ok=True)
-        started = time.monotonic()
-        code, output, timed_out, usage, _saved = execute(
-            agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
-            request_id, cancel_event, defer_store=True)
-        agent_duration = time.monotonic() - started
+        if not previous:
+            progress(task_id, phase="creating", identity=identity, base=base, branch=branch,
+                     worktree=worktree, agent=agent, objective_hash=fingerprint(task),
+                     root=root, policy_hash=fingerprint(policy))
+        if not os.path.exists(worktree) and previous.get("phase", "creating") == "creating":
+            run_git(root, "worktree", "add", "-b", branch, worktree, base)
+        if (os.path.realpath(run_git(worktree, "rev-parse", "--show-toplevel").strip()) != worktree
+                or run_git(worktree, "rev-parse", "HEAD").strip() != base
+                or run_git(worktree, "symbolic-ref", "--short", "HEAD").strip() != branch
+                or not os.path.samefile(run_git(worktree, "rev-parse", "--path-format=absolute",
+                                               "--git-common-dir").strip(),
+                                        run_git(root, "rev-parse", "--path-format=absolute",
+                                                "--git-common-dir").strip())):
+            raise RuntimeError("Saved checkout changed")
+        if previous:
+            current = snapshot(run_git, worktree, base, branch)
+            if (previous["phase"] == "validated" and previous.get("key")
+                    and previous["key"] == validation_key(root, worktree, base, current, policy,
+                                                          task, profile, acceptance_timeout)):
+                return "Reused validated tree {} in {}".format(current, worktree), True
+        request_hash = fingerprint([task, agent, profile])
+        if (previous.get("phase") in ("returned", "checking")
+                and previous.get("request_hash") == request_hash
+                and previous.get("exit_code") == 0
+                and (previous["phase"] == "returned" or current == previous["tree"])):
+            code, output = 0, "Recovered completed CLI call. Review the saved worktree."
+        else:
+            reserve_agent_calls(task_id, [agent])
+            progress(task_id, phase="running", request_hash=request_hash, agent=agent, session=previous.get("session"))
+            agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
+            os.makedirs(agent_cwd, exist_ok=True)
+            started = time.monotonic()
+            code, output, timed_out, usage, _saved = execute(
+                agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
+                request_id, cancel_event, defer_store=True, checkpoint=previous)
+            agent_duration = time.monotonic() - started
         tree = snapshot(run_git, worktree, base, branch)
+        progress(task_id, phase="checking", tree=tree, exit_code=code if not timed_out else 124)
         status = run_git(worktree, "status", "--short", "--untracked-files=all").rstrip()
         names = run_git(worktree, "diff", base, "--name-only", "--").splitlines()
         stat = run_git(worktree, "diff", base, "--stat", "--").rstrip()
@@ -1279,6 +1435,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         if acceptance_commands and code == 0 and not timed_out:
             if approved_policy(root, acceptance_commands)[1] != policy:
                 raise RuntimeError("Policy changed")
+            environment = environment_key(policy)
             acceptance_records, passed, acceptance_output = run_acceptance_commands(
                 worktree, acceptance_commands, acceptance_timeout, request_id, cancel_event)
             acceptance_status = "failed"
@@ -1290,11 +1447,21 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 raise RuntimeError("Source repository changed during implementation")
             if approved_policy(root, acceptance_commands)[1] != policy:
                 raise RuntimeError("Policy changed")
+            if environment_key(policy) != environment:
+                raise RuntimeError("Environment changed during validation")
             if passed:
                 acceptance_status = "passed"
         elif acceptance_commands:
             acceptance_status = "skipped"
         saved = record_usage()
+        failure = fingerprint([tree, code, acceptance_status, [r["exit_code"] for r in acceptance_records]])
+        repeats = previous.get("repeats", 0) + 1 if previous.get("failure") == failure else 1
+        phase = "validated" if acceptance_status == "passed" and saved else "failed"
+        if phase == "failed" and repeats >= 3:
+            phase = "blocked"
+        key = validation_key(root, worktree, base, tree, policy, task, profile, acceptance_timeout)
+        progress(task_id, phase=phase, failure=failure, repeats=repeats, diff_hash=diff_hash, key=key,
+                 environment=environment_key(policy), profile=profile, timeout=acceptance_timeout)
         if len(diff) > MAX_OUTPUT:
             diff = diff[:MAX_OUTPUT] + "\n...[diff truncated; full diff is in the worktree]"
         if acceptance_status == "passed":
@@ -1311,11 +1478,12 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             task_id, "saved" if saved else "not saved", "\n".join(names) or "(none)", status or "clean",
             stat or "(no diff)", diff or "(no diff)", acceptance_line,
             acceptance_output or "(no acceptance output)", output)
-        return report, code == 0 and not timed_out and acceptance_status == "passed"
+        return report, phase == "validated"
     except Exception as exc:
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
         if code is not None:
             record_usage()
+            progress(task_id, phase="failed")
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
                 "Agent response:\n{}".format(agent, worktree, branch, base, exc, output if output is not None else "(agent did not start)"), False)

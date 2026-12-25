@@ -102,3 +102,25 @@ The Windows supervisor requires permission to create a nested Job Object.
 Failure to join the job prevents execution. Git output above 2 MiB is rejected.
 Run python -m unittest discover -s tests from the project directory.
 Authenticated Windows Codex and Claude smoke tests are NOT_RUN.
+
+## Task recovery
+
+Reuse the same task_id, session_id, repository and policy when asking for a
+correction. The bridge retains the isolated checkout and resumes a native CLI
+session only when its structured response supplied an identifier. A missing
+session error clears that identifier for the next attempt. An agent switch
+starts a fresh conversation in the same checkout. Three consecutive failures
+with the same tree and exit codes block further attempts. The original task
+budget applies across restarts. Changed base commits require manual review.
+
+The progress table in the usage database holds phase, Git references, native
+session ID, policy and objective fingerprints. Supply the objective again after
+restart. No raw prompt is needed in this table. Cached success requires unchanged
+task, tree, validation settings, environment and executable metadata. Ignored
+files disable reuse. Declare external inputs through the host environment.
+
+Host functions progress(task_id), finish_task(root, task_id, "abandon") and
+cleanup_task(root, task_id) inspect, preserve or remove temporary checkouts.
+Cleanup requires a clean worktree and a matching committed source tree.
+An interrupted integration can be retried with finish_task(root, task_id,
+"integrate") under the original policy. It stages the validated tree only.
