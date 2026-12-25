@@ -673,6 +673,9 @@ class ImplementAcceptanceTests(unittest.TestCase):
                         bridge.implement(*args, acceptance_commands=[command])
                 before = bridge.progress("stable")
                 with mock.patch.object(bridge, "execute", return_value=(0, "", False, {}, False)) as execute:
+                    with mock.patch.object(bridge, "run_acceptance_commands", side_effect=KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):
+                            bridge.implement(*args, acceptance_commands=[command])
                     report, ok = bridge.implement(*args, acceptance_commands=[command])
                     self.assertTrue(ok, report)
                     self.assertEqual(execute.call_args.kwargs["checkpoint"]["session"], "real-id")
@@ -685,6 +688,19 @@ class ImplementAcceptanceTests(unittest.TestCase):
                     bridge.git(repo, "commit", "--allow-empty", "-m", "advance")
                     with self.assertRaisesRegex(RuntimeError, "base"):
                         bridge.implement(*args, acceptance_commands=[command])
+
+    def test_expired_session_preserves_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "usage.sqlite3")
+            bridge.reserve_agent_calls("ticket", ["codex"], path)
+            command = [sys.executable, "-c", "print('session not found');exit(1)"]
+            with mock.patch.object(bridge, "USAGE_DB", path), \
+                    mock.patch.object(bridge, "cli_command", return_value=command + ["--", "task"]):
+                bridge.progress("ticket", session="expired")
+                bridge.execute("codex", "task", "implement", tmp, 10, task_id="ticket",
+                               defer_store=True, checkpoint=bridge.progress("ticket"))
+                self.assertIsNone(bridge.progress("ticket")["session"])
+                self.assertIn("1/4", bridge.session_budget_line("ticket"))
 
     def test_observed_sessions(self):
         self.assertEqual(bridge.observed_session("codex", '{"type":"thread.started","thread_id":"abc"}'), "abc")

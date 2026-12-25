@@ -1025,7 +1025,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             if code and any(message in output.lower() for message in (
                     "session not found", "no conversation found", "thread not found")):
                 session = None
-            progress(task_id, session=session, phase="returned", exit_code=code)
+            progress(task_id, session=session, phase="returned", exit_code=code if not timed_out else 124)
         output, usage = extract_usage(agent, output)
         if defer_store:
             return code, output[-MAX_OUTPUT:], timed_out, usage, False
@@ -1409,17 +1409,24 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                     and previous["key"] == validation_key(root, worktree, base, current, policy,
                                                           task, profile, acceptance_timeout)):
                 return "Reused validated tree {} in {}".format(current, worktree), True
-        reserve_agent_calls(task_id, [agent])
-        progress(task_id, phase="running", agent=agent, session=previous.get("session"))
-        agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
-        os.makedirs(agent_cwd, exist_ok=True)
-        started = time.monotonic()
-        code, output, timed_out, usage, _saved = execute(
-            agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
-            request_id, cancel_event, defer_store=True, checkpoint=previous)
-        agent_duration = time.monotonic() - started
+        request_hash = fingerprint([task, agent, profile])
+        if (previous.get("phase") in ("returned", "checking")
+                and previous.get("request_hash") == request_hash
+                and previous.get("exit_code") == 0
+                and (previous["phase"] == "returned" or current == previous["tree"])):
+            code, output = 0, "Recovered completed CLI call. Review the saved worktree."
+        else:
+            reserve_agent_calls(task_id, [agent])
+            progress(task_id, phase="running", request_hash=request_hash, agent=agent, session=previous.get("session"))
+            agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
+            os.makedirs(agent_cwd, exist_ok=True)
+            started = time.monotonic()
+            code, output, timed_out, usage, _saved = execute(
+                agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
+                request_id, cancel_event, defer_store=True, checkpoint=previous)
+            agent_duration = time.monotonic() - started
         tree = snapshot(run_git, worktree, base, branch)
-        progress(task_id, phase="checking", tree=tree)
+        progress(task_id, phase="checking", tree=tree, exit_code=code if not timed_out else 124)
         status = run_git(worktree, "status", "--short", "--untracked-files=all").rstrip()
         names = run_git(worktree, "diff", base, "--name-only", "--").splitlines()
         stat = run_git(worktree, "diff", base, "--stat", "--").rstrip()
@@ -1476,6 +1483,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
         if code is not None:
             record_usage()
+            progress(task_id, phase="failed")
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
                 "Agent response:\n{}".format(agent, worktree, branch, base, exc, output if output is not None else "(agent did not start)"), False)
