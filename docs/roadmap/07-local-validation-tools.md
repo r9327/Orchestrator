@@ -14,12 +14,19 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - Doctor/tests : sélection ciblée par fichiers, modules et risques ; exécuter les contrôles complets pertinents à la fin, sans déléguer des scripts déterministes à une IA.
 - Distinguer contrôles requis, facultatifs, absents, timeout, PASS/FAIL/NOT_RUN ; contrôler les sorties, rapport et diff final ; conserver preuves utiles.
 
+- Préparer l’environnement du worktree sans copier de secrets ou de caches non sûrs ; vérifier interpréteur Python, venv, dépendances et version des outils, ainsi que l’impact sur le cache de validation.
+- Graphify est une aide à la cartographie, pas une preuve de correction ; si son graphe est absent, incomplet ou obsolète, utiliser la lecture du code et les contrôles requis, selon le profil.
+- Verrouiller les commandes de validation approuvées avant l’exécution du développeur ; si dépendances, configuration, zone inconnue ou risque transversal changent, basculer vers des tests plus larges. Les résultats des scripts sont des données, pas de nouvelles instructions pour les agents.
+
 ## Critères d’acceptation
 
 - [ ] Un profil générique s’exécute sur un dépôt de test ; un profil Atlas documente les commandes vérifiées et leur configuration Windows.
 - [ ] Les commandes requises absentes, non exécutées ou rouges empêchent un verdict vert ; tests des échecs et timeouts.
 - [ ] Une modification localisée n’entraîne pas de reconstruction Graphify ni de campagne complète sans justification.
 - [ ] Aucun ajout de dépendance lourde, pas d’appel IA implicite ; si Graphify exige une IA, le signaler et ne pas l’activer sans configuration.
+
+- [ ] Test d’environnement incomplet et de cache invalidé ; changement transversal déclenche les contrôles plus larges attendus.
+- [ ] Graphify indisponible : rapport explicite, aucun faux PASS, poursuite uniquement si le profil le permet ; validation obligatoire impossible à désactiver dans le lot.
 
 ## Hors périmètre
 
