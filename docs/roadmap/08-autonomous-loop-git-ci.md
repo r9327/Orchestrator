@@ -14,12 +14,21 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - Grouper les commits et réaliser une CI globale finale unique par branche/PR après les tests locaux ; si la CI distante exige un push, pousser sur la branche explicitement autorisée puis attendre le résultat réel.
 - En cas de CI rouge, distinguer code, infrastructure et permissions ; corriger le code puis relancer seulement les contrôles nécessaires. Ne jamais contourner un contrôle requis. Le dépôt cible reste sous ses propres règles ; aucune fusion/push vers main sans autorisation explicite.
 
+- Le pilote de la boucle est un contrôleur local déterministe (Python standard et un éventuel lanceur PowerShell mince), indépendant de la session d’IA ; utiliser les modes non interactifs et le pont existants, sans second moteur concurrent ni délégation récursive. Il gère plan, lots, statuts, reprise et permutation des rôles.
+- Avant l’implémentation, fixer les critères du prompt, l’ordre des dépendances et les contrôles requis. Après chaque lot, l’orchestrateur contrôle le diff exact et les preuves, renvoie les défauts au développeur et n’écrit pas de code concurrent. Évite de consommer un appel IA pour une simple transmission ou un test déterministe.
+- CI : identifier les checks requis et leur résultat pour le SHA effectivement livré, vérifier aussi la base actuelle et la branche distante ; pending/skipped/cancelled/absence ne sont pas un succès. Si push et PR déclenchent un doublon, limiter la CI du projet Orchestrator à une campagne finale par lot sans modifier les règles du dépôt cible.
+- Pour r9327/Orchestrator, fusion par PR après développement réel, revue des critères, CI verte au bon SHA, absence de conflit et dépendances fusionnées (autorisation déjà donnée) ; pour les autres dépôts, fusion seulement si leur politique et l’autorisation du propriétaire la permettent.
+
 ## Critères d’acceptation
 
 - [ ] Tests de scénario de bout en bout avec faux CLI : vert au premier passage, test rouge puis vert, erreur récurrente, timeout et quota, reprise après interruption, CI rouge puis vert.
 - [ ] Un seul développeur écrit à la fois, aucun push si validation locale requise non passée, aucun push non fast-forward improvisé, SHA/branche CI vérifiés.
 - [ ] Le rapport final distingue PASS, FAIL, NOT_RUN et blocages externes ; pas de boucle de relance inutile.
 - [ ] Validation sur dépôt de test isolé avant dépôt réel ; contrôle Git et CI final sur le commit livré.
+
+- [ ] Arrêter/reprendre le pilote indépendamment de la session d’IA : il restaure la file et le dernier état sans double appel, commit ou push.
+- [ ] Tests de workflow CI pending/annulé/skippé/mauvais SHA, base déplacée, conflit, permissions manquantes et réseau indisponible : aucune fausse validation ni fusion.
+- [ ] Développeur unique et revue de l’orchestrateur préservés ; en mode secours, manque de contrôle croisé explicitement signalé.
 
 ## Hors périmètre
 
