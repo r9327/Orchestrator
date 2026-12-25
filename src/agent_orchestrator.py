@@ -360,12 +360,14 @@ def record_outcome(args, path=None):
     with open_db(path) as database, database:
         ensure_usage_columns(database)
         row = database.execute(
-            "SELECT id, session_id FROM agent_calls WHERE task_id = ? AND mode = 'implement' ORDER BY id DESC LIMIT 1",
+            "SELECT id, session_id, exit_code, timed_out, acceptance_status FROM agent_calls WHERE task_id = ? AND mode = 'implement' ORDER BY id DESC LIMIT 1",
             (task_id,)).fetchone()
         if not row:
             raise ValueError("No implementation call found for task_id {}".format(task_id))
         if session_id and row[1] and row[1] != session_id:
             raise ValueError("session_id does not match the session recorded for task_id {}".format(task_id))
+        if verdict == "accepted" and (row[2] != 0 or row[3] or row[4] != "passed"):
+            raise ValueError("accepted requires a successful implementation and passed acceptance checks")
         database.execute("UPDATE agent_calls SET verdict = ? WHERE id = ?", (verdict, row[0]))
     os.chmod(path, 0o600)
     return "Outcome recorded for task_id {}: verdict {}.".format(task_id, verdict)
@@ -447,8 +449,8 @@ def tools_for_host():
     if names:
         tools.append(tool(
             "delegate_agent",
-            "Передай одному установленному агенту ограниченную задачу. Обычно достаточно одного исполнителя: ведущий сам проверяет изменения и запускает проверки. Режим research используй для одного независимого мнения или проверки, если этого требует риск. Добавляй помощника только ради отдельного нерешённого вопроса; повторяй вызов лишь после сбоя или конкретного замечания. Жёсткий лимит на одну задачу (task_id) общий с consult_agents: {}. Повторяй один task_id в рамках одной задачи и создавай новый task_id для следующей задачи в чате. Превышение лимита отклоняется до запуска. Режим implement создаёт отдельную ветку и рабочую копию Git, возвращает diff и не объединяет и не отправляет изменения. Для implement фиксируй acceptance_commands до делегирования: мост сам запустит их в рабочей копии после работы исполнителя и запишет результат; провал приёмки помечает вызов ошибкой. После проверки diff запиши вердикт через record_outcome.".format(limit_phrase),
-            {"agent": {"type": "string", "enum": names}, "task": {"type": "string"}, "cwd": {"type": "string"}, "mode": {"type": "string", "enum": ["research", "implement"]}, "profile": profile, "task_id": {"type": "string", "description": "Обязательный постоянный идентификатор одной задачи. Лимит на задачу: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Обязательный идентификатор чата."}, "acceptance_commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_ACCEPTANCE_ARGV}, "maxItems": MAX_ACCEPTANCE_COMMANDS, "description": "Только implement: массивы argv без оболочки, например [[\"python3\", \"-m\", \"unittest\", \"discover\", \"-s\", \"tests\"]]. Мост запускает их по порядку в корне рабочей копии и останавливается на первой неудаче."}, "acceptance_timeout": {"type": "integer", "minimum": 1, "maximum": 3600, "default": ACCEPTANCE_TIMEOUT, "description": "Тайм-аут одной команды приёмки в секундах."}},
+            "Передай одному установленному агенту ограниченную задачу. Обычно достаточно одного исполнителя: ведущий сам проверяет изменения и запускает проверки. Режим research используй для одного независимого мнения или проверки, если этого требует риск. Добавляй помощника только ради отдельного нерешённого вопроса; повторяй вызов лишь после сбоя или конкретного замечания. Жёсткий лимит на одну задачу (task_id) общий с consult_agents: {}. Повторяй один task_id в рамках одной задачи и создавай новый task_id для следующей задачи в чате. Превышение лимита отклоняется до запуска. Режим implement создаёт отдельную ветку и рабочую копию Git, возвращает diff и не объединяет и не отправляет изменения. Для implement обязательны acceptance_commands до делегирования: мост сам запустит их в рабочей копии после работы исполнителя и запишет результат; провал приёмки помечает вызов ошибкой. После проверки diff запиши вердикт через record_outcome.".format(limit_phrase),
+            {"agent": {"type": "string", "enum": names}, "task": {"type": "string"}, "cwd": {"type": "string"}, "mode": {"type": "string", "enum": ["research", "implement"]}, "profile": profile, "task_id": {"type": "string", "description": "Обязательный постоянный идентификатор одной задачи. Лимит на задачу: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Обязательный идентификатор чата."}, "acceptance_commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_ACCEPTANCE_ARGV}, "maxItems": MAX_ACCEPTANCE_COMMANDS, "description": "Обязательно для implement: массивы argv без оболочки, например [[\"python3\", \"-m\", \"unittest\", \"discover\", \"-s\", \"tests\"]]. Мост запускает их по порядку в корне рабочей копии и останавливается на первой неудаче."}, "acceptance_timeout": {"type": "integer", "minimum": 1, "maximum": 3600, "default": ACCEPTANCE_TIMEOUT, "description": "Тайм-аут одной команды приёмки в секундах."}},
             ["agent", "task", "cwd", "mode", "task_id", "session_id"]))
     return tools
 
@@ -695,6 +697,10 @@ def agent_exit_status(agent, return_code, output):
                     "error", "print_timeout", "interrupted"):
                 return return_code if return_code else 1
             break
+    if parser == "claude" and any(event.get("is_error") is True or (
+            event.get("type") == "result" and isinstance(event.get("subtype"), str)
+            and event["subtype"].startswith("error")) for event in events):
+        return return_code if return_code else 1
     if parser == "codex" and any(event.get("type") == "turn.failed" for event in events):
         return return_code if return_code else 1
     return return_code
@@ -1058,6 +1064,8 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     task_id = resolve_task_id(task_id)
     session_id = resolve_task_id(session_id)
     acceptance_commands = validate_acceptance(acceptance_commands)
+    if not acceptance_commands:
+        raise ValueError("acceptance_commands are required for implementation")
     acceptance_timeout = validate_acceptance_timeout(acceptance_timeout)
     if cancel_event is not None and cancel_event.is_set():
         return "Implementation cancelled before worktree creation.", False
@@ -1143,7 +1151,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
             task_id, "saved" if saved else "not saved", "\n".join(names) or "(none)", status or "clean",
             stat or "(no diff)", diff or "(no diff)", acceptance_line,
             acceptance_output or "(no acceptance output)", output)
-        return report, code == 0 and not timed_out and acceptance_status != "failed"
+        return report, code == 0 and not timed_out and acceptance_status == "passed"
     except Exception as exc:
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
         if code is not None:
@@ -1180,12 +1188,10 @@ def call_tool(name, args, request_id=None, cancel_event=None):
     if mode == "implement":
         task_id = required_task_id(args)
         session_id = required_session_id(args)
-        acceptance_commands = validate_acceptance(args.get("acceptance_commands"))
-        acceptance_timeout = validate_acceptance_timeout(args.get("acceptance_timeout"))
         report, okay = implement(agent, task, path, profile, task_id, session_id,
                                  request_id, cancel_event,
-                                 acceptance_commands=acceptance_commands,
-                                 acceptance_timeout=acceptance_timeout)
+                                 acceptance_commands=args.get("acceptance_commands"),
+                                 acceptance_timeout=args.get("acceptance_timeout"))
         return text_result(report, not okay)
     if args.get("acceptance_commands") is not None or args.get("acceptance_timeout") is not None:
         raise ValueError("acceptance_commands and acceptance_timeout apply only to implement mode")
@@ -1235,7 +1241,7 @@ def handle(request, executor=None):
     elif method == "initialize":
         result(msg_id, {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
                         "serverInfo": {"name": "agent-orchestrator", "version": "0.4.5"},
-                        "instructions": "Для каждой задачи создавай свой task_id и повторяй его во всех вызовах delegate_agent и consult_agents в рамках этой задачи; session_id используется для идентификации чата. Лимит действует на одну задачу (task_id): {}. Обычно достаточно одного исполнителя; ведущий сам проверяет diff и проверки. Для implement фиксируй acceptance_commands до делегирования, мост запустит их в рабочей копии сам; после проверки diff запиши вердикт record_outcome. Подключай других только при конкретном риске или нерешённом вопросе.".format(session_limit_phrase())})
+                        "instructions": "Для каждой задачи создавай свой task_id и повторяй его во всех вызовах delegate_agent и consult_agents в рамках этой задачи; session_id используется для идентификации чата. Лимит действует на одну задачу (task_id): {}. Обычно достаточно одного исполнителя; ведущий сам проверяет diff и проверки. Для implement обязательны acceptance_commands до делегирования, мост запустит их в рабочей копии сам; после проверки diff запиши вердикт record_outcome. Подключай других только при конкретном риске или нерешённом вопросе.".format(session_limit_phrase())})
     elif method == "ping":
         result(msg_id, {})
     elif method == "tools/list":

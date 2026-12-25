@@ -117,6 +117,15 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(bridge.agent_exit_status("agy", 0, '{"status":"SUCCESS","response":"ok"}'), 0)
         self.assertEqual(bridge.agent_exit_status("codex", 0, '{"type":"turn.failed"}'), 1)
 
+    def test_claude_structured_failure_overrides_zero_exit(self):
+        for payload in (
+                {"type": "result", "is_error": True},
+                {"type": "result", "subtype": "error_max_turns"}):
+            with self.subTest(payload=payload):
+                self.assertEqual(bridge.agent_exit_status("claude", 0, json.dumps(payload)), 1)
+                self.assertEqual(bridge.agent_exit_status("claude", 7, json.dumps(payload)), 7)
+        self.assertEqual(bridge.agent_exit_status("claude", 0, '{"type":"result","subtype":"success","is_error":false}'), 0)
+
     def test_codex_json_stream_reports_usage_and_final_answer(self):
         raw = '\n'.join([
             '{"type":"item.completed","item":{"type":"agent_message","text":"READY"}}',
@@ -617,16 +626,19 @@ class ImplementAcceptanceTests(unittest.TestCase):
             self.assertIn("Acceptance: failed", result["content"][0]["text"])
             self.assertEqual(status, "failed")
 
-    def test_implement_without_acceptance_reports_not_run(self):
+    def test_implement_without_acceptance_rejected_before_launch(self):
         with tempfile.TemporaryDirectory() as directory:
-            home = os.path.realpath(directory)
-            repo = self.make_repo(home)
-            with mock.patch.object(bridge, "HOME", home), \
-                    mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")), \
-                    mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
-                report, okay = bridge.implement("codex", "make result.txt", repo, None, "task-plain", "chat-plain")
-            self.assertTrue(okay)
-            self.assertIn("Acceptance: not run (no acceptance_commands were supplied)", report)
+            with mock.patch.object(bridge, "HOME", os.path.realpath(directory)), \
+                    mock.patch.object(bridge, "execute") as execute, \
+                    mock.patch.object(bridge, "reserve_agent_calls") as reserve, \
+                    mock.patch.object(bridge, "git") as git:
+                with self.assertRaisesRegex(ValueError, "acceptance_commands are required"):
+                    bridge.call_tool("delegate_agent", {
+                        "task": "edit", "cwd": directory, "agent": "codex", "mode": "implement",
+                        "task_id": "task-plain", "session_id": "chat-plain"})
+                execute.assert_not_called()
+                reserve.assert_not_called()
+                git.assert_not_called()
 
 
 class OutcomeMigrationTests(unittest.TestCase):
@@ -658,6 +670,20 @@ class OutcomeMigrationTests(unittest.TestCase):
                              "acceptance_status", "acceptance_json", "verdict"} <= columns)
             self.assertIn("acceptance passed", detail)
             self.assertIn("verdict needs_rework", detail)
+
+    def test_reject_accepted_verdict_without_successful_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "usage.sqlite3")
+            for i, (exit_code, timed_out, acceptance) in enumerate([
+                    (0, False, None), (0, False, "not_run"), (0, False, "failed"),
+                    (0, True, "passed"), (1, False, "passed")]):
+                task_id = "bad-{}".format(i)
+                bridge.store_usage(task_id, "claude", "default", "implement", exit_code,
+                                   timed_out, 1.0, {}, path=path, acceptance_status=acceptance)
+                with self.assertRaisesRegex(ValueError, "passed acceptance checks"):
+                    bridge.record_outcome({"task_id": task_id, "verdict": "accepted"}, path=path)
+                self.assertIn("needs_rework", bridge.record_outcome(
+                    {"task_id": task_id, "verdict": "needs_rework"}, path=path))
 
     def test_record_outcome_requires_an_implementation_call(self):
         with tempfile.TemporaryDirectory() as directory:
