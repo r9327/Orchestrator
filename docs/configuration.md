@@ -167,16 +167,14 @@ profile before delivery. Results with supplemental commands are not cached.
 Output tails are diagnostic data, never authorization. Optional missing tools
 produce NOT_RUN. A required non-PASS prevents acceptance.
 
-### Dof-Atlas on Windows
+### Windows example
 
-Verified against Dof-Atlas AGENTS.md, README.md, AI_ENTRYPOINT.md,
-docs/outils.md and tools/graphify.py. Actual Atlas execution remains NOT_RUN.
-Add `"atlas":{"paths":["app/example.py"],"structural":true}` with real paths.
-Use Python 3.13 via py.exe. The profile runs
-`py -3.13 -X utf8 -m tools.graphify build --json` (pinned, code-only, no AI),
-then `py -3.13 -X utf8 -m tools.atlas_doctor agent plan <paths> --base-ref HEAD --json --compact --startup`.
-After edits it calls agent check with --run-tests and agent validate at final
-scope. Changes outside approved paths fail closed. Graphify requires the pinned
-tool in advance. No automatic installation, hooks or GUI. If structural=false
-and Graphify fails, inspect source directly. Structural changes require graph
-evidence. Doctor does not replace independent Atlas certification.
+Set paths to the exact candidate files, rules to extra mandatory UTF-8 files,
+and checks to the approved native commands of the project. Root and nested
+AGENTS.md files are included automatically. Use a before check named Graphify
+with an approved code-only argv. A valid graphify-out/graph.json with nodes
+is required for PASS. Set refresh_graph=true for structural changes.
+No graph tool is installed automatically. For a Python project use
+["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
+after verifying the project's interpreter and entry points. Project-specific
+requirements, including Doctor where mandatory, remain in the host policy.

@@ -13,28 +13,56 @@ else:
     import agent_orchestrator as bridge
 
 
-def atlas(paths, structural=False):
-    if not paths or any(p.startswith("-") or ".." in Path(p).parts or Path(p).is_absolute()
-                        for p in paths):
-        raise ValueError("Atlas requires explicit repository-relative paths")
-    python = ["py", "-3.13", "-X", "utf8", "-m"]
-    checks = [
-        dict(name="Graphify", stage="before", required=structural, json=True,
-             argv=python + ["tools.graphify", "build", "--json"], timeout=3600),
-    ]
-    for action, stage, flags in (("plan", "before", ["--compact", "--startup"]),
-                                  ("check", "always", ["--run-tests"]), ("validate", "final", [])):
-        checks.append(dict(name=action, stage=stage, json=True,
-                           argv=python + ["tools.atlas_doctor", "agent", action, *paths,
-                                          "--base-ref", "HEAD", *flags, "--json"]))
-    return checks
+def context(root, policy, base):
+    root = Path(root).resolve()
+    data = json.loads(policy)
+    paths = data.get("paths", [])
+    rules = list(data.get("rules", []))
+    for candidate in ["AGENTS.md", *paths]:
+        path = (root / candidate).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Candidate outside repository")
+        parent = path if path.is_dir() else path.parent
+        while parent.is_relative_to(root):
+            rule = parent / "AGENTS.md"
+            if rule.is_file():
+                rules.append(str(rule.relative_to(root)))
+            parent = parent.parent
+    sections = ["Base " + base, "Scope " + json.dumps(paths)]
+    for name in dict.fromkeys(rules):
+        path = (root / name).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Rule outside repository")
+        sections.append(name + "\\n" + path.read_bytes().decode("utf-8"))
+    return "\\n".join(sections)
+
+
+def preflight(root, checks, tree, previous=None, request=None, cancel=None):
+    results = []
+    key = None
+    for check in selected(checks, [], "before"):
+        if check["name"] == "Graphify":
+            key = graph_key(root, tree, checks)
+            if key and previous == key and all(
+                    any(r["name"] == n and r["status"] == "PASS" for r in results)
+                    for n in check.get("needs", ())):
+                results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
+                continue
+        results.extend(run(root, [check], [], "before", request, cancel, results))
+        if check["name"] == "Graphify":
+            key = graph_key(root, tree, checks)
+            if not key and results[-1]["status"] == "PASS":
+                results[-1]["status"] = "FAIL"
+            if results[-1]["status"] != "PASS":
+                key = None
+        if not passed(results):
+            break
+    return results, key
 
 
 def freeze(policy):
     data = json.loads(policy)
     checks = data.get("checks", [])
-    if "atlas" in data:
-        checks = checks + atlas(**data["atlas"])
     seen = set()
     for check in checks:
         bridge.validate_acceptance([check["argv"]])
@@ -107,6 +135,11 @@ def graph_key(root, tree, checks):
     if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
         return None
     import hashlib
+    try:
+        if not json.loads(graph.read_bytes()).get("nodes"):
+            return None
+    except (ValueError, AttributeError):
+        return None
     with graph.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     return bridge.fingerprint([tree, checks, digest, sys.version, os.environ.get("PATH")])

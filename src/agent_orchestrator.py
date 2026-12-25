@@ -1417,21 +1417,16 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 return "Reused validated tree {} in {}".format(current, worktree), True
         if checks:
             start_tree = current if previous else run_git(root, "rev-parse", "HEAD^{tree}").strip()
-            before = checks
-            if "atlas" in json.loads(policy):
-                key = validation.graph_key(worktree, start_tree, checks)
-                if key and previous.get("graph_key") == key:
-                    before = [c for c in checks if c["name"] != "Graphify"]
-                    validation_report.append(dict(name="Graphify", status="PASS", required=True, reused=True))
-            validation_report.extend(validation.run(worktree, before, [], "before", request_id, cancel_event,
-                                                     validation_report))
-            if any(r["name"] == "Graphify" and r["status"] == "PASS" for r in validation_report):
-                progress(task_id, graph_key=validation.graph_key(worktree, start_tree, checks))
+            validation_report, graph_key = validation.preflight(
+                worktree, checks, start_tree, previous.get("graph_key"), request_id, cancel_event)
+            progress(task_id, graph_key=graph_key)
             if not validation.passed(validation_report):
                 raise RuntimeError("Preflight failed: " + json.dumps(validation_report))
             if snapshot(run_git, worktree, base, branch) != start_tree:
                 raise RuntimeError("Preflight changed the checkout")
-        request_hash = fingerprint([task, agent, profile])
+        context = validation.context(worktree, policy, base)
+        augmented += "\n" + context + "\nPreflight data: " + json.dumps(validation_report)
+        request_hash = fingerprint([task, agent, profile, context])
         if (previous.get("phase") in ("returned", "checking")
                 and previous.get("request_hash") == request_hash
                 and previous.get("exit_code") == 0
@@ -1461,14 +1456,15 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             acceptance_records, passed, acceptance_output = run_acceptance_commands(
                 worktree, acceptance_commands, acceptance_timeout, request_id, cancel_event)
             acceptance_status = "failed"
-            if checks:
+            if checks or json.loads(policy).get("paths"):
                 files = run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").rstrip("\0").split("\0")
                 config = json.loads(policy)
-                if "atlas" in config and not set(files).issubset(config["atlas"]["paths"]):
-                    raise RuntimeError("Changes exceed approved Atlas scope")
-                if config.get("atlas", {}).get("structural") and tree != start_tree:
-                    graph = next(c for c in checks if c["name"] == "Graphify")
-                    validation_report.extend(validation.run(worktree, [graph], [], "before", request_id, cancel_event))
+                if config.get("paths") and not set(files).issubset(config["paths"]):
+                    raise RuntimeError("Scope changed; replan before integration")
+                if config.get("refresh_graph") and tree != start_tree:
+                    refreshed, key = validation.preflight(worktree, checks, tree, None, request_id, cancel_event)
+                    validation_report.extend(refreshed)
+                    progress(task_id, graph_key=key)
                 stage = "batch" if config.get("targeted") else "final"
                 validation_report.extend(validation.run(worktree, checks, files, stage,
                                                         request_id, cancel_event, validation_report))

@@ -35,15 +35,32 @@ class ValidationTests(unittest.TestCase):
             self.assertFalse(v.passed(results))
             self.assertEqual([r["status"] for r in results],
                              ["PASS", "NOT_RUN", "TIMEOUT", "FAIL", "NOT_RUN"])
-        self.assertTrue(v.atlas(["app/test.py"], True)[0]["required"])
+
 
     def test_graph_cache_invalidation(self):
         with tempfile.TemporaryDirectory() as repo:
             path = v.Path(repo, "graphify-out", "graph.json")
             self.assertIsNone(v.graph_key(repo, "a", []))
             path.parent.mkdir()
-            path.write_text("{}")
+            path.write_text('{"nodes":[1]}')
             key = v.graph_key(repo, "a", [])
             self.assertNotEqual(key, v.graph_key(repo, "b", []))
             path.write_text('{"nodes":[]}')
             self.assertNotEqual(key, v.graph_key(repo, "a", []))
+    def test_preflight_order_and_cache(self):
+        with tempfile.TemporaryDirectory() as repo:
+            path = v.Path(repo)
+            (path / "AGENTS.md").write_bytes(b"exact\r\nrule")
+            build = ("import pathlib; p=pathlib.Path('graphify-out'); p.mkdir(exist_ok=True);"
+                     " (p/'graph.json').write_text('{           \"nodes\":[1]}')")
+            checks = [dict(name="env", stage="before", argv=[sys.executable, "--version"]),
+                      dict(name="Graphify", stage="before", needs=["env"], argv=[sys.executable, "-c", build])]
+            results, key = v.preflight(repo, checks, "sha")
+            self.assertTrue(v.passed(results), results)
+            self.assertIn("exact\r\nrule", v.context(repo, "{}", "sha"))
+            results, _ = v.preflight(repo, checks, "sha", key)
+            self.assertTrue(results[-1]["reused"])
+            checks[0]["argv"] = ["missing-in-test"]
+            results, _ = v.preflight(repo, checks, "sha")
+            self.assertFalse(v.passed(results))
+            self.assertEqual(len(results), 1)
