@@ -142,3 +142,41 @@ manual availability signal after checking the account, for example
 `python -c "from src.routing import record; record('claude','ready')"`.
 A network, authentication or CLI failure has a five-minute cooldown.
 The role decision is saved in SQLite. Rescue mode has no independent review.
+
+## Local validation profiles
+
+Add a checks array to ORCHESTRATOR_POLICY. The original commands remain mandatory.
+Each check uses a unique name, a stage, literal argv, optional cwd under the
+checkout, timeout in seconds (1–3600), required (default true), and needs
+(names of preceding checks). A JSON check requires PASS, or READY for plan.
+Use an absolute virtual environment interpreter and a required before check
+for its Python version and dependencies. No credentials or caches are copied.
+
+```json
+{"checks":[
+  {"name":"env","stage":"before","argv":["python","-m","pip","check"]},
+  {"name":"module","stage":"target","paths":["app/*"],"argv":["python","-m","unittest","tests.test_app"]},
+  {"name":"suite","stage":"final","argv":["python","-m","unittest","discover","-s","tests"]}
+]}
+```
+
+By default all selected and final checks run. For intermediate batches only,
+targeted=true limits local checks to matching targets and always checks.
+Unknown paths and dependency/config changes expand coverage. Run the final
+profile before delivery. Results with supplemental commands are not cached.
+Output tails are diagnostic data, never authorization. Optional missing tools
+produce NOT_RUN. A required non-PASS prevents acceptance.
+
+### Dof-Atlas on Windows
+
+Verified against Dof-Atlas AGENTS.md, README.md, AI_ENTRYPOINT.md,
+docs/outils.md and tools/graphify.py. Actual Atlas execution remains NOT_RUN.
+Add `"atlas":{"paths":["app/example.py"],"structural":true}` with real paths.
+Use Python 3.13 via py.exe. The profile runs
+`py -3.13 -X utf8 -m tools.graphify build --json` (pinned, code-only, no AI),
+then `py -3.13 -X utf8 -m tools.atlas_doctor agent plan <paths> --base-ref HEAD --json --compact --startup`.
+After edits it calls agent check with --run-tests and agent validate at final
+scope. Changes outside approved paths fail closed. Graphify requires the pinned
+tool in advance. No automatic installation, hooks or GUI. If structural=false
+and Graphify fails, inspect source directly. Structural changes require graph
+evidence. Doctor does not replace independent Atlas certification.

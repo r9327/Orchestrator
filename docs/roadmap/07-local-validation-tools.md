@@ -1,6 +1,6 @@
 # Lot 07 — Graphify, Atlas Doctor et validation locale intelligente
 
-Statut : préparation de développement ; aucun objectif ne doit être considéré réalisé par la seule présence de ce fichier.
+Statut : profil générique testé et commandes Atlas vérifiées sur sources. Exécution Atlas réelle NOT_RUN.
 
 ## Dépendances
 

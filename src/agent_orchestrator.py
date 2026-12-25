@@ -1337,7 +1337,11 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     if dirty:
         raise RuntimeError("Refusing implementation in a dirty repository")
     source_branch = run_git(root, "symbolic-ref", "--short", "HEAD").strip()
+    from importlib import import_module
+    validation = import_module(".validation", __package__) if __package__ else import_module("validation")
     authorized, policy = approved_policy(root, acceptance_commands)
+    checks = validation.freeze(policy)
+    validation_report = []
     if source_branch != authorized:
         raise RuntimeError("Source branch not authorized")
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1407,10 +1411,26 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             raise RuntimeError("Saved checkout changed")
         if previous:
             current = snapshot(run_git, worktree, base, branch)
-            if (previous["phase"] == "validated" and previous.get("key")
+            if (not checks and previous["phase"] == "validated" and previous.get("key")
                     and previous["key"] == validation_key(root, worktree, base, current, policy,
                                                           task, profile, acceptance_timeout)):
                 return "Reused validated tree {} in {}".format(current, worktree), True
+        if checks:
+            start_tree = current if previous else run_git(root, "rev-parse", "HEAD^{tree}").strip()
+            before = checks
+            if "atlas" in json.loads(policy):
+                key = validation.graph_key(worktree, start_tree, checks)
+                if key and previous.get("graph_key") == key:
+                    before = [c for c in checks if c["name"] != "Graphify"]
+                    validation_report.append(dict(name="Graphify", status="PASS", required=True, reused=True))
+            validation_report.extend(validation.run(worktree, before, [], "before", request_id, cancel_event,
+                                                     validation_report))
+            if any(r["name"] == "Graphify" and r["status"] == "PASS" for r in validation_report):
+                progress(task_id, graph_key=validation.graph_key(worktree, start_tree, checks))
+            if not validation.passed(validation_report):
+                raise RuntimeError("Preflight failed: " + json.dumps(validation_report))
+            if snapshot(run_git, worktree, base, branch) != start_tree:
+                raise RuntimeError("Preflight changed the checkout")
         request_hash = fingerprint([task, agent, profile])
         if (previous.get("phase") in ("returned", "checking")
                 and previous.get("request_hash") == request_hash
@@ -1441,6 +1461,21 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             acceptance_records, passed, acceptance_output = run_acceptance_commands(
                 worktree, acceptance_commands, acceptance_timeout, request_id, cancel_event)
             acceptance_status = "failed"
+            if checks:
+                files = run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").rstrip("\0").split("\0")
+                config = json.loads(policy)
+                if "atlas" in config and not set(files).issubset(config["atlas"]["paths"]):
+                    raise RuntimeError("Changes exceed approved Atlas scope")
+                if config.get("atlas", {}).get("structural") and tree != start_tree:
+                    graph = next(c for c in checks if c["name"] == "Graphify")
+                    validation_report.extend(validation.run(worktree, [graph], [], "before", request_id, cancel_event))
+                stage = "batch" if config.get("targeted") else "final"
+                validation_report.extend(validation.run(worktree, checks, files, stage,
+                                                        request_id, cancel_event, validation_report))
+                passed = passed and validation.passed(validation_report)
+                acceptance_output += "\n" + json.dumps(validation_report, ensure_ascii=False)
+                progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"}
+                                          for r in validation_report])
             if snapshot(run_git, worktree, base, branch) != tree:
                 raise RuntimeError("Validation changed the developer tree")
             if (run_git(root, "rev-parse", "HEAD").strip() != base or
