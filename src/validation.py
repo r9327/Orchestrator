@@ -1,0 +1,145 @@
+"""Deterministic local checks. Only trusted host configuration supplies argv."""
+from fnmatch import fnmatchcase
+import json
+import os
+import sys
+from pathlib import Path
+import subprocess
+import time
+
+if __package__:
+    from . import agent_orchestrator as bridge
+else:
+    import agent_orchestrator as bridge
+
+
+def context(root, policy, base):
+    root = Path(root).resolve()
+    data = json.loads(policy)
+    paths = data.get("paths", [])
+    rules = list(data.get("rules", []))
+    for candidate in ["AGENTS.md", *paths]:
+        path = (root / candidate).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Candidate outside repository")
+        parent = path if path.is_dir() else path.parent
+        while parent.is_relative_to(root):
+            rule = parent / "AGENTS.md"
+            if rule.is_file():
+                rules.append(str(rule.relative_to(root)))
+            parent = parent.parent
+    sections = ["Base " + base, "Scope " + json.dumps(paths)]
+    for name in dict.fromkeys(rules):
+        path = (root / name).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Rule outside repository")
+        sections.append(name + "\\n" + path.read_bytes().decode("utf-8"))
+    return "\\n".join(sections)
+
+
+def preflight(root, checks, tree, previous=None, request=None, cancel=None):
+    results = []
+    key = None
+    for check in selected(checks, [], "before"):
+        if check["name"] == "Graphify":
+            key = graph_key(root, tree, checks)
+            if key and previous == key and all(
+                    any(r["name"] == n and r["status"] == "PASS" for r in results)
+                    for n in check.get("needs", ())):
+                results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
+                continue
+        results.extend(run(root, [check], [], "before", request, cancel, results))
+        if check["name"] == "Graphify":
+            key = graph_key(root, tree, checks)
+            if not key and results[-1]["status"] == "PASS":
+                results[-1]["status"] = "FAIL"
+            if results[-1]["status"] != "PASS":
+                key = None
+        if not passed(results):
+            break
+    return results, key
+
+
+def freeze(policy):
+    data = json.loads(policy)
+    checks = data.get("checks", [])
+    seen = set()
+    for check in checks:
+        bridge.validate_acceptance([check["argv"]])
+        bridge.validate_acceptance_timeout(check.get("timeout"))
+        if (check["name"] in seen or check["stage"] not in ("before", "always", "target", "final")
+                or type(check.get("required", True)) is not bool
+                or not set(check.get("needs", ())).issubset(seen)):
+            raise ValueError("Invalid check or dependency order")
+        seen.add(check["name"])
+    return checks
+
+
+def selected(checks, files, stage):
+    targets = [c for c in checks if c["stage"] == "target"]
+    def matches(check, path):
+        return any(fnmatchcase(path, pattern) for pattern in check.get("paths", []))
+    broad = stage == "final" or not files or any(
+        path.endswith((".toml", ".ini", ".yaml", ".yml", ".lock", ".json", ".cfg"))
+        or Path(path).name.startswith(("requirements", "setup.", "conftest"))
+        or not any(matches(c, path) for c in targets) for path in files)
+    for check in checks:
+        kind = check["stage"]
+        if stage == "before":
+            if kind == "before":
+                yield check
+        elif kind == "always" or (kind == "final" and broad) or (
+                kind == "target" and (broad or any(matches(check, p) for p in files))):
+            yield check
+
+
+def run(root, checks, files, stage, request=None, cancel=None, prior=()):
+    results = []
+    statuses = {r["name"]: r["status"] for r in prior}
+    for check in selected(checks, files, stage):
+        start = time.monotonic()
+        cwd = (Path(root) / check.get("cwd", ".")).resolve()
+        name = check["name"]
+        status, code, output = "NOT_RUN", None, ""
+        if (cwd.is_relative_to(Path(root).resolve()) and cwd.is_dir()
+                and all(statuses.get(n) == "PASS" for n in check.get("needs", ()))
+                and not (cancel and cancel.is_set())):
+            try:
+                code, output, _ = bridge.run_local(check["argv"], str(cwd),
+                    check.get("timeout", 900), request, cancel)
+                status = "FAIL" if code else "PASS"
+                if not code and check.get("json"):
+                    status = "FAIL"
+                    payload = json.loads(output)
+                    if isinstance(payload, dict) and payload.get("status") in (
+                            ("READY", "PASS") if name == "plan" else ("PASS",)):
+                        status = "PASS"
+            except subprocess.TimeoutExpired:
+                status = "TIMEOUT"
+            except (OSError, ValueError) as exc:
+                output = str(exc)
+        statuses[name] = status
+        results.append(dict(name=name, status=status, exit_code=code,
+                            required=check.get("required", True), tail=output[-2048:],
+                            seconds=round(time.monotonic() - start, 3)))
+    return results
+
+
+def passed(results):
+    return all(r["status"] == "PASS" for r in results if r["required"])
+
+
+def graph_key(root, tree, checks):
+    """Only reuse Atlas output when both the source tree and graph still match."""
+    graph = Path(root, "graphify-out", "graph.json")
+    if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
+        return None
+    import hashlib
+    try:
+        if not json.loads(graph.read_bytes()).get("nodes"):
+            return None
+    except (ValueError, AttributeError):
+        return None
+    with graph.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return bridge.fingerprint([tree, checks, digest, sys.version, os.environ.get("PATH")])

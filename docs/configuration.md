@@ -44,10 +44,10 @@ The maximum runtime for each consultation or implementation agent call is 7200 s
 
 | Client | Configuration |
 | --- | --- |
-| Codex | `~/.codex/config.toml`: `[mcp_servers.local-agents]` → `tool_timeout_sec = 7200` |
-| Antigravity | `~/.gemini/config/mcp_config.json`: `mcpServers.local-agents.timeoutSeconds = 7200` |
-| Claude Code | `~/.claude.json`: `mcpServers.local-agents.timeout = 7200000` (milliseconds) |
-| OpenCode | `~/.config/opencode/opencode.jsonc`: `mcp.servers.local-agents.timeout.execution = 7200000` (milliseconds) |
+| Codex | `~/.codex/config.toml`: `[mcp_servers.local-agents]` → `tool_timeout_sec = 26400` |
+| Antigravity | `~/.gemini/config/mcp_config.json`: `mcpServers.local-agents.timeoutSeconds = 26400` |
+| Claude Code | `~/.claude.json`: `mcpServers.local-agents.timeout = 26400000` (milliseconds) |
+| OpenCode | `~/.config/opencode/opencode.jsonc`: `mcp.servers.local-agents.timeout.execution = 26400000` (milliseconds) |
 
 The Codex plugin's bundled MCP server uses the host's 60-second default. For long calls, keep its skill enabled and use the regular MCP registration with `tool_timeout_sec` above; disable the bundled server to avoid duplicate tools.
 
@@ -85,3 +85,96 @@ Required fields are `command`, `label`, `args`, and `task_args`. Both modes are 
 For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `AGY_BIN`, `CLAUDE_BIN`, and `OPENCODE_BIN`.
 
 After changing the file, restart the host application so it reloads the agent list and profile choices in the MCP tool schemas.
+
+## Windows native
+
+Install Python 3.12 and Git for Windows. Register the absolute path of python.exe
+as the MCP command and the absolute path of src/agent_orchestrator.py as its
+single argument. Use the regular registration above. Set CODEX_BIN and CLAUDE_BIN
+to absolute native executable paths if necessary. Shell wrappers (.cmd, .bat,
+.ps1) are rejected. For npm installations point to the underlying native binary
+or install the native CLI. Pass each argument separately, without shell quoting.
+
+Set ORCHESTRATOR_REPO in the host environment to one absolute repository or
+worktree root outside the home directory. Paths are resolved before comparison.
+This grants access to that tree in addition to the home directory.
+The Windows supervisor requires permission to create a nested Job Object.
+Failure to join the job prevents execution. Git output above 2 MiB is rejected.
+Run python -m unittest discover -s tests from the project directory.
+Authenticated Windows Codex and Claude smoke tests are NOT_RUN.
+
+## Task recovery
+
+Reuse the same task_id, session_id, repository and policy when asking for a
+correction. The bridge retains the isolated checkout and resumes a native CLI
+session only when its structured response supplied an identifier. A missing
+session error clears that identifier for the next attempt. An agent switch
+starts a fresh conversation in the same checkout. Three consecutive failures
+with the same tree and exit codes block further attempts. The original task
+budget applies across restarts. Changed base commits require manual review.
+
+The progress table in the usage database holds phase, Git references, native
+session ID, policy and objective fingerprints. Supply the objective again after
+restart. No raw prompt is needed in this table. Cached success requires unchanged
+task, tree, validation settings, environment and executable metadata. Ignored
+files disable reuse. Declare external inputs through the host environment.
+
+Host functions progress(task_id), finish_task(root, task_id, "abandon") and
+cleanup_task(root, task_id) inspect, preserve or remove temporary checkouts.
+Cleanup requires a clean worktree and a matching committed source tree.
+An interrupted integration can be retried with finish_task(root, task_id,
+"integrate") under the original policy. It stages the validated tree only.
+
+## Subscription routing
+
+The local controller calls src.routing.choose at batch boundaries. It checks
+Codex login status and Claude auth status. Disable extra usage in Claude first
+and set ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED=1 in the trusted host only
+after verifying that setting. This flag is a manual assertion. The CLI status
+does not establish the billing setting independently. Use subscription-only
+accounts without purchased overflow credits. API credentials and provider
+overrides cause the affected provider to be refused.
+
+Ready means the login check passed. Remaining quota is unknown. A failed
+call with an explicit usage refusal suspends that provider. A known resets_at
+Unix timestamp permits retry after that instant. With no reset, record a
+manual availability signal after checking the account, for example
+`python -c "from src.routing import record; record('claude','ready')"`.
+A network, authentication or CLI failure has a five-minute cooldown.
+The role decision is saved in SQLite. Rescue mode has no independent review.
+
+## Local validation profiles
+
+Add a checks array to ORCHESTRATOR_POLICY. The original commands remain mandatory.
+Each check uses a unique name, a stage, literal argv, optional cwd under the
+checkout, timeout in seconds (1–3600), required (default true), and needs
+(names of preceding checks). A JSON check requires PASS, or READY for plan.
+Use an absolute virtual environment interpreter and a required before check
+for its Python version and dependencies. No credentials or caches are copied.
+
+```json
+{"checks":[
+  {"name":"env","stage":"before","argv":["python","-m","pip","check"]},
+  {"name":"module","stage":"target","paths":["app/*"],"argv":["python","-m","unittest","tests.test_app"]},
+  {"name":"suite","stage":"final","argv":["python","-m","unittest","discover","-s","tests"]}
+]}
+```
+
+By default all selected and final checks run. For intermediate batches only,
+targeted=true limits local checks to matching targets and always checks.
+Unknown paths and dependency/config changes expand coverage. Run the final
+profile before delivery. Results with supplemental commands are not cached.
+Output tails are diagnostic data, never authorization. Optional missing tools
+produce NOT_RUN. A required non-PASS prevents acceptance.
+
+### Windows example
+
+Set paths to the exact candidate files, rules to extra mandatory UTF-8 files,
+and checks to the approved native commands of the project. Root and nested
+AGENTS.md files are included automatically. Use a before check named Graphify
+with an approved code-only argv. A valid graphify-out/graph.json with nodes
+is required for PASS. Set refresh_graph=true for structural changes.
+No graph tool is installed automatically. For a Python project use
+["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
+after verifying the project's interpreter and entry points. Project-specific
+requirements, including Doctor where mandatory, remain in the host policy.
