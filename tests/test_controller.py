@@ -48,6 +48,7 @@ class ControllerTests(unittest.TestCase):
             else:
                 value = self.answers.pop(0)
                 if value == "quota":
+                    c.routing.observe(agent, 1, "quota exceeded")
                     return 1, "quota exceeded", False, {}, True
                 Path(cwd, "answer").write_text(value)
                 text = "done"
@@ -97,17 +98,16 @@ class ControllerTests(unittest.TestCase):
         b.git(self.repo, "push", "origin", "HEAD")
         self.policy["publish"] = dict(url=remote, checks=["test"], base_sha=self.base)
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
-        original = b.run_local
-        def fake(argv, *args, **kwargs):
-            if argv[0] != "gh":
-                return original(argv, *args, **kwargs)
-            data = self.pr(b.git(self.repo, "rev-parse", "HEAD").strip())
-            data["baseRefOid"] = self.base
-            if fail and not seen:
+        def fake(root, branch, publish):
+            sha = b.git(root, "ls-remote", "--refs", "origin", "refs/heads/" + branch).split()[0]
+            data = self.pr(sha)
+            data.update(baseRefOid=self.base, number=1)
+            if fail and sha != self.base and not seen:
                 data["statusCheckRollup"][0]["conclusion"] = "FAILURE"
-            seen.append(data["headRefOid"])
-            return 0, json.dumps(data), ""
-        with patch.object(b, "run_local", side_effect=fake):
+            if sha != self.base:
+                seen.append(sha)
+            return data
+        with patch.object(c, "pull_request", side_effect=fake):
             self.assertEqual(self.go()["ci"], "PASS")
             self.assertEqual(self.go()["ci"], "PASS")
         self.assertEqual(len(self.calls), 6 if fail else 3)
@@ -125,7 +125,10 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 6)
 
     def test_timeout_and_network(self):
-        self.enterContext(patch.object(b, "execute", return_value=(124, "timed out", True, {}, True)))
+        def timeout(agent, *a, **kw):
+            c.routing.observe(agent, 124, "timed out")
+            return 124, "timed out", True, {}, True
+        self.enterContext(patch.object(b, "execute", side_effect=timeout))
         with self.assertRaises(c.Blocked):
             self.go()
         self.assertEqual(b.progress("ticket")["roles"]["mode"], "blocked")
@@ -170,3 +173,58 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(Path(self.repo, "answer").exists())
         with self.assertRaises(RuntimeError):
             b.finish_task(self.repo, "ticket", "integrate")
+
+    def test_ignored_input_and_normal_cleanup(self):
+        Path(self.repo, ".gitignore").write_text("tmp/\n")
+        b.git(self.repo, "add", ".gitignore")
+        b.git(self.repo, "commit", "-m", "ignore local cache")
+        cache = Path(self.repo, "tmp")
+        cache.mkdir()
+        (cache / "data").write_text("preserve")
+        state = self.go()
+        self.assertFalse(Path(state["worktree"]).exists())
+        self.assertEqual((cache / "data").read_text(), "preserve")
+
+    def test_remote_moved_before_push(self):
+        with patch.object(c, "ci_verdict", return_value="BLOCKED"), self.assertRaises(c.Blocked):
+            self.publish(False)
+        self.assertEqual(b.git(self.repo, "ls-remote", "origin", "refs/heads/work/demo").split()[0],
+                         self.base)
+
+    def test_empty_implementation(self):
+        with patch.object(b, "execute", return_value=(0, "", False, {}, True)):
+            with self.assertRaises(c.Blocked):
+                self.go()
+        self.assertFalse(Path(self.repo, "answer").exists())
+
+    def test_intermediate_targeting_and_final_expansion(self):
+        self.enterContext(patch.object(b, "MAX_SESSION_AGENT_CALLS", 6))
+        self.answers = ["yes", "yes\n"]
+        self.policy.update(batches=["write", "newline"], targeted=True, checks=[
+            dict(name="target", stage="target", paths=["answer"], argv=[sys.executable, "--version"]),
+            dict(name="all", stage="final", argv=[sys.executable, "-c", "print('full')"])])
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+        from src import validation
+        original = validation.run
+        stages = []
+        def observed(*args, **kwargs):
+            result = original(*args, **kwargs)
+            stages.append([item["name"] for item in result])
+            return result
+        with patch.object(validation, "run", side_effect=observed):
+            self.go()
+        self.assertEqual(stages, [["target"], ["target", "all"]])
+
+    def test_confirmed_session_does_not_repeat_rules(self):
+        self.answers = ["no", "yes"]
+        original = b.execute.side_effect
+        prompts = []
+        def capture(agent, prompt, mode, cwd, *args, **kwargs):
+            if mode == "implement":
+                prompts.append(prompt)
+                b.progress("ticket", session="observed")
+            return original(agent, prompt, mode, cwd, *args, **kwargs)
+        with patch.object(b, "execute", side_effect=capture):
+            self.go()
+        self.assertIn("exact test rule", prompts[0])
+        self.assertNotIn("exact test rule", prompts[1])

@@ -695,6 +695,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
             bridge.reserve_agent_calls("ticket", ["codex"], path)
             command = [sys.executable, "-c", "print('session not found');exit(1)"]
             with mock.patch.object(bridge, "USAGE_DB", path), \
+                    mock.patch("src.routing.preflight", return_value="ready"), \
                     mock.patch.object(bridge, "cli_command", return_value=command + ["--", "task"]):
                 bridge.progress("ticket", session="expired")
                 bridge.execute("codex", "task", "implement", tmp, 10, task_id="ticket",

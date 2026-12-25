@@ -1,6 +1,8 @@
 """Start the command only after joining a private kill-on-close Windows job."""
 import ctypes
 from ctypes import wintypes
+import os
+import threading
 import subprocess
 import sys
 
@@ -16,6 +18,11 @@ def main():
             and kernel.AssignProcessToJobObject(job, wintypes.HANDLE(-1))):
         raise ctypes.WinError(ctypes.get_last_error())
     # Only this supervisor owns the job handle. Exiting also stops grandchildren.
+    def parent_closed():
+        if not os.read(0, 1):
+            os._exit(130)
+
+    threading.Thread(target=parent_closed, daemon=True).start()
     return subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL)
 
 
