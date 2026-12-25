@@ -124,3 +124,21 @@ cleanup_task(root, task_id) inspect, preserve or remove temporary checkouts.
 Cleanup requires a clean worktree and a matching committed source tree.
 An interrupted integration can be retried with finish_task(root, task_id,
 "integrate") under the original policy. It stages the validated tree only.
+
+## Subscription routing
+
+The local controller calls src.routing.choose at batch boundaries. It checks
+Codex login status and Claude auth status. Disable extra usage in Claude first
+and set ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED=1 in the trusted host only
+after verifying that setting. This flag is a manual assertion. The CLI status
+does not establish the billing setting independently. Use subscription-only
+accounts without purchased overflow credits. API credentials and provider
+overrides cause the affected provider to be refused.
+
+Ready means the login check passed. Remaining quota is unknown. A failed
+call with an explicit usage refusal suspends that provider. A known resets_at
+Unix timestamp permits retry after that instant. With no reset, record a
+manual availability signal after checking the account, for example
+`python -c "from src.routing import record; record('claude','ready')"`.
+A network, authentication or CLI failure has a five-minute cooldown.
+The role decision is saved in SQLite. Rescue mode has no independent review.

@@ -1347,6 +1347,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     os.makedirs(os.path.dirname(worktree), exist_ok=True)
     augmented = task + "\n\nWork in this worktree only. Do not push, merge, or alter other worktrees. Do not commit; leave changes for the orchestrator to review. Summarize implementation and checks."
     previous = progress(task_id)
+    if "identity" not in previous:
+        previous = {}
     identity = fingerprint([root, relative_path, source_branch, base, policy, session_id])
     if previous:
         if previous["identity"] != identity:

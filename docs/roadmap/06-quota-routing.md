@@ -1,6 +1,6 @@
 # Lot 06 — Quotas adaptatifs, inversion des rôles et mode secours
 
-Statut : préparation de développement ; aucun objectif ne doit être considéré réalisé par la seule présence de ce fichier.
+Statut : routage simulé. Codex réel FAIL (authentification), Claude réel NOT_RUN. Aucun solde déduit.
 
 ## Dépendances
 
