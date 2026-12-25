@@ -483,7 +483,12 @@ def validate_args(args, task_required=True):
     if not isinstance(raw_path, str) or not raw_path.strip():
         raise ValueError("cwd must be a non-empty path")
     path = os.path.realpath(os.path.expanduser(raw_path))
-    if path != HOME and not path.startswith(HOME + os.sep):
+    roots = [HOME]
+    extra = os.environ.get("ORCHESTRATOR_REPO")
+    if extra and os.path.isabs(extra) and os.path.isdir(extra):
+        roots.append(os.path.realpath(extra))
+    if not any(os.path.normcase(path) == os.path.normcase(root) or
+               os.path.normcase(path).startswith(os.path.normcase(root + os.sep)) for root in roots):
         raise ValueError("cwd must be inside the home folder")
     if not os.path.isdir(path):
         raise ValueError("cwd must be an existing folder")
@@ -519,7 +524,35 @@ def validate_acceptance_timeout(value):
     return value
 
 
-def run_acceptance_commands(workdir, commands, timeout):
+def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False):
+    if cancel_event and cancel_event.is_set():
+        return 130, "", "Cancelled"
+    proc = launch(argv, cwd, os.environ.copy() | {"NO_COLOR": "1"}, request_id, separate)
+    readers = []
+    for stream in (proc.stdout, proc.stderr):
+        if stream:
+            collect, result_text = read_bounded_stream(stream)
+            thread = threading.Thread(target=collect, daemon=True)
+            thread.start()
+            readers.append((thread, stream, result_text))
+    try:
+        if cancel_event and cancel_event.is_set():
+            return 130, "", "Cancelled"
+        code = proc.wait(timeout=timeout)
+    finally:
+        signal_child_group(proc.pid, KILL_SIGNAL)
+        proc.wait()
+        for thread, stream, _ in readers:
+            drain_reader(thread, proc.pid)
+            if not thread.is_alive():
+                stream.close()
+        unregister_child(request_id, proc.pid)
+    if cancel_event and cancel_event.is_set():
+        return 130, "", "Cancelled"
+    return code, readers[0][2](), readers[1][2]() if separate else ""
+
+
+def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_event=None):
     """Запускает команды приёмки по порядку в workdir до первой неудачи.
 
     Возвращает (records, passed, output): records годны для журнала исходов
@@ -538,13 +571,8 @@ def run_acceptance_commands(workdir, commands, timeout):
             continue
         started = time.monotonic()
         timed_out = False
-        env = os.environ.copy()
-        env["NO_COLOR"] = "1"
         try:
-            proc = subprocess.run(list(argv), cwd=workdir, env=env, stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
-            exit_code = proc.returncode
-            output = proc.stdout.decode("utf-8", errors="replace") if proc.stdout else ""
+            exit_code, output, _ = run_local(argv, workdir, timeout, request_id, cancel_event)
         except subprocess.TimeoutExpired as exc:
             timed_out = True
             exit_code = 124
@@ -714,6 +742,7 @@ def register_child(request_id, pid):
 def unregister_child(request_id, pid):
     with MCP_STATE_LOCK:
         ACTIVE_CHILD_GROUPS.discard(pid)
+        WINDOWS_PROCESSES.pop(pid, None)
         if request_id is not None:
             children = ACTIVE_CHILDREN_BY_REQUEST.get(request_id)
             if children:
@@ -721,7 +750,35 @@ def unregister_child(request_id, pid):
                 if not children:
                     ACTIVE_CHILDREN_BY_REQUEST.pop(request_id, None)
 
+KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
+WINDOWS_PROCESSES = {}
+
+
+def launch(argv, cwd, env, request_id, separate=False):
+    argv = list(argv)
+    if os.name == "nt":
+        binary = shutil.which(argv[0])
+        if not binary:
+            raise FileNotFoundError(argv[0])
+        if binary.lower().endswith((".cmd", ".bat", ".ps1")):
+            raise OSError("Use a native executable instead of a shell wrapper: " + binary)
+        argv = [sys.executable, "-I", os.path.join(os.path.dirname(__file__), "windows_job.py"),
+                binary, *argv[1:]]
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT,
+        start_new_session=os.name != "nt")
+    if os.name == "nt":
+        WINDOWS_PROCESSES[proc.pid] = proc
+    register_child(request_id, proc.pid)
+    return proc
+
+
 def signal_child_group(pid, signum):
+    if os.name == "nt":
+        proc = WINDOWS_PROCESSES.get(pid)
+        if proc:
+            proc.kill()
+        return
     try:
         os.killpg(pid, signum)
     except OSError:
@@ -731,7 +788,7 @@ def escalate_child_group(pid):
     with MCP_STATE_LOCK:
         active = pid in ACTIVE_CHILD_GROUPS
     if active:
-        signal_child_group(pid, signal.SIGKILL)
+        signal_child_group(pid, KILL_SIGNAL)
 
 def cancel_request(request_id):
     with MCP_STATE_LOCK:
@@ -931,7 +988,7 @@ def drain_reader(reader, pid):
         signal_child_group(pid, signal.SIGTERM)
         reader.join(timeout=1)
         if reader.is_alive():
-            signal_child_group(pid, signal.SIGKILL)
+            signal_child_group(pid, KILL_SIGNAL)
             reader.join(timeout=0.5)
 
 
@@ -949,11 +1006,10 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if cancel_event is not None and cancel_event.is_set():
         return 130, "Cancelled before agent launch.", False, {}, False
     env = os.environ.copy()
+    env.pop("ORCHESTRATOR_POLICY", None)
     env["NO_COLOR"] = "1"
-    process = subprocess.Popen(cli_command(agent, task, mode, profile), cwd=cwd, env=env,
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        start_new_session=True)
-    register_child(request_id, process.pid)
+    env["ORCHESTRATOR_CHILD"] = "1"
+    process = launch(cli_command(agent, task, mode, profile), cwd, env, request_id)
     collect, read_text = read_bounded_stream(process.stdout)
     reader = threading.Thread(target=collect, daemon=True)
     reader.start()
@@ -978,7 +1034,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             try:
                 process.wait(timeout=min(timeout, SHUTDOWN_GRACE_SECONDS))
             except subprocess.TimeoutExpired:
-                signal_child_group(process.pid, signal.SIGKILL)
+                signal_child_group(process.pid, KILL_SIGNAL)
                 process.wait()
         else:
             process.wait(timeout=timeout)
@@ -994,7 +1050,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             signal_child_group(process.pid, signal.SIGTERM)
             process.wait(timeout=5)
         except Exception:
-            signal_child_group(process.pid, signal.SIGKILL)
+            signal_child_group(process.pid, KILL_SIGNAL)
             process.wait()
         drain_reader(reader, process.pid)
         return finish(124, read_text() + "\nTimed out after {} seconds; process group was stopped.".format(timeout), True)
@@ -1006,15 +1062,14 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
                 process.stdout.close()
             except OSError:
                 pass
+        signal_child_group(process.pid, KILL_SIGNAL)
         unregister_child(request_id, process.pid)
 
-def git(path, *args):
-    proc = subprocess.run(["git", "-C", path] + list(args), stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=30, check=False)
-    stdout = proc.stdout.decode("utf-8", errors="replace")
-    stderr = proc.stderr.decode("utf-8", errors="replace")
-    if proc.returncode:
-        raise RuntimeError("git {} failed: {}".format(" ".join(args), (stderr or stdout).strip()))
+def git(path, *args, request_id=None, cancel_event=None):
+    code, stdout, stderr = run_local(["git", "-C", path, *args], None, 30,
+                                     request_id, cancel_event, separate=True)
+    if code or stdout.startswith("...[earlier output truncated]"):
+        raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))
     return stdout
 
 def repo_root(path):
@@ -1059,8 +1114,80 @@ def consult(args, request_id=None, cancel_event=None):
     failed = all(code != 0 or timed_out for code, timed_out in statuses.values())
     return text_result(report, failed)
 
+@contextlib.contextmanager
+def developer_lock(root, **options):
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir", **options).strip()
+    # The file stays in place. Removing it could split contenders across two inodes.
+    path = os.path.join(os.path.realpath(common), "orchestrator.lock")
+    with open(path, "a+b") as handle:
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Developer lock unavailable for this repository") from exc
+        yield
+
+
+def approved_policy(root, commands):
+    raw = os.environ.get("ORCHESTRATOR_POLICY", "")
+    policy = json.loads(raw) if raw else {}
+    if (not isinstance(policy, dict) or not policy.get("repo") or
+            not os.path.samefile(root, policy["repo"]) or
+            validate_acceptance(policy.get("commands")) != commands):
+        raise ValueError("Implementation requires matching host-approved commands")
+    branch = policy.get("branch", "")
+    if not branch.startswith(("feature/", "fix/", "roadmap/", "work/")):
+        raise ValueError("Expected an authorized working branch")
+    return branch, raw
+
+
+def check_paths(run_git, worktree, base):
+    paths = run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--")
+    paths += run_git(worktree, "ls-files", "--others", "--exclude-standard", "-z")
+    for path in paths.rstrip("\0").split("\0"):
+        parts = path.casefold().split("/")
+        if (set(parts) & {".github", "tests", "test", ".ssh", "node_modules", ".venv",
+                          "__pycache__", "dist", "build"} or
+                parts[-1].startswith((".env", "test_", "conftest.", "credentials", "id_rsa")) or
+                parts[-1].endswith((".pem", ".key", ".pfx", ".pyc", "_test.py")) or
+                parts[-1] in {"pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore"}):
+            raise RuntimeError("Protected validation path, secret or artifact changed")
+
+
+def integrate_tree(root, branch, base, tree):
+    """Caller owns developer_lock. Update only a clean authorized working branch."""
+    if not branch.startswith(("feature/", "fix/", "roadmap/", "work/")):
+        raise RuntimeError("Protected branch")
+    if (git(root, "symbolic-ref", "--short", "HEAD").strip() != branch or
+            git(root, "rev-parse", "HEAD").strip() != base or
+            git(root, "status", "--porcelain", "--ignored", "--untracked-files=all").strip()):
+        raise RuntimeError("Integration requires unchanged HEAD and a clean checkout")
+    print("Applying validated Git tree", file=sys.stderr)
+    git(root, "read-tree", "-m", "-u", base, tree)
+    if git(root, "write-tree").strip() != tree:
+        raise RuntimeError("Integrated tree differs from validated tree")
+
+
+def snapshot(run_git, worktree, base, branch):
+    if (run_git(worktree, "rev-parse", "HEAD").strip() != base or
+            run_git(worktree, "symbolic-ref", "--short", "HEAD").strip() != branch):
+        raise RuntimeError("Developer moved HEAD or changed branch")
+    # Include deletions, binary blobs, modes and new files in Git's canonical tree.
+    check_paths(run_git, worktree, base)
+    run_git(worktree, "add", "-A", "--", ".")
+    return run_git(worktree, "write-tree").strip()
+
+
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None):
+    def run_git(*args):
+        return git(*args, request_id=request_id, cancel_event=cancel_event)
+
     task_id = resolve_task_id(task_id)
     session_id = resolve_task_id(session_id)
     acceptance_commands = validate_acceptance(acceptance_commands)
@@ -1069,10 +1196,33 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     acceptance_timeout = validate_acceptance_timeout(acceptance_timeout)
     if cancel_event is not None and cancel_event.is_set():
         return "Implementation cancelled before worktree creation.", False
-    root = repo_root(path)
+    root = os.path.realpath(run_git(path, "rev-parse", "--show-toplevel").strip())
+    validate_args({"cwd": root}, task_required=False)
+    if os.environ.get("ORCHESTRATOR_CHILD"):
+        raise RuntimeError("Recursive implementation refused")
+    try:
+        with developer_lock(root, request_id=request_id, cancel_event=cancel_event):
+            report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
+                                          session_id, request_id, cancel_event,
+                                          acceptance_commands, acceptance_timeout)
+    except Exception as exc:
+        print("Implementation refused:", type(exc).__name__, file=sys.stderr)
+        raise
+    print("Worktree validation:", "passed" if ok else "failed", file=sys.stderr)
+    return report, ok
+
+
+def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
+                     request_id, cancel_event, acceptance_commands, acceptance_timeout):
     relative_path = os.path.relpath(path, root)
-    base = git(root, "rev-parse", "HEAD").strip()
-    dirty = git(root, "status", "--porcelain", "--untracked-files=all").strip()
+    base = run_git(root, "rev-parse", "HEAD").strip()
+    dirty = run_git(root, "status", "--porcelain", "--untracked-files=all").strip()
+    if dirty:
+        raise RuntimeError("Refusing implementation in a dirty repository")
+    source_branch = run_git(root, "symbolic-ref", "--short", "HEAD").strip()
+    authorized, policy = approved_policy(root, acceptance_commands)
+    if source_branch != authorized:
+        raise RuntimeError("Source branch not authorized")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     unique = uuid.uuid4().hex[:8]
     branch = "agent-orchestrator/{}-{}-{}".format(agent, stamp, unique)
@@ -1112,7 +1262,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         return state["saved"]
 
     try:
-        git(root, "worktree", "add", "-b", branch, worktree, base)
+        run_git(root, "worktree", "add", "-b", branch, worktree, base)
         agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
         os.makedirs(agent_cwd, exist_ok=True)
         started = time.monotonic()
@@ -1120,17 +1270,28 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
             agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
             request_id, cancel_event, defer_store=True)
         agent_duration = time.monotonic() - started
-        # intent-to-add включает новые файлы в возвращаемый diff.
-        git(worktree, "add", "-N", "--", ".")
-        status = git(worktree, "status", "--short", "--untracked-files=all").rstrip()
-        names = git(worktree, "diff", base, "--name-only", "--").splitlines()
-        stat = git(worktree, "diff", base, "--stat", "--").rstrip()
-        diff = git(worktree, "diff", base, "--no-ext-diff", "--").rstrip()
-        diff_hash = hashlib.sha256(diff.encode("utf-8", errors="replace")).hexdigest()
+        tree = snapshot(run_git, worktree, base, branch)
+        status = run_git(worktree, "status", "--short", "--untracked-files=all").rstrip()
+        names = run_git(worktree, "diff", base, "--name-only", "--").splitlines()
+        stat = run_git(worktree, "diff", base, "--stat", "--").rstrip()
+        diff = run_git(worktree, "diff", base, "--no-ext-diff", "--binary", "--full-index", "--").rstrip()
+        diff_hash = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()
         if acceptance_commands and code == 0 and not timed_out:
+            if approved_policy(root, acceptance_commands)[1] != policy:
+                raise RuntimeError("Policy changed")
             acceptance_records, passed, acceptance_output = run_acceptance_commands(
-                worktree, acceptance_commands, acceptance_timeout)
-            acceptance_status = "passed" if passed else "failed"
+                worktree, acceptance_commands, acceptance_timeout, request_id, cancel_event)
+            acceptance_status = "failed"
+            if snapshot(run_git, worktree, base, branch) != tree:
+                raise RuntimeError("Validation changed the developer tree")
+            if (run_git(root, "rev-parse", "HEAD").strip() != base or
+                    run_git(root, "symbolic-ref", "--short", "HEAD").strip() != source_branch or
+                    run_git(root, "status", "--porcelain", "--untracked-files=all").strip()):
+                raise RuntimeError("Source repository changed during implementation")
+            if approved_policy(root, acceptance_commands)[1] != policy:
+                raise RuntimeError("Policy changed")
+            if passed:
+                acceptance_status = "passed"
         elif acceptance_commands:
             acceptance_status = "skipped"
         saved = record_usage()
@@ -1145,8 +1306,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         else:
             acceptance_line = "not run (no acceptance_commands were supplied)"
         report = "Agent: {}\nExit code: {}{}\nWorktree: {}\nBranch: {}\nBase commit: {}\n".format(agent, code, " (timed out)" if timed_out else "", worktree, branch, base)
-        if dirty:
-            report += "Warning: source repository had uncommitted changes; they are not included in this worktree.\n"
+        report += "Validated tree candidate: {}\n".format(tree)
         report += "Task ID: {} (usage record {})\nChanged paths:\n{}\n\nStatus:\n{}\n\nDiff summary:\n{}\n\nDiff:\n{}\n\nAcceptance: {}\n{}\nAgent response:\n{}".format(
             task_id, "saved" if saved else "not saved", "\n".join(names) or "(none)", status or "clean",
             stat or "(no diff)", diff or "(no diff)", acceptance_line,
@@ -1288,10 +1448,13 @@ def stop_active_children(grace_seconds=SHUTDOWN_GRACE_SECONDS):
     with MCP_STATE_LOCK:
         remaining = list(ACTIVE_CHILD_GROUPS)
     for pid in remaining:
-        signal_child_group(pid, signal.SIGKILL)
+        signal_child_group(pid, KILL_SIGNAL)
 
 
 def main():
+    if os.name == "nt":
+        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8")
     def stop_children(signum, frame):
         # Ignore repeated signals so the finally block can finish SIGKILL escalation.
         signal.signal(signal.SIGTERM, signal.SIG_IGN)

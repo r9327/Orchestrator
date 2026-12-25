@@ -480,7 +480,7 @@ class ProcessCancellationTests(unittest.TestCase):
             with mock.patch.object(bridge, "signal_child_group") as kill_mock:
                 bridge.stop_active_children(grace_seconds=0.05)
             signals = [call.args[1] for call in kill_mock.call_args_list]
-            self.assertEqual(signals, [bridge.signal.SIGTERM, bridge.signal.SIGKILL])
+            self.assertEqual(signals, [bridge.signal.SIGTERM, bridge.KILL_SIGNAL])
             self.assertTrue(cancel_event.is_set())
         finally:
             with bridge.MCP_STATE_LOCK:
@@ -494,7 +494,7 @@ class ProcessCancellationTests(unittest.TestCase):
             bridge.drain_reader(fake_reader, 12345)
         self.assertEqual(
             [call.args for call in kill_mock.call_args_list],
-            [(12345, bridge.signal.SIGTERM), (12345, bridge.signal.SIGKILL)],
+            [(12345, bridge.signal.SIGTERM), (12345, bridge.KILL_SIGNAL)],
         )
 
 
@@ -553,7 +553,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
     def make_repo(self, home):
         repo = os.path.join(home, "repo")
         os.makedirs(repo)
-        for args in (["init"], ["config", "user.email", "test@example.invalid"],
+        for args in (["init", "-b", "work/test"], ["config", "user.email", "test@example.invalid"],
                      ["config", "user.name", "Test"], ["config", "commit.gpgsign", "false"]):
             subprocess.run(["git", "-C", repo] + args, check=True, stdout=subprocess.DEVNULL)
         with open(os.path.join(repo, "seed.txt"), "w", encoding="utf-8") as output:
@@ -577,7 +577,9 @@ class ImplementAcceptanceTests(unittest.TestCase):
                                   check=True, capture_output=True, text=True).stdout.strip()
             check = [sys.executable, "-c",
                      "import pathlib; assert pathlib.Path('result.txt').read_text().strip() == 'done'"]
-            with mock.patch.object(bridge, "HOME", home), \
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [check]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
                     mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
                 report, okay = bridge.implement(
@@ -606,13 +608,41 @@ class ImplementAcceptanceTests(unittest.TestCase):
             self.assertIn("acceptance passed 1/1 run", detail)
             self.assertIn("verdicts accepted=1", detail)
 
+    def test_host_policy_and_mutating_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.realpath(tmp)
+            repo = self.make_repo(home)
+            command = [sys.executable, "-c", "open('result.txt','w').write('different')"]
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [command]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
+                    mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")), \
+                    mock.patch.object(bridge, "execute", side_effect=self.fake_execute) as execute:
+                args = ("codex", "edit", repo, None, "task", "chat")
+                with self.assertRaisesRegex(ValueError, "host-approved"):
+                    bridge.implement(*args, acceptance_commands=[["unapproved"]])
+                execute.assert_not_called()
+                report, okay = bridge.implement(*args, acceptance_commands=[command])
+                self.assertFalse(okay)
+                self.assertIn("Validation changed", report)
+                with self.assertRaises(ValueError):
+                    bridge.record_outcome({"task_id": "task", "verdict": "accepted"})
+                with mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
+                    with mock.patch.object(bridge, "run_acceptance_commands",
+                                           side_effect=lambda *a: (os.environ.update(
+                                               ORCHESTRATOR_POLICY="{}"), True, "")):
+                        report, okay = bridge.implement(*args, acceptance_commands=[command])
+                        self.assertFalse(okay)
+
     def test_failed_acceptance_marks_implementation_as_error(self):
         with tempfile.TemporaryDirectory() as directory:
             home = os.path.realpath(directory)
             repo = self.make_repo(home)
             usage_path = os.path.join(home, "usage.sqlite3")
             fail = [sys.executable, "-c", "import sys; sys.exit(3)"]
-            with mock.patch.object(bridge, "HOME", home), \
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [fail]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
                     mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
                 result = bridge.call_tool("delegate_agent", {

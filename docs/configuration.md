@@ -44,10 +44,10 @@ The maximum runtime for each consultation or implementation agent call is 7200 s
 
 | Client | Configuration |
 | --- | --- |
-| Codex | `~/.codex/config.toml`: `[mcp_servers.local-agents]` → `tool_timeout_sec = 7200` |
-| Antigravity | `~/.gemini/config/mcp_config.json`: `mcpServers.local-agents.timeoutSeconds = 7200` |
-| Claude Code | `~/.claude.json`: `mcpServers.local-agents.timeout = 7200000` (milliseconds) |
-| OpenCode | `~/.config/opencode/opencode.jsonc`: `mcp.servers.local-agents.timeout.execution = 7200000` (milliseconds) |
+| Codex | `~/.codex/config.toml`: `[mcp_servers.local-agents]` → `tool_timeout_sec = 26400` |
+| Antigravity | `~/.gemini/config/mcp_config.json`: `mcpServers.local-agents.timeoutSeconds = 26400` |
+| Claude Code | `~/.claude.json`: `mcpServers.local-agents.timeout = 26400000` (milliseconds) |
+| OpenCode | `~/.config/opencode/opencode.jsonc`: `mcp.servers.local-agents.timeout.execution = 26400000` (milliseconds) |
 
 The Codex plugin's bundled MCP server uses the host's 60-second default. For long calls, keep its skill enabled and use the regular MCP registration with `tool_timeout_sec` above; disable the bundled server to avoid duplicate tools.
 
@@ -85,3 +85,20 @@ Required fields are `command`, `label`, `args`, and `task_args`. Both modes are 
 For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `AGY_BIN`, `CLAUDE_BIN`, and `OPENCODE_BIN`.
 
 After changing the file, restart the host application so it reloads the agent list and profile choices in the MCP tool schemas.
+
+## Windows native
+
+Install Python 3.12 and Git for Windows. Register the absolute path of python.exe
+as the MCP command and the absolute path of src/agent_orchestrator.py as its
+single argument. Use the regular registration above. Set CODEX_BIN and CLAUDE_BIN
+to absolute native executable paths if necessary. Shell wrappers (.cmd, .bat,
+.ps1) are rejected. For npm installations point to the underlying native binary
+or install the native CLI. Pass each argument separately, without shell quoting.
+
+Set ORCHESTRATOR_REPO in the host environment to one absolute repository or
+worktree root outside the home directory. Paths are resolved before comparison.
+This grants access to that tree in addition to the home directory.
+The Windows supervisor requires permission to create a nested Job Object.
+Failure to join the job prevents execution. Git output above 2 MiB is rejected.
+Run python -m unittest discover -s tests from the project directory.
+Authenticated Windows Codex and Claude smoke tests are NOT_RUN.
