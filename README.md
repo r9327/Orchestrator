@@ -44,7 +44,7 @@ enabled = false
 [mcp_servers.local-agents]
 command = "python3"
 args = ["/absolute/path/to/agent-orchestrator/src/agent_orchestrator.py"]
-tool_timeout_sec = 7200
+tool_timeout_sec = 26400
 default_tools_approval_mode = "prompt"
 
 [mcp_servers.local-agents.env]
@@ -110,7 +110,7 @@ Codex-specific timeout and approval settings go in `~/.codex/config.toml`:
 
 | Setting | Value | What it does |
 | --- | --- | --- |
-| `tool_timeout_sec` | `7200` | Allows up to two hours for one MCP tool call. |
+| `tool_timeout_sec` | `26400` | Covers two hours of implementation, five one-hour checks and Git overhead. |
 | `default_tools_approval_mode` | `"prompt"` | Asks before a model invokes a bridge tool. |
 
 The bridge searches `PATH` for configured executables. Override built-in paths with `AGY_BIN`, `CLAUDE_BIN`, or `OPENCODE_BIN`; custom agent `my-agent` can use `AGENT_ORCHESTRATOR_BIN_MY_AGENT`. The variable must point to an installed executable. Authentication remains in each CLI; the bridge passes a model only when one is set in the selected profile or as the agent's preference for that role.
