@@ -142,3 +142,39 @@ manual availability signal after checking the account, for example
 `python -c "from src.routing import record; record('claude','ready')"`.
 A network, authentication or CLI failure has a five-minute cooldown.
 The role decision is saved in SQLite. Rescue mode has no independent review.
+
+## Local validation profiles
+
+Add a checks array to ORCHESTRATOR_POLICY. The original commands remain mandatory.
+Each check uses a unique name, a stage, literal argv, optional cwd under the
+checkout, timeout in seconds (1–3600), required (default true), and needs
+(names of preceding checks). A JSON check requires PASS, or READY for plan.
+Use an absolute virtual environment interpreter and a required before check
+for its Python version and dependencies. No credentials or caches are copied.
+
+```json
+{"checks":[
+  {"name":"env","stage":"before","argv":["python","-m","pip","check"]},
+  {"name":"module","stage":"target","paths":["app/*"],"argv":["python","-m","unittest","tests.test_app"]},
+  {"name":"suite","stage":"final","argv":["python","-m","unittest","discover","-s","tests"]}
+]}
+```
+
+By default all selected and final checks run. For intermediate batches only,
+targeted=true limits local checks to matching targets and always checks.
+Unknown paths and dependency/config changes expand coverage. Run the final
+profile before delivery. Results with supplemental commands are not cached.
+Output tails are diagnostic data, never authorization. Optional missing tools
+produce NOT_RUN. A required non-PASS prevents acceptance.
+
+### Windows example
+
+Set paths to the exact candidate files, rules to extra mandatory UTF-8 files,
+and checks to the approved native commands of the project. Root and nested
+AGENTS.md files are included automatically. Use a before check named Graphify
+with an approved code-only argv. A valid graphify-out/graph.json with nodes
+is required for PASS. Set refresh_graph=true for structural changes.
+No graph tool is installed automatically. For a Python project use
+["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
+after verifying the project's interpreter and entry points. Project-specific
+requirements, including Doctor where mandatory, remain in the host policy.
