@@ -178,3 +178,26 @@ No graph tool is installed automatically. For a Python project use
 ["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
 after verifying the project's interpreter and entry points. Project-specific
 requirements, including Doctor where mandatory, remain in the host policy.
+
+## Autonomous batches
+
+The local controller uses the same ORCHESTRATOR_POLICY. Supply exact paths,
+commands and branch before starting. The optional batches list contains ordered
+instructions for one objective. The default is one batch. Set independent=true
+to block if an independent reviewer cannot run. A paired green batch normally
+needs three calls (plan, implementation, review). Configure max_session_calls
+for the whole task in advance. Correction and retry consume that same budget.
+The controller stores compact plans, findings and phase transitions locally.
+Keep secrets out of objectives, commands, plans and diagnostics.
+
+The default outcome is STAGED. commit=true permits local commits and is required
+for multiple batches. The optional publish object requires url (exact origin
+push URL), checks (required names) and base_sha (pinned PR base). For stacked
+local batches also pin head_sha to the initial remote working branch. Only an
+existing working branch and same-repository PR are supported. Push is normal
+fast-forward only. No target PR is automatically merged. GitHub CLI access
+is required for CI monitoring. Only a matching SHA, base and successful checks
+count. Missing checks, polling expiry and conflicts require investigation.
+Resume with the same objective and task ID to refresh CI. A required failing
+job permits one bounded repair within the original budget. Inspect remote
+logs for infrastructure and permissions failures before retrying.

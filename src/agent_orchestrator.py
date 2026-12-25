@@ -1193,7 +1193,8 @@ def snapshot(run_git, worktree, base, branch):
 
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
-              request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None):
+              request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
+              planner=None, observer=None):
     def run_git(*args):
         return git(*args, request_id=request_id, cancel_event=cancel_event)
 
@@ -1213,7 +1214,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with developer_lock(root, request_id=request_id, cancel_event=cancel_event):
             report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
                                           session_id, request_id, cancel_event,
-                                          acceptance_commands, acceptance_timeout)
+                                          acceptance_commands, acceptance_timeout, planner, observer)
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -1330,7 +1331,7 @@ def cleanup_task(root, task_id):
 
 
 def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
-                     request_id, cancel_event, acceptance_commands, acceptance_timeout):
+                     request_id, cancel_event, acceptance_commands, acceptance_timeout, planner, observer):
     relative_path = os.path.relpath(path, root)
     base = run_git(root, "rev-parse", "HEAD").strip()
     dirty = run_git(root, "status", "--porcelain", "--untracked-files=all").strip()
@@ -1433,6 +1434,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 and (previous["phase"] == "returned" or current == previous["tree"])):
             code, output = 0, "Recovered completed CLI call. Review the saved worktree."
         else:
+            if planner:
+                augmented += "\nPlan: " + planner(worktree, context, validation_report)
             reserve_agent_calls(task_id, [agent])
             progress(task_id, phase="running", request_hash=request_hash, agent=agent, session=previous.get("session"))
             agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
@@ -1442,6 +1445,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
                 request_id, cancel_event, defer_store=True, checkpoint=previous)
             agent_duration = time.monotonic() - started
+            if observer:
+                observer(agent, code, output)
         tree = snapshot(run_git, worktree, base, branch)
         progress(task_id, phase="checking", tree=tree, exit_code=code if not timed_out else 124)
         status = run_git(worktree, "status", "--short", "--untracked-files=all").rstrip()
@@ -1513,6 +1518,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             acceptance_output or "(no acceptance output)", output)
         return report, phase == "validated"
     except Exception as exc:
+        if planner and code is None:
+            raise
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
         if code is not None:
             record_usage()
