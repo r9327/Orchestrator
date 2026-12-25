@@ -141,3 +141,22 @@ python3 -m compileall -q src
 ## License
 
 [MIT](LICENSE), © Alexander Blinov.
+
+### Host policy for implementation
+
+Set `ORCHESTRATOR_POLICY` in the trusted MCP host environment before starting the bridge.
+Example value (use the real absolute repository path and executable on your system)
+
+```json
+{"repo":"/home/user/project","branch":"work/ticket","commands":[["python","-m","unittest","discover"]]}
+```
+
+The request must match every command in order. Start on a clean, named branch
+under work/, feature/, fix/ or roadmap/. A repository-wide OS lock covers all
+linked worktrees during development and checks. The bridge stages changes only
+in its isolated checkout, then compares Git tree IDs before and after validation.
+Inspect the full staged diff with `git diff --cached --binary HEAD` there.
+The MCP tool neither applies nor pushes changes to the source checkout.
+Changes to protected test paths, common credentials and generated files are
+refused. These filename checks cannot detect arbitrary secrets or prove test
+quality. Run trusted projects only. Worktrees do not sandbox local commands.

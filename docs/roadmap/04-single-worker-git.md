@@ -1,6 +1,6 @@
 # Lot 04 — Développeur unique et sécurité Git
 
-Statut : préparation de développement ; aucun objectif ne doit être considéré réalisé par la seule présence de ce fichier.
+Statut : verrou et arbres Git testés sous Linux, 56 tests. Intégration par fonction interne uniquement, aucune publication automatique.
 
 ## Dépendances
 

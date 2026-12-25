@@ -1006,7 +1006,9 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if cancel_event is not None and cancel_event.is_set():
         return 130, "Cancelled before agent launch.", False, {}, False
     env = os.environ.copy()
+    env.pop("ORCHESTRATOR_POLICY", None)
     env["NO_COLOR"] = "1"
+    env["ORCHESTRATOR_CHILD"] = "1"
     process = launch(cli_command(agent, task, mode, profile), cwd, env, request_id)
     collect, read_text = read_bounded_stream(process.stdout)
     reader = threading.Thread(target=collect, daemon=True)
@@ -1112,6 +1114,75 @@ def consult(args, request_id=None, cancel_event=None):
     failed = all(code != 0 or timed_out for code, timed_out in statuses.values())
     return text_result(report, failed)
 
+@contextlib.contextmanager
+def developer_lock(root, **options):
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir", **options).strip()
+    # The file stays in place. Removing it could split contenders across two inodes.
+    path = os.path.join(os.path.realpath(common), "orchestrator.lock")
+    with open(path, "a+b") as handle:
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Developer lock unavailable for this repository") from exc
+        yield
+
+
+def approved_policy(root, commands):
+    raw = os.environ.get("ORCHESTRATOR_POLICY", "")
+    policy = json.loads(raw) if raw else {}
+    if (not isinstance(policy, dict) or not policy.get("repo") or
+            not os.path.samefile(root, policy["repo"]) or
+            validate_acceptance(policy.get("commands")) != commands):
+        raise ValueError("Implementation requires matching host-approved commands")
+    branch = policy.get("branch", "")
+    if not branch.startswith(("feature/", "fix/", "roadmap/", "work/")):
+        raise ValueError("Expected an authorized working branch")
+    return branch, raw
+
+
+def check_paths(run_git, worktree, base):
+    paths = run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--")
+    paths += run_git(worktree, "ls-files", "--others", "--exclude-standard", "-z")
+    for path in paths.rstrip("\0").split("\0"):
+        parts = path.casefold().split("/")
+        if (set(parts) & {".github", "tests", "test", ".ssh", "node_modules", ".venv",
+                          "__pycache__", "dist", "build"} or
+                parts[-1].startswith((".env", "test_", "conftest.", "credentials", "id_rsa")) or
+                parts[-1].endswith((".pem", ".key", ".pfx", ".pyc", "_test.py")) or
+                parts[-1] in {"pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore"}):
+            raise RuntimeError("Protected validation path, secret or artifact changed")
+
+
+def integrate_tree(root, branch, base, tree):
+    """Caller owns developer_lock. Update only a clean authorized working branch."""
+    if not branch.startswith(("feature/", "fix/", "roadmap/", "work/")):
+        raise RuntimeError("Protected branch")
+    if (git(root, "symbolic-ref", "--short", "HEAD").strip() != branch or
+            git(root, "rev-parse", "HEAD").strip() != base or
+            git(root, "status", "--porcelain", "--ignored", "--untracked-files=all").strip()):
+        raise RuntimeError("Integration requires unchanged HEAD and a clean checkout")
+    print("Applying validated Git tree", file=sys.stderr)
+    git(root, "read-tree", "-m", "-u", base, tree)
+    if git(root, "write-tree").strip() != tree:
+        raise RuntimeError("Integrated tree differs from validated tree")
+
+
+def snapshot(run_git, worktree, base, branch):
+    if (run_git(worktree, "rev-parse", "HEAD").strip() != base or
+            run_git(worktree, "symbolic-ref", "--short", "HEAD").strip() != branch):
+        raise RuntimeError("Developer moved HEAD or changed branch")
+    # Include deletions, binary blobs, modes and new files in Git's canonical tree.
+    check_paths(run_git, worktree, base)
+    run_git(worktree, "add", "-A", "--", ".")
+    return run_git(worktree, "write-tree").strip()
+
+
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None):
     def run_git(*args):
@@ -1127,9 +1198,31 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         return "Implementation cancelled before worktree creation.", False
     root = os.path.realpath(run_git(path, "rev-parse", "--show-toplevel").strip())
     validate_args({"cwd": root}, task_required=False)
+    if os.environ.get("ORCHESTRATOR_CHILD"):
+        raise RuntimeError("Recursive implementation refused")
+    try:
+        with developer_lock(root, request_id=request_id, cancel_event=cancel_event):
+            report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
+                                          session_id, request_id, cancel_event,
+                                          acceptance_commands, acceptance_timeout)
+    except Exception as exc:
+        print("Implementation refused:", type(exc).__name__, file=sys.stderr)
+        raise
+    print("Worktree validation:", "passed" if ok else "failed", file=sys.stderr)
+    return report, ok
+
+
+def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
+                     request_id, cancel_event, acceptance_commands, acceptance_timeout):
     relative_path = os.path.relpath(path, root)
     base = run_git(root, "rev-parse", "HEAD").strip()
     dirty = run_git(root, "status", "--porcelain", "--untracked-files=all").strip()
+    if dirty:
+        raise RuntimeError("Refusing implementation in a dirty repository")
+    source_branch = run_git(root, "symbolic-ref", "--short", "HEAD").strip()
+    authorized, policy = approved_policy(root, acceptance_commands)
+    if source_branch != authorized:
+        raise RuntimeError("Source branch not authorized")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     unique = uuid.uuid4().hex[:8]
     branch = "agent-orchestrator/{}-{}-{}".format(agent, stamp, unique)
@@ -1177,17 +1270,28 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
             agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
             request_id, cancel_event, defer_store=True)
         agent_duration = time.monotonic() - started
-        # intent-to-add включает новые файлы в возвращаемый diff.
-        run_git(worktree, "add", "-N", "--", ".")
+        tree = snapshot(run_git, worktree, base, branch)
         status = run_git(worktree, "status", "--short", "--untracked-files=all").rstrip()
         names = run_git(worktree, "diff", base, "--name-only", "--").splitlines()
         stat = run_git(worktree, "diff", base, "--stat", "--").rstrip()
-        diff = run_git(worktree, "diff", base, "--no-ext-diff", "--").rstrip()
-        diff_hash = hashlib.sha256(diff.encode("utf-8", errors="replace")).hexdigest()
+        diff = run_git(worktree, "diff", base, "--no-ext-diff", "--binary", "--full-index", "--").rstrip()
+        diff_hash = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()
         if acceptance_commands and code == 0 and not timed_out:
+            if approved_policy(root, acceptance_commands)[1] != policy:
+                raise RuntimeError("Policy changed")
             acceptance_records, passed, acceptance_output = run_acceptance_commands(
                 worktree, acceptance_commands, acceptance_timeout, request_id, cancel_event)
-            acceptance_status = "passed" if passed else "failed"
+            acceptance_status = "failed"
+            if snapshot(run_git, worktree, base, branch) != tree:
+                raise RuntimeError("Validation changed the developer tree")
+            if (run_git(root, "rev-parse", "HEAD").strip() != base or
+                    run_git(root, "symbolic-ref", "--short", "HEAD").strip() != source_branch or
+                    run_git(root, "status", "--porcelain", "--untracked-files=all").strip()):
+                raise RuntimeError("Source repository changed during implementation")
+            if approved_policy(root, acceptance_commands)[1] != policy:
+                raise RuntimeError("Policy changed")
+            if passed:
+                acceptance_status = "passed"
         elif acceptance_commands:
             acceptance_status = "skipped"
         saved = record_usage()
@@ -1202,8 +1306,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         else:
             acceptance_line = "not run (no acceptance_commands were supplied)"
         report = "Agent: {}\nExit code: {}{}\nWorktree: {}\nBranch: {}\nBase commit: {}\n".format(agent, code, " (timed out)" if timed_out else "", worktree, branch, base)
-        if dirty:
-            report += "Warning: source repository had uncommitted changes; they are not included in this worktree.\n"
+        report += "Validated tree candidate: {}\n".format(tree)
         report += "Task ID: {} (usage record {})\nChanged paths:\n{}\n\nStatus:\n{}\n\nDiff summary:\n{}\n\nDiff:\n{}\n\nAcceptance: {}\n{}\nAgent response:\n{}".format(
             task_id, "saved" if saved else "not saved", "\n".join(names) or "(none)", status or "clean",
             stat or "(no diff)", diff or "(no diff)", acceptance_line,
