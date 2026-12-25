@@ -18,6 +18,9 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - Une commande interactive ou à paramètres (`repo`, `prompt`, `branch`, `resume`, `status`, `dry-run`), aide courte, codes de sortie stables et arrêt propre ; dry-run de prévol sans appel IA, sans modification Git ou publication.
 - Mesurer aussi le nombre de relances, d’appels IA évités et le temps de validation, sans objectif artificiel d’épuisement du quota. Documenter les budgets, modes de lancement, délais et preuve de reprise.
 
+- Inventorier pour chaque CLI et chaque worktree les plugins, MCP, skills et outils réellement disponibles via les interfaces locales documentées : conserver les configurations utilisateur/projet et les permissions, distinguer disponible, indisponible, non vérifié et incompatible avec le mode non interactif. Ne pas importer automatiquement les plugins web ou ceux d'une autre IA ; aucun secret, aucune duplication ni installation implicite.
+- Exposer un manifeste de capacités compact au contrôleur existant ; ne charger/invoquer que les capacités pertinentes. Si une capacité est requise mais indisponible, choisir une alternative déjà autorisée ou déclarer le blocage. Une capacité facultative peut être omise sans fausse preuve. Préserver le verrou, les budgets et l'interdiction de délégation récursive.
+
 ## Critères d’acceptation
 
 - [ ] Une commande depuis PowerShell lance le workflow avec les CLI locales sur un dépôt isolé ; démontrer reprise, basculement et livraison contrôlée.
@@ -27,6 +30,9 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 
 - [ ] Installation répétée et restauration/désinstallation testées ; configuration préexistante et travaux préservés.
 - [ ] Test dry-run sans appel IA ni écriture Git, aide, codes de sortie d’échec et interruption propre ; relance après incident démontrée.
+
+- [ ] Prévol simulé des capacités installées, activées, désactivées, non compatibles, manquantes et autorisation refusée ; aucune écriture de configuration, aucun appel facturé. Vérifier sur chaque CLI réelle, dans le worktree isolé, au moins un MCP en lecture seule et un skill témoin, avec résultat observable ; si non vérifiable, documenter NOT_RUN et ne pas certifier cette capacité.
+- [ ] Un outil requis absent bloque le lot ou déclenche une alternative explicitement autorisée ; un outil facultatif absent ne bloque pas. Vérifier qu'un catalogue vide ou inconnu n'est pas annoncé disponible et que seules les capacités utiles sont transmises à l'IA.
 
 ## Hors périmètre
 
