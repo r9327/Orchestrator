@@ -33,6 +33,7 @@ class ControllerTests(unittest.TestCase):
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
         self.calls = []
         self.answers = ["yes"]
+        self.defects = []
         def fake(agent, prompt, mode, cwd, *args, **kwargs):
             self.calls.append(mode)
             if mode == "research":
@@ -40,7 +41,10 @@ class ControllerTests(unittest.TestCase):
                     self.assertIn("exact test rule", prompt)
                     text = "write answer"
                 else:
-                    text = "ACCEPT"
+                    issue = self.defects.pop(0) if self.defects else ""
+                    text = json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"],
+                        status="FAIL" if issue else "PASS", findings=issue,
+                        evidence={k: "answer checked against test for " + k for k in c.AUDIT_AREAS}))
             else:
                 value = self.answers.pop(0)
                 if value == "quota":
@@ -146,3 +150,23 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(check(pr), "PENDING")
         pr["statusCheckRollup"] = []
         self.assertEqual(check(pr), "NOT_RUN")
+
+    def test_red_audit_requires_new_validation(self):
+        self.enterContext(patch.object(b, "MAX_SESSION_AGENT_CALLS", 5))
+        self.answers = ["yes", "yes\n"]
+        self.defects = ["missing final newline"]
+        state = self.go()
+        self.assertEqual(self.calls.count("implement"), 2)
+        self.assertEqual(state["audit"]["status"], "PASS")
+        self.assertEqual(state["audit"]["reviewer"], "codex")
+        self.assertTrue(c.audit_passed(state))
+        self.assertFalse(c.audit_passed(dict(state, tree="different")))
+        self.assertFalse(c.audit_passed(dict(state, validation=[])))
+
+    def test_reject_bare_approval(self):
+        with patch.object(c, "research", side_effect=["plan", "ACCEPT"]):
+            with self.assertRaisesRegex(c.Blocked, "technical audit"):
+                self.go()
+        self.assertFalse(Path(self.repo, "answer").exists())
+        with self.assertRaises(RuntimeError):
+            b.finish_task(self.repo, "ticket", "integrate")

@@ -1293,6 +1293,10 @@ def finish_task(root, task_id, action):
             return progress(task_id, phase="abandoned")
         if action != "integrate" or state["phase"] not in ("validated", "integrating", "integrated"):
             raise ValueError("Task is not ready for integration")
+        if state.get("workflow"):
+            from .controller import audit_passed
+            if not audit_passed(state):
+                raise RuntimeError("Technical audit required")
         if state["phase"] == "integrated":
             return state
         policy = os.environ.get("ORCHESTRATOR_POLICY", "")
@@ -1437,7 +1441,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             if planner:
                 augmented += "\nPlan: " + planner(worktree, context, validation_report)
             reserve_agent_calls(task_id, [agent])
-            progress(task_id, phase="running", request_hash=request_hash, agent=agent, session=previous.get("session"))
+            progress(task_id, phase="running", audit=None, checks=[], request_hash=request_hash, agent=agent, session=previous.get("session"))
             agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
             os.makedirs(agent_cwd, exist_ok=True)
             started = time.monotonic()
@@ -1499,6 +1503,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             phase = "blocked"
         key = validation_key(root, worktree, base, tree, policy, task, profile, acceptance_timeout)
         progress(task_id, phase=phase, failure=failure, repeats=repeats, diff_hash=diff_hash, key=key,
+                 validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
+                                  seconds=r["duration_seconds"]) for r in acceptance_records],
                  environment=environment_key(policy), profile=profile, timeout=acceptance_timeout)
         if len(diff) > MAX_OUTPUT:
             diff = diff[:MAX_OUTPUT] + "\n...[diff truncated; full diff is in the worktree]"

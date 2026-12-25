@@ -201,3 +201,20 @@ count. Missing checks, polling expiry and conflicts require investigation.
 Resume with the same objective and task ID to refresh CI. A required failing
 job permits one bounded repair within the original budget. Inspect remote
 logs for infrastructure and permissions failures before retrying.
+
+## Mandatory technical audit
+
+The controller replaces the old ACCEPT reply with a structured read-only review
+of the validated tree, original goal and local evidence. It requires separate
+findings on objective, compliance, regressions, dead code, duplication,
+complexity and performance. A malformed response blocks delivery. A negative
+audit goes back to the same task for correction, validation and a fresh audit.
+The existing task budget applies. A red audit followed by a successful repair
+normally requires five calls including planning. Set max_task_calls accordingly
+before starting. No budget is automatically raised.
+
+The second provider audits whenever available. In rescue mode the sole provider
+must still audit in a separate read-only call. Set independent=true to disallow
+self-review. Only an unchanged validation receipt and tree can be reused.
+SQLite retains observations. A receipt proves which evidence the reviewer
+reported, not the truth of a claim or performance of an unexecuted test.
