@@ -1,6 +1,6 @@
 # Lot 08 — Boucle autonome rouge/vert, Git et CI finale
 
-Statut : préparation de développement ; aucun objectif ne doit être considéré réalisé par la seule présence de ce fichier.
+Statut : contrôleur local et dépôt distant isolé testés avec agents et statuts CI simulés. Livraison automatisée sur dépôt réel NOT_RUN.
 
 ## Dépendances
 
