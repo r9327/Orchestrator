@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Orchestrator — delegate coding tasks to peer agents over MCP</title>
+<meta name="description" content="A local MCP bridge: use Codex, Antigravity, Claude Code, or OpenCode as the lead, delegate bounded tasks to peer agents, run machine acceptance in a Git worktree, and record the outcome.">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="./">Agent Orchestrator</a>
+    <nav class="topnav" aria-label="Site">
+      <a href="#quick-start">Quick start</a>
+      <a href="#features">What it does</a>
+      <a href="#evidence">Evidence</a>
+      <a href="https://github.com/aa-blinov/agent-orchestrator">GitHub</a>
+      <span class="lang-switch" role="group" aria-label="Language">
+        <a href="./" hreflang="en" aria-current="page">EN</a><a href="ru/" hreflang="ru">RU</a>
+      </span>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <h1>One lead agent. Bounded delegation to the others.</h1>
+    <p class="lede">Use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The lead routes one bounded task to a peer agent, gets independent opinions when a decision matters, and reviews the result in a separate Git worktree. The bridge runs machine acceptance itself and records the lead's verdict.</p>
+    <div class="actions">
+      <a class="button button-primary" href="#quick-start">Get started</a>
+      <a class="button button-secondary" href="https://github.com/aa-blinov/agent-orchestrator">View on GitHub</a>
+    </div>
+  </div>
+
+  <ol class="mechanism" aria-label="How delegation works">
+    <li>Lead CLI</li>
+    <li>MCP bridge</li>
+    <li>Peer agent</li>
+    <li>Git worktree</li>
+    <li>Acceptance run by the bridge</li>
+    <li>Lead verdict recorded</li>
+  </ol>
+  <p class="mechanism-note">The bridge launches each provider's own CLI, so logins and model choices stay with the provider. It never merges or pushes: integration stays with the lead.</p>
+
+  <section id="quick-start">
+    <h2>Quick start</h2>
+    <p>Install Python 3.12 or newer and the coding CLIs you will use. Register the same bridge with every host you may switch between. Run these commands from the repository directory:</p>
+    <pre><code>codex mcp add --env AGENT_ORCHESTRATOR_HOST=codex local-agents -- python3 "$PWD/src/agent_orchestrator.py"
+agy mcp add --env AGENT_ORCHESTRATOR_HOST=agy local-agents python3 "$PWD/src/agent_orchestrator.py"
+claude mcp add --scope user --env AGENT_ORCHESTRATOR_HOST=claude local-agents -- python3 "$PWD/src/agent_orchestrator.py"
+opencode mcp add local-agents --global --env AGENT_ORCHESTRATOR_HOST=opencode -- python3 "$PWD/src/agent_orchestrator.py"</code></pre>
+    <p>On Windows, pass an absolute path to <code>src/agent_orchestrator.py</code> instead of <code>$PWD</code>. Restart the CLIs after registering. Whichever one you launch leads that session, and the bridge removes it from its own peer list so delegation cannot recurse. Model profiles and limits are in the <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/configuration.md">configuration guide</a>. For long-running work, raise the host's MCP tool timeout; the README shows the Codex settings.</p>
+  </section>
+
+  <section id="features">
+    <h2>What it does</h2>
+
+    <div class="feature">
+      <h3>Delegate one bounded task</h3>
+      <p><code>delegate_agent</code> runs one peer in research mode (read-only) or implementation mode. Implementation starts from the repository's current <code>HEAD</code> in a new branch and worktree and returns the diff for review. The default routing is deliberately minimal: one lead, one implementer. A separate reviewer or researcher is added only when the risk warrants it.</p>
+    </div>
+
+    <div class="feature">
+      <h3>Ask two or three agents in parallel</h3>
+      <p><code>consult_agents</code> collects independent read-only opinions from two or three different agents at once. It is reserved for high-stakes or genuinely uncertain decisions where comparing views can change the outcome; it replaces a single research call rather than adding to it.</p>
+    </div>
+
+    <div class="feature">
+      <h3>Machine acceptance, run by the bridge</h3>
+      <p>For implementation, the lead fixes <code>acceptance_commands</code> in the request before delegating: argv arrays, no shell. When the agent finishes, the bridge runs them itself in the worktree root, stops at the first failure, and marks the call as an error if acceptance fails. Criteria fixed in advance and executed by the bridge are a stronger signal than the lead re-reading its own framing in the diff.</p>
+    </div>
+
+    <div class="feature">
+      <h3>A ledger of outcomes, not just tokens</h3>
+      <p>Each call is recorded locally with its session, profile, base commit, diff hash, acceptance result, and the token counters the CLI reported. After reviewing and integrating or rejecting a diff, the lead records its verdict with <code>record_outcome</code>. <code>usage_report</code> then shows per task what ran, what passed acceptance, and what was accepted. Totals stay per agent and model, never summed across providers.</p>
+    </div>
+
+    <div class="feature">
+      <h3>Native logins, no credentials in the bridge</h3>
+      <p>The bridge starts the installed CLIs and passes a model only when a profile or role preference selects one. It does not read, copy, or store provider credentials, and it uses only the Python standard library.</p>
+    </div>
+  </section>
+
+  <section id="evidence">
+    <h2>Evidence behind the defaults</h2>
+    <p>The routing defaults above are not taste. Each one follows a measured result:</p>
+    <ul>
+      <li><strong>Acceptance by execution, not self-review.</strong> <a href="https://arxiv.org/abs/2406.01297">Kamoi et al.</a> find no successful prompted self-correction outside curated tasks, while reliable external feedback such as tests and oracles works; <a href="https://arxiv.org/abs/2310.01798">Huang et al.</a> show intrinsic self-correction can degrade reasoning. In the MAST study's 1,642 annotated traces, task-verification failures made up 23.5% of failures (<a href="https://arxiv.org/abs/2503.13657">Cemri et al.</a>). Hence acceptance runs in the bridge.</li>
+      <li><strong>One implementer by default.</strong> Across 260 budget-standardized configurations, <a href="https://arxiv.org/abs/2512.08296">Kim et al.</a> measured multi-agent setups averaging −0.3% against a single agent, with gains concentrated in decomposable work and losses on sequential tasks. Implementation here runs sequentially against one shared worktree and context, so extra agents are added only when risk warrants it.</li>
+      <li><strong>Consultation only when views can change the decision.</strong> <code>consult_agents</code> replicates one decision question across independent agents. Anthropic's <a href="https://www.anthropic.com/engineering/multi-agent-research-system">multi-agent research system</a> shows the cost side of that pattern: a 90.2% internal-eval gain while spending about 15× the chat tokens, breadth bought with budget. Reserve the tool for high-stakes or genuinely uncertain decisions.</li>
+      <li><strong>Second opinions are correlated.</strong> <a href="https://arxiv.org/abs/2506.07962">Kim et al.</a> found, across more than 350 models, errors coinciding in 60% of cases where two models both err, more strongly for larger models. Opinions are input to the lead, never a substitute for executed acceptance.</li>
+      <li><strong>A small hard budget.</strong> The most frequent MAST failure modes are step repetition (15.7%) and unaware termination conditions (12.4%) (<a href="https://arxiv.org/abs/2503.13657">Cemri et al.</a>). The four-launch, three-peer cap per <code>task_id</code> bounds wasted launches and cost when such failures occur; it does not detect them mid-run.</li>
+      <li><strong>A ledger of outcomes.</strong> Executed acceptance yields a checkable result instead of the lead's own claim (<a href="https://arxiv.org/abs/2406.01297">Kamoi et al.</a> on external feedback), and <a href="https://www.anthropic.com/engineering/multi-agent-research-system">Anthropic</a> evaluates agents by final state rather than by step-by-step fidelity. Recording acceptance, diff hash, and the lead's verdict makes defaults auditable after the fact.</li>
+    </ul>
+  </section>
+
+  <section id="limits">
+    <h2>Limits, stated plainly</h2>
+    <ul>
+      <li>A worktree separates file edits; it is <strong>not</strong> an OS sandbox. Each CLI keeps your user permissions, so delegate only work and repositories you trust.</li>
+      <li>The hard budget is four agent launches and three distinct peers per <code>task_id</code>. A parallel consultation consumes one launch per agent.</li>
+      <li>Worktrees start from committed <code>HEAD</code>; uncommitted changes in the source checkout are not copied.</li>
+      <li>The bridge never merges, pushes, or deletes your branches. The lead reviews the diff, runs checks, integrates, and records the verdict.</li>
+    </ul>
+    <p>More detail: the <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/architecture.md">architecture guide</a> and a <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/docs/example-complex-task.ru.md">worked complex-task example (Russian)</a> in the repository.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Agent Orchestrator — a local stdio MCP bridge with no dependencies beyond Python 3.12+ and your installed agent CLIs.</p>
+    <p><a href="https://github.com/aa-blinov/agent-orchestrator">Source</a> · <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/README.md">README</a> · <a href="https://github.com/aa-blinov/agent-orchestrator/blob/main/LICENSE">MIT License</a> · <a href="ru/">Русская версия</a></p>
+  </div>
+</footer>
+</body>
+</html>
