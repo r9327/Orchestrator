@@ -14,12 +14,19 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - Prévoir un résumé de handoff compact pour changement d’IA, contexte minimal, et une reprise nouvelle session si l’ancienne est indisponible.
 - Détecter répétitions d’erreurs et absence de progrès ; borner les relances, escalader au besoin sans boucle stérile.
 
+- Sauvegarder atomiquement dans SQLite existant l’objectif, les lots, la phase, les critères/commandes et les références Git nécessaires ; migrations compatibles avec les données existantes, reprise idempotente et abandon explicite sans perte du travail.
+- Un résultat réutilisé doit correspondre au commit/diff, profil de validation, environnement et entrées qui l’ont produit. Conserver un identifiant de tâche stable ; respecter le budget configurable actuel au lieu de créer un nouvel identifiant pour contourner les limites.
+- Après un lot intégré et confirmé, nettoyer uniquement les worktrees temporaires propres et devenus inutiles ; préserver ceux qui contiennent des modifications non intégrées, et permettre une reprise manuelle.
+
 ## Critères d’acceptation
 
 - [ ] Un lot interrompu puis relancé reprend le même worktree et la session si disponible, sans perte de modifications.
 - [ ] Tests de redémarrage, session expirée, HEAD modifié et relance après correction.
 - [ ] Les états d’échec et les artefacts nécessaires restent inspectables ; aucun jeton ni prompt sensible enregistré inutilement.
 - [ ] Une erreur identique récurrente conduit à un arbitrage ou un blocage documenté, sans gaspillage infini.
+
+- [ ] Test de crash entre exécution, écriture de l’état et intégration : ni double intégration, ni perte de modifications, ni réutilisation d’un test obsolète ; reprise sur migration d’une base ancienne.
+- [ ] Test de nettoyage sûr (worktree propre terminé versus travail à conserver) et de budget épuisé sans relance stérile.
 
 ## Hors périmètre
 
