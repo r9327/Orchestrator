@@ -4,7 +4,7 @@ import os
 import time
 
 from . import agent_orchestrator as bridge
-from . import routing
+from . import routing, capabilities
 
 
 class Blocked(RuntimeError):
@@ -28,6 +28,9 @@ def research(agent, prompt, cwd, task):
 def plan(task, roles, objective):
     def prepare(cwd, context, evidence):
         state = bridge.progress(task)
+        policy = json.loads(os.environ["ORCHESTRATOR_POLICY"])
+        manifest = capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
+        context += "\nLocal capabilities: " + json.dumps(manifest, sort_keys=True)
         key = bridge.fingerprint([objective, context, state["identity"]])
         if state.get("plan_key") == key:
             return state["plan"]
@@ -168,6 +171,9 @@ def run_batch(root, task, objective, batch, final):
         if state.get("phase") in ("blocked", "abandoned"):
             raise Blocked(state["phase"])
         roles = routing.choose(root, task, policy.get("independent", False))
+        if policy.get("report_progress"):
+            print(json.dumps(dict(task=task, phase=state.get("phase", "preflight"),
+                                  batch=state.get("index", 0), roles=roles)), flush=True)
         if roles["mode"] == "blocked":
             raise Blocked("No eligible provider combination")
         try:

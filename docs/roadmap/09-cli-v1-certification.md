@@ -1,6 +1,6 @@
 # Lot 09 — Commande unique Windows et certification V1
 
-Statut : préparation de développement ; aucun objectif ne doit être considéré réalisé par la seule présence de ce fichier.
+Statut : pilote local implémenté. Certification complète bloquée par les essais réels. Voir docs/audit-v1.md.
 
 ## Dépendances
 

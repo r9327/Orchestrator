@@ -1,0 +1,101 @@
+"""Local command entry point. No listeners, shell expansion or remote defaults."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+import time
+import uuid
+
+
+
+def summary(task):
+    from . import agent_orchestrator as bridge
+    path = Path(bridge.USAGE_DB)
+    if not path.exists():
+        return {}
+    with bridge.contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone():
+            return {}
+        row = db.execute("SELECT state FROM progress WHERE task_id=?", (task,)).fetchone()
+        if not row:
+            return {}
+        data = json.loads(row[0])
+        fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats")
+        report = {key: data[key] for key in fields if key in data}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='task_agent_budgets'").fetchone():
+            calls = db.execute("SELECT calls_reserved FROM task_agent_budgets WHERE task_id=?", (task,)).fetchone()
+            report["calls_reserved"] = calls[0] if calls else 0
+        return report
+
+
+def main(args=None):
+    start = time.monotonic()
+    parser = argparse.ArgumentParser(description="Run an approved local development task")
+    for option in ("repo", "prompt", "branch", "policy", "resume", "status"):
+        parser.add_argument("--" + option)
+    parser.add_argument("--dry-run", action="store_true")
+    opts = parser.parse_args(args)
+    from . import agent_orchestrator as bridge
+    from . import capabilities, controller, routing, validation
+    task = opts.status or opts.resume or uuid.uuid4().hex
+    try:
+        bridge.required_task_id({"task_id": task})
+        if opts.status:
+            info = summary(task)
+            print(json.dumps(dict(task=task, status=info or "NOT_RUN")))
+            return 0 if info else 3
+        if not opts.repo or not opts.branch:
+            parser.error("--repo and --branch are required")
+        root = os.path.realpath(opts.repo)
+        raw = Path(opts.policy).read_text(encoding="utf-8-sig") if opts.policy else os.environ.get("ORCHESTRATOR_POLICY", "")
+        if not raw:
+            parser.error("Provide --policy or ORCHESTRATOR_POLICY")
+        policy = json.loads(raw)
+        policy["report_progress"] = True
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy, sort_keys=True)
+        os.environ["ORCHESTRATOR_REPO"] = root
+        os.environ["GIT_OPTIONAL_LOCKS"] = "0"
+        branch, _ = bridge.approved_policy(root, bridge.validate_acceptance(policy["commands"]))
+        if (branch != opts.branch or bridge.git(root, "symbolic-ref", "--short", "HEAD").strip() != branch
+                or not os.path.samefile(root, bridge.repo_root(root))):
+            raise controller.Blocked("Checkout or authorized branch mismatch")
+        if not policy["commands"] or not policy.get("paths"):
+            raise controller.Blocked("Missing approved paths or commands")
+        validation.freeze(raw)
+        head = bridge.git(root, "rev-parse", "HEAD").strip()
+        validation.context(root, raw, head)
+        dirty = bool(bridge.git(root, "status", "--porcelain").strip())
+        print(json.dumps(dict(task=task, head=head, branch=branch, dirty=dirty,
+                              python=sys.version.split()[0], git=shutil.which("git") is not None,
+                              cli={a: bool(shutil.which(a)) for a in routing.AGENTS},
+                              authentication="NOT_RUN", budget=bridge.MAX_SESSION_AGENT_CALLS,
+                              capabilities={a: capabilities.inventory(root, a, policy.get("capabilities", {}).get(a, {}))
+                                            for a in routing.AGENTS},
+                              preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
+        if opts.dry_run:
+            return 3 if dirty else 0
+        if opts.resume and not summary(task):
+            raise controller.Blocked("Unknown task")
+        if not opts.prompt:
+            parser.error("Supply the original --prompt, also on resume")
+        state = controller.run(root, task, opts.prompt)
+        print(json.dumps(dict(task=task, status=summary(task), seconds=round(time.monotonic() - start, 3))))
+        if state.get("ci") == "FAIL":
+            return 1
+        return 0 if state.get("ci", "PASS") == "PASS" else 3
+    except KeyboardInterrupt:
+        bridge.stop_active_children()
+        return 130
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error,
+            bridge.subprocess.TimeoutExpired) as exc:
+        print(json.dumps(dict(task=task, error=type(exc).__name__,
+                              reason=str(exc) if isinstance(exc, controller.Blocked) else "Check local policy, CLI and Git state",
+                              status=summary(task))), file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
