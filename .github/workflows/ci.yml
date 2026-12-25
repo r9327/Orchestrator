@@ -34,3 +34,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-launcher.ps1
+      - name: Compare isolated batches on the certification branch
+        if: github.head_ref == 'certification/12-native-windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=5362e4e6ec9dd013d3d402965553ad3397cbf020
+          git fetch --no-tags --depth=1 origin "$base"
+          mkdir baseline
+          git archive "$base" src tests | tar -x -C baseline
+          for flag in "" "--correction"; do
+            echo "Baseline $base"
+            (cd baseline && python -B ../scripts/benchmark.py $flag)
+            echo "Candidate"
+            python -B scripts/benchmark.py $flag
+          done
