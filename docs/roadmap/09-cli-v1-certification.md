@@ -38,6 +38,11 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 
 Pas d’optimisations spéculatives, pas d’ajout de fournisseurs, pas de modification de Dof-Atlas hors autorisation.
 
+
+## Après la V1 (hors certification)
+
+Premier chantier réel prévu : simplifier Atlas Doctor dans `r9327/Dof-Atlas`, sans affaiblir ni supprimer ses contrôles obligatoires. Mesurer sur un périmètre comparable code/complexité, temps, appels IA, tokens disponibles et qualité des résultats ; ne pas inventer de gains ni de preuve. Après validation de ce chantier, intégrer Doctor à Orchestrator par une interface mince, en réutilisant ses commandes natives ; aucun moteur recopié. Cette suite ne bloque pas la V1 et ne constitue pas une autorisation de modifier Atlas avant demande distincte.
+
 ## Règles de réalisation
 
 - Lire les AGENTS.md et documentations du dépôt ; respecter les interfaces et la licence MIT originelles.
