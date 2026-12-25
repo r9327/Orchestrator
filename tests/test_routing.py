@@ -65,3 +65,10 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(roles["mode"], "rescue")
             self.assertEqual(roles["availability"]["claude"], "network")
             self.assertEqual(roles["lead"], "codex")
+
+    def test_structured_warning_waits_for_boundary(self):
+        with patch.object(r, "preflight", return_value="ready"):
+            r.observe("claude", 0, '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":4102444800}}')
+            roles = r.choose(self.root, "batch")
+            self.assertEqual(roles["retry_at"], 4102444800)
+            self.assertEqual(roles["worker"], "codex")

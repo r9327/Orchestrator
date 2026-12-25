@@ -218,3 +218,13 @@ must still audit in a separate read-only call. Set independent=true to disallow
 self-review. Only an unchanged validation receipt and tree can be reused.
 SQLite retains observations. A receipt proves which evidence the reviewer
 reported, not the truth of a claim or performance of an unexecuted test.
+
+### Delivery safeguards
+
+Set publish.base_branch (default main) and base_sha to the approved live PR base.
+The remote repository must match the GitHub CLI repository and grant push access.
+Missing or stale PR information blocks push. A normal fast-forward is required.
+Unrelated ignored files are allowed. A conflicting ignored path is refused.
+After commit, unchanged temporary worktrees are removed without force. Review
+retained worktrees manually. A failed review or missing final CLI event is never
+accepted. The same subscription checks apply to direct Codex and Claude calls.

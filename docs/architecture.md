@@ -44,7 +44,7 @@ The separate branch prevents ordinary edits from mixing with the main checkout. 
 
 ### Start from committed state
 
-Worktrees are created from the source repository's `HEAD`. Uncommitted changes are deliberately not copied; the bridge reports that fact. This avoids copying ignored secrets or temporary artifacts into a delegated checkout.
+Worktrees are created from the source repository's `HEAD`. Implementation requires a clean source checkout. Unrelated ignored files are preserved. A conflicting ignored path blocks integration.
 
 ### Judge by execution, not by the author's framing
 
