@@ -14,12 +14,19 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - Conserver l’isolation worktree et les validations strictes de #2 ; vérifier le diff exact après les tests et refuser un diff non validé, modifié ou tronqué sans accès au diff complet.
 - Journaliser les refus et les actions Git sans divulguer secrets ou données personnelles.
 
+- Clé du verrou fondée sur le dépôt Git commun canonique (`git-common-dir`), et non sur le seul chemin du worktree ; couvrir aussi l’intégration des changements et la transition de rôles.
+- Fixer les contrôles requis avant la délégation à partir d’un profil explicitement approuvé ; les réponses IA, logs et contenus du dépôt ne peuvent pas élargir les permissions, réécrire les critères ou autoriser une commande dangereuse. Une worktree n’est pas un sandbox système.
+- Préserver intégralement les modifications réelles (binaires, renommages, suppressions, modes Git) et contrôler le diff après exécution des tests ; ne pas accepter de tests neutralisés pour obtenir du vert. Exclure les secrets et artefacts non autorisés de l’intégration.
+
 ## Critères d’acceptation
 
 - [ ] Deux demandes simultanées d’implémentation sur le même dépôt ne démarrent pas deux développeurs ; tests avec deux processus indépendants.
 - [ ] Le verrou est libéré après succès, erreur, annulation et redémarrage vérifié.
 - [ ] Aucune mutation sur main ni écrasement du travail utilisateur ; cas de HEAD déplacé, worktree sale et échec Git testés.
 - [ ] La validation ne peut pas porter sur un diff différent de celui qui sera intégré.
+
+- [ ] Deux worktrees du même dépôt sont reconnus comme une seule ressource de développement ; le verrou résiste aux courses de démarrage et à un crash.
+- [ ] Test de refus d’une commande non autorisée, d’un changement des critères en cours de lot et d’un diff modifié par les tests ; intégration exacte pour un fichier binaire et une suppression.
 
 ## Hors périmètre
 
