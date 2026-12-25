@@ -4,16 +4,32 @@ import os
 from pathlib import Path
 import shutil
 import tomllib
+from functools import lru_cache
 
 
 def read_config(path):
     if not path.is_file():
         return {}
+    stat = path.stat()
+    return _catalog(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+
+@lru_cache(maxsize=24)
+def _catalog(path, mtime, size, inode):
+    # Cache only capability names and activation flags, never tokens or command arguments.
     raw = path.read_text(encoding="utf-8-sig")
     value = tomllib.loads(raw) if path.suffix == ".toml" else json.loads(raw)
     if not isinstance(value, dict):
         raise ValueError("Invalid local configuration")
-    return value
+    result = {}
+    for key in ("mcp_servers", "mcpServers", "plugins", "enabledPlugins"):
+        entries = value.get(key, {})
+        if not isinstance(entries, dict):
+            raise ValueError("Invalid catalog")
+        result[key] = {name: item if type(item) is bool else
+                       item.get("enabled", True) if isinstance(item, dict) and item else None
+                       for name, item in entries.items()}
+    return result
 
 
 def inventory(root, agent, requests):
@@ -55,9 +71,9 @@ def inventory(root, agent, requests):
             item = (plugins if kind == "plugin" else servers).get(name)
             if item is None:
                 state = "MISSING"
-            elif item is False or isinstance(item, dict) and item.get("enabled") is False:
+            elif item is False:
                 state = "DISABLED"
-            elif item is True or isinstance(item, dict) and item:
+            elif item is True:
                 state = "CONFIGURED"
             else:
                 state = "UNVERIFIED"
@@ -70,7 +86,7 @@ def inventory(root, agent, requests):
 def manifest(root, agents, policy):
     specs = policy.get("capabilities", {})
     summary = {}
-    for agent in set(agents):
+    for agent in sorted(set(agents)):
         requests = specs.get(agent, {})
         found = inventory(root, agent, requests)
         for key, spec in requests.items():

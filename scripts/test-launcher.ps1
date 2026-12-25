@@ -39,7 +39,16 @@ with open(os.environ["FIXTURE_COUNT"], "a") as log:
     print("call", file=log)
 if "workspace-write" in sys.argv:
     Path("sample.py").write_text("value = 42")
-print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"Create sample.py"}}))
+result = "Create sample.py"
+prompt = sys.argv[-1]
+if prompt.startswith("Read-only technical audit"):
+    import subprocess
+    tree = subprocess.check_output(["git","write-tree"], text=True).strip()
+    areas = "objective compliance regressions dead_code duplication complexity performance".split()
+    result = json.dumps(dict(tree=tree, status="PASS", findings="",
+                             evidence={k: "sample.py fixture covers " + k for k in areas}))
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":result}}))
+print(json.dumps({"type":"turn.completed"}))
 '@ | Set-Content -LiteralPath (Join-Path $repo 'exec') -Encoding utf8
 git -C $repo add exec
 git -C $repo -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
@@ -48,9 +57,9 @@ $run = @('-NoProfile','-File',$pilot,'-Repo',$repo,'-Branch','work/demo','-Polic
 $output = & pwsh @run
 if ($LASTEXITCODE -ne 0) { throw 'Fixture run failed' }
 $result = $output[-1] | ConvertFrom-Json
-if ($result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'rescue') { throw 'Unexpected result' }
+if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'rescue') { throw 'Unexpected result' }
 & pwsh @run -Resume $result.task
-if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 2) { throw 'Resume repeated work' }
+if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 3) { throw 'Resume repeated work' }
 if ((Get-Content (Join-Path $repo 'sample.py')) -ne 'value = 42') { throw 'Wrong staged file' }
 
 

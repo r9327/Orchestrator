@@ -1,16 +1,11 @@
 """Deterministic local checks. Only trusted host configuration supplies argv."""
 from fnmatch import fnmatchcase
 import json
-import os
-import sys
 from pathlib import Path
 import subprocess
 import time
 
-if __package__:
-    from . import agent_orchestrator as bridge
-else:
-    import agent_orchestrator as bridge
+from . import agent_orchestrator as bridge
 
 
 def context(root, policy, base):
@@ -37,7 +32,7 @@ def context(root, policy, base):
     return "\\n".join(sections)
 
 
-def preflight(root, checks, tree, previous=None, request=None, cancel=None):
+def preflight(root, checks, tree, previous=None, request=None, cancel=None, prior=()):
     results = []
     key = None
     for check in selected(checks, [], "before"):
@@ -48,7 +43,7 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None):
                     for n in check.get("needs", ())):
                 results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
                 continue
-        results.extend(run(root, [check], [], "before", request, cancel, results))
+        results.extend(run(root, [check], [], "before", request, cancel, [*prior, *results]))
         if check["name"] == "Graphify":
             key = graph_key(root, tree, checks)
             if not key and results[-1]["status"] == "PASS":
@@ -64,14 +59,20 @@ def freeze(policy):
     data = json.loads(policy)
     checks = data.get("checks", [])
     seen = set()
+    commands = {tuple(argv) for argv in data.get("commands", [])}
     for check in checks:
         bridge.validate_acceptance([check["argv"]])
         bridge.validate_acceptance_timeout(check.get("timeout"))
+        if check.get("cwd", ".") == "." and tuple(check["argv"]) in commands:
+            raise ValueError("Duplicate mandatory command in supplemental checks")
         if (check["name"] in seen or check["stage"] not in ("before", "always", "target", "final")
                 or type(check.get("required", True)) is not bool
                 or not set(check.get("needs", ())).issubset(seen)):
             raise ValueError("Invalid check or dependency order")
         seen.add(check["name"])
+    if data.get("refresh_graph") and not any(
+            c["name"] == "Graphify" and c["stage"] == "before" for c in checks):
+        raise ValueError("refresh_graph requires a Graphify before check")
     return checks
 
 
@@ -136,10 +137,11 @@ def graph_key(root, tree, checks):
         return None
     import hashlib
     try:
-        if not json.loads(graph.read_bytes()).get("nodes"):
+        raw = graph.read_bytes()
+        if not json.loads(raw).get("nodes"):
             return None
     except (ValueError, AttributeError):
         return None
-    with graph.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return bridge.fingerprint([tree, checks, digest, sys.version, os.environ.get("PATH")])
+    digest = hashlib.sha256(raw).hexdigest()
+    return bridge.fingerprint([tree, checks, digest, bridge.environment_key(
+        json.dumps({"commands": [c["argv"] for c in checks if c["name"] == "Graphify"]}))])

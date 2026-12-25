@@ -75,12 +75,16 @@ class CliTests(unittest.TestCase):
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
         def fixture(agent, prompt, mode, profile):
             if mode == "research":
-                result = "ACCEPT" if prompt.startswith("Read-only review") else "Write answer"
+                from src.controller import AUDIT_AREAS
+                result = "Write answer"
+                if prompt.startswith("Read-only technical audit"):
+                    result = json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"],
+                        status="PASS", findings="", evidence={k: "answer test confirms " + k for k in AUDIT_AREAS}))
                 payload = json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=result)))
-                code = f"print({payload!r})"
+                code = f"print({payload!r});print('{{\"type\":\"turn.completed\"}}')"
             else:
                 code = ("open('answer','w').write('yes');"
-                        """print('{"type":"result","session_id":"fixture","result":"ok"}')""")
+                        """print('{"type":"result","subtype":"success","session_id":"fixture","result":"ok"}')""")
             return [sys.executable, "-c", code, "--", prompt]
         args = ["--repo", str(repo), "--branch", "work/demo", "--prompt", "write answer"]
         with patch.object(bridge, "cli_command", side_effect=fixture) as calls, \

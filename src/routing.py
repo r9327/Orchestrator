@@ -70,16 +70,25 @@ def record(agent, reason, reset=None, now=None):
 
 
 def observe(agent, code, output):
-    if not code:
-        return
-    reason, reset = classify(output), None
+    reason, reset = (classify(output) if code else None), None
     for event in bridge.json_events(output):
         error = event.get("error")
+        info = event.get("rate_limit_info")
         if isinstance(error, dict) and error.get("type") == "usage_limit_reached":
+            reason, value = "quota", error.get("resets_at")
+        elif (event.get("type") == "rate_limit_event" and isinstance(info, dict)
+              and info.get("status") in ("rejected", "allowed_warning")):
+            value = info.get("resetsAt")
+            if info.get("status") == "allowed_warning" and not (
+                    type(value) in (float, int) and math.isfinite(value) and value > time.time()):
+                continue
             reason = "quota"
-            value = error.get("resets_at")
-            if type(value) in (float, int) and math.isfinite(value) and value > time.time():
-                reset = value
+        else:
+            continue
+        if type(value) in (float, int) and math.isfinite(value) and value > time.time():
+            reset = value
+    if not reason:
+        return
     record(agent, reason, reset)
 
 

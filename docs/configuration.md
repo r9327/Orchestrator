@@ -201,3 +201,30 @@ count. Missing checks, polling expiry and conflicts require investigation.
 Resume with the same objective and task ID to refresh CI. A required failing
 job permits one bounded repair within the original budget. Inspect remote
 logs for infrastructure and permissions failures before retrying.
+
+## Mandatory technical audit
+
+The controller replaces the old ACCEPT reply with a structured read-only review
+of the validated tree, original goal and local evidence. It requires separate
+findings on objective, compliance, regressions, dead code, duplication,
+complexity and performance. A malformed response blocks delivery. A negative
+audit goes back to the same task for correction, validation and a fresh audit.
+The existing task budget applies. A red audit followed by a successful repair
+normally requires five calls including planning. Set max_task_calls accordingly
+before starting. No budget is automatically raised.
+
+The second provider audits whenever available. In rescue mode the sole provider
+must still audit in a separate read-only call. Set independent=true to disallow
+self-review. Only an unchanged validation receipt and tree can be reused.
+SQLite retains observations. A receipt proves which evidence the reviewer
+reported, not the truth of a claim or performance of an unexecuted test.
+
+### Delivery safeguards
+
+Set publish.base_branch (default main) and base_sha to the approved live PR base.
+The remote repository must match the GitHub CLI repository and grant push access.
+Missing or stale PR information blocks push. A normal fast-forward is required.
+Unrelated ignored files are allowed. A conflicting ignored path is refused.
+After commit, unchanged temporary worktrees are removed without force. Review
+retained worktrees manually. A failed review or missing final CLI event is never
+accepted. The same subscription checks apply to direct Codex and Claude calls.

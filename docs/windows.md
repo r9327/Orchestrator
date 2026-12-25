@@ -49,3 +49,13 @@ Depuis la copie Orchestrator, exécuter une seule commande pour lancer la tâche
   Aucune installation ni transmission des réglages entre les IA.
 - Les commandes de test et les CLI doivent être fiables. Un worktree ne cloisonne
   pas les processus. Garder les secrets hors des règles, sorties, objectifs et plans.
+
+## Audit avant livraison
+
+Le statut affiche le reçu technique, le relecteur et l'arbre. Une réponse
+ACCEPT seule est refusée. En secours, un troisième appel distinct effectue
+l'audit sans prétendre à une revue indépendante. Une correction après audit
+rouge nécessite normalement cinq appels au total. Le plafond configuré reste
+impératif. Une reprise avec reçu intact ne consomme aucun appel de plus.
+Le prévol à blanc vérifie les chemins configurés et les capacités obligatoires
+sans contacter les fournisseurs. Un code zéro de prévol n'atteste aucune session.

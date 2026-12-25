@@ -64,3 +64,7 @@ class ValidationTests(unittest.TestCase):
             results, _ = v.preflight(repo, checks, "sha")
             self.assertFalse(v.passed(results))
             self.assertEqual(len(results), 1)
+
+    def test_refresh_requires_graph(self):
+        with self.assertRaisesRegex(ValueError, "Graphify"):
+            v.freeze('{"refresh_graph":true}')

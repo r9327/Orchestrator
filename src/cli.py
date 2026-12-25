@@ -1,5 +1,6 @@
 """Local command entry point. No listeners, shell expansion or remote defaults."""
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ def summary(task):
     path = Path(bridge.USAGE_DB)
     if not path.exists():
         return {}
-    with bridge.contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone():
             return {}
         row = db.execute("SELECT state FROM progress WHERE task_id=?", (task,)).fetchone()
@@ -28,6 +29,8 @@ def summary(task):
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='task_agent_budgets'").fetchone():
             calls = db.execute("SELECT calls_reserved FROM task_agent_budgets WHERE task_id=?", (task,)).fetchone()
             report["calls_reserved"] = calls[0] if calls else 0
+        if data.get("audit"):
+            report["audit"] = {key: data["audit"].get(key) for key in ("status", "reviewer", "tree")}
         return report
 
 
@@ -67,15 +70,25 @@ def main(args=None):
         validation.freeze(raw)
         head = bridge.git(root, "rev-parse", "HEAD").strip()
         validation.context(root, raw, head)
+        if opts.dry_run:
+            bridge.check_ignored(bridge.git, root, policy["paths"])
+        def available(name):
+            try:
+                binary = bridge.agent_binary(name)
+                return os.name != "nt" or binary.lower().endswith(".exe")
+            except RuntimeError:
+                return False
+        installed = {a: available(a) for a in routing.AGENTS}
         dirty = bool(bridge.git(root, "status", "--porcelain").strip())
         print(json.dumps(dict(task=task, head=head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
-                              cli={a: bool(shutil.which(a)) for a in routing.AGENTS},
+                              cli=installed,
                               authentication="NOT_RUN", budget=bridge.MAX_SESSION_AGENT_CALLS,
                               capabilities={a: capabilities.inventory(root, a, policy.get("capabilities", {}).get(a, {}))
                                             for a in routing.AGENTS},
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
+            capabilities.manifest(root, routing.AGENTS, policy)
             return 3 if dirty else 0
         if opts.resume and not summary(task):
             raise controller.Blocked("Unknown task")
@@ -85,7 +98,9 @@ def main(args=None):
         print(json.dumps(dict(task=task, status=summary(task), seconds=round(time.monotonic() - start, 3))))
         if state.get("ci") == "FAIL":
             return 1
-        return 0 if state.get("ci", "PASS") == "PASS" else 3
+        if not controller.audit_passed(state):
+            return 3
+        return 0 if not policy.get("publish") or state.get("ci") == "PASS" else 3
     except KeyboardInterrupt:
         bridge.stop_active_children()
         return 130
