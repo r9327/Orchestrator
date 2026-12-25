@@ -21,6 +21,38 @@ git -C $repo -c user.name=Test -c user.email=test@example.invalid commit --allow
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $policy -Encoding utf8
 & pwsh -NoProfile -File $managed -Repo $repo -Policy $policy -Branch work/demo -DryRun
 if ($LASTEXITCODE -ne 0) { throw 'Dry run failed' }
+# Keep fixture scripts and their database entirely inside the disposable checkout.
+$copy = Join-Path $root 'pilot'
+New-Item -ItemType Directory -Path $copy | Out-Null
+Copy-Item -LiteralPath $launcher -Destination $copy
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../src') -Destination $copy -Recurse
+$env:CODEX_BIN = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+$env:CLAUDE_BIN = Join-Path $root 'missing.exe'
+$env:XDG_DATA_HOME = Join-Path $root 'data'
+$env:XDG_CONFIG_HOME = Join-Path $root 'config'
+$env:FIXTURE_COUNT = Join-Path $root 'calls.txt'
+Set-Content -LiteralPath (Join-Path $copy 'login') -Value 'print("Logged in using ChatGPT")'
+@'
+import json, os, sys
+from pathlib import Path
+with open(os.environ["FIXTURE_COUNT"], "a") as log:
+    print("call", file=log)
+if "workspace-write" in sys.argv:
+    Path("sample.py").write_text("value = 42")
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"Create sample.py"}}))
+'@ | Set-Content -LiteralPath (Join-Path $repo 'exec') -Encoding utf8
+git -C $repo add exec
+git -C $repo -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
+$pilot = Join-Path $copy 'Orchestrator.ps1'
+$run = @('-NoProfile','-File',$pilot,'-Repo',$repo,'-Branch','work/demo','-Policy',$policy,'-Prompt','Create sample.py')
+$output = & pwsh @run
+if ($LASTEXITCODE -ne 0) { throw 'Fixture run failed' }
+$result = $output[-1] | ConvertFrom-Json
+if ($result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'rescue') { throw 'Unexpected result' }
+& pwsh @run -Resume $result.task
+if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 2) { throw 'Resume repeated work' }
+if ((Get-Content (Join-Path $repo 'sample.py')) -ne 'value = 42') { throw 'Wrong staged file' }
+
 
 foreach ($i in 1,2) {
     & pwsh -NoProfile -File $launcher -Uninstall

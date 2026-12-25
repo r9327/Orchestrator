@@ -28,7 +28,7 @@ Statut : pilote local implémenté. Certification complète bloquée par les ess
 - [ ] Tests de régression complets, contrôles Git et CI finale ; rapport avec mesures avant/après et écarts, sans pourcentage inventé.
 - [ ] Aucun framework, nouvelle base, GUI ou API payante supplémentaire ; zéro faux statut vert.
 
-- [ ] Installation répétée et restauration/désinstallation testées ; configuration préexistante et travaux préservés.
+- [x] Installation répétée et restauration/désinstallation testées ; configuration préexistante et travaux préservés.
 - [ ] Test dry-run sans appel IA ni écriture Git, aide, codes de sortie d’échec et interruption propre ; relance après incident démontrée.
 
 - [ ] Prévol simulé des capacités installées, activées, désactivées, non compatibles, manquantes et autorisation refusée ; aucune écriture de configuration, aucun appel facturé. Vérifier sur chaque CLI réelle, dans le worktree isolé, au moins un MCP en lecture seule et un skill témoin, avec résultat observable ; si non vérifiable, documenter NOT_RUN et ne pas certifier cette capacité.

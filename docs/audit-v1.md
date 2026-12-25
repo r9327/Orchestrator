@@ -35,3 +35,12 @@ un appel supplémentaire. Temps de validation par contrôle dans les preuves du 
   Les profils demeurent responsables des contrôles natifs obligatoires.
   Pas de modification de Dof-Atlas.
 - Aucun statut de certification complète ne peut être émis sans les essais réels.
+
+## Matrice GitHub
+
+La [campagne b1009ac](https://github.com/r9327/Orchestrator/actions/runs/51855404943)
+a exécuté 78 tests Python sous Ubuntu (17,251 s) et Windows (149,286 s).
+Le lanceur PowerShell installé a passé l'aide et le prévol à blanc (1 007 ms
+sur le runner Windows), puis la désinstallation répétée. Les deux CLI étaient
+absentes de ce runner. Le test supplémentaire du pilote PowerShell utilise
+des processus Python de substitution dans un répertoire temporaire.
