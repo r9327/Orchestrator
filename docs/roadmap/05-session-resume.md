@@ -1,6 +1,6 @@
 # Lot 05 — Reprise des sessions, worktrees et progression
 
-Statut : préparation de développement ; aucun objectif ne doit être considéré réalisé par la seule présence de ce fichier.
+Statut : reprise locale SQLite et worktrees. CLI réelles : Codex Linux FAIL (authentification), reprise réelle et Claude NOT_RUN.
 
 ## Dépendances
 
