@@ -8,7 +8,7 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 
 ## Périmètre
 
-- Orchestrer les lots : prompt → prévol natif et chemin(s) candidats → Graphify uniquement si requis et périmé → plan Doctor compact et règles obligatoires → planification IA ciblée → développeur unique → validation locale Doctor/tests → correction ou progression, jusqu’à réalisation ou blocage réel.
+- Orchestrer les lots : prompt → prévol natif et chemin(s) candidats → Graphify uniquement si requis et périmé → contexte compact et règles obligatoires → planification IA ciblée → développeur unique → validation locale par profil/tests → correction ou progression, jusqu’à réalisation ou blocage réel.
 - Erreurs simples et précises : relance directe du développeur dans la même session/worktree ; erreurs complexes ou répétées : arbitrage de l’orchestrateur, puis reprise. Ne pas faire relire deux fois les mêmes fichiers.
 - Enregistrer la progression à chaque lot, vérifier critères d’acceptation, code de sortie et diff ; tests automatisés avant toute validation et aucune réussite sans preuve.
 - Grouper les commits et réaliser une CI globale finale unique par branche/PR après les tests locaux ; si la CI distante exige un push, pousser sur la branche explicitement autorisée puis attendre le résultat réel.
@@ -19,7 +19,7 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - CI : identifier les checks requis et leur résultat pour le SHA effectivement livré, vérifier aussi la base actuelle et la branche distante ; pending/skipped/cancelled/absence ne sont pas un succès. Si push et PR déclenchent un doublon, limiter la CI du projet Orchestrator à une campagne finale par lot sans modifier les règles du dépôt cible.
 - Pour r9327/Orchestrator, fusion par PR après développement réel, revue des critères, CI verte au bon SHA, absence de conflit et dépendances fusionnées (autorisation déjà donnée) ; pour les autres dépôts, fusion seulement si leur politique et l’autorisation du propriétaire la permettent.
 
-- Le contrôleur consomme le profil #7 et ses résultats structurés, sans recopier la logique Doctor. Une analyse initiale courte peut déterminer les chemins lorsque le prompt seul ne suffit pas. Replanifier seulement en cas de changement du périmètre, de SHA/base/profil ou de preuves périmées ; conserver les règles exactes applicables et le même worktree. Grouper les opérations déterministes dans Python et ne transmettre que les résultats nécessaires au raisonnement, avec accès aux preuves complètes. Ne pas supprimer de contrôle requis pour économiser des tokens.
+- Le contrôleur consomme le profil #7 et ses résultats structurés, sans recopier de moteur de validation spécifique à un projet. Une analyse initiale courte peut déterminer les chemins lorsque le prompt seul ne suffit pas. Replanifier seulement en cas de changement du périmètre, de SHA/base/profil ou de preuves périmées ; conserver les règles exactes applicables et le même worktree. Grouper les opérations déterministes dans Python et ne transmettre que les résultats nécessaires au raisonnement, avec accès aux preuves complètes. Ne pas supprimer de contrôle requis pour économiser des tokens.
 
 ## Critères d’acceptation
 
@@ -36,7 +36,7 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 
 ## Hors périmètre
 
-Pas de framework de workflow supplémentaire, pas de serveur, pas de CI globale à chaque micro-correction.
+Pas de framework de workflow supplémentaire, pas de serveur, pas de CI globale à chaque micro-correction. Pas de dépendance ni intégration dédiée Doctor en V1 ; appliquer les commandes obligatoires des dépôts via le profil générique.
 
 ## Règles de réalisation
 
