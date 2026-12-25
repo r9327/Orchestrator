@@ -480,7 +480,7 @@ class ProcessCancellationTests(unittest.TestCase):
             with mock.patch.object(bridge, "signal_child_group") as kill_mock:
                 bridge.stop_active_children(grace_seconds=0.05)
             signals = [call.args[1] for call in kill_mock.call_args_list]
-            self.assertEqual(signals, [bridge.signal.SIGTERM, bridge.signal.SIGKILL])
+            self.assertEqual(signals, [bridge.signal.SIGTERM, bridge.KILL_SIGNAL])
             self.assertTrue(cancel_event.is_set())
         finally:
             with bridge.MCP_STATE_LOCK:
@@ -494,7 +494,7 @@ class ProcessCancellationTests(unittest.TestCase):
             bridge.drain_reader(fake_reader, 12345)
         self.assertEqual(
             [call.args for call in kill_mock.call_args_list],
-            [(12345, bridge.signal.SIGTERM), (12345, bridge.signal.SIGKILL)],
+            [(12345, bridge.signal.SIGTERM), (12345, bridge.KILL_SIGNAL)],
         )
 
 

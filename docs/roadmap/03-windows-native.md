@@ -1,6 +1,6 @@
 # Lot 03 — Compatibilité Windows native et processus
 
-Statut : préparation de développement ; aucun objectif ne doit être considéré réalisé par la seule présence de ce fichier.
+Statut : 53 tests Linux réussis. Windows en attente de CI. CLI authentifiées Windows NOT_RUN.
 
 ## Dépendances
 
