@@ -13,12 +13,19 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - Conserver le protocole MCP et les permissions, les sorties bornées et les codes d’erreur ; ne pas masquer les échecs.
 - Ajouter la matrice CI Windows/Linux avec les tests utiles et documenter installation, limitations et configuration.
 
+- Appliquer la gestion des processus, des timeouts et des sorties bornées aux validations/Doctor et aux commandes Git longues également ; une annulation MCP ne doit pas laisser les tests continuer en arrière-plan.
+- Accepter un dépôt explicitement autorisé sur un autre disque Windows ou dans un worktree, avec chemin canonique vérifié (casse, espaces, jonctions et chemins relatifs), sans élargir arbitrairement l’accès.
+- Configurer les délais MCP en cohérence avec la durée maximale des agents et des validations ; préserver les codes de sortie et JSON sur les deux plateformes.
+
 ## Critères d’acceptation
 
 - [ ] Tests existants et nouveaux tests de lancement, annulation et timeout passent sur Windows et Linux.
 - [ ] Aucun processus enfant orphelin lors d’une annulation, d’un timeout ou de la fermeture du MCP ; preuve par test d’intégration.
 - [ ] Détection explicite des CLI introuvables ou incompatibles ; commande Windows avec espaces et caractères spéciaux testée.
 - [ ] Smoke test avec les deux CLI authentifiées sur Windows lorsque l’environnement les fournit ; sinon statut NOT_RUN explicite, sans certification fictive.
+
+- [ ] Test d’annulation pendant un test/Doctor long et de fermeture du client pendant une validation ; fin des descendants même si leur parent est sorti.
+- [ ] Test de chemin autorisé hors du dossier utilisateur et test de refus d’un chemin hors périmètre ; journaux bornés et caractères Unicode conservés.
 
 ## Hors périmètre
 
