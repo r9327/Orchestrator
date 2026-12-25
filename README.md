@@ -44,7 +44,7 @@ enabled = false
 [mcp_servers.local-agents]
 command = "python3"
 args = ["/absolute/path/to/agent-orchestrator/src/agent_orchestrator.py"]
-tool_timeout_sec = 7200
+tool_timeout_sec = 26400
 default_tools_approval_mode = "prompt"
 
 [mcp_servers.local-agents.env]
@@ -110,7 +110,7 @@ Codex-specific timeout and approval settings go in `~/.codex/config.toml`:
 
 | Setting | Value | What it does |
 | --- | --- | --- |
-| `tool_timeout_sec` | `7200` | Allows up to two hours for one MCP tool call. |
+| `tool_timeout_sec` | `26400` | Covers two hours of implementation, five one-hour checks and Git overhead. |
 | `default_tools_approval_mode` | `"prompt"` | Asks before a model invokes a bridge tool. |
 
 The bridge searches `PATH` for configured executables. Override built-in paths with `AGY_BIN`, `CLAUDE_BIN`, or `OPENCODE_BIN`; custom agent `my-agent` can use `AGENT_ORCHESTRATOR_BIN_MY_AGENT`. The variable must point to an installed executable. Authentication remains in each CLI; the bridge passes a model only when one is set in the selected profile or as the agent's preference for that role.
@@ -141,3 +141,22 @@ python3 -m compileall -q src
 ## License
 
 [MIT](LICENSE), © Alexander Blinov.
+
+### Host policy for implementation
+
+Set `ORCHESTRATOR_POLICY` in the trusted MCP host environment before starting the bridge.
+Example value (use the real absolute repository path and executable on your system)
+
+```json
+{"repo":"/home/user/project","branch":"work/ticket","commands":[["python","-m","unittest","discover"]]}
+```
+
+The request must match every command in order. Start on a clean, named branch
+under work/, feature/, fix/ or roadmap/. A repository-wide OS lock covers all
+linked worktrees during development and checks. The bridge stages changes only
+in its isolated checkout, then compares Git tree IDs before and after validation.
+Inspect the full staged diff with `git diff --cached --binary HEAD` there.
+The MCP tool neither applies nor pushes changes to the source checkout.
+Changes to protected test paths, common credentials and generated files are
+refused. These filename checks cannot detect arbitrary secrets or prove test
+quality. Run trusted projects only. Worktrees do not sandbox local commands.

@@ -480,7 +480,7 @@ class ProcessCancellationTests(unittest.TestCase):
             with mock.patch.object(bridge, "signal_child_group") as kill_mock:
                 bridge.stop_active_children(grace_seconds=0.05)
             signals = [call.args[1] for call in kill_mock.call_args_list]
-            self.assertEqual(signals, [bridge.signal.SIGTERM, bridge.signal.SIGKILL])
+            self.assertEqual(signals, [bridge.signal.SIGTERM, bridge.KILL_SIGNAL])
             self.assertTrue(cancel_event.is_set())
         finally:
             with bridge.MCP_STATE_LOCK:
@@ -494,7 +494,7 @@ class ProcessCancellationTests(unittest.TestCase):
             bridge.drain_reader(fake_reader, 12345)
         self.assertEqual(
             [call.args for call in kill_mock.call_args_list],
-            [(12345, bridge.signal.SIGTERM), (12345, bridge.signal.SIGKILL)],
+            [(12345, bridge.signal.SIGTERM), (12345, bridge.KILL_SIGNAL)],
         )
 
 
@@ -553,7 +553,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
     def make_repo(self, home):
         repo = os.path.join(home, "repo")
         os.makedirs(repo)
-        for args in (["init"], ["config", "user.email", "test@example.invalid"],
+        for args in (["init", "-b", "work/test"], ["config", "user.email", "test@example.invalid"],
                      ["config", "user.name", "Test"], ["config", "commit.gpgsign", "false"]):
             subprocess.run(["git", "-C", repo] + args, check=True, stdout=subprocess.DEVNULL)
         with open(os.path.join(repo, "seed.txt"), "w", encoding="utf-8") as output:
@@ -577,7 +577,9 @@ class ImplementAcceptanceTests(unittest.TestCase):
                                   check=True, capture_output=True, text=True).stdout.strip()
             check = [sys.executable, "-c",
                      "import pathlib; assert pathlib.Path('result.txt').read_text().strip() == 'done'"]
-            with mock.patch.object(bridge, "HOME", home), \
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [check]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
                     mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
                 report, okay = bridge.implement(
@@ -601,10 +603,113 @@ class ImplementAcceptanceTests(unittest.TestCase):
                 recorded = bridge.record_outcome(
                     {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
                 self.assertIn("accepted", recorded)
+                with mock.patch.dict(os.environ, CHANGED_VALIDATION_INPUT="yes"):
+                    with self.assertRaisesRegex(RuntimeError, "environment"):
+                        bridge.finish_task(repo, "task-acc", "integrate")
+                original = bridge.integrate_tree
+                def crash(*args):
+                    original(*args)
+                    raise KeyboardInterrupt
+                with mock.patch.object(bridge, "integrate_tree", side_effect=crash):
+                    with self.assertRaises(KeyboardInterrupt):
+                        bridge.finish_task(repo, "task-acc", "integrate")
+                with mock.patch.object(bridge, "integrate_tree") as apply:
+                    state = bridge.finish_task(repo, "task-acc", "integrate")
+                    self.assertEqual(state["phase"], "integrated")
+                    apply.assert_not_called()
+                with self.assertRaises(RuntimeError):
+                    bridge.cleanup_task(repo, "task-acc")
+                bridge.git(repo, "commit", "-m", "validated")
+                bridge.git(state["worktree"], "commit", "-m", "retained")
+                bridge.cleanup_task(repo, "task-acc")
+                self.assertFalse(os.path.exists(state["worktree"]))
                 detail = bridge.usage_report({"task_id": "task-acc"})
             self.assertIn("verdict accepted", detail)
             self.assertIn("acceptance passed 1/1 run", detail)
             self.assertIn("verdicts accepted=1", detail)
+
+    def test_host_policy_and_mutating_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.realpath(tmp)
+            repo = self.make_repo(home)
+            command = [sys.executable, "-c", "open('result.txt','w').write('different')"]
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [command]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
+                    mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")), \
+                    mock.patch.object(bridge, "execute", side_effect=self.fake_execute) as execute:
+                args = ("codex", "edit", repo, None, "task", "chat")
+                with self.assertRaisesRegex(ValueError, "host-approved"):
+                    bridge.implement(*args, acceptance_commands=[["unapproved"]])
+                execute.assert_not_called()
+                report, okay = bridge.implement(*args, acceptance_commands=[command])
+                self.assertFalse(okay)
+                self.assertIn("Validation changed", report)
+                with self.assertRaises(ValueError):
+                    bridge.record_outcome({"task_id": "task", "verdict": "accepted"})
+                with mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
+                    with mock.patch.object(bridge, "run_acceptance_commands",
+                                           side_effect=lambda *a: (os.environ.update(
+                                               ORCHESTRATOR_POLICY="{}"), True, "")):
+                        report, okay = bridge.implement(*args, acceptance_commands=[command])
+                        self.assertFalse(okay)
+
+    def test_resume_worktree_and_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.realpath(tmp)
+            repo = self.make_repo(home)
+            command = [sys.executable, "-c", "assert open('result.txt').read().strip() == 'done'"]
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [command]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
+                    mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")):
+                args = ("codex", "edit", repo, None, "stable", "chat")
+                def interrupted(*a, **kw):
+                    self.fake_execute(*a)
+                    bridge.progress("stable", session="real-id")
+                    raise KeyboardInterrupt
+                with mock.patch.object(bridge, "execute", side_effect=interrupted):
+                    with self.assertRaises(KeyboardInterrupt):
+                        bridge.implement(*args, acceptance_commands=[command])
+                before = bridge.progress("stable")
+                with mock.patch.object(bridge, "execute", return_value=(0, "", False, {}, False)) as execute:
+                    with mock.patch.object(bridge, "run_acceptance_commands", side_effect=KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):
+                            bridge.implement(*args, acceptance_commands=[command])
+                    report, ok = bridge.implement(*args, acceptance_commands=[command])
+                    self.assertTrue(ok, report)
+                    self.assertEqual(execute.call_args.kwargs["checkpoint"]["session"], "real-id")
+                    self.assertEqual(before["worktree"], bridge.progress("stable")["worktree"])
+                    self.assertIn("2/4", bridge.session_budget_line("stable"))
+                    report, ok = bridge.implement(*args, acceptance_commands=[command])
+                    self.assertTrue(ok, report)
+                    self.assertIn("Reused", report)
+                    execute.assert_called_once()
+                    bridge.git(repo, "commit", "--allow-empty", "-m", "advance")
+                    with self.assertRaisesRegex(RuntimeError, "base"):
+                        bridge.implement(*args, acceptance_commands=[command])
+
+    def test_expired_session_preserves_ledger(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "usage.sqlite3")
+            bridge.reserve_agent_calls("ticket", ["codex"], path)
+            command = [sys.executable, "-c", "print('session not found');exit(1)"]
+            with mock.patch.object(bridge, "USAGE_DB", path), \
+                    mock.patch.object(bridge, "cli_command", return_value=command + ["--", "task"]):
+                bridge.progress("ticket", session="expired")
+                bridge.execute("codex", "task", "implement", tmp, 10, task_id="ticket",
+                               defer_store=True, checkpoint=bridge.progress("ticket"))
+                self.assertIsNone(bridge.progress("ticket")["session"])
+                self.assertIn("1/4", bridge.session_budget_line("ticket"))
+
+    def test_observed_sessions(self):
+        self.assertEqual(bridge.observed_session("codex", '{"type":"thread.started","thread_id":"abc"}'), "abc")
+        self.assertEqual(bridge.observed_session("claude", '{"type":"result","session_id":"def"}'), "def")
+        self.assertIsNone(bridge.observed_session("codex", '{"thread_id":"untrusted"}'))
+        self.assertEqual(bridge.session_command("codex", ["codex", "exec", "--ephemeral", "--", "fix"], "abc"),
+                         ["codex", "exec", "resume", "abc", "--", "fix"])
+        self.assertEqual(bridge.session_command("claude", ["claude", "--", "fix"], "def"),
+                         ["claude", "--resume", "def", "--", "fix"])
 
     def test_failed_acceptance_marks_implementation_as_error(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -612,7 +717,9 @@ class ImplementAcceptanceTests(unittest.TestCase):
             repo = self.make_repo(home)
             usage_path = os.path.join(home, "usage.sqlite3")
             fail = [sys.executable, "-c", "import sys; sys.exit(3)"]
-            with mock.patch.object(bridge, "HOME", home), \
+            policy = json.dumps({"repo": repo, "branch": "work/test", "commands": [fail]})
+            with mock.patch.dict(os.environ, ORCHESTRATOR_POLICY=policy), \
+                    mock.patch.object(bridge, "HOME", home), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
                     mock.patch.object(bridge, "execute", side_effect=self.fake_execute):
                 result = bridge.call_tool("delegate_agent", {
