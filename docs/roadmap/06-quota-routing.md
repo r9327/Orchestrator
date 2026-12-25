@@ -14,12 +14,19 @@ Statut : préparation de développement ; aucun objectif ne doit être considér
 - Si une IA est indisponible, poursuivre avec l’autre en mode secours et contrôles locaux ; si aucune n’est disponible, sauvegarder et reprendre après la prochaine réinitialisation pertinente.
 - Conserver les connexions aux abonnements natifs ; aucun achat de crédits supplémentaire ; affichage lisible des disponibilités et raison du basculement.
 
+- Surveiller les deux rôles, y compris si c’est l’orchestrateur qui ne peut plus répondre. Le contrôleur local reprend le pilotage avec l’autre CLI sans attendre une instruction de l’IA indisponible ; distinguer quota, authentification, réseau et panne CLI.
+- En mode secours, la même IA peut planifier puis implémenter séquentiellement, sans faux audit indépendant ; signaler le contrôle croisé absent et appliquer les validations déterministes. Si les critères imposent un second avis, conserver le statut bloqué.
+- Au prévol, vérifier l’utilisation de l’authentification par abonnement ; refuser toute substitution nécessitant une API facturée ou une activation de dépenses supplémentaires. Si la date de reset est inconnue, attendre de manière bornée ou demander une indication manuelle.
+
 ## Critères d’acceptation
 
 - [ ] Tests simulés : deux IA disponibles, Claude limité, Codex limité, quota inconnu, une seule IA, les deux épuisées, réinitialisation, erreur non liée au quota.
 - [ ] Aucune inversion pendant une écriture active ; état et handoff préservés ; pas de tentatives répétitives avant un reset connu.
 - [ ] Un quota inconnu reste inconnu ; pas d’API non autorisée, pas de contournement des limites, pas de bascule vers une API facturée.
 - [ ] Exécution réelle avec les abonnements locaux lorsque possible, sinon limite clairement documentée.
+
+- [ ] Simulation de panne/quota du lead lui-même : reprise autonome avec l’autre IA ; mode secours sans prétendre avoir effectué une revue croisée.
+- [ ] Test de panne réseau/authentification distincte d’un quota, refus d’un mode facturé non autorisé, réinitialisation inconnue sans boucle de tentatives.
 
 ## Hors périmètre
 
