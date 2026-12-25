@@ -1,5 +1,9 @@
 # Agent orchestrator
 
+**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/audit-v1.md). The autonomous controller uses Codex and Claude Code only. Full certification is pending real subscription tests.
+
+## Original MCP bridge
+
 Use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The active orchestrator can route bounded tasks to its peers, ask for parallel advice, and review implementation changes in a separate Git worktree.
 
 **Website:** [aa-blinov.github.io/agent-orchestrator](https://aa-blinov.github.io/agent-orchestrator/) · [Русская версия](https://aa-blinov.github.io/agent-orchestrator/ru/)

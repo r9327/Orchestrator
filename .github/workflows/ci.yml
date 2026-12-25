@@ -30,3 +30,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Compile
         run: python -m compileall -q src scripts
+      - name: PowerShell launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-launcher.ps1

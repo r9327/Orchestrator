@@ -252,6 +252,9 @@ def run_batch(root, task, objective, batch, final):
         if state.get("phase") in ("blocked", "abandoned"):
             raise Blocked(state["phase"])
         roles = routing.choose(root, task, policy.get("independent", False))
+        if policy.get("report_progress"):
+            print(json.dumps(dict(task=task, phase=state.get("phase", "preflight"),
+                                  batch=state.get("index", 0), roles=roles)), flush=True)
         if roles["mode"] == "blocked":
             raise Blocked("No eligible provider combination")
         try:
