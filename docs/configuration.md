@@ -228,3 +228,20 @@ Unrelated ignored files are allowed. A conflicting ignored path is refused.
 After commit, unchanged temporary worktrees are removed without force. Review
 retained worktrees manually. A failed review or missing final CLI event is never
 accepted. The same subscription checks apply to direct Codex and Claude calls.
+
+## ECC
+
+The trusted workflow policy accepts `"ecc": "auto"` (default), `"off"` or
+`"required"`. This controls use of the installed advisory adapter. Only an
+explicit installation can fetch anything. Required mode blocks when advisory
+selection is unavailable. It never satisfies a required native capability.
+
+Inspect `ecc.mode` and `ecc_review` in task status. MISSING, DISABLED,
+NODE_UNAVAILABLE, UNSUPPORTED, DENIED, EXTERNAL_CONFIG and INCOMPATIBLE
+mean that no advisory is added. Detected overlapping plugins or skill files
+also suppress selection. Keep the native profiles free of unrelated automatic
+hooks and tools. The launcher cannot constrain arbitrary user-installed code.
+Native plugin installation, consent and invocation are separate. A configured
+plugin, agent, command or hook is never taken as execution evidence.
+No model override, background training, summaries or new MCP services are
+installed. The controller keeps its normal validation and review requirements.

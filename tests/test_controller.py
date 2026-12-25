@@ -228,3 +228,42 @@ class ControllerTests(unittest.TestCase):
             self.go()
         self.assertIn("exact test rule", prompts[0])
         self.assertNotIn("exact test rule", prompts[1])
+
+    def test_existing_receipts_survive_upgrade(self):
+        state = self.go()
+        state.pop("ecc", None)
+        state.pop("ecc_review", None)
+        state["audit"]["proof"] = b.fingerprint([state["workflow"], state["base"], state["tree"],
+            state.get("index", 0), state["environment"], state["validation"], state.get("checks", [])])
+        self.assertTrue(c.audit_passed(state))
+        state["ecc"] = {"mode": "ADVISORY"}
+        self.assertFalse(c.audit_passed(state))
+
+    @unittest.skipUnless(os.environ.get("ORCH_TEST_ECC_ZIP"), "Requires pinned ECC archive")
+    def test_ecc_correct_and_review(self):
+        from src import capabilities, ecc_install
+        self.answers = ["no", "yes"]
+        with patch.object(Path, "home", return_value=Path(b.HOME)), \
+                patch.dict(os.environ, CODEX_HOME=str(Path(b.HOME) / ".codex"),
+                           CLAUDE_CONFIG_DIR=str(Path(b.HOME) / ".claude")), \
+                patch.object(capabilities, "_rank", wraps=capabilities._rank) as rank:
+            ecc_install.manage("install", Path(os.environ["ORCH_TEST_ECC_ZIP"]))
+            state = c.run(self.repo, "ticket", "Add python tests for authentication security feature")
+            rank.assert_called_once()
+        prompts = [call.args[1] for call in b.execute.call_args_list]
+        self.assertEqual(len(prompts), 4)
+        self.assertIn("search for existing solutions", prompts[0])
+        self.assertIn("Explicit is Better", prompts[1])
+        self.assertIn("high-risk areas", prompts[-1])
+        self.assertTrue(c.audit_passed(state))
+        state["ecc_review"] = {}
+        self.assertFalse(c.audit_passed(state))
+
+    def test_preflight_sends_status_not_raw_logs(self):
+        self.policy.update(checks=[dict(name="check", stage="before", argv=[
+            sys.executable, "-c", "print('private-raw-log' * 100)"])])
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+        self.go()
+        prompts = [call.args[1] for call in b.execute.call_args_list]
+        self.assertIn('["check", "PASS"]', prompts[0])
+        self.assertFalse(any("private-raw-log" in prompt for prompt in prompts))

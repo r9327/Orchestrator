@@ -5,7 +5,56 @@ en livraison autonome sur Atlas Doctor avant d’avoir établi les preuves manqu
 Aucun fichier Atlas n’a été modifié. Ne pas copier de jeton ou de configuration
 personnelle vers GitHub Actions.
 
-## Comparaison contrôlée Linux
+## Lot ECC sur la branche de certification
+
+**V1 non certifiée.** Le classement local ECC fonctionne. Les CLI natives en
+binôme, les hooks approuvés et la réduction des tokens restent à démontrer.
+Voir [l’audit et les limites](ecc-audit.md).
+
+Les 102 tests Linux passent avec ORCH_TEST_ECC_ZIP, ainsi que compileall.
+PowerShell 7.7.1 sous Linux a exécuté le parcours installation, mise à jour,
+prompt unique, secours simulé, reprise sans appel supplémentaire, rejet du
+profil modifié et désinstallation. Le ZIP officiel a été téléchargé, vérifié
+et utilisé localement. Un témoin Codex 0.172.0-alpha.2 sur dépôt jetable a
+échoué (code 1, HTTP 451, authentification), malgré un état ChatGPT connecté.
+Le premier relevé a échoué à afficher les compteurs absents. Une seconde
+tentative a confirmé l’échec, aucun compteur exploitable. Claude et Graphify
+sont absents de cet hôte. Windows avec abonnements, exécution native des
+plugins, quotas, basculement réel, Graphify et livraison cible restent NOT_RUN.
+
+### Mesures par rapport à daeda77
+
+Cinq répétitions alternées par version et scénario sous Linux, Python 3.12.14,
+Git 2.56.1, Node 24.22.3. Chaque exécution démarre un processus neuf et le
+même script candidat dans le répertoire de la version mesurée. Utiliser
+`python -B scripts/benchmark.py`, puis `--correction` et `--preflight`
+séparément. Catalogue déjà installé dans un HOME isolé, sans téléchargement.
+Classement ECC réel, services simulés, même règle de 8 000 caractères plus
+suffixe, même commande d’acceptation, même résultat Git vérifié. Les 30
+exécutions ont abouti. Les hooks et sous-agents sont désactivés.
+
+| Médianes avant / après | Simple | Correction | Prévol avec sortie de 2 048 caractères |
+|---|---:|---:|---:|
+| Temps du contrôleur (ms) | 608 / 831 | 959 / 1132 | 639 / 943 |
+| CPU contrôleur (ms) | 139 / 294 | 243 / 339 | 154 / 304 |
+| CPU total avec enfants (ms) | 760 / 925 | 1024 / 1242 | 786 / 1079 |
+| Pic RSS Python (Kio) | 26012 / 26940 | 25332 / 26928 | 25332 / 26928 |
+| Caractères dans les prompts | 17374 / 17228 | 17828 / 17603 | 19632 / 17376 |
+| Appels simulés | 3 / 3 | 4 / 4 | 3 / 3 |
+| Commandes Git | 66 / 66 | 90 / 90 | 69 / 69 |
+| Copies de la règle | 2 / 2 | 2 / 2 | 2 / 2 |
+
+CPU total par différence de RUSAGE_CHILDREN autour de chaque processus entier,
+préparation et nettoyage inclus. Le pic RSS exclut les enfants. Le ZIP évite
+le balayage séquentiel du prototype tar.gz. Le contrôle d’intégrité et Node
+restent un surcoût. Les gains de texte viennent du raccourcissement des prompts
+et de la suppression des journaux bruts au prévol. Aucune mesure des lectures
+internes, des tokens d’entrée, de cache ou de sortie, ni de la qualité réelle
+des modèles. L’objectif de 70–80 % n’est pas démontré.
+
+## Historique antérieur à ECC
+
+### Comparaison contrôlée Linux
 
 Référence 5362e4e et révision ced0f29. Cinq répétitions alternées par version
 et par scénario sous Python 3.12. Le même dépôt jetable, la même consigne, le même

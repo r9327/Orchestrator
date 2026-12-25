@@ -28,7 +28,7 @@ def peak_kib():
     return rss // 1024 if sys.platform == "darwin" else rss
 
 
-def measure(correction):
+def measure(correction, preflight=False):
     sys.path[:0] = [os.getcwd(), str(Path.cwd() / "tests")]
     from test_controller import ControllerTests, b
 
@@ -38,6 +38,10 @@ def measure(correction):
         rule = "R" * 8000 + "exact test rule"
         Path(case.repo, "AGENTS.md").write_text(rule)
         b.git(case.repo, "commit", "-am", "rules")
+        if preflight:
+            case.policy.update(checks=[dict(name="fixture", stage="before", argv=[
+                sys.executable, "-c", "print('x' * 2048)"])])
+            os.environ["ORCHESTRATOR_POLICY"] = json.dumps(case.policy)
         if correction:
             case.answers = ["no", "yes"]
         execute = b.execute.side_effect
@@ -56,6 +60,7 @@ def measure(correction):
             if result["delivery"] != "COMMITTED" or Path(case.repo, "answer").read_text() != "yes":
                 raise RuntimeError("Workload did not complete")
             return dict(simulated=True, correction=correction, elapsed_ms=round(elapsed * 1000),
+                        ecc=result.get("ecc", {}).get("mode", "NOT_INSTALLED"),
                         controller_cpu_ms=round(used * 1000), peak_kib=peak_kib(),
                         git_commands=sum(c.args[0][0] == "git" for c in commands.call_args_list),
                         calls=len(prompts), characters=sum(map(len, prompts)),
@@ -67,4 +72,6 @@ def measure(correction):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--correction", action="store_true")
-    print(json.dumps(measure(parser.parse_args().correction)))
+    parser.add_argument("--preflight", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(measure(args.correction, args.preflight)))

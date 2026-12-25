@@ -1,6 +1,8 @@
 # Lot 12 — Intégrer ECC à Orchestrator avant la certification V1
 
-Statut : cahier des charges révisé, intégration non réalisée et non certifiée.
+Statut : intégration locale sélective en brouillon. [Audit](../ecc-audit.md)
+et [mesures](../certification-v1.md) disponibles. Plugins natifs non attestés,
+certification suspendue. Les cases composites restent ouvertes sans preuve complète.
 Les PR #10 et #11 sont déjà fusionnées : leurs garanties restent des critères
 obligatoires. Le développement complémentaire est porté par #12, basée sur
 le pilote #9, sans réécriture ni réouverture des PR fusionnées.

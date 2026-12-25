@@ -8,7 +8,9 @@ $existing = Join-Path $root '.codex/config.toml'
 New-Item -ItemType Directory -Force -Path (Split-Path $existing) | Out-Null
 Set-Content -LiteralPath $existing -Value '# existing'
 foreach ($i in 1,2) {
-    & pwsh -NoProfile -File $launcher -Install
+    $options = @('-Install')
+    if ($env:ORCH_TEST_ECC_ZIP) { $options += @('-EccArchive', $env:ORCH_TEST_ECC_ZIP) }
+    & pwsh -NoProfile -File $launcher @options
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $managed)) { throw 'Install failed' }
 }
 & pwsh -NoProfile -File $managed -Help
@@ -19,7 +21,9 @@ git init -q -b work/demo $repo
 git -C $repo -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm seed
 @{ repo=$repo; branch='work/demo'; paths=@('sample.py'); commands=@(,@('python','--version')) } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $policy -Encoding utf8
-& pwsh -NoProfile -File $managed -Repo $repo -Policy $policy -Branch work/demo -DryRun
+& pwsh -NoProfile -File $launcher -Install -Policy $policy
+if ($LASTEXITCODE -ne 0) { throw 'Profile install failed' }
+& pwsh -NoProfile -File $managed -Prompt 'Create sample.py' -DryRun
 if ($LASTEXITCODE -ne 0) { throw 'Dry run failed' }
 # Keep fixture scripts and their database entirely inside the disposable checkout.
 $copy = Join-Path $root 'pilot'
@@ -53,18 +57,28 @@ print(json.dumps({"type":"turn.completed"}))
 git -C $repo add exec
 git -C $repo -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
 $pilot = Join-Path $copy 'Orchestrator.ps1'
-$run = @('-NoProfile','-File',$pilot,'-Repo',$repo,'-Branch','work/demo','-Policy',$policy,'-Prompt','Create sample.py')
+& pwsh -NoProfile -File $pilot -Install -Policy $policy
+if ($LASTEXITCODE -ne 0) { throw 'Pilot install failed' }
+& pwsh -NoProfile -File $pilot -Install
+if ($LASTEXITCODE -ne 0) { throw 'Profile update failed' }
+$run = @('-NoProfile','-File',$managed,'-Prompt','Create sample.py')
 $output = & pwsh @run
 if ($LASTEXITCODE -ne 0) { throw 'Fixture run failed' }
 $result = $output[-1] | ConvertFrom-Json
+if ($result.status.ecc.mode -ne 'ADVISORY' -or $result.status.ecc.selected.dev -notcontains 'python-patterns') { throw 'ECC missing' }
 if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'rescue') { throw 'Unexpected result' }
 & pwsh @run -Resume $result.task
 if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 3) { throw 'Resume repeated work' }
 if ((Get-Content (Join-Path $repo 'sample.py')) -ne 'value = 42') { throw 'Wrong staged file' }
 
 
-foreach ($i in 1,2) {
-    & pwsh -NoProfile -File $launcher -Uninstall
+Add-Content -LiteralPath $policy -Value ' '
+& pwsh @run -DryRun
+if ($LASTEXITCODE -ne 3) { throw 'Changed policy accepted' }
+
+Move-Item -LiteralPath $policy -Destination "$policy.saved"
+foreach ($item in $managed,$launcher) {
+    & pwsh -NoProfile -File $item -Uninstall
     if ($LASTEXITCODE -ne 0 -or (Test-Path $managed)) { throw 'Uninstall failed' }
 }
 if ((Get-Content $existing) -ne '# existing') { throw 'Configuration changed' }

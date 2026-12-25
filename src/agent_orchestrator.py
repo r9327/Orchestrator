@@ -543,7 +543,8 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
         return 130, "", "Cancelled"
     env = (env or os.environ).copy()
     env.pop("ORCHESTRATOR_POLICY", None)
-    env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1")
+    env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
+               ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
     proc = launch(argv, cwd, env, request_id, separate)
     readers = []
     for stream in (proc.stdout, proc.stderr):
@@ -1428,8 +1429,9 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     validation_report = []
     if source_branch != authorized:
         raise RuntimeError("Source branch not authorized")
-    augmented = task + "\n\nWork in this worktree only. Do not push, merge, or alter other worktrees. Do not commit; leave changes for the orchestrator to review. Summarize implementation and checks."
+    augmented = task + "\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits and checks."
     previous = progress(task_id)
+    roles = previous.get("roles", {})
     index = previous.get("index", 0)
     if "identity" not in previous:
         previous = {}
@@ -1491,13 +1493,21 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             if snapshot(run_git, worktree, base, branch) != start_tree:
                 raise RuntimeError("Preflight changed the checkout")
         context = validation.context(worktree, policy, base)
-        context_hash = fingerprint(context)
+        from . import capabilities
+        objective = planner.objective if planner else task
+        receipt, tips = capabilities.guidance(worktree, [agent, roles.get("lead", agent)],
+                                              config, objective, previous.get("ecc"))
+        if receipt != previous.get("ecc"):
+            progress(task_id, ecc=receipt)
+        developer_context = context + ("\n" + tips["dev"] if "dev" in tips else "")
+        context_hash = fingerprint(developer_context)
         resumed = previous.get("session") and previous.get("context_hash") == context_hash
         if not resumed:
-            augmented += "\n" + context
-        augmented += "\nPreflight data: " + json.dumps([
-            (r["name"], r["status"]) for r in validation_report])
-        request_hash = fingerprint([task, agent, profile, context])
+            augmented += "\n" + developer_context
+        evidence = [(r["name"], r["status"]) for r in validation_report]
+        if evidence:
+            augmented += "\nCheck data: " + json.dumps(evidence)
+        request_hash = fingerprint([task, agent, profile, developer_context])
         if (previous.get("phase") == "checking"
                 and previous.get("request_hash") == request_hash
                 and previous.get("exit_code") == 0
@@ -1505,7 +1515,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             code, output = 0, "Recovered completed CLI call. Review the saved worktree."
         else:
             if planner:
-                instructions = planner(worktree, context, validation_report)
+                instructions = planner(worktree, context, evidence, tips)
                 if not resumed or previous.get("plan") != instructions:
                     augmented += "\nPlan: " + instructions
             reserve_agent_calls(task_id, [agent])
