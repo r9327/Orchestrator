@@ -69,9 +69,9 @@ def record(agent, reason, reset=None, now=None):
         db.execute("INSERT OR REPLACE INTO availability VALUES(?,?,?,?)", (agent, reason, reset, now))
 
 
-def observe(agent, code, output):
+def observe(agent, code, output, events=None):
     reason, reset = (classify(output) if code else None), None
-    for event in bridge.json_events(output):
+    for event in bridge.json_events(output) if events is None else events:
         error = event.get("error")
         info = event.get("rate_limit_info")
         if isinstance(error, dict) and error.get("type") == "usage_limit_reached":
