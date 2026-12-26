@@ -24,3 +24,36 @@ Orchestrator connaît toutes les fenêtres de quota effectivement exposées par 
 - Tests de fixtures conformes aux versions des CLI, multi-fenêtres simultanées, 5h expirée avec hebdomadaire encore épuisée, quota quotidien présent/absent, limites par modèle et partagées, warning vs rejet, événements mixtes/partiels/périmés, reset absent, changement de compte, perte de réseau, deux fournisseurs bloqués, reprise et migration, absence de facturation et de génération pour lecture. Tester aussi les rôles et audit indépendant de #14.
 - Mesurer coût réel de collecte (appels techniques, CPU/RAM, latence, lectures). Pas de surcoût systématique injustifié ; comparer avec #14. Vérifier par essai natif Windows authentifié quand accessible, sans forcer l'épuisement du quota. Toute donnée ou capacité non prouvée doit rester NOT_RUN/UNKNOWN, pas PASS par simulation.
 - Audit indépendant final sept axes, tests locaux complets, compilation, une CI finale Ubuntu/Windows sur le bon SHA ; rapport avant/après documentant versions, sources et limites. Pas de fusion automatique, aucune modification de main ou d'Atlas.
+
+
+## Cas limites obligatoires et critères de non-régression (addendum)
+
+### Exactitude des compteurs et identité
+- Tenir compte de la consommation hors Orchestrator (terminal, IDE, autre dépôt, appareil ou produit partageant réellement la même enveloppe) via les observations natives du compte ; les compteurs locaux ne sont qu'un historique partiel. Une réinitialisation ne doit pas être extrapolée à partir du dernier appel ni des tokens cumulés. Signaler l'ancienneté de la donnée et le périmètre réellement observé.
+- Garder les dates en UTC/epoch, afficher en heure locale avec date explicite, tester changement de fuseau, heure d'été, horloge décalée, unités secondes/millisecondes selon contrat documenté. Détecter chiffres hors plage, valeur nulle, 0 % réel, 100 %, arrondis et schéma inconnu ; ne jamais interpréter null comme zéro. Distinguer quota d'abonnement, limitation temporaire de débit/concurrence, surcharge du serveur et restriction du compte.
+- Détecter versions et capacités des CLI ; accepter les champs inconnus sans casser les autres fenêtres. Tester anciennes versions, données partielles, signal natif contradictoire, lecture refusée/auth expirée et réponse trop lente. Priorité aux observations valides et récentes selon leur portée ; aucune mise à jour périmée ne débloque une limite active.
+
+### Continuité et anticipation
+- Réserver une marge raisonnable pour l'audit indépendant sans prétendre connaître le coût futur d'une tâche. Si l'historique natif pertinent permet une estimation, la distinguer explicitement des mesures et l'utiliser seulement pour départager les routes sûres. Aucun seuil magique ni changement de modèle/effort non autorisé. Si les deux fournisseurs disposent de marge comparable, privilégier la continuité de la session/du rôle plutôt qu'une rotation permanente. Mesurer le surcoût de chaque basculement.
+- Contrôler le quota et la disponibilité avant chaque appel IA significatif en réutilisant l'état frais, notamment plan, développement, correction et audit ; ne jamais supprimer une validation ou un audit pour économiser un quota. Cas critique : quota atteint après édition, pendant tests, entre validation et audit ou pendant audit. Conserver l'état exact et réutiliser seulement les preuves valides ; ne jamais appliquer, valider ou soumettre une modification non certifiée par les contrôles requis. Aucun double appel, commit ou push lors de la reprise. Ne pas traiter la perte de quota comme un échec du code.
+- En cas d'épuisement simultané, proposer une attente/réactivation automatique bornée dans le processus déjà lancé quand un reset fiable est connu et la politique l'autorise, sans retenir de verrou Git pendant l'attente. Après échéance, contrôler les fenêtres applicables, l'état Git et la validité des preuves avant de repartir. Si processus fermé, échéance inconnue, compte déconnecté ou attente maximale atteinte, enregistrer un point de reprise et indiquer précisément l'action nécessaire. Respecter l'interruption utilisateur. Aucun service en arrière-plan ni boucle infinie.
+- Plusieurs instances ou dépôts peuvent utiliser le même compte : mutualiser l'observation et la limitation locale des rafraîchissements au niveau compte dans SQLite, transactions courtes et atomiques ; ne pas tenir de verrou pendant les I/O réseau ou attente de quota. Éviter les démarrages simultanés contradictoires à l'intérieur du périmètre déjà géré, sans construire de système de réservation distribué ni prétendre maîtriser les usages externes. Traiter les courses et modifications de compte sans réutiliser les données de l'ancien abonnement.
+- Affichage compact : pour chaque fenêtre, statut, utilisation connue, heure de reset si connue et heure du dernier relevé ; cause du choix, phase sauvegardée et heure de prochaine vérification. Pas de pourcentage de quota inventé, ni collecte de secrets ou de journal de conversation. Les statistiques existantes détaillent les basculements, appels évités, temps d'attente et reprises sans ajouter de second système de télémétrie.
+
+### Scénarios de recette exigés
+| Scénario | Verdict attendu |
+|---|---|
+| 5 h réinitialisée, semaine toujours épuisée | Fournisseur bloqué pour la portée concernée |
+| Quota hebdomadaire proche de la limite, 5 h disponible | Anticipation raisonnée sans bloquer abusivement ni perdre le relecteur |
+| Utilisation externe après dernier relevé | Actualisation native si accessible ; abandon de la confiance dans la mesure périmée |
+| Avertissement non bloquant puis refus pendant développement | Préservation du worktree, basculement au point sûr, validation complète |
+| Relecteur indisponible après validation | Pas de livraison si audit indépendant requis ; reprise de l'audit quand disponible |
+| Deux fournisseurs épuisés, échéances différentes | Attente jusqu'à la prochaine disponibilité réellement vérifiable, pas de relances IA en boucle |
+| Reset manquant, ancien CLI ou lecture en échec | UNKNOWN/STALE explicite, secours permis seulement selon les garanties existantes |
+| Interruption avant/après reset, reprise d'un autre processus | Pas de perte d'état, double livraison ou appel déjà comptabilisé normalisé à tort |
+| Deux dépôts, compte partagé, mises à jour concurrentes | Pas d'écrasement de blocage plus récent, I/O de quota regroupées si possible |
+| Changement de compte, fuseau/heure système, valeurs 0/100/null | État isolé, échéances cohérentes et aucune fausse disponibilité |
+| Crédits d'appoint proposés ou facturation inconnue | Aucun achat ou appel payant implicite ; blocage selon politique |
+
+## Périmètre strict
+Tout ajout doit réutiliser les capacités existantes et résoudre un scénario prouvé. Pas de refonte du contrôleur, de nouvelle dépendance, de service, d'interface graphique, de moteur d'estimation IA, de scraping ou de système de facturation. Si un mécanisme n'est pas accessible via la version native et l'abonnement, consigner la limitation au lieu de créer un contournement fragile. Ne pas modifier le plan de #14 ni main. Certifier séparément la logique locale et sa compatibilité native en conditions réelles.
