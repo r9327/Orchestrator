@@ -686,10 +686,10 @@ def agent_parser(agent):
     return AGENTS.get(agent, {}).get("parser", agent)
 
 
-def extract_usage(agent, output):
+def extract_usage(agent, output, events=None):
     """Возвращает человекочитаемый ответ и только те счётчики, что сообщил CLI."""
     parser = agent_parser(agent)
-    events = json_events(output)
+    events = json_events(output) if events is None else events
     usage = None
     texts = []
     if parser == "codex":
@@ -733,10 +733,10 @@ def extract_usage(agent, output):
         output = prefix + "\n".join(text.strip() for text in texts if text.strip())
     return output, usage
 
-def agent_exit_status(agent, return_code, output):
+def agent_exit_status(agent, return_code, output, events=None):
     """Trust structured CLI failure status even when the CLI exits zero."""
     parser = agent_parser(agent)
-    events = json_events(output)
+    events = json_events(output) if events is None else events
     if parser == "agy":
         for event in reversed(events):
             if "status" not in event and "error" not in event and "finished_reason" not in event:
@@ -1046,20 +1046,21 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     timed_out = False
     try:
         code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event)
-        code = agent_exit_status(agent, code, output)
     except subprocess.TimeoutExpired as exc:
         code, timed_out = 124, True
         output = (exc.output or b"").decode("utf-8", "replace") + "\nTimed out"
+    events = json_events(output)
+    code = agent_exit_status(agent, code, output, events)
     expired = code and any(m in output.lower() for m in (
         "session not found", "no conversation found", "thread not found"))
     if agent in routing.AGENTS and code != 130 and not expired:
-        routing.observe(agent, code, output)
+        routing.observe(agent, code, output, events)
     if checkpoint is not None:
-        session = observed_session(agent, output) or checkpoint.get("session")
+        session = observed_session(agent, output, events) or checkpoint.get("session")
         if expired:
             session = None
         progress(task_id, session=session)
-    output, usage = extract_usage(agent, output)
+    output, usage = extract_usage(agent, output, events)
     saved = False
     if not defer_store:
         try:
@@ -1285,8 +1286,8 @@ def session_command(agent, argv, session):
     return argv
 
 
-def observed_session(agent, output):
-    for event in json_events(output):
+def observed_session(agent, output, events=None):
+    for event in json_events(output) if events is None else events:
         value = None
         if agent == "codex" and event.get("type") == "thread.started":
             value = event.get("thread_id")

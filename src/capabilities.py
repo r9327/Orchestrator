@@ -40,6 +40,11 @@ def inventory(root, agent, requests):
     result = {}
     if not requests:
         return result
+    if agent not in ("codex", "claude"):
+        raise ValueError("Unknown provider")
+    if all(key.startswith("tool:") and key[5:] not in ("", ".", "..")
+           and Path(key[5:]).name == key[5:] for key in requests):
+        return {key: "AVAILABLE" if shutil.which(key[5:]) else "MISSING" for key in requests}
     try:
         if agent == "codex":
             config = Path(os.environ.get("CODEX_HOME", home / ".codex"))
