@@ -16,22 +16,29 @@ def context(root, policy, base):
     for pattern, rule in data.get("scoped_rules", {}).items():
         if any(fnmatchcase(p.replace("\\", "/"), pattern) for p in paths):
             rules.append(rule)
+    parents = set()
     for candidate in ["AGENTS.md", *paths]:
         path = (root / candidate).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Candidate outside repository")
         parent = path if path.is_dir() else path.parent
-        while parent.is_relative_to(root):
+        while parent.is_relative_to(root) and parent not in parents:
+            parents.add(parent)
             rule = parent / "AGENTS.md"
             if rule.is_file():
                 rules.append(str(rule.relative_to(root)))
             parent = parent.parent
     sections = ["Base " + base, "Scope " + json.dumps(paths)]
-    for name in dict.fromkeys(rules):
+    if data.get("criteria"):
+        sections.append("Acceptance criteria " + json.dumps(data["criteria"]))
+    loaded = set()
+    for name in rules:
         path = (root / name).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Rule outside repository")
-        sections.append(name + "\\n" + path.read_bytes().decode("utf-8"))
+        if path not in loaded:
+            loaded.add(path)
+            sections.append(name + "\\n" + path.read_bytes().decode("utf-8"))
     return "\\n".join(sections)
 
 
@@ -65,6 +72,12 @@ def freeze(policy):
             not isinstance(glob, str) or not glob or not isinstance(rule, str) or not rule
             or Path(rule).anchor or ".." in Path(rule).parts for glob, rule in scoped.items()):
         raise ValueError("Expected scoped_rules mapping globs to relative rule files")
+    criteria = data.get("criteria")
+    if criteria is not None and (not isinstance(criteria, list) or not criteria
+                                 or not all(isinstance(item, str) and item.strip() for item in criteria)):
+        raise ValueError("Expected nonempty acceptance criteria")
+    if data.get("planning", "auto") not in ("auto", "full"):
+        raise ValueError("Expected planning auto or full")
     checks = data.get("checks", [])
     seen = set()
     commands = {tuple(argv) for argv in data.get("commands", [])}

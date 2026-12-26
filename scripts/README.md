@@ -1,3 +1,12 @@
-# Scripts
+# Local scripts
 
-The project has no separate scripts. The MCP server is the directly executable Python file in `src/`.
+- codex_plugin_mcp.py starts the shared stdio MCP engine.
+- test-launcher.ps1 exercises the install, prompt, rescue, resume and removal path
+  with native processes and simulated provider responses.
+- native_evidence.py reads receipts and reported counters without printing prompts
+  or native session IDs.
+- benchmark.py measures an isolated simulated controller lot with real Git and
+  validation. --bounded supplies explicit criteria, --complex uses two files,
+  --correction forces a failed check before recovery, --resume confirms that a
+  second invocation adds no provider call. --preflight adds a deterministic check.
+  This script does not invoke an AI service or measure provider tokens.

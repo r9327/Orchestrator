@@ -13,11 +13,11 @@ def read_config(path):
     if not path.is_file():
         return {}
     stat = path.stat()
-    return _catalog(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    return _catalog(path, stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
 
 
 @lru_cache(maxsize=24)
-def _catalog(path, mtime, size, inode):
+def _catalog(path, mtime, size, inode, ctime):
     # Cache only capability names and activation flags, never tokens or command arguments.
     raw = path.read_text(encoding="utf-8-sig")
     value = tomllib.loads(raw) if path.suffix == ".toml" else json.loads(raw)
@@ -45,27 +45,27 @@ def inventory(root, agent, requests):
     if all(key.startswith("tool:") and key[5:] not in ("", ".", "..")
            and Path(key[5:]).name == key[5:] for key in requests):
         return {key: "AVAILABLE" if shutil.which(key[5:]) else "MISSING" for key in requests}
+    kinds = {key.partition(":")[0] for key in requests}
+    servers, plugins = {}, {}
     try:
         if agent == "codex":
             config = Path(os.environ.get("CODEX_HOME", home / ".codex"))
-            user = read_config(config / "config.toml")
-            local = read_config(root / ".codex/config.toml")
-            servers = {**user.get("mcp_servers", {}), **local.get("mcp_servers", {})}
-            plugins = {**user.get("plugins", {}), **local.get("plugins", {})}
+            if kinds & {"mcp", "plugin"}:
+                for path in (config / "config.toml", root / ".codex/config.toml"):
+                    data = read_config(path)
+                    servers.update(data.get("mcp_servers", {}))
+                    plugins.update(data.get("plugins", {}))
             skills = [home / ".agents/skills", root / ".agents/skills", config / "skills"]
         elif agent == "claude":
             config = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
-            servers = {}
-            if any(name.startswith("mcp:") for name in requests):
+            if "mcp" in kinds:
                 for path in (home / ".claude.json", root / ".mcp.json"):
                     servers.update(read_config(path).get("mcpServers", {}))
-            plugins = {}
-            for path in (config / "settings.json", root / ".claude/settings.json",
-                         root / ".claude/settings.local.json"):
-                plugins.update(read_config(path).get("enabledPlugins", {}))
+            if "plugin" in kinds:
+                for path in (config / "settings.json", root / ".claude/settings.json",
+                             root / ".claude/settings.local.json"):
+                    plugins.update(read_config(path).get("enabledPlugins", {}))
             skills = [config / "skills", root / ".claude/skills"]
-        else:
-            raise ValueError("Unknown provider")
     except (OSError, ValueError, TypeError):
         return {key: "UNVERIFIED" for key in requests}
     for key in requests:

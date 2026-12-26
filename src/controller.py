@@ -5,7 +5,7 @@ import time
 from urllib.parse import quote
 
 from . import agent_orchestrator as bridge
-from . import routing, capabilities
+from . import routing, capabilities, validation
 
 
 class Blocked(RuntimeError):
@@ -32,16 +32,21 @@ def plan(task, roles, objective):
         if policy.get("capabilities"):
             manifest = capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
             context += "\nLocal capabilities: " + json.dumps(manifest, sort_keys=True)
-        key = bridge.fingerprint([objective, context, state["identity"], evidence])
+        criteria = policy.get("criteria", [])
+        inline = (policy.get("planning", "auto") != "full" and len(policy["paths"]) == 1
+                  and len(policy.get("batches", [""])) == 1 and not policy.get("publish")
+                  and roles["mode"] == "pair" and bool(criteria))
+        key = bridge.fingerprint([objective, context, state["identity"], evidence, inline, criteria])
         if state.get("plan_key") == key:
             return state["plan"]
         prompt = "Plan read-only. Short plan only. No secrets or delegation.\n" + objective + "\n" + context
         if evidence:
             prompt += "\nCheck data: " + json.dumps(evidence)
-        result = research(roles["lead"], prompt, cwd, task)
-        if not result or len(result) > 4000:
+        result = ("Before editing, form a brief plan against these approved acceptance criteria. "
+                  "Implement only the authorized file, run the approved checks, and leave the diff for review.") if inline else research(roles["lead"], prompt, cwd, task)
+        if not result or (not inline and len(result) > 4000):
             raise Blocked("Invalid plan")
-        bridge.progress(task, plan_key=key, plan=result)
+        bridge.progress(task, plan_key=key, plan=result, planning="inline" if inline else "separate")
         return result
     return prepare
 
@@ -90,10 +95,12 @@ def review(task, roles, objective):
                         roles["lead"])
         independent = reviewer != state["agent"]
         policy = json.loads(os.environ["ORCHESTRATOR_POLICY"])
-        if not independent and policy.get("independent"):
-            raise Blocked("Independent review required")
+        if not independent and (policy.get("independent") or state.get("planning") == "inline"):
+            raise Blocked("Independent review required; progress preserved")
         evidence = {"tree": tree, "base": state["base"], "tests": state["validation"],
                     "checks": state.get("checks", []), "criteria": objective}
+        if policy.get("criteria"):
+            evidence["acceptance_criteria"] = policy["criteria"]
         receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
         if checklist:
             evidence["advisory"] = checklist
@@ -235,6 +242,7 @@ def run_batch(root, task, objective, batch, final):
     policy = json.loads(os.environ["ORCHESTRATOR_POLICY"])
     if not objective.strip() or not policy.get("paths"):
         raise Blocked("Require objective, candidate paths and full final profile")
+    validation.freeze(json.dumps(policy))
     commands = bridge.validate_acceptance(policy["commands"])
     authorized, _ = bridge.approved_policy(root, commands)
     if os.environ.get("ORCHESTRATOR_CHILD"):
