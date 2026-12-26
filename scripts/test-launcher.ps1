@@ -8,9 +8,7 @@ $existing = Join-Path $root '.codex/config.toml'
 New-Item -ItemType Directory -Force -Path (Split-Path $existing) | Out-Null
 Set-Content -LiteralPath $existing -Value '# existing'
 foreach ($i in 1,2) {
-    $options = @('-Install')
-    if ($env:ORCH_TEST_ECC_ZIP) { $options += @('-EccArchive', $env:ORCH_TEST_ECC_ZIP) }
-    & pwsh -NoProfile -File $launcher @options
+    & pwsh -NoProfile -File $launcher -Install
     if ($LASTEXITCODE -ne 0 -or !(Test-Path $managed)) { throw 'Install failed' }
 }
 & pwsh -NoProfile -File $managed -Help
@@ -23,7 +21,7 @@ git -C $repo -c user.name=Test -c user.email=test@example.invalid commit --allow
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $policy -Encoding utf8
 & pwsh -NoProfile -File $launcher -Install -Policy $policy
 if ($LASTEXITCODE -ne 0) { throw 'Profile install failed' }
-& pwsh -NoProfile -File $managed -Prompt 'Create sample.py' -DryRun
+& pwsh -NoProfile -File $managed -Prompt 'Create authentication sample.py' -DryRun
 if ($LASTEXITCODE -ne 0) { throw 'Dry run failed' }
 # Keep fixture scripts and their database entirely inside the disposable checkout.
 $copy = Join-Path $root 'pilot'
@@ -43,7 +41,7 @@ with open(os.environ["FIXTURE_COUNT"], "a") as log:
     print("call", file=log)
 if "workspace-write" in sys.argv:
     Path("sample.py").write_text("value = 42")
-result = "Create sample.py"
+result = "Create authentication sample.py"
 prompt = sys.argv[-1]
 if prompt.startswith("Read-only technical audit"):
     import subprocess
@@ -61,11 +59,11 @@ $pilot = Join-Path $copy 'Orchestrator.ps1'
 if ($LASTEXITCODE -ne 0) { throw 'Pilot install failed' }
 & pwsh -NoProfile -File $pilot -Install
 if ($LASTEXITCODE -ne 0) { throw 'Profile update failed' }
-$run = @('-NoProfile','-File',$managed,'-Prompt','Create sample.py')
+$run = @('-NoProfile','-File',$managed,'-Prompt','Create authentication sample.py')
 $output = & pwsh @run
 if ($LASTEXITCODE -ne 0) { throw 'Fixture run failed' }
 $result = $output[-1] | ConvertFrom-Json
-if ($result.status.ecc.mode -ne 'ADVISORY' -or $result.status.ecc.selected.dev -notcontains 'python-patterns') { throw 'ECC missing' }
+if ($result.status.ecc_review.mode -ne 'ADVISORY' -or $result.status.ecc_review.selected -notcontains 'security') { throw 'ECC missing' }
 if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'rescue') { throw 'Unexpected result' }
 & pwsh @run -Resume $result.task
 if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 3) { throw 'Resume repeated work' }

@@ -60,7 +60,7 @@ def measure(correction, preflight=False):
             if result["delivery"] != "COMMITTED" or Path(case.repo, "answer").read_text() != "yes":
                 raise RuntimeError("Workload did not complete")
             return dict(simulated=True, correction=correction, elapsed_ms=round(elapsed * 1000),
-                        ecc=result.get("ecc", {}).get("mode", "NOT_INSTALLED"),
+                        ecc=result.get("ecc_review", result.get("ecc", {})).get("mode", "NOT_INSTALLED"),
                         controller_cpu_ms=round(used * 1000), peak_kib=peak_kib(),
                         git_commands=sum(c.args[0][0] == "git" for c in commands.call_args_list),
                         calls=len(prompts), characters=sum(map(len, prompts)),

@@ -239,22 +239,13 @@ class ControllerTests(unittest.TestCase):
         state["ecc"] = {"mode": "ADVISORY"}
         self.assertFalse(c.audit_passed(state))
 
-    @unittest.skipUnless(os.environ.get("ORCH_TEST_ECC_ZIP"), "Requires pinned ECC archive")
-    def test_ecc_correct_and_review(self):
-        from src import capabilities, ecc_install
+    def test_selective_review_after_correction(self):
         self.answers = ["no", "yes"]
-        with patch.object(Path, "home", return_value=Path(b.HOME)), \
-                patch.dict(os.environ, CODEX_HOME=str(Path(b.HOME) / ".codex"),
-                           CLAUDE_CONFIG_DIR=str(Path(b.HOME) / ".claude")), \
-                patch.object(capabilities, "_rank", wraps=capabilities._rank) as rank:
-            ecc_install.manage("install", Path(os.environ["ORCH_TEST_ECC_ZIP"]))
-            state = c.run(self.repo, "ticket", "Add python tests for authentication security feature")
-            rank.assert_called_once()
+        state = c.run(self.repo, "ticket", "Repair authentication")
         prompts = [call.args[1] for call in b.execute.call_args_list]
         self.assertEqual(len(prompts), 4)
-        self.assertIn("search for existing solutions", prompts[0])
-        self.assertIn("Explicit is Better", prompts[1])
-        self.assertIn("high-risk areas", prompts[-1])
+        self.assertFalse(any("SQL injection" in p for p in prompts[:-1]))
+        self.assertIn("SQL injection", prompts[-1])
         self.assertTrue(c.audit_passed(state))
         state["ecc_review"] = {}
         self.assertFalse(c.audit_passed(state))
@@ -267,3 +258,9 @@ class ControllerTests(unittest.TestCase):
         prompts = [call.args[1] for call in b.execute.call_args_list]
         self.assertIn('["check", "PASS"]', prompts[0])
         self.assertFalse(any("private-raw-log" in prompt for prompt in prompts))
+
+    def test_required_checklist_blocks_before_work(self):
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, ecc="required"))
+        with self.assertRaisesRegex(RuntimeError, "Required ECC"):
+            self.go()
+        self.assertEqual(self.calls, [])

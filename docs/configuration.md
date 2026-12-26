@@ -231,17 +231,40 @@ accepted. The same subscription checks apply to direct Codex and Claude calls.
 
 ## ECC
 
-The trusted workflow policy accepts `"ecc": "auto"` (default), `"off"` or
-`"required"`. This controls use of the installed advisory adapter. Only an
-explicit installation can fetch anything. Required mode blocks when advisory
-selection is unavailable. It never satisfies a required native capability.
+Stack-specific guidance belongs to the project profile. For example, add
+these fields to the trusted policy alongside the authorized branch, exact
+candidate paths and commands.
 
-Inspect `ecc.mode` and `ecc_review` in task status. MISSING, DISABLED,
-NODE_UNAVAILABLE, UNSUPPORTED, DENIED, EXTERNAL_CONFIG and INCOMPATIBLE
-mean that no advisory is added. Detected overlapping plugins or skill files
-also suppress selection. Keep the native profiles free of unrelated automatic
-hooks and tools. The launcher cannot constrain arbitrary user-installed code.
-Native plugin installation, consent and invocation are separate. A configured
-plugin, agent, command or hook is never taken as execution evidence.
-No model override, background training, summaries or new MCP services are
-installed. The controller keeps its normal validation and review requirements.
+```json
+{
+  "rules": ["docs/contracts.md"],
+  "scoped_rules": {
+    "*.ts": "docs/typescript.md",
+    "db/*.sql": "docs/database.md"
+  },
+  "ecc": "auto"
+}
+```
+
+Use repository-relative files. Patterns match the authorized paths with
+case-sensitive Python fnmatch semantics and forward slashes. A star can span
+directories. Matching rules join the plan and developer context. All configured
+rule files are protected, including inactive ones. Mandatory rules and applicable
+AGENTS.md files still apply for unknown extensions. Add patterns and approved
+commands for a new stack without changing Python. Do not put credentials in
+rule files. There is no global dependency on a particular toolchain.
+
+The default `auto` mode selects standalone ECC checklists for authentication
+and security, database queries or architecture by words in the objective and
+authorized paths. This is a lexical hint, not a complete risk assessment.
+`off` disables the lists. `required` blocks before development if no relevant
+list is available and rechecks at review. This does not satisfy a requirement
+for a native plugin. No remote installation, model change, automatic tool,
+agent, summary or hook is involved.
+
+Dry runs report `ecc`. Completed reviews expose `ecc_review.mode` and
+`selected`. ADVISORY means verified review data. DISABLED, DENIED,
+NOT_APPLICABLE or UNAVAILABLE means no checklist was sent. The seven-axis
+audit and deterministic validation are always required. Do not enable
+unrelated automatic services in native profiles. The launcher cannot constrain
+arbitrary third-party code.

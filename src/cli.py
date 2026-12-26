@@ -77,7 +77,7 @@ def main(args=None):
         if opts.dry_run:
             validation.context(root, raw, head)
             bridge.check_ignored(bridge.git, root, policy["paths"])
-            ecc, _ = capabilities.guidance(root, routing.AGENTS, policy, opts.prompt or "")
+            ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
             found = capabilities.manifest(root, routing.AGENTS, policy)
         else:
             found = {a: capabilities.inventory(root, a, policy.get("capabilities", {}).get(a, {}))

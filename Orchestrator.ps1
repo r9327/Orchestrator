@@ -2,23 +2,9 @@
 param(
     [string]$Repo, [string]$Prompt, [string]$Branch, [string]$Policy,
     [string]$Resume, [string]$Status, [switch]$DryRun, [switch]$Help,
-    [switch]$Install, [switch]$Uninstall, [string]$EccArchive, [string]$PolicyHash
+    [switch]$Install, [switch]$Uninstall, [string]$PolicyHash
 )
 $ErrorActionPreference = 'Stop'
-function Invoke-HostPython([string]$Module, [string[]]$Arguments) {
-    Push-Location -LiteralPath $PSScriptRoot
-    try {
-        if (Get-Command py -CommandType Application -ErrorAction SilentlyContinue) {
-            & py -3 -B -m $Module @arguments
-        } else {
-            & python -B -m $Module @arguments
-        }
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    } finally {
-        Pop-Location
-    }
-}
-
 if ($Install -or $Uninstall) {
     $directory = Join-Path $HOME '.agent-orchestrator'
     if ($Install -and $Uninstall) { throw 'Choose one installation action' }
@@ -36,15 +22,11 @@ if ($Install -or $Uninstall) {
         if ($header[1] -like '# Profile *') { $profileLine = $header[1] }
     }
     if ($DryRun -or $env:ORCHESTRATOR_CHILD) { throw 'Installation disabled' }
-    $options = @('install')
-    if ($Uninstall) { $options = @('uninstall') }
-    if ($EccArchive) { $options += "--archive=$((Resolve-Path -LiteralPath $EccArchive).Path)" }
     if ($Install -and $Policy) {
         $path = (Resolve-Path -LiteralPath $Policy).Path
         $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
         $profileLine = '# Profile ' + (@{path=$path; hash=$digest} | ConvertTo-Json -Compress)
     }
-    Invoke-HostPython 'src.ecc_install' $options
     if ($Uninstall) {
         if (Test-Path -LiteralPath $link) { Remove-Item -LiteralPath $link }
     } else {
@@ -77,5 +59,15 @@ foreach ($key in 'Repo','Prompt','Branch','Policy','Resume','Status') {
 if ($DryRun) { $arguments += '--dry-run' }
 if ($Help) { $arguments += '--help' }
 if ($PolicyHash) { $arguments += "--policy-hash=$PolicyHash" }
-Invoke-HostPython 'src.cli' $arguments
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    if (Get-Command py -CommandType Application -ErrorAction SilentlyContinue) {
+        & py -3 -B -m src.cli @arguments
+    } else {
+        & python -B -m src.cli @arguments
+    }
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    Pop-Location
+}
 exit 0

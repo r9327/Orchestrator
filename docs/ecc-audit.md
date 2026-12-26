@@ -1,3 +1,5 @@
+> Historical design at b214b66. See the [replacement audit](selective-audit.md).
+
 # ECC responsibility review against daeda77
 
 Compared with [affaan-m/ECC](https://github.com/affaan-m/ECC/tree/88e768f5966094ce7ee163d205ce61c0a566ae31), MIT, copyright 2026 Affaan Mustafa. The package and both plugin manifests say 2.2.3. Release v2.2.3 resolves to c05b2d6, not the reviewed revision. The archive retains LICENSE. Recheck all executable content before changing the pin.

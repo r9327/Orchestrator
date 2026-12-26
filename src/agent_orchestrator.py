@@ -1152,7 +1152,8 @@ def check_paths(paths, policy):
     protected = {arg.replace("\\", "/").removeprefix("./").casefold()
                  for argv in policy.get("commands", []) + [c["argv"] for c in policy.get("checks", [])]
                  for arg in argv}
-    protected.update(p.casefold() for p in policy.get("rules", []))
+    protected.update(os.path.normpath(p).replace("\\", "/").casefold()
+                     for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
     for path in paths:
         parts = path.casefold().split("/")
         if (set(parts) & {".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build"}
@@ -1179,26 +1180,37 @@ def integrate_tree(root, branch, base, tree):
     if not branch.startswith(("feature/", "fix/", "roadmap/", "work/")):
         raise RuntimeError("Protected branch")
     check_ignored(git, root, git(root, "diff", "--name-only", "-z", base, tree).split("\0"))
-    if (git(root, "symbolic-ref", "--short", "HEAD").strip() != branch or
-            git(root, "rev-parse", "HEAD").strip() != base or
-            git(root, "status", "--porcelain", "--untracked-files=all").strip()):
-        raise RuntimeError("Integration requires unchanged HEAD and a clean checkout")
+    if clean_head(git, root, branch) != base:
+        raise RuntimeError("Integration requires unchanged HEAD")
     print("Applying validated Git tree", file=sys.stderr)
     git(root, "read-tree", "-m", "-u", base, tree)
     if git(root, "write-tree").strip() != tree:
         raise RuntimeError("Integrated tree differs from validated tree")
 
 
-def snapshot(run_git, worktree, base, branch):
-    status = run_git(worktree, "status", "--porcelain=v2", "--branch", "-z",
+def checkout_status(run_git, root, branch):
+    # One Git observation for branch, object and file changes avoids mismatched reads.
+    status = run_git(root, "status", "--porcelain=v2", "--branch", "-z",
                      "--no-renames", "--untracked-files=all").split("\0")
-    if status[:2] != ["# branch.oid " + base, "# branch.head " + branch]:
-        raise RuntimeError("Developer moved HEAD or changed branch")
+    if len(status) < 2 or not status[0].startswith("# branch.oid ") or status[1] != "# branch.head " + branch:
+        raise RuntimeError("Unexpected branch")
+    return status[0].removeprefix("# branch.oid "), [s for s in status[2:] if s and not s.startswith("# ")]
+
+
+def clean_head(run_git, root, branch):
+    head, changes = checkout_status(run_git, root, branch)
+    if changes or head == "(initial)":
+        raise RuntimeError("Expected a clean checkout with a commit")
+    return head
+
+
+def snapshot(run_git, worktree, base, branch):
+    head, status = checkout_status(run_git, worktree, branch)
+    if head != base:
+        raise RuntimeError("Developer moved HEAD")
     dirty = False
     paths = []
-    for line in status[2:]:
-        if not line or line.startswith("# "):
-            continue
+    for line in status:
         if line.startswith("? "):
             path, kind = line[2:], "A"
         elif line.startswith("1 "):
@@ -1416,22 +1428,15 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, validation_
 def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
                      request_id, cancel_event, acceptance_commands, acceptance_timeout, planner):
     relative_path = os.path.relpath(path, root)
-    base = run_git(root, "rev-parse", "HEAD").strip()
-    dirty = run_git(root, "status", "--porcelain", "--untracked-files=all").strip()
-    if dirty:
-        raise RuntimeError("Refusing implementation in a dirty repository")
-    source_branch = run_git(root, "symbolic-ref", "--short", "HEAD").strip()
     from . import validation
-    authorized, policy = approved_policy(root, acceptance_commands)
+    source_branch, policy = approved_policy(root, acceptance_commands)
+    base = clean_head(run_git, root, source_branch)
     config = json.loads(policy)
     check_ignored(run_git, root, config.get("paths", []))
     checks = validation.freeze(policy)
     validation_report = []
-    if source_branch != authorized:
-        raise RuntimeError("Source branch not authorized")
     augmented = task + "\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits and checks."
     previous = progress(task_id)
-    roles = previous.get("roles", {})
     index = previous.get("index", 0)
     if "identity" not in previous:
         previous = {}
@@ -1493,21 +1498,14 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             if snapshot(run_git, worktree, base, branch) != start_tree:
                 raise RuntimeError("Preflight changed the checkout")
         context = validation.context(worktree, policy, base)
-        from . import capabilities
-        objective = planner.objective if planner else task
-        receipt, tips = capabilities.guidance(worktree, [agent, roles.get("lead", agent)],
-                                              config, objective, previous.get("ecc"))
-        if receipt != previous.get("ecc"):
-            progress(task_id, ecc=receipt)
-        developer_context = context + ("\n" + tips["dev"] if "dev" in tips else "")
-        context_hash = fingerprint(developer_context)
+        context_hash = fingerprint(context)
         resumed = previous.get("session") and previous.get("context_hash") == context_hash
         if not resumed:
-            augmented += "\n" + developer_context
+            augmented += "\n" + context
         evidence = [(r["name"], r["status"]) for r in validation_report]
         if evidence:
             augmented += "\nCheck data: " + json.dumps(evidence)
-        request_hash = fingerprint([task, agent, profile, developer_context])
+        request_hash = fingerprint([task, agent, profile, context])
         if (previous.get("phase") == "checking"
                 and previous.get("request_hash") == request_hash
                 and previous.get("exit_code") == 0
@@ -1515,7 +1513,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             code, output = 0, "Recovered completed CLI call. Review the saved worktree."
         else:
             if planner:
-                instructions = planner(worktree, context, evidence, tips)
+                instructions = planner(worktree, context, evidence)
                 if not resumed or previous.get("plan") != instructions:
                     augmented += "\nPlan: " + instructions
             reserve_agent_calls(task_id, [agent])
@@ -1551,9 +1549,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 acceptance_output += "\n" + details
             if snapshot(run_git, worktree, base, branch) != tree:
                 raise RuntimeError("Validation changed the developer tree")
-            if (run_git(root, "rev-parse", "HEAD").strip() != base or
-                    run_git(root, "symbolic-ref", "--short", "HEAD").strip() != source_branch or
-                    run_git(root, "status", "--porcelain", "--untracked-files=all").strip()):
+            if clean_head(run_git, root, source_branch) != base:
                 raise RuntimeError("Source repository changed during implementation")
             if approved_policy(root, acceptance_commands)[1] != policy:
                 raise RuntimeError("Policy changed")
@@ -1569,7 +1565,9 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         phase = "validated" if acceptance_status == "passed" and saved else "failed"
         if phase == "failed" and repeats >= 3:
             phase = "blocked"
-        key = validation_key(root, worktree, base, tree, policy, task, profile, acceptance_timeout)
+        key = None
+        if phase == "validated" and not checks:
+            key = validation_key(root, worktree, base, tree, policy, task, profile, acceptance_timeout)
         progress(task_id, phase=phase, failure=failure, repeats=repeats, diff_hash=diff_hash, key=key,
                  validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
                                   seconds=r["duration_seconds"]) for r in acceptance_records],

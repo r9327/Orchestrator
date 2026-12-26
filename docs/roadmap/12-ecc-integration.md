@@ -1,7 +1,8 @@
 # Lot 12 — Orchestrator universel : simplifier avec les composants ECC utiles
 
-Statut : reprise du candidat b214b6656c50b9b8bce4fe289f9cc9b376bb93d6,
-non certifié. La présente décision remplace le périmètre antérieur
+Statut : candidat sélectif en brouillon, non certifié. Consulter le
+[bilan de remplacement](../selective-audit.md) et les [mesures](../certification-v1.md).
+Les critères composites restent ouverts en l’absence de preuves complètes. La présente décision remplace le périmètre antérieur
 imposant le catalogue ECC complet ou privilégiant systématiquement le plugin natif.
 Les PR #10 et #11 sont fusionnées : leurs garanties restent obligatoires ; leurs
 compléments sont réalisés sur cette PR, qui dépend du pilote #9.

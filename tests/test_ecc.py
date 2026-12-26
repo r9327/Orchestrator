@@ -1,68 +1,54 @@
-import os
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from src import capabilities as cap, ecc_install as ecc
+from src import capabilities, validation, agent_orchestrator as bridge
 
 
-class GuidanceTests(unittest.TestCase):
-    def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(Path, "home", return_value=self.home))
-        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home / ".codex"),
-                                     CLAUDE_CONFIG_DIR=str(self.home / ".claude")))
-        self.root = self.home / "repo"
-        self.root.mkdir()
-        self.policy = dict(paths=["app.py"])
-        self.agents = ["codex", "claude"]
+class ChecklistTests(unittest.TestCase):
+    def test_exact_review_material_by_risk(self):
+        for name, task, path in (("architecture", "Refactor components", "lib"),
+                                 ("security", "fix", "src/auth/login.js"),
+                                 ("queries", "pagination", "report.sql")):
+            with self.subTest(name=name):
+                receipt, data = capabilities.review_checks({"paths": [path]}, task, ["claude", "codex"])
+                self.assertEqual(receipt, dict(mode="ADVISORY", selected=[name]))
+                source = Path(capabilities.__file__).with_name("ecc") / (name + ".md")
+                self.assertEqual(source.read_text(encoding="utf-8"), data)
 
-    def guide(self, prompt="Create app.py", previous=None):
-        return cap.guidance(self.root, self.agents, self.policy, prompt, previous)
+    def test_no_read_on_disabled_denied_or_unrelated(self):
+        with patch.object(Path, "read_bytes", side_effect=AssertionError):
+            for policy, prompt, expected in (
+                ({"ecc": "off"}, "login", "DISABLED"),
+                ({"capabilities": {"codex": {"plugin:ecc@ecc": {"allowed": False}}}}, "login", "DENIED"),
+                ({}, "Add patterns to documentation", "NOT_APPLICABLE"),
+            ):
+                receipt, data = capabilities.review_checks(policy, prompt, ["codex"])
+                self.assertEqual((receipt["mode"], data), (expected, ""))
 
-    def test_missing_disabled_required(self):
-        with patch.object(cap, "_rank") as rank:
-            self.assertEqual(self.guide()[0]["mode"], "MISSING")
-            self.policy.update(ecc="off")
-            self.assertEqual(self.guide()[0]["mode"], "DISABLED")
-            self.policy.update(ecc="required")
+    def test_bad_digest_and_missing_or_refused_file(self):
+        for fault in (None, FileNotFoundError(), PermissionError()):
+            with patch.object(Path, "read_bytes", side_effect=fault, return_value=b"changed"):
+                receipt, data = capabilities.review_checks({}, "auth", ["claude"])
+                self.assertEqual((receipt["mode"], data), ("UNAVAILABLE", ""))
+                with self.assertRaises(RuntimeError):
+                    capabilities.review_checks({"ecc": "required"}, "auth", ["claude"])
+
+    def test_scoped_rules_protected_and_loaded_once(self):
+        with tempfile.TemporaryDirectory() as repo:
+            Path(repo, "rules.md").write_text("only once")
+            policy = dict(paths=["test.foo"], rules=["rules.md"],
+                          scoped_rules={"*.foo": "rules.md", "*.bar": "unused.md"})
+            self.assertEqual(validation.context(repo, json.dumps(policy), "sha").count("only once"), 1)
             with self.assertRaises(RuntimeError):
-                self.guide()
-            rank.assert_not_called()
+                bridge.check_paths(["unused.md"], policy)
+            policy["scoped_rules"]["*.foo"] = "../outside.md"
+            with self.assertRaises(ValueError):
+                validation.context(repo, json.dumps(policy), "sha")
 
-    def test_conflict_denial_node_and_corrupt_archive(self):
-        ecc.archive().parent.mkdir()
-        ecc.archive().write_bytes(b"invalid")
-        with patch.object(cap.shutil, "which", return_value=None):
-            self.assertEqual(self.guide()[0]["mode"], "NODE_UNAVAILABLE")
-        with patch.object(cap.shutil, "which", return_value=str(self.home / "node")):
-            self.assertEqual(self.guide()[0]["mode"], "INCOMPATIBLE")
-            self.policy["capabilities"] = {"claude": {"skill:python-patterns": {"allowed": False}}}
-            self.assertEqual(self.guide()[0]["mode"], "DENIED")
-            self.policy.pop("capabilities")
-            folder = self.root / ".codex"
-            folder.mkdir()
-            (folder / "config.toml").write_text('[plugins."ecc@ecc"]\nenabled=false')
-            self.assertEqual(self.guide()[0]["mode"], "EXTERNAL_CONFIG")
-
-    @unittest.skipUnless(os.environ.get("ORCH_TEST_ECC_ZIP"), "Requires pinned ECC archive")
-    def test_real_ranker(self):
-        ecc.manage("install", Path(os.environ["ORCH_TEST_ECC_ZIP"]))
-        with patch.object(cap, "_rank", wraps=cap._rank) as rank:
-            receipt, tips = self.guide()
-            self.assertEqual(receipt["native"], "UNVERIFIED")
-            self.assertIn("Explicit is Better", tips["dev"])
-            self.assertNotIn("plan", tips)
-            self.assertEqual(self.guide(previous=receipt), (receipt, tips))
-            rank.assert_called_once()
-            self.policy.update(paths=["src/index.ts"])
-            second, tips = self.guide("Add tests for auth security", receipt)
-            self.assertIn("Validate at the Boundary", tips["dev"])
-            self.assertIn("high-risk areas", tips["review"])
-            self.assertNotIn("Add tests", str(second))
-            self.assertEqual(rank.call_count, 2)
-            self.policy.update(paths=["AGENTS.md"])
-            self.assertEqual(self.guide("Update patterns and agents")[0]["hits"], [])
-            ecc.archive().write_bytes(b"broken")
-            self.assertEqual(self.guide(previous=receipt)[0]["mode"], "INCOMPATIBLE")
+    def test_bad_profile_blocked_before_worktree(self):
+        for value in (None, [], {"*.py": 123}, {"*": "../outside"}):
+            with self.assertRaises(ValueError):
+                validation.freeze(json.dumps(dict(scoped_rules=value)))

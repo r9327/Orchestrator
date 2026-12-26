@@ -2,7 +2,11 @@
 
 **Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/audit-v1.md). The autonomous controller uses Codex and Claude Code only. Full certification is pending real subscription tests.
 
-The pilot installs the [pinned ECC catalog](docs/ecc-audit.md) and uses ECC’s local Node ranker to select reviewed excerpts. This is advisory integration. Native plugins and hooks remain unverified. Keep the approved policy outside the target checkout.
+Configure the authorized checkout, file scope and validation commands once.
+The controller uses project rules and optional [path-specific guidance](docs/configuration.md#ecc).
+Three [ECC checklists](docs/selective-audit.md) are bundled as text for relevant reviews.
+No ECC download, Node runtime, global plugin, Graphify or Doctor is required.
+Keep the approved policy outside the target checkout.
 
 ```powershell
 .\Orchestrator.ps1 -Install -Policy C:\Profiles\project.json
