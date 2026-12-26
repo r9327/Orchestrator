@@ -58,8 +58,11 @@ class ProjectTests(unittest.TestCase):
         self.enterContext(patch.object(bridge, "HOME", str(home)))
         self.enterContext(patch.object(bridge, "USAGE_DB", str(home / "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
+        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [], ())))
 
         def provider(agent, prompt, mode, cwd, *args, **kwargs):
+            if kwargs.get("reserve"):
+                bridge.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
             result = "Implement the requested constant"
             if mode == "implement":
                 self.assertNotEqual(cwd, repo)
@@ -92,3 +95,29 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(state["delivery"], "STAGED")
         self.assertEqual(bridge.git(repo, "branch", "--show-current").strip(), branch)
         self.assertEqual(bridge.git(repo, "show", ":" + target).strip(), content)
+
+    def test_two_prompts_with_one_approved_repository_profile(self):
+        import test_controller as fixture
+
+        case = fixture.ControllerTests()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        case.policy["paths"].append("other.txt")
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(case.policy)
+        provider = bridge.execute.side_effect
+
+        def second(agent, prompt, mode, cwd, *args, **kwargs):
+            if mode != "implement":
+                return provider(agent, prompt, mode, cwd, *args, **kwargs)
+            self.assertIn("Add the second file", prompt)
+            fixture.record_launch(agent, args, kwargs)
+            Path(cwd, "other.txt").write_text("second", encoding="utf-8")
+            return 0, "done", False, {}, True
+
+        first = controller.run(case.repo, "first", "Create the answer")
+        with patch.object(bridge, "execute", side_effect=second):
+            result = controller.run(case.repo, "second", "Add the second file")
+        self.assertNotEqual(first["sha"], result["sha"])
+        self.assertTrue(controller.audit_passed(result))
+        self.assertEqual(Path(case.repo, "answer").read_text(), "yes")
+        self.assertEqual(Path(case.repo, "other.txt").read_text(), "second")

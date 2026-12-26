@@ -14,7 +14,7 @@ import uuid
 
 
 def summary(task):
-    from . import agent_orchestrator as bridge
+    from . import agent_orchestrator as bridge, routing
     path = Path(bridge.USAGE_DB)
     if not path.exists():
         return {}
@@ -25,13 +25,15 @@ def summary(task):
         if not row:
             return {}
         data = json.loads(row[0])
-        fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning")
+        fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning",
+                  "provider_wait", "provider_issue", "quota_wait_seconds")
         report = {key: data[key] for key in fields if key in data}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='task_agent_budgets'").fetchone():
             calls = db.execute("SELECT calls_reserved FROM task_agent_budgets WHERE task_id=?", (task,)).fetchone()
             report["calls_reserved"] = calls[0] if calls else 0
         if data.get("audit"):
             report["audit"] = {key: data["audit"].get(key) for key in ("status", "reviewer", "tree")}
+        report["quotas"] = routing.status()
         return report
 
 

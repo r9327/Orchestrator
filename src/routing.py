@@ -1,13 +1,22 @@
-"""Subscription-only routing for the local controller, between batches only."""
+"""Subscription-only routing for the local controller, using independent quota and technical signals."""
+from datetime import datetime, timezone
 import json
 import math
 import os
+import re
 import time
 import subprocess
 
 from . import agent_orchestrator as bridge
+from . import quota_sources, quota_state
 
 AGENTS = ("codex", "claude")
+FRESH_SECONDS = 300
+RESET_PROBE_SECONDS = 30
+# Ignore small differences in point-in-time measurements when keeping a session.
+CONTINUITY_MARGIN = 10
+TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit")
+NATIVE_DENIALS = ("native_billing", "native_auth")
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
@@ -18,14 +27,15 @@ def preflight(agent):
     if agent not in AGENTS or any(os.environ.get(k) for k in BILLING
                                   if k.startswith(("ANTHROPIC", "CLAUDE")) == (agent == "claude")):
         return "billing"
-    if agent == "claude" and os.environ.get("ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED") != "1":
+    if os.environ.get(f"ORCHESTRATOR_{agent.upper()}_EXTRA_USAGE_DISABLED") != "1":
         return "billing"
     args = ["login", "status"] if agent == "codex" else ["auth", "status", "--json"]
     try:
         binary = bridge.agent_binary(agent)
         code, output, _ = bridge.run_local([binary, *args], None, 10, None, None)
         if code:
-            return classify(output) if classify(output) != "cli" else "auth"
+            reason = classify(output)
+            return reason if reason != "cli" else "auth"
         if agent == "codex":
             if output.strip().splitlines()[-1:] == ["Logged in using ChatGPT"]:
                 return "ready"
@@ -49,85 +59,236 @@ def classify(output):
         ("network", ("connection refused", "connection reset", "network unreachable",
                      "failed to connect", "dns lookup", "timed out")),
         ("quota", ("usage_limit_reached", "usage limit reached", "quota exceeded",
-                   "rate_limit_error", "you've hit your limit", "out of extra usage"))):
-        if any(m in text for m in markers):
+                   "you've hit your limit", "out of extra usage")),
+        ("rate_limit", ("rate_limit_error", "too many requests", "overloaded_error"))):
+        if any(marker in text for marker in markers):
             return reason
     return "cli"
 
 
 def record(agent, reason, reset=None, now=None):
-    if agent not in AGENTS or reason not in ("ready", "quota", "auth", "network", "cli", "billing"):
+    if agent not in AGENTS or reason not in (*TECHNICAL, *NATIVE_DENIALS, "native_ready", "ready", "quota"):
         raise ValueError("Invalid availability signal")
     now = time.time() if now is None else now
-    if reset is not None and (reason != "quota" or type(reset) not in (int, float)
-                              or not math.isfinite(reset) or reset <= now):
-        raise ValueError("Expected a future quota reset timestamp")
+    if reason == "quota":
+        if reset is not None and (type(reset) not in (int, float)
+                                  or not math.isfinite(reset) or reset <= now):
+            raise ValueError("Expected a future quota reset timestamp")
+        quota_state.save(agent, [_rejection(now, reset)])
+        return
+    if reset is not None:
+        raise ValueError("Technical failures have no subscription reset")
+    scope = quota_state.storage_scope(agent)
     os.makedirs(os.path.dirname(bridge.USAGE_DB), exist_ok=True)
     with bridge.open_db() as db, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS availability(
-            agent TEXT PRIMARY KEY, reason TEXT, reset REAL, observed REAL)""")
-        db.execute("INSERT OR REPLACE INTO availability VALUES(?,?,?,?)", (agent, reason, reset, now))
-
-
-def observe(agent, code, output, events=None):
-    reason, reset = (classify(output) if code else None), None
-    for event in bridge.json_events(output) if events is None else events:
-        error = event.get("error")
-        info = event.get("rate_limit_info")
-        if isinstance(error, dict) and error.get("type") == "usage_limit_reached":
-            reason, value = "quota", error.get("resets_at")
-        elif (event.get("type") == "rate_limit_event" and isinstance(info, dict)
-              and info.get("status") in ("rejected", "allowed_warning")):
-            value = info.get("resetsAt")
-            if info.get("status") == "allowed_warning" and not (
-                    type(value) in (float, int) and math.isfinite(value) and value > time.time()):
-                continue
-            reason = "quota"
+        db.execute("""CREATE TABLE IF NOT EXISTS provider_health(
+            agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))""")
+        if reason == "ready":
+            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND reason NOT GLOB 'native_*'",
+                       (scope, now))
+        elif reason == "native_ready":
+            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND reason GLOB 'native_*'",
+                       (scope, now))
         else:
-            continue
-        if type(value) in (float, int) and math.isfinite(value) and value > time.time():
-            reset = value
-    if not reason:
-        return
-    record(agent, reason, reset)
+            db.execute("""INSERT INTO provider_health VALUES(?,?,?)
+                ON CONFLICT(agent,reason) DO UPDATE SET observed=excluded.observed
+                WHERE excluded.observed>provider_health.observed""", (scope, reason, now))
+
+
+def _rejection(observed, reset=None):
+    return dict(group="subscription", window="unscoped", minutes=None, status="rejected",
+                used=None, reset=reset, model=None, observed=observed, source="execution")
+
+
+def observe(agent, code, output, events=None, started=None):
+    now = time.time()
+    # The CLI buffers its event stream. Without a provider timestamp a long
+    # call cannot supersede a snapshot taken after that call started.
+    seen = now if started is None else started
+    windows = quota_sources.events(agent, bridge.json_events(output) if events is None else events, seen)
+    reason = classify(output) if code else None
+    if reason == "quota" and not any(w["status"] == "rejected" for w in windows):
+        windows.append(_rejection(seen))
+    if windows:
+        quota_state.save(agent, windows, snapshot_started=started)
+    if reason in TECHNICAL and not (reason == "cli" and any(w["status"] == "rejected" for w in windows)):
+        record(agent, reason, now=now)
+    return "quota" if any(w["status"] == "rejected" for w in windows) else reason
+
+
+def _failures(agent, now):
+    if not os.path.isfile(bridge.USAGE_DB):
+        return None, None
+    scope = quota_state.storage_scope(agent)
+    with bridge.open_db() as db:
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE name IN ('provider_health', 'availability')")}
+        failures = []
+        if "provider_health" in tables:
+            failures.extend(db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (scope,)))
+        if "availability" in tables:
+            failures.extend(db.execute("SELECT reason, observed FROM availability WHERE agent=?", (scope,)))
+    recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
+    recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "cli")
+                          if reason in recent), None)
+    native = {reason for reason, _ in failures if reason in NATIVE_DENIALS}
+    native_reason = next((reason.removeprefix("native_") for reason in NATIVE_DENIALS if reason in native), None)
+    return recent_reason, native_reason
+
+
+def _applies(agent, scope, model):
+    if not scope or not model:
+        return True
+    requested = model.lower()
+    if agent == "claude":
+        family = re.search(r"(?:^|-)\b(opus|sonnet|haiku)(?:$|[-\[])", requested)
+        if scope in ("opus", "sonnet"):
+            return family is None or family[1] == scope
+    return requested == scope.lower()
+
+
+def _windows(agent, model, now, rows):
+    applicable = [row for row in rows if _applies(agent, row.get("model"), model)]
+    if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
+        return "billing", None, None, False
+    rejected = [row for row in applicable if row["status"] == "rejected"]
+    retry = None
+    if rejected and agent == "codex" and all(row.get("reset") and row["observed"] <= now
+                                             for row in rejected):
+        retry = max(row["reset"] for row in rejected)
+        if retry <= now:
+            retry = None
+    fresh = [row for row in applicable if _fresh(row, now)]
+    used = max((row["used"] for row in fresh if row.get("used") is not None), default=None)
+    warning = any(row["status"] == "allowed_warning" for row in fresh)
+    return ("quota" if rejected else "ready"), retry, used, warning
+
+
+def _fresh(row, now):
+    return (row["observed"] <= now < row["observed"] + FRESH_SECONDS
+            and (row.get("reset") is None or now < row["reset"]))
+
+
+def _probe(agent, now, refresh):
+    recent, native = _failures(agent, now)
+    if recent:
+        return recent, []
+    reason = preflight(agent)
+    if reason != "ready":
+        record(agent, reason, now=now)
+        return reason, []
+    rows = quota_state.read(agent)
+    if agent == "codex" and refresh:
+        elapsed = any(row["status"] == "rejected" and row.get("reset")
+                      and row["observed"] <= row["reset"] <= now for row in rows)
+        if quota_state.claim(agent, now, RESET_PROBE_SECONDS if elapsed else FRESH_SECONDS):
+            try:
+                account, observations, verified = quota_sources.read_codex()
+            except RuntimeError as error:
+                if getattr(error, "reason", None) in ("auth", "billing"):
+                    record(agent, "native_" + error.reason, now=now)
+                    return error.reason, []
+            else:
+                quota_state.save(agent, observations, account, snapshot_started=now, verified_groups=verified)
+                rows = quota_state.read(agent)
+                if native:
+                    record(agent, "native_ready", now=now)
+                    _, native = _failures(agent, now)
+    return native or "ready", rows
+
+
+def check(agent, model=None, *, refresh=True):
+    """Check readiness for one call. The controller refreshes outside its Git lock."""
+    technical, rows = _probe(agent, time.time(), refresh)
+    if technical != "ready":
+        return technical, None
+    reason, retry, _, _ = _windows(agent, model, time.time(), rows)
+    return reason, retry
+
+
+def _local_time(timestamp):
+    if timestamp is None:
+        return None
+    try:
+        return datetime.fromtimestamp(timestamp, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
+    except (OSError, OverflowError, TypeError, ValueError):
+        return None
+
+
+def status(now=None):
+    """Show current shared quota evidence without launching a provider."""
+    now = time.time() if now is None else now
+    report = {agent: {"state": "UNKNOWN", "windows": []} for agent in AGENTS}
+    fields = ("group", "window", "model", "minutes", "status", "used", "source")
+    for row in quota_state.read():
+        entry = report[row["agent"]]
+        fresh = _fresh(row, now)
+        detail = {key: row.get(key) for key in fields}
+        detail.update(remaining=None if detail["used"] is None else 100 - detail["used"],
+                      reset_at=_local_time(row.get("reset")), observed_at=_local_time(row["observed"]),
+                      freshness="FRESH" if fresh else "STALE")
+        entry["windows"].append(detail)
+        if fresh and detail["status"] != "unknown":
+            entry["state"] = "FRESH"
+        elif not fresh and entry["state"] == "UNKNOWN":
+            entry["state"] = "STALE"
+    return report
 
 
 def choose(root, task_id, independent=False, now=None):
-    """No agent calls here. Probe login only for providers eligible for a new batch."""
-    now = time.time() if now is None else now
+    """Pick a safe pair or rescue route using shared evidence and approved models."""
+    probe_at = time.time() if now is None else now
     with bridge.developer_lock(root):
-        previous = bridge.progress(task_id)
-        with bridge.open_db() as db:
-            rows = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='availability'")
-            states = {a: (r, t, seen) for a, r, t, seen in db.execute(
-                "SELECT * FROM availability")} if rows.fetchone() else {}
-        reasons, wake = {}, []
-        for agent in AGENTS:
-            reason, reset, seen = states.get(agent, ("ready", None, 0))
-            if reason == "quota" and (reset is None or now < reset):
-                if reset:
-                    wake.append(reset)
-            elif reason in ("network", "cli", "auth", "billing") and now < seen + 300:
-                wake.append(seen + 300)
-            else:
-                reason = preflight(agent)
-                if reason != "ready":
-                    record(agent, reason, now=now)
-                    if reason != "quota":
-                        wake.append(now + 300)
-            reasons[agent] = reason
-        ready = [a for a in AGENTS if reasons[a] == "ready"]
-        lead = worker = None
-        if len(ready) == 2:
-            worker = previous.get("roles", {}).get("worker") or "claude"
-            lead = next(a for a in ready if a != worker)
-            mode = "pair"
-        elif ready and not independent:
-            lead = worker = ready[0]
-            mode = "rescue"
-        else:
-            mode = "blocked"
-        roles = dict(lead=lead, worker=worker, mode=mode, availability=reasons,
-                     cross_review_available=len(ready) == 2, retry_at=min(wake, default=None))
-        bridge.progress(task_id, roles=roles)
-        return roles
+        previous = bridge.progress(task_id).get("roles", {})
+    health = {agent: _probe(agent, probe_at, refresh=True) for agent in AGENTS}
+    now = time.time() if now is None else now
+    by_role = {}
+    for agent, (technical, rows) in health.items():
+        for mode in ("implement", "research"):
+            model = bridge.agent_model(agent, mode=mode)
+            by_role[agent, mode] = (_windows(agent, model, now, rows) if technical == "ready"
+                                    else (technical, None, None, False))
+    workers = [a for a in AGENTS if by_role[a, "implement"][0] == "ready"]
+    reviewers = [a for a in AGENTS if by_role[a, "research"][0] == "ready"]
+    pairs = [a for a in workers if any(b != a for b in reviewers)]
+    rescue = [a for a in workers if a in reviewers]
+    lead = worker = None
+    last_worker = previous.get("worker") or previous.get("last_worker")
+    route_reason = "no_eligible_combination"
+    if pairs:
+        worker = last_worker
+        if worker not in pairs:
+            worker = "claude" if "claude" in pairs else pairs[0]
+        route_reason = "continuity" if worker == last_worker else "eligible_pair"
+        for other in pairs:
+            _, _, used, warning = by_role[worker, "implement"]
+            _, _, alternative, other_warning = by_role[other, "implement"]
+            if ((warning and not other_warning) or (warning == other_warning
+                    and used is not None and alternative is not None
+                    and used - alternative >= CONTINUITY_MARGIN)):
+                worker, route_reason = other, "quota_headroom"
+        lead = next(a for a in reviewers if a != worker)
+        mode = "pair"
+    elif rescue and not independent:
+        lead = worker = rescue[0]
+        mode, route_reason = "rescue", "single_eligible_provider"
+    else:
+        mode = "blocked"
+    # A route can only resume after all required roles are eligible. An
+    # unknown or ineligible member of a route prevents a reliable deadline.
+    routes = [[(a, "implement"), (b, "research")] for a in AGENTS for b in AGENTS
+              if not independent or a != b]
+    wake = []
+    for route in routes:
+        pending = [by_role[role] for role in route if by_role[role][0] != "ready"]
+        if pending and all(signal[1] for signal in pending):
+            wake.append(max(signal[1] for signal in pending))
+    switches = previous.get("switches", 0) + int(bool(last_worker and worker and worker != last_worker))
+    roles = dict(lead=lead, worker=worker, last_worker=worker or last_worker, switches=switches,
+                 mode=mode, reason=route_reason,
+                 availability={a: by_role[a, "research"][0] for a in AGENTS},
+                 implementation_availability={a: by_role[a, "implement"][0] for a in AGENTS},
+                 cross_review_available=bool(pairs), retry_at=min(wake, default=None) if mode == "blocked" else None,
+                 retry_by_agent={a: by_role[a, "research"][1] for a in AGENTS})
+    bridge.progress(task_id, roles=roles)
+    return roles

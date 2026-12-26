@@ -3,8 +3,10 @@
 Utiliser Python 3.12, Git pour Windows et PowerShell 7. Installer les exécutables natifs
 Codex et Claude avec les abonnements existants. Vérifier `codex login status` et
 `claude auth status --json`. Aucune connexion par clé API. Désactiver les dépenses
-supplémentaires du compte Claude avant de définir
-`$env:ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED='1'`. Cette déclaration est manuelle.
+supplémentaires de Claude et la recharge automatique de Codex. Vérifier
+l’absence de crédits utilisables en débordement avant de définir
+`$env:ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED='1'` et
+`$env:ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED='1'`. Ces déclarations sont manuelles.
 Une CLI absente autorise le secours, sauf si une revue indépendante est imposée.
 
 Dans un dépôt propre sur une branche de travail autorisée, préparer un fichier

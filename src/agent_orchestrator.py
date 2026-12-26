@@ -69,8 +69,8 @@ DEFAULT_AGENTS = {
         "env": "CLAUDE_BIN", "command": "claude", "label": "Claude Code",
         "model_args": ["--model", "{model}"],
         "args": {
-            "research": ["--permission-mode", "plan", "--print", "--output-format", "json"],
-            "implement": ["--permission-mode", "acceptEdits", "--print", "--output-format", "json"],
+            "research": ["--permission-mode", "plan", "--print", "--output-format", "stream-json", "--verbose"],
+            "implement": ["--permission-mode", "acceptEdits", "--print", "--output-format", "stream-json", "--verbose"],
         },
         "task_args": {"research": ["--", "{task}"], "implement": ["--", "{task}"]},
     },
@@ -235,6 +235,15 @@ def open_db(path=None):
 
 def reserve_agent_calls(task_id, agents, path=None):
     """Atomically reserves CLI-call slots per task_id, including parallel consultations."""
+    _agent_budget(task_id, agents, reserve=True, path=path)
+
+
+def ensure_agent_budget(task_id, agents):
+    """Check that the planned roles fit the existing task budget."""
+    _agent_budget(task_id, agents, reserve=False)
+
+
+def _agent_budget(task_id, agents, *, reserve, path=None):
     path = path or USAGE_DB
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open_db(path) as database, database:
@@ -258,6 +267,8 @@ def reserve_agent_calls(task_id, agents, path=None):
         if len(combined_agents) > MAX_SESSION_PEERS:
             raise ValueError("task {!r} already involves {} distinct peer agents; the limit is {}. No agents were started.".format(
                 task_id, len(agent_names), MAX_SESSION_PEERS))
+        if not reserve:
+            return
         database.execute("""INSERT INTO task_agent_budgets(task_id, calls_reserved, agents_json) VALUES (?, ?, ?)
             ON CONFLICT(task_id) DO UPDATE SET calls_reserved=excluded.calls_reserved, agents_json=excluded.agents_json""",
             (task_id, calls_reserved + len(agents), json.dumps(sorted(combined_agents))))
@@ -272,6 +283,7 @@ USAGE_EXTRA_COLUMNS = {
     "acceptance_status": "TEXT",
     "acceptance_json": "TEXT",
     "verdict": "TEXT",
+    "attempt_id": "TEXT",
 }
 
 
@@ -311,11 +323,12 @@ def ensure_usage_columns(database):
         if name not in existing:
             database.execute("ALTER TABLE agent_calls ADD COLUMN {} {}".format(name, declaration))
     database.execute("CREATE INDEX IF NOT EXISTS idx_agent_calls_task_id ON agent_calls(task_id)")
+    database.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_calls_attempt ON agent_calls(attempt_id)")
 
 
 def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage, path=None,
                 session_id=None, profile=None, base_commit=None, diff_hash=None,
-                acceptance_status=None, acceptance=None, verdict=None):
+                acceptance_status=None, acceptance=None, verdict=None, attempt_id=None):
     """Сохраняет только метаданные вызова и сообщённые CLI счётчики; текст задачи не сохраняется.
 
     Рядом с затратами пишутся исходы: машинная приёмка (команды и их коды, без
@@ -327,22 +340,26 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
     os.makedirs(os.path.dirname(path), exist_ok=True)
     values = usage or {}
     with open_db(path) as database, database:
+        database.execute("BEGIN IMMEDIATE")
         ensure_usage_columns(database)
         cursor = database.execute("""INSERT INTO agent_calls (
             task_id, agent, model, mode, created_at, exit_code, timed_out, duration_seconds,
             usage_reported, input_tokens, output_tokens, cached_input_tokens,
             cache_write_tokens, reasoning_tokens, total_tokens,
-            session_id, profile, base_commit, diff_hash, acceptance_status, acceptance_json, verdict
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (
+            session_id, profile, base_commit, diff_hash, acceptance_status, acceptance_json, verdict, attempt_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(attempt_id) DO UPDATE SET diff_hash=excluded.diff_hash,
+            acceptance_status=excluded.acceptance_status, acceptance_json=excluded.acceptance_json""", (
             task_id, agent, model, mode, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             int(exit_code), int(timed_out), round(duration, 3), int(bool(usage)),
             values.get("input_tokens"), values.get("output_tokens"),
             values.get("cached_input_tokens"), values.get("cache_write_tokens"),
             values.get("reasoning_tokens"), values.get("total_tokens"),
             session_id, profile, base_commit, diff_hash, acceptance_status,
-            json.dumps(acceptance) if acceptance is not None else None, verdict,
+            json.dumps(acceptance) if acceptance is not None else None, verdict, attempt_id,
         ))
-        row_id = cursor.lastrowid
+        row_id = (database.execute("SELECT id FROM agent_calls WHERE attempt_id=?", (attempt_id,)).fetchone()[0]
+                  if attempt_id is not None else cursor.lastrowid)
     os.chmod(path, 0o600)
     return row_id
 
@@ -364,6 +381,7 @@ def record_outcome(args, path=None):
     if not os.path.isfile(path):
         raise ValueError("No usage records found for task_id {}".format(task_id))
     with open_db(path) as database, database:
+        database.execute("BEGIN IMMEDIATE")
         ensure_usage_columns(database)
         row = database.execute(
             "SELECT id, session_id, exit_code, timed_out, acceptance_status FROM agent_calls WHERE task_id = ? AND mode = 'implement' ORDER BY id DESC LIMIT 1",
@@ -543,6 +561,9 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
         return 130, "", "Cancelled"
     env = (env or os.environ).copy()
     env.pop("ORCHESTRATOR_POLICY", None)
+    for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        if env.get(variable):
+            env[variable] = os.path.realpath(os.path.expanduser(env[variable]))
     env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
                ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
     proc = launch(argv, cwd, env, request_id, separate)
@@ -779,7 +800,7 @@ KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
 WINDOWS_PROCESSES = {}
 
 
-def launch(argv, cwd, env, request_id, separate=False):
+def launch(argv, cwd, env, request_id, separate=False, pipe_input=False):
     argv = list(argv)
     if os.name == "nt":
         binary = shutil.which(argv[0])
@@ -788,8 +809,9 @@ def launch(argv, cwd, env, request_id, separate=False):
         if binary.lower().endswith((".cmd", ".bat", ".ps1")):
             raise OSError("Use a native executable instead of a shell wrapper: " + binary)
         argv = [sys.executable, "-I", os.path.join(os.path.dirname(__file__), "windows_job.py"),
-                binary, *argv[1:]]
-    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE if os.name == "nt" else subprocess.DEVNULL,
+                *(["--forward-stdin"] if pipe_input else []), binary, *argv[1:]]
+    stdin = subprocess.PIPE if pipe_input or os.name == "nt" else subprocess.DEVNULL
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=stdin,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT,
         start_new_session=os.name != "nt")
     if os.name == "nt":
@@ -906,6 +928,7 @@ def usage_report(args):
         return "Budgets are tracked per task_id. Pass task_id to inspect a task's budget and usage."
     with open_db(USAGE_DB) as database:
         database.row_factory = sqlite3.Row
+        database.execute("BEGIN IMMEDIATE")
         ensure_usage_columns(database)
         database.commit()
         if task_id:
@@ -1011,7 +1034,8 @@ def drain_reader(reader, pid):
 
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
-            request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None):
+            request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
+            reserve=False):
     """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
 
     При defer_store строка журнала не пишется здесь: implement дополнит её
@@ -1025,14 +1049,16 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         return 130, "Cancelled before agent launch.", False, {}, False
     from . import routing
     if agent in routing.AGENTS:
-        reason = routing.preflight(agent)
+        reason, _ = routing.check(agent, agent_model(agent, profile, mode), refresh=False)
         if reason != "ready":
-            routing.record(agent, reason)
             return 126, "Subscription preflight: " + reason, False, {}, False
     argv = cli_command(agent, task, mode, profile)
     if checkpoint is not None:
         argv = session_command(agent, argv, checkpoint.get("session"))
+    if reserve:
+        reserve_agent_calls(task_id, [agent])
     timed_out = False
+    observation_started = time.time()
     try:
         code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event)
     except subprocess.TimeoutExpired as exc:
@@ -1042,13 +1068,14 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     code = agent_exit_status(agent, code, output, events)
     expired = code and any(m in output.lower() for m in (
         "session not found", "no conversation found", "thread not found"))
+    provider_issue = None
     if agent in routing.AGENTS and code != 130 and not expired:
-        routing.observe(agent, code, output, events)
+        provider_issue = routing.observe(agent, code, output, events, started=observation_started)
     if checkpoint is not None:
         session = observed_session(agent, output, events) or checkpoint.get("session")
         if expired:
             session = None
-        progress(task_id, session=session)
+        progress(task_id, session=session, provider_issue=provider_issue if code else None)
     output, usage = extract_usage(agent, output, events)
     saved = False
     if not defer_store:
@@ -1221,7 +1248,7 @@ def snapshot(run_git, worktree, base, branch):
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
-              planner=None):
+              planner=None, validate_only=False):
     def run_git(*args):
         return git(*args, request_id=request_id, cancel_event=cancel_event)
 
@@ -1241,7 +1268,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with developer_lock(root, request_id=request_id, cancel_event=cancel_event):
             report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
                                           session_id, request_id, cancel_event,
-                                          acceptance_commands, acceptance_timeout, planner)
+                                          acceptance_commands, acceptance_timeout, planner, validate_only)
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -1415,9 +1442,10 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, validation_
 
 
 def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
-                     request_id, cancel_event, acceptance_commands, acceptance_timeout, planner):
+                     request_id, cancel_event, acceptance_commands, acceptance_timeout, planner,
+                     validate_only=False):
     relative_path = os.path.relpath(path, root)
-    from . import validation
+    from . import routing, validation
     source_branch, policy = approved_policy(root, acceptance_commands)
     base = clean_head(run_git, root, source_branch)
     config = json.loads(policy)
@@ -1438,6 +1466,9 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         if previous["agent"] != agent:
             previous["session"] = None
             augmented += " Previous developer stopped at tree " + str(previous.get("tree"))
+    if validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
+                          or previous.get("agent") != agent):
+        raise RuntimeError("No completed implementation to validate")
     branch, worktree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous)
     # Журнал пишется после diff и приёмки, которых при запуске ещё нет;
     # состояние нужно обработчику ошибок ниже, чтобы завершённый вызов не
@@ -1448,6 +1479,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     timed_out = False
     usage = {}
     agent_duration = 0.0
+    attempt_id = None
     diff_hash = None
     acceptance_records = []
     acceptance_status = "not_run"
@@ -1462,7 +1494,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                         session_id=session_id, profile=profile or DEFAULT_PROFILE,
                         base_commit=base, diff_hash=diff_hash,
                         acceptance_status=acceptance_status,
-                        acceptance=acceptance_records or None)
+                        acceptance=acceptance_records or None, attempt_id=attempt_id)
             state["saved"] = True
         except Exception as exc:
             sys.stderr.write("agent-orchestrator: unable to save usage metrics: {}\n".format(exc))
@@ -1473,6 +1505,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     try:
         if previous:
             current = snapshot(run_git, worktree, base, branch)
+            if validate_only and current != previous.get("tree"):
+                raise RuntimeError("Completed developer tree changed")
             if (not checks and previous["phase"] == "validated" and previous.get("key")
                     and previous["key"] == validation_key(root, worktree, base, current, policy,
                                                           task, profile, acceptance_timeout)):
@@ -1496,34 +1530,56 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             augmented += "\nCheck data: " + json.dumps(evidence)
         request_hash = fingerprint([task, agent, profile, context])
         if (previous.get("phase") == "checking"
-                and previous.get("request_hash") == request_hash
+                and (validate_only or previous.get("request_hash") == request_hash)
                 and previous.get("exit_code") == 0
                 and current == previous["tree"]):
             code, output = 0, "Recovered completed CLI call. Review the saved worktree."
+            attempt_id = previous.get("attempt_id")
+            metrics = previous.get("attempt_metrics") or {}
+            usage = metrics.get("usage")
+            agent_duration = metrics.get("duration", 0.0)
+        elif validate_only:
+            raise RuntimeError("Completed developer tree changed")
         else:
             if planner:
                 instructions = planner(worktree, context, evidence)
                 if not resumed or previous.get("plan") != instructions:
                     augmented += "\nPlan: " + instructions
-            reserve_agent_calls(task_id, [agent])
-            progress(task_id, phase="running", audit=None, checks=[], validation_error=False,
+            if not planner:
+                reserve_agent_calls(task_id, [agent])
+            attempt_id = uuid.uuid4().hex
+            progress(task_id, phase="running", audit=None, checks=[], validation_error=False, provider_issue=None,
+                     attempt_id=attempt_id, attempt_metrics=None,
                      request_hash=request_hash, agent=agent, session=previous.get("session"))
             agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
             os.makedirs(agent_cwd, exist_ok=True)
             started = time.monotonic()
             code, output, timed_out, usage, _saved = execute(
                 agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
-                request_id, cancel_event, defer_store=True, checkpoint=previous)
+                request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=bool(planner))
             agent_duration = time.monotonic() - started
 
         tree = snapshot(run_git, worktree, base, branch)
-        progress(task_id, phase="checking", tree=tree, context_hash=context_hash, exit_code=code if not timed_out else 124)
+        progress(task_id, phase="checking", tree=tree, context_hash=context_hash,
+                 exit_code=code if not timed_out else 124,
+                 attempt_metrics=dict(usage=usage, duration=agent_duration))
         files = run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").split("\0")[:-1]
         if not code and not files:
             raise RuntimeError("Empty implementation")
         if config.get("paths") and not set(files).issubset(config["paths"]):
             raise RuntimeError("Scope changed; replan before running checks")
         diff_hash = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()
+        issue = progress(task_id).get("provider_issue") if code else None
+        if code == 126 and output.startswith("Subscription preflight: "):
+            issue = output.removeprefix("Subscription preflight: ")
+        if code and agent in routing.AGENTS:
+            issue = issue or routing.classify(output)
+        if issue in ("quota", "rate_limit", "auth", "network", "billing") or (code == 126 and issue):
+            if code != 126:
+                record_usage()
+            progress(task_id, phase="quota_wait", diff_hash=diff_hash,
+                     provider_issue=issue)
+            return f"Subscription preflight: {issue}. Worktree preserved.", False
         if code == 0 and not timed_out:
             if approved_policy(root, acceptance_commands)[1] != policy:
                 raise RuntimeError("Policy changed")
@@ -1560,7 +1616,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         progress(task_id, phase=phase, failure=failure, repeats=repeats, diff_hash=diff_hash, key=key,
                  validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
                                   seconds=r["duration_seconds"]) for r in acceptance_records],
-                 environment=environment_key(policy), profile=profile, timeout=acceptance_timeout)
+                 environment=environment_key(policy), profile=profile, timeout=acceptance_timeout,
+                 attempt_metrics=None)
         if planner:
             return acceptance_output[-1500:], phase == "validated"
         diff = run_git(worktree, "diff", base, "--no-ext-diff", "--binary", "--full-index", "--")

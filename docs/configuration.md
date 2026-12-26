@@ -127,21 +127,41 @@ An interrupted integration can be retried with finish_task(root, task_id,
 
 ## Subscription routing
 
-The local controller calls src.routing.choose at batch boundaries. It checks
-Codex login status and Claude auth status. Disable extra usage in Claude first
-and set ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED=1 in the trusted host only
-after verifying that setting. This flag is a manual assertion. The CLI status
-does not establish the billing setting independently. Use subscription-only
-accounts without purchased overflow credits. API credentials and provider
-overrides cause the affected provider to be refused.
+Use subscription-only accounts. Disable Claude extra usage and Codex
+automatic reload, and confirm the accounts cannot spend overflow credits.
+Set `ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED=1` and
+`ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED=1` in the trusted host only after
+checking those settings. These flags are operator assertions. API keys,
+provider overrides, and observed enabled overflow or Codex credit balances
+block execution for the affected provider. The controller does not change
+billing settings.
 
-Ready means the login check passed. Remaining quota is unknown. A failed
-call with an explicit usage refusal suspends that provider. A known resets_at
-Unix timestamp permits retry after that instant. With no reset, record a
-manual availability signal after checking the account, for example
-`python -c "from src.routing import record; record('claude','ready')"`.
-A network, authentication or CLI failure has a five-minute cooldown.
-The role decision is saved in SQLite. Rescue mode has no independent review.
+At routing boundaries, the controller checks authentication and reads Codex
+subscription windows through the local app-server. It shares the observations
+and refresh cadence in the usage database across local repositories using the
+same provider profile. Distinct `CODEX_HOME` and `CLAUDE_CONFIG_DIR` paths
+isolate the local state. Two profile directories logged into the same remote
+subscription still use separate refresh cadences. Normal
+refreshes are at least five minutes apart. An expired rejection with a known
+reset allows a recheck at intervals of at least 30 seconds. Claude window data
+comes from the structured stream of work already requested. Without a verified
+non-generating read, Claude has no automatic account snapshot after a reset.
+
+`--status TASK` shows windows, observation and reset dates, freshness, and the
+saved routing reason. Percentages describe observed quota only. Unknown or
+stale percentages cannot establish headroom. A warning can change preference
+while leaving the provider eligible. Routing preserves the previous worker
+when fresh margins differ by less than ten percentage points. The comparison
+uses the tightest applicable window, without adding quotas or estimating task
+consumption. A rejected applicable window remains blocking until newer
+evidence for the same scope or a verified account change. Signing in again
+alone cannot clear an unknown quota rejection.
+
+The subscription state is local and can lag consumption from outside
+Orchestrator. Where a CLI does not reliably supply an account ID, switching
+accounts cannot safely be inferred from its login status. Resume with the
+original `--resume TASK --prompt ...` command to check current availability.
+An unverifiable refusal remains paused and the saved worktree is retained.
 
 ## Local validation profiles
 
@@ -187,6 +207,10 @@ instructions for one objective. The default is one batch. Set independent=true
 to block if an independent reviewer cannot run. A paired green batch normally
 needs three calls (plan, implementation, review). Configure max_session_calls
 for the whole task in advance. Correction and retry consume that same budget.
+The planner checks capacity for the current plan, implementation and review,
+and the minimum for remaining batches before it calls a provider. The existing
+atomic call reservations enforce the configured limit at launch. Corrective
+iterations can require additional approved capacity.
 The controller stores compact plans, findings and phase transitions locally.
 Keep secrets out of objectives, commands, plans and diagnostics.
 
@@ -197,10 +221,13 @@ local batches also pin head_sha to the initial remote working branch. Only an
 existing working branch and same-repository PR are supported. Push is normal
 fast-forward only. No target PR is automatically merged. GitHub CLI access
 is required for CI monitoring. Only a matching SHA, base and successful checks
-count. Missing checks, polling expiry and conflicts require investigation.
-Resume with the same objective and task ID to refresh CI. A required failing
-job permits one bounded repair within the original budget. Inspect remote
-logs for infrastructure and permissions failures before retrying.
+count. Set `ci_wait_seconds` to an integer from 0 to 3600 to configure the
+polling window (default 165 seconds; 0 reads the latest result and returns).
+The repository lock is released between CI checks. A pending or unreported
+check can be refreshed by resuming with the same objective, policy and task
+ID. The controller checks the PR and published SHA before continuing, and
+resumes polling an unchanged push. A required failing job ends delivery with
+`FAIL`. A subsequent corrective attempt needs a separately approved task.
 
 ## Mandatory technical audit
 
@@ -296,7 +323,17 @@ context still matches. Audit, validation, scope and budget are identical on both
 routes.
 
 If the second provider becomes unavailable after an inline worker succeeds,
-the validated worktree is preserved and delivery blocks until independent review
-can resume. The failed review attempt still consumes its reserved budget.
+the validated worktree is preserved and delivery waits for independent review.
+The original developer can stay unavailable during this review. A provider call
+that already started consumes its reserved slot.
 The full route retains the existing permitted rescue review unless the policy
 requires independence.
+
+Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
+of automatic waiting across a run (0 by default, maximum 3600). A route must
+have a verifiable retry time for its unavailable quota windows. The controller
+releases the repository lock before waiting and checks provider availability
+again after the deadline. Restart with the same task ID, objective and policy
+when automatic waiting is disabled, exceeds its budget or cannot establish a
+retry time. A validated worktree keeps its local evidence. The review rechecks
+the authorized branch, tree and validation environment before using that evidence.

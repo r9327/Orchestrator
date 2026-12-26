@@ -1,0 +1,187 @@
+"""Account-scoped observations in the existing shared usage database."""
+import contextlib
+import hashlib
+import os
+import sqlite3
+import time
+
+from . import agent_orchestrator as bridge
+
+
+_STATUSES = ("unknown", "allowed", "allowed_warning", "rejected")
+_MAX_EPOCH = 253402300799
+_PROFILES = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
+_LEGACY_ROWS = """SELECT agent, '' AS account, 'subscription' AS quota_group, 'legacy' AS window,
+    '' AS model, NULL AS minutes, 'rejected' AS status, NULL AS used, reset, observed,
+    'legacy' AS source FROM availability WHERE reason='quota'"""
+
+
+def storage_scope(agent):
+    """Share one provider profile across repos without storing its path."""
+    variable, default = _PROFILES[agent]
+    directory = os.environ.get(variable)
+    if not directory:
+        return agent
+    resolved = os.path.normcase(os.path.realpath(os.path.expanduser(directory)))
+    default_dir = os.path.normcase(os.path.realpath(os.path.expanduser(os.path.join("~", default))))
+    if resolved == default_dir:
+        return agent
+    return agent + ":" + hashlib.sha256(os.fsencode(resolved)).hexdigest()
+
+
+def _exists(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+
+
+@contextlib.contextmanager
+def _open():
+    os.makedirs(os.path.dirname(bridge.USAGE_DB), exist_ok=True)
+    with bridge.open_db() as db:
+        if not _exists(db, "quota_windows"):
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                if not _exists(db, "quota_windows"):
+                    _migrate(db)
+        yield db
+
+
+def _migrate(db):
+    db.execute("""CREATE TABLE quota_account(
+        agent TEXT PRIMARY KEY, account TEXT NOT NULL DEFAULT '',
+        identity_seen REAL NOT NULL DEFAULT -1, identity_since REAL NOT NULL DEFAULT -1,
+        claimed REAL
+    )""")
+    db.execute("""CREATE TABLE quota_windows(
+        agent TEXT NOT NULL, account TEXT NOT NULL, quota_group TEXT NOT NULL,
+        window TEXT NOT NULL, model TEXT NOT NULL,
+        minutes INTEGER, status TEXT NOT NULL, used REAL, reset REAL,
+        observed REAL NOT NULL, source TEXT NOT NULL,
+        PRIMARY KEY(agent, account, quota_group, window)
+    )""")
+    if _exists(db, "availability"):
+        db.execute("INSERT INTO quota_windows " + _LEGACY_ROWS)
+
+
+def _number(value, maximum):
+    if type(value) in (float, int) and 0 <= value <= maximum:
+        return value
+
+
+def _normalized(observation):
+    group, window = observation.get("group"), observation.get("window")
+    model, source = observation.get("model"), observation.get("source")
+    seen = _number(observation.get("observed"), _MAX_EPOCH)
+    status = observation.get("status", "unknown")
+    if not all(isinstance(value, str) and value for value in (group, window, source)):
+        return None
+    if seen is None or status not in _STATUSES or (model is not None and not isinstance(model, str)):
+        return None
+    return dict(group=group, window=window, model=model or "", status=status, observed=seen, source=source,
+                minutes=_number(observation.get("minutes"), _MAX_EPOCH) or None,
+                used=_number(observation.get("used"), 100), reset=_number(observation.get("reset"), _MAX_EPOCH))
+
+
+def _account(db, agent, account, started):
+    current, seen, since = db.execute(
+        "SELECT account, identity_seen, identity_since FROM quota_account WHERE agent=?",
+        (agent,)).fetchone() or ("", -1, -1)
+    if started < since or (account and account != current and started <= seen):
+        return None
+    if not account or started <= seen:
+        return current
+    if not current:
+        # A first identity cannot tell which account produced an earlier anonymous rejection.
+        db.execute("""UPDATE quota_windows SET account=?
+            WHERE agent=? AND account='' AND status='rejected'""", (account, agent))
+    db.execute("""INSERT INTO quota_account(agent, account, identity_seen, identity_since)
+        VALUES(?,?,?,?) ON CONFLICT(agent) DO UPDATE SET
+        account=excluded.account, identity_seen=excluded.identity_seen,
+        identity_since=excluded.identity_since""",
+        (agent, account, started, since if current == account else started))
+    return account
+
+
+def save(agent, observations, account=None, snapshot_started=None, verified_groups=()):
+    """Apply one observation batch. Use its start time to reject races with account changes."""
+    rows = [row for observation in observations if (row := _normalized(observation)) is not None]
+    if not rows and not account:
+        return
+    scope = storage_scope(agent)
+    started = time.time() if snapshot_started is None else snapshot_started
+    with _open() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        current = _account(db, scope, account, started)
+        if current is None:
+            return
+        if current and not account and any(row["source"] == "codex_account_read" for row in rows):
+            # A read missing identity may belong to a different account. It can stop
+            # a call, but it cannot grant permission or replace known-account metrics.
+            rows = [row for row in rows if row["status"] == "rejected"]
+            verified_groups = ()
+        # Partial reads, older observations and less restrictive signals at the same instant
+        # cannot lift a known rejection. Apply every window independently.
+        db.executemany("""INSERT INTO quota_windows VALUES(
+            :agent,:account,:group,:window,:model,:minutes,:status,:used,:reset,:observed,:source)
+            ON CONFLICT(agent, account, quota_group, window) DO UPDATE SET
+                model=COALESCE(NULLIF(excluded.model, ''), quota_windows.model),
+                minutes=excluded.minutes, status=excluded.status, used=excluded.used,
+                reset=excluded.reset, observed=excluded.observed, source=excluded.source
+            WHERE (excluded.status != 'unknown' OR quota_windows.status = 'unknown'
+                OR (quota_windows.status = 'allowed' AND excluded.used IS NOT NULL))
+              AND (excluded.observed > quota_windows.observed
+                OR (excluded.observed = quota_windows.observed AND (
+                    excluded.status = 'rejected'
+                    OR (excluded.status = 'allowed_warning' AND quota_windows.status != 'rejected')
+                    OR quota_windows.status = 'unknown')))
+              AND (quota_windows.status != 'rejected' OR excluded.status = 'rejected'
+                OR quota_windows.reset IS NULL OR excluded.reset IS NULL
+                OR excluded.reset >= quota_windows.reset)
+              AND (quota_windows.status != 'rejected' OR excluded.status = 'rejected'
+                OR quota_windows.window NOT IN ('legacy','unscoped','restriction')
+                OR excluded.source = 'codex_account_read')""",
+            (dict(row, agent=scope, account=current) for row in rows))
+        if any(row["status"] in ("allowed", "allowed_warning") and row["observed"] >= started for row in rows):
+            for group in verified_groups:
+                db.execute("""DELETE FROM quota_windows
+                    WHERE agent=? AND account=? AND quota_group=? AND window IN ('legacy','unscoped')
+                      AND status='rejected' AND reset <= ? AND observed < ?""",
+                    (scope, current, group, started, started))
+
+
+def read(agent=None):
+    """Return only the windows for each provider's currently observed account."""
+    if not os.path.isfile(bridge.USAGE_DB):
+        return []
+    providers = {storage_scope(name): name for name in (_PROFILES if agent is None else (agent,))}
+    placeholders = ",".join("?" for _ in providers)
+    with bridge.open_db() as db:
+        db.row_factory = sqlite3.Row
+        if not _exists(db, "quota_windows"):
+            if not _exists(db, "availability"):
+                return []
+            rows = db.execute(f"""SELECT agent, quota_group AS "group", window,
+                NULL AS model, minutes, status, used, reset, observed, source
+                FROM ({_LEGACY_ROWS}) WHERE agent IN ({placeholders}) ORDER BY agent""", tuple(providers))
+        else:
+            rows = db.execute(f"""SELECT w.agent, w.quota_group AS "group", w.window,
+                NULLIF(w.model, '') AS model, w.minutes, w.status, w.used, w.reset, w.observed, w.source
+                FROM quota_windows AS w LEFT JOIN quota_account AS a ON a.agent=w.agent
+                WHERE w.account=COALESCE(a.account, '') AND w.agent IN ({placeholders})
+                ORDER BY w.agent, w.quota_group, w.window, w.model""", tuple(providers))
+        return [dict(row, agent=providers[row["agent"]]) for row in rows]
+
+
+def claim(agent, now, interval):
+    """Reserve one short refresh interval without holding a database lock during I/O."""
+    scope = storage_scope(agent)
+    with _open() as db, db:
+        row = db.execute("SELECT claimed FROM quota_account WHERE agent=?", (scope,)).fetchone()
+        if row and row[0] is not None and abs(now - row[0]) < interval:
+            return False
+        # Competing refreshers can all read an expired claim. Only one can replace it.
+        # A significant backward clock correction permits a single new claim at the corrected time.
+        result = db.execute("""INSERT INTO quota_account(agent, claimed) VALUES(?,?)
+            ON CONFLICT(agent) DO UPDATE SET claimed=excluded.claimed
+            WHERE claimed IS NULL OR ABS(excluded.claimed - claimed) >= ?""",
+            (scope, now, interval))
+        return result.rowcount == 1
