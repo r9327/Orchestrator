@@ -228,3 +228,39 @@ class ControllerTests(unittest.TestCase):
             self.go()
         self.assertIn("exact test rule", prompts[0])
         self.assertNotIn("exact test rule", prompts[1])
+
+    def test_existing_receipts_survive_upgrade(self):
+        state = self.go()
+        state.pop("ecc", None)
+        state.pop("ecc_review", None)
+        state["audit"]["proof"] = b.fingerprint([state["workflow"], state["base"], state["tree"],
+            state.get("index", 0), state["environment"], state["validation"], state.get("checks", [])])
+        self.assertTrue(c.audit_passed(state))
+        state["ecc"] = {"mode": "ADVISORY"}
+        self.assertFalse(c.audit_passed(state))
+
+    def test_selective_review_after_correction(self):
+        self.answers = ["no", "yes"]
+        state = c.run(self.repo, "ticket", "Repair authentication")
+        prompts = [call.args[1] for call in b.execute.call_args_list]
+        self.assertEqual(len(prompts), 4)
+        self.assertFalse(any("SQL injection" in p for p in prompts[:-1]))
+        self.assertIn("SQL injection", prompts[-1])
+        self.assertTrue(c.audit_passed(state))
+        state["ecc_review"] = {}
+        self.assertFalse(c.audit_passed(state))
+
+    def test_preflight_sends_status_not_raw_logs(self):
+        self.policy.update(checks=[dict(name="check", stage="before", argv=[
+            sys.executable, "-c", "print('private-raw-log' * 100)"])])
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+        self.go()
+        prompts = [call.args[1] for call in b.execute.call_args_list]
+        self.assertIn('["check", "PASS"]', prompts[0])
+        self.assertFalse(any("private-raw-log" in prompt for prompt in prompts))
+
+    def test_required_checklist_blocks_before_work(self):
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, ecc="required"))
+        with self.assertRaisesRegex(RuntimeError, "Required ECC"):
+            self.go()
+        self.assertEqual(self.calls, [])

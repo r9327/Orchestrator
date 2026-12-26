@@ -1,6 +1,7 @@
 """Local command entry point. No listeners, shell expansion or remote defaults."""
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ def summary(task):
         if not row:
             return {}
         data = json.loads(row[0])
-        fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats")
+        fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review")
         report = {key: data[key] for key in fields if key in data}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='task_agent_budgets'").fetchone():
             calls = db.execute("SELECT calls_reserved FROM task_agent_budgets WHERE task_id=?", (task,)).fetchone()
@@ -37,7 +38,7 @@ def summary(task):
 def main(args=None):
     start = time.monotonic()
     parser = argparse.ArgumentParser(description="Run an approved local development task")
-    for option in ("repo", "prompt", "branch", "policy", "resume", "status"):
+    for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash"):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
@@ -50,28 +51,38 @@ def main(args=None):
             info = summary(task)
             print(json.dumps(dict(task=task, status=info or "NOT_RUN")))
             return 0 if info else 3
-        if not opts.repo or not opts.branch:
-            parser.error("--repo and --branch are required")
-        root = os.path.realpath(opts.repo)
-        raw = Path(opts.policy).read_text(encoding="utf-8-sig") if opts.policy else os.environ.get("ORCHESTRATOR_POLICY", "")
+        raw = os.environ.get("ORCHESTRATOR_POLICY", "")
+        if opts.policy:
+            data = Path(opts.policy).read_bytes()
+            if opts.policy_hash and hashlib.sha256(data).hexdigest() != opts.policy_hash.lower():
+                raise controller.Blocked("Approved policy changed. Reinstall after review.")
+            raw = data.decode("utf-8-sig")
         if not raw:
             parser.error("Provide --policy or ORCHESTRATOR_POLICY")
         policy = json.loads(raw)
+        root = os.path.realpath(opts.repo or policy["repo"])
         policy["report_progress"] = True
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy, sort_keys=True)
         os.environ["ORCHESTRATOR_REPO"] = root
         os.environ["GIT_OPTIONAL_LOCKS"] = "0"
         branch, _ = bridge.approved_policy(root, bridge.validate_acceptance(policy["commands"]))
-        if (branch != opts.branch or bridge.git(root, "symbolic-ref", "--short", "HEAD").strip() != branch
+        if (branch != (opts.branch or policy["branch"]) or bridge.git(root, "symbolic-ref", "--short", "HEAD").strip() != branch
                 or not os.path.samefile(root, bridge.repo_root(root))):
             raise controller.Blocked("Checkout or authorized branch mismatch")
         if not policy["commands"] or not policy.get("paths"):
             raise controller.Blocked("Missing approved paths or commands")
         validation.freeze(raw)
         head = bridge.git(root, "rev-parse", "HEAD").strip()
-        validation.context(root, raw, head)
+        ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
+            validation.context(root, raw, head)
             bridge.check_ignored(bridge.git, root, policy["paths"])
+            ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
+            found = capabilities.manifest(root, routing.AGENTS, policy)
+        else:
+            found = {a: capabilities.inventory(root, a, policy.get("capabilities", {}).get(a, {}))
+                     for a in routing.AGENTS}
+
         def available(name):
             try:
                 binary = bridge.agent_binary(name)
@@ -82,13 +93,11 @@ def main(args=None):
         dirty = bool(bridge.git(root, "status", "--porcelain").strip())
         print(json.dumps(dict(task=task, head=head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
-                              cli=installed,
+                              cli=installed, ecc=ecc,
                               authentication="NOT_RUN", budget=bridge.MAX_SESSION_AGENT_CALLS,
-                              capabilities={a: capabilities.inventory(root, a, policy.get("capabilities", {}).get(a, {}))
-                                            for a in routing.AGENTS},
+                              capabilities=found,
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
-            capabilities.manifest(root, routing.AGENTS, policy)
             return 3 if dirty else 0
         if opts.resume and not summary(task):
             raise controller.Blocked("Unknown task")

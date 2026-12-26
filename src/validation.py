@@ -13,6 +13,9 @@ def context(root, policy, base):
     data = json.loads(policy)
     paths = data.get("paths", [])
     rules = list(data.get("rules", []))
+    for pattern, rule in data.get("scoped_rules", {}).items():
+        if any(fnmatchcase(p.replace("\\", "/"), pattern) for p in paths):
+            rules.append(rule)
     for candidate in ["AGENTS.md", *paths]:
         path = (root / candidate).resolve()
         if not path.is_relative_to(root):
@@ -57,6 +60,11 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
 
 def freeze(policy):
     data = json.loads(policy)
+    scoped = data.get("scoped_rules", {})
+    if not isinstance(scoped, dict) or any(
+            not isinstance(glob, str) or not glob or not isinstance(rule, str) or not rule
+            or Path(rule).anchor or ".." in Path(rule).parts for glob, rule in scoped.items()):
+        raise ValueError("Expected scoped_rules mapping globs to relative rule files")
     checks = data.get("checks", [])
     seen = set()
     commands = {tuple(argv) for argv in data.get("commands", [])}
@@ -131,7 +139,7 @@ def passed(results):
 
 
 def graph_key(root, tree, checks):
-    """Only reuse Atlas output when both the source tree and graph still match."""
+    """Only reuse graph output when both the source tree and graph still match."""
     graph = Path(root, "graphify-out", "graph.json")
     if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
         return None

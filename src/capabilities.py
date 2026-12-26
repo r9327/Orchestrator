@@ -1,8 +1,10 @@
 """Read local configuration without exporting settings, URLs or credentials."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import re
 import tomllib
 from functools import lru_cache
 
@@ -48,8 +50,10 @@ def inventory(root, agent, requests):
             skills = [home / ".agents/skills", root / ".agents/skills", config / "skills"]
         elif agent == "claude":
             config = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
-            user = read_config(home / ".claude.json")
-            servers = {**user.get("mcpServers", {}), **read_config(root / ".mcp.json").get("mcpServers", {})}
+            servers = {}
+            if any(name.startswith("mcp:") for name in requests):
+                for path in (home / ".claude.json", root / ".mcp.json"):
+                    servers.update(read_config(path).get("mcpServers", {}))
             plugins = {}
             for path in (config / "settings.json", root / ".claude/settings.json",
                          root / ".claude/settings.local.json"):
@@ -63,7 +67,9 @@ def inventory(root, agent, requests):
         kind, _, name = key.partition(":")
         if not name or Path(name).name != name or name in (".", ".."):
             raise ValueError("Invalid capability name")
-        if kind == "tool":
+        if kind in ("agent", "command", "hook"):
+            state = "UNVERIFIED"
+        elif kind == "tool":
             state = "AVAILABLE" if shutil.which(name) else "MISSING"
         elif kind == "skill":
             state = "INSTALLED" if any((p / name / "SKILL.md").is_file() for p in skills) else "MISSING"
@@ -98,3 +104,46 @@ def manifest(root, agents, policy):
                 raise RuntimeError("Required capability unavailable or unverified: " + agent + " " + key)
         summary[agent] = found
     return summary
+
+
+# Standalone MIT checklists from affaan-m/ECC 88e768f5966094ce7ee163d205ce61c0a566ae31.
+# They are review data only. Do not load agent instructions or executable hooks.
+_CHECKS = {
+    "security": ("auth|authentication|authorization|login|password|token|security|sécurité|credentials|oauth|jwt|authentification",
+                   "dc3e7839b92ff62aa0b27a7fba78773ff99d43f9870b21e7cda554481dcfd48d"),
+    "queries": ("sql|query|queries|pagination|requête|requêtes|postgres|sqlite|mysql",
+                   "bf9c9e39dfb306f3663e974b43e01751aae9124b8cd347bac744801bacdb3bef"),
+    "architecture": ("architecture|coupling|couplage|refactor|refactoring|modularity|modularité",
+                   "46abba2834b396732ecab16ec36e9bfb1bfb1a8da29da492a02e54c6e55e8610"),
+}
+
+
+def review_checks(policy, objective, agents):
+    mode = policy.get("ecc", "auto")
+    if mode not in ("auto", "required", "off"):
+        raise ValueError("Invalid ECC policy")
+    denied = any(spec.get("allowed") is False
+                 for agent in agents for name, spec in policy.get("capabilities", {}).get(agent, {}).items()
+                 if name.lower().split(":")[-1].split("@")[0] in
+                 ("ecc", "everything-claude-code", "architect", "code-review", "security-reviewer"))
+    selected = {}
+    status = "DISABLED" if mode == "off" else "DENIED" if denied else "NOT_APPLICABLE"
+    if status == "NOT_APPLICABLE":
+        terms = set(re.findall(r"[^\W_]+", (objective + " " + " ".join(policy.get("paths", []))).casefold()))
+        for name, (keywords, digest) in _CHECKS.items():
+            if not terms.intersection(keywords.split("|")):
+                continue
+            path = Path(__file__).with_name("ecc") / (name + ".md")
+            try:
+                raw = path.read_bytes()
+                if hashlib.sha256(raw).hexdigest() != digest:
+                    raise ValueError
+                selected[name] = raw.decode()
+                status = "ADVISORY"
+            except (OSError, ValueError):
+                selected.clear()
+                status = "UNAVAILABLE"
+                break
+    if mode == "required" and not selected:
+        raise RuntimeError("Required ECC checklist unavailable: " + status)
+    return dict(mode=status, selected=list(selected)), "\n".join(selected.values())

@@ -2,6 +2,19 @@
 
 **Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/audit-v1.md). The autonomous controller uses Codex and Claude Code only. Full certification is pending real subscription tests.
 
+Configure the authorized checkout, file scope and validation commands once.
+The controller uses project rules and optional [path-specific guidance](docs/configuration.md#ecc).
+Three [ECC checklists](docs/selective-audit.md) are bundled as text for relevant reviews.
+No ECC download, Node runtime, global plugin, Graphify or Doctor is required.
+Keep the approved policy outside the target checkout.
+
+```powershell
+.\Orchestrator.ps1 -Install -Policy C:\Profiles\project.json
+& "$HOME\.agent-orchestrator\Orchestrator.ps1" -Prompt "Fix rounding and cover edge cases"
+```
+
+See the [measured comparison and open gates](docs/certification-v1.md) before deployment.
+
 ## Original MCP bridge
 
 Use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The active orchestrator can route bounded tasks to its peers, ask for parallel advice, and review implementation changes in a separate Git worktree.

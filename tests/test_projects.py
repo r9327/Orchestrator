@@ -1,0 +1,82 @@
+"""Prompt-only CLI runs with simulated providers, real Git and project checks."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from src import cli, controller, routing, agent_orchestrator as bridge
+
+
+class ProjectTests(unittest.TestCase):
+    def test_python(self):
+        self.project("value.py", "answer = 42", [sys.executable, "-B", "-c",
+                     "import value; assert value.answer == 42"], "Add authentication constant 42")
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript fixture requires Node")
+    def test_javascript(self):
+        self.project("value.js", "module.exports = 42", ["node", "-e",
+                     "require('assert').strictEqual(require('./value.js'), 42)"], "Export 42")
+
+    def test_unknown_stack(self):
+        self.project("value.xyzzy", "answer: 42", ["git", "grep", "--cached", "^answer: 42$"],
+                     "Set the answer to 42")
+
+    def project(self, target, content, command, objective):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        repo = str(home / "project")
+        branch = "work/example"
+        subprocess.run(["git", "init", "-q", "-b", branch, repo], check=True)
+        Path(repo, "AGENTS.md").write_text("Mandatory convention")
+        Path(repo, "python.md").write_text("Python convention")
+        Path(repo, "js.md").write_text("JavaScript convention")
+        bridge.git(repo, "add", ".")
+        bridge.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+                   "-c", "commit.gpgsign=false", "commit", "-qm", "seed")
+        policy = dict(repo=repo, branch=branch, paths=[target], commands=[command],
+                      scoped_rules={"*.py": "python.md", "*.js": "js.md"},
+                      checks=[dict(name="optional", stage="before", required=False,
+                                   argv=["missing-project-tool-123"])])
+        self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(policy)))
+        self.enterContext(patch.object(bridge, "HOME", str(home)))
+        self.enterContext(patch.object(bridge, "USAGE_DB", str(home / "usage.db")))
+        self.enterContext(patch.object(routing, "preflight", return_value="ready"))
+
+        def provider(agent, prompt, mode, cwd, *args, **kwargs):
+            result = "Implement the requested constant"
+            if mode == "implement":
+                self.assertNotEqual(cwd, repo)
+                Path(cwd, target).write_text(content + "\n", newline="\n")
+            elif prompt.startswith("Read-only technical audit"):
+                evidence = json.loads(prompt.split("\n", 1)[1])
+                self.assertEqual([(t["command"], t["exit_code"]) for t in evidence["tests"]], [(command[0], 0)])
+                if "authentication" in objective:
+                    self.assertIn("SQL injection", evidence["advisory"])
+                else:
+                    self.assertNotIn("advisory", evidence)
+                result = json.dumps(dict(tree=evidence["tree"], status="PASS", findings="",
+                    evidence={area: target + " checked for " + area for area in controller.AUDIT_AREAS}))
+            return 0, result, False, {}, True
+
+        with patch.object(bridge, "execute", side_effect=provider) as calls, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["--prompt", objective]), 0)
+        state = json.loads(out.getvalue().splitlines()[-1])["status"]
+        self.assertEqual([call.args[0] for call in calls.call_args_list], ["codex", "claude", "codex"])
+        for call in calls.call_args_list[:2]:
+            prompt = call.args[1]
+            self.assertIn("Mandatory convention", prompt)
+            self.assertEqual("Python convention" in prompt, target.endswith(".py"))
+            self.assertEqual("JavaScript convention" in prompt, target.endswith(".js"))
+        if "authentication" in objective:
+            self.assertIn("security", state["ecc_review"]["selected"])
+        self.assertEqual(state["checks"][0]["status"], "NOT_RUN")
+        self.assertEqual(state["delivery"], "STAGED")
+        self.assertEqual(bridge.git(repo, "branch", "--show-current").strip(), branch)
+        self.assertEqual(bridge.git(repo, "show", ":" + target).strip(), content)

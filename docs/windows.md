@@ -21,7 +21,36 @@ JSON de confiance hors dépôt. Remplacer les chemins et les contrôles par ceux
 }
 ```
 
-Depuis la copie Orchestrator, exécuter une seule commande pour lancer la tâche.
+## Installation et prompt unique
+
+Aucun téléchargement ECC, plugin ou moteur Node à installer. Les outils de
+compilation et de test dépendent uniquement du projet. Depuis la copie
+Orchestrator, lier le fichier de confiance une fois.
+
+```powershell
+.\Orchestrator.ps1 -Install -Policy C:\Profils\demo.json
+& "$HOME\.agent-orchestrator\Orchestrator.ps1" -Prompt "Corriger le calcul des arrondis"
+```
+
+Le relais contient le chemin et le SHA-256 du fichier. Toute modification du
+fichier impose de le relire avant de renouveler la liaison par la commande
+d’installation. Garder le fichier et les deux copies du lanceur hors du dépôt
+cible. Le dépôt et sa branche viennent de la politique. Une option explicite
+reste possible pour une autre politique autorisée.
+
+Les trois listes de revue sont livrées dans `src/ecc`. Le relais utilise
+directement les ressources de la copie source. Pour mettre à jour ou revenir
+en arrière, exécuter `-Install` depuis la révision choisie. La liaison est
+conservée. La nouvelle version ignore l’ancien fichier `ecc.bundle`. Pour
+retirer cette archive de b214b66, utiliser `-Uninstall` depuis cette ancienne
+révision avant la mise à jour, puis réinstaller en précisant `-Policy`.
+
+`-DryRun -Prompt "Vérifier la pagination"` permet d’inspecter la sélection sans
+écriture ni IA. `-Status ID` expose `ecc_review` après revue. ADVISORY atteste
+la transmission du texte au contrôle de revue, sans prouver son interprétation
+par le modèle. Voir [configuration](configuration.md#ecc) et [audit](selective-audit.md).
+
+## Invocation explicite
 
 ```powershell
 .\Orchestrator.ps1 -Repo C:\Projets\Exemple -Branch work/demo -Policy C:\Profils\demo.json -Prompt "Corriger le calcul des arrondis"
@@ -33,7 +62,7 @@ Depuis la copie Orchestrator, exécuter une seule commande pour lancer la tâche
   à la commande initiale avec le même objectif et le même profil.
 - `-Install` crée ou actualise un relais dans
   `$HOME\.agent-orchestrator\Orchestrator.ps1`. Conserver la copie source.
-  `-Uninstall` retire uniquement le relais identifié. Aucun changement de PATH,
+  `-Uninstall` retire uniquement le relais géré. Aucun changement de PATH,
   de configuration MCP ou des identifiants. Un lanceur tiers existant bloque l'installation.
 - Codes de sortie 0 pour l'étape demandée réussie, 1 pour CI rouge,
   2 pour syntaxe invalide, 3 pour blocage, 130 pour interruption Python.
@@ -43,7 +72,7 @@ Depuis la copie Orchestrator, exécuter une seule commande pour lancer la tâche
 - Les budgets sont ceux de config.json. La paire nécessite normalement trois appels
   par lot. Un nouvel essai conserve le budget. Après refus de quota, relancer avec
   le même identifiant à partir de retry_at. Aucun ordonnanceur permanent.
-- Limiter capabilities aux noms utiles, préfixés par tool:, mcp:, plugin: ou skill:.
+- Limiter capabilities aux noms utiles, préfixés par tool:, mcp:, plugin: skill:, agent:, command: ou hook:.
   Seul un exécutable résolu est AVAILABLE. Un plugin configuré ou un skill installé
   reste à vérifier. Une capacité obligatoire non vérifiée bloque le lot.
   Aucune installation ni transmission des réglages entre les IA.
