@@ -24,11 +24,20 @@ class ProjectTests(unittest.TestCase):
         self.project("value.js", "module.exports = 42", ["node", "-e",
                      "require('assert').strictEqual(require('./value.js'), 42)"], "Export 42")
 
+    def test_python_bounded(self):
+        self.project("value.py", "answer = 42", [sys.executable, "-B", "-c",
+                     "import value; assert value.answer == 42"], "Add authentication constant 42", bounded=True)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript fixture requires Node")
+    def test_javascript_bounded(self):
+        self.project("value.js", "module.exports = 42", ["node", "-e",
+                     "require('assert').strictEqual(require('./value.js'), 42)"], "Export 42", bounded=True)
+
     def test_unknown_stack(self):
         self.project("value.xyzzy", "answer: 42", ["git", "grep", "--cached", "^answer: 42$"],
                      "Set the answer to 42")
 
-    def project(self, target, content, command, objective):
+    def project(self, target, content, command, objective, bounded=False):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         repo = str(home / "project")
         branch = "work/example"
@@ -43,6 +52,8 @@ class ProjectTests(unittest.TestCase):
                       scoped_rules={"*.py": "python.md", "*.js": "js.md"},
                       checks=[dict(name="optional", stage="before", required=False,
                                    argv=["missing-project-tool-123"])])
+        if bounded:
+            policy["criteria"] = ["Export the constant 42 and satisfy the approved assertion"]
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(policy)))
         self.enterContext(patch.object(bridge, "HOME", str(home)))
         self.enterContext(patch.object(bridge, "USAGE_DB", str(home / "usage.db")))
@@ -68,8 +79,9 @@ class ProjectTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(["--prompt", objective]), 0)
         state = json.loads(out.getvalue().splitlines()[-1])["status"]
-        self.assertEqual([call.args[0] for call in calls.call_args_list], ["codex", "claude", "codex"])
-        for call in calls.call_args_list[:2]:
+        self.assertEqual([call.args[0] for call in calls.call_args_list],
+                         ["claude", "codex"] if bounded else ["codex", "claude", "codex"])
+        for call in calls.call_args_list[:1 if bounded else 2]:
             prompt = call.args[1]
             self.assertIn("Mandatory convention", prompt)
             self.assertEqual("Python convention" in prompt, target.endswith(".py"))

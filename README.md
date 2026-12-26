@@ -13,7 +13,9 @@ Keep the approved policy outside the target checkout.
 & "$HOME\.agent-orchestrator\Orchestrator.ps1" -Prompt "Fix rounding and cover edge cases"
 ```
 
-See the [measured comparison and open gates](docs/certification-v1.md) before deployment.
+Optional approved [acceptance criteria](docs/configuration.md#planning-and-acceptance-criteria)
+allow two-call bounded lots with an independent audit. See the [core comparison](docs/core14-audit.md)
+and [native certification gates](docs/certification-v1.md) before deployment.
 
 ## Original MCP bridge
 

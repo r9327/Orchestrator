@@ -268,3 +268,35 @@ NOT_APPLICABLE or UNAVAILABLE means no checklist was sent. The seven-axis
 audit and deterministic validation are always required. Do not enable
 unrelated automatic services in native profiles. The launcher cannot constrain
 arbitrary third-party code.
+
+## Planning and acceptance criteria
+
+An optional trusted policy field fixes the task's acceptance contract before
+development.
+
+```json
+{
+  "criteria": ["Export the constant 42 and pass the approved assertion"],
+  "planning": "auto"
+}
+```
+
+With a single authorized file, one batch, no publication and both providers ready,
+auto combines brief planning and development in the worker's call. The other
+provider performs the mandatory audit. Criteria are included in the exact rule
+context and in the audit evidence. Empty or malformed criteria block before
+provider calls.
+
+Without criteria, with multiple files/batches, publication or rescue, a separate
+planning call remains. Use planning=full for a complex or high-risk task even if
+only one file is involved. The route checks the approved contract and availability,
+not semantic difficulty. No model is called to classify a task. Status exposes
+planning as inline or separate. Corrections reuse the observed session when the
+context still matches. Audit, validation, scope and budget are identical on both
+routes.
+
+If the second provider becomes unavailable after an inline worker succeeds,
+the validated worktree is preserved and delivery blocks until independent review
+can resume. The failed review attempt still consumes its reserved budget.
+The full route retains the existing permitted rescue review unless the policy
+requires independence.

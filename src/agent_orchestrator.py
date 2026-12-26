@@ -692,37 +692,33 @@ def extract_usage(agent, output, events=None):
     events = json_events(output) if events is None else events
     usage = None
     texts = []
-    if parser == "codex":
-        for event in events:
-            if event.get("type") == "turn.completed":
-                usage = normalized_usage(event.get("usage")) or usage
-            item = event.get("item", {})
-            if event.get("type") == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
-                if isinstance(item.get("text"), str):
-                    texts.append(item["text"])
-    elif parser in ("claude", "agy"):
-        for event in events:
-            usage = normalized_usage(event.get("usage")) or usage
-            text = event.get("result") if parser == "claude" else event.get("response")
-            if isinstance(text, str):
-                texts.append(text)
-    elif parser == "opencode":
-        step_usages = []
-        for event in events:
-            part = event.get("part", {})
-            if not isinstance(part, dict):
-                part = {}
-            if event.get("type") == "text" and isinstance(part.get("text"), str):
-                texts.append(part["text"])
-            if event.get("type") == "step_finish":
+    for event in events:
+        kind = event.get("type")
+        text, found = None, None
+        if parser in ("claude", "agy"):
+            text = event.get("result" if parser == "claude" else "response")
+            found = normalized_usage(event.get("usage"))
+        elif parser == "codex":
+            item = event.get("item")
+            if kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
+                text = item.get("text")
+            if kind == "turn.completed":
+                found = normalized_usage(event.get("usage"))
+        elif parser == "opencode":
+            part = event.get("part")
+            part = part if isinstance(part, dict) else {}
+            if kind == "text":
+                text = part.get("text")
+            if kind == "step_finish":
                 found = normalized_usage(part.get("tokens") or event.get("tokens"))
-                if found:
-                    step_usages.append(found)
-        if step_usages:
-            usage = {}
-            for step in step_usages:
-                for key, count in step.items():
-                    usage[key] = usage.get(key, 0) + count
+        if isinstance(text, str):
+            texts.append(text)
+        if found:
+            if parser == "opencode":
+                usage = {key: (usage or {}).get(key, 0) + found.get(key, 0)
+                         for key in (usage or {}).keys() | found.keys()}
+            else:
+                usage = found
     if parser == "codex" and usage is None:
         # Codex may expose a total in its human-readable footer on older versions.
         match = re.search(r"tokens used\s+([0-9][0-9 ,]*)", output, re.IGNORECASE)
@@ -974,13 +970,6 @@ def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT):
                 if not chunk:
                     break
                 with lock:
-                    if len(chunk) >= max_bytes:
-                        if total > 0 or len(chunk) > max_bytes:
-                            truncated = True
-                        chunks.clear()
-                        chunks.append(chunk[-max_bytes:])
-                        total = max_bytes
-                        continue
                     chunks.append(chunk)
                     total += len(chunk)
                     excess = total - max_bytes
@@ -1383,7 +1372,7 @@ def cleanup_locked(root, state):
     git(root, "worktree", "remove", path)
 
 
-def prepare_checkout(run_git, root, task_id, agent, task, base, policy, identity, previous):
+def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     unique = uuid.uuid4().hex[:8]
     branch = "agent-orchestrator/{}-{}-{}".format(agent, stamp, unique)
@@ -1393,13 +1382,12 @@ def prepare_checkout(run_git, root, task_id, agent, task, base, policy, identity
         branch, worktree = previous["branch"], previous["worktree"]
     else:
         progress(task_id, phase="creating", identity=identity, base=base, branch=branch,
-                 worktree=worktree, agent=agent, objective_hash=fingerprint(task),
+                 worktree=worktree, agent=agent,
                  root=root, policy_hash=fingerprint(policy))
     if not os.path.exists(worktree) and previous.get("phase", "creating") == "creating":
         run_git(root, "worktree", "add", "-b", branch, worktree, base)
     if (os.path.realpath(run_git(worktree, "rev-parse", "--show-toplevel").strip()) != worktree
-            or run_git(worktree, "rev-parse", "HEAD").strip() != base
-            or run_git(worktree, "symbolic-ref", "--short", "HEAD").strip() != branch
+            or checkout_status(run_git, worktree, branch)[0] != base
             or not os.path.samefile(run_git(worktree, "rev-parse", "--path-format=absolute",
                                            "--git-common-dir").strip(),
                                     run_git(root, "rev-parse", "--path-format=absolute",
@@ -1450,7 +1438,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         if previous["agent"] != agent:
             previous["session"] = None
             augmented += " Previous developer stopped at tree " + str(previous.get("tree"))
-    branch, worktree = prepare_checkout(run_git, root, task_id, agent, task, base, policy, identity, previous)
+    branch, worktree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous)
     # Журнал пишется после diff и приёмки, которых при запуске ещё нет;
     # состояние нужно обработчику ошибок ниже, чтобы завершённый вызов не
     # потерялся из журнала при сбое сбора diff.

@@ -61,3 +61,24 @@ Base de comparaison : #13, SHA 7028c6ec79a3966d9afd2137341798cd5039200b. Dépend
 - [ ] Comparatif reproductible avec #13, qualité et sécurité au moins équivalentes ; toute régression justifiée.
 - [ ] Contrats, installation, profil, prompt unique et documentation cohérents ; pas de dépendance ou infrastructure superflue.
 - [ ] Suite complète locale, CI finale exacte et audit final sans blocage. Certification native distinguée du périmètre local.
+
+
+## État du candidat développé
+
+Voir [audit, responsabilités et mesures](../core14-audit.md).
+Le périmètre local est développé. La note technique de 9/10 et la certification
+native restent non établies. Aucun nouveau module d’exécution, cache persistant,
+fournisseur ou moteur n’a été ajouté.
+
+| Critère | Verdict étayé |
+|---|---|
+| Responsabilités et réduction de complexité | PARTIAL. Carte des propriétaires, douze lignes et huit décisions retirées du cœur. Le total opérationnel augmente légèrement pour le contrat de critères et le routage. Couplage différé maintenu. |
+| Garanties partagées MCP/contrôleur | PASS local. Exécution, budget, état SQLite, worktree et validation existants restent uniques. Les contrats distincts de revue MCP/autonome sont conservés. |
+| Route courte et complexe | PASS simulé. Deux appels sur contrat borné, trois sur multi-fichiers, publication ou secours. Critères exacts dans les deux prompts. Indépendance imposée à la route courte même après quota du relecteur. |
+| Contexte | PASS local. Ancêtres et chemins résolus dédupliqués par préparation, session confirmée réutilisée. Tokens et 70–80 % NOT_RUN. |
+| Comparaison #13/#14 | PASS pour les lots simulés et les données locales. Régressions de médianes de temps/RSS publiées. Un appel et une transmission de règles économisés en route courte. |
+| Contrats et exploitation | PASS local. Critères facultatifs et planning=full, mêmes commandes, profil et relais. Python, JS et extension inconnue exercés. |
+| Suite, audit et CI | Suite locale et audit indépendant documentés dans la PR. Consulter les checks GitHub du SHA livré pour la campagne finale Windows/Ubuntu. Recette native NOT_RUN. |
+
+Les cases composites ci-dessus restent ouvertes lorsqu’elles demandent une
+réduction architecturale globale ou une preuve fournisseur encore absente.
