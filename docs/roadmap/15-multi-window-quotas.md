@@ -83,3 +83,119 @@ Tenir à jour les critères dans ce document (ou un unique tableau de suivi déj
 Tout écart constaté doit être signalé immédiatement dans le suivi et traité dans la même session si réalisable et dans le périmètre, avant de passer au lot suivant. Continuer les travaux indépendants sans demander de validation intermédiaire. Si une correction est non réalisable ou hors périmètre, préciser la cause, l'impact, ce qui a réellement été fait et la condition/étape exacte restant à effectuer. Ne pas masquer les régressions derrière une CI verte et ne pas cocher un critère composite partiellement satisfait. Si aucun compteur ou reset natif n'est exploitable, garder UNKNOWN et permettre une nouvelle vérification explicitement autorisée à la reprise via les commandes existantes ; ne pas assimiler un login valide à une réinitialisation de quota ni inventer de reset.
 
 Le verdict final récapitule tous les critères et les limites encore ouvertes, avec le SHA testé et les preuves locales/CI/natives séparées. Toute lacune bloquante empêche de déclarer la PR terminée ou la V1 certifiée. Ne pas gonfler le code ou la documentation pour remplir un indicateur. 
+
+### Reprise depuis 5c12cb7
+
+| Objectif | État au départ | Preuve et action |
+|---|---|---|
+| Base de reprise et audit | PARTIAL | Le diff #15 est exclusivement documentaire. #14 fournit budget atomique, identité de tâche, reprise du worktree, validation et audit à sept axes. Vérifier leurs interactions avec le quota avant livraison. |
+| Collecte native et normalisation | NOT_DONE | `routing.observe` traite deux formats de refus, sans fenêtre persistée ni relevé de compte. Lire les schémas publics et ajouter des fixtures sans génération. |
+| État partagé et migration | NOT_DONE | `availability` ne garde qu’une raison par fournisseur. Séparer blocages techniques et fenêtres, migrer les refus, tester les mises à jour concurrentes et l’identité. |
+| Routage et statut | FAIL | Un avertissement Claude devient un refus. Le passage de l’échéance réadmet le fournisseur sur simple contrôle de connexion. Décider d’après les fenêtres applicables, et exposer leur fraîcheur. |
+| Continuité et livraison | PARTIAL | Les frontières Git et les preuves existent. Examiner refus pendant édition et audit, attente, budget et reprise de CI. |
+| Recette, mesures et audit final | NOT_RUN | Mesurer depuis #14. Les preuves Windows avec abonnements, MCP, skill et Graphify restent à établir sur un environnement authentifié. |
+
+Les onze scénarios de recette ci-dessus sont `NOT_RUN` au début de la reprise.
+
+### Écarts relevés pendant les travaux
+
+| Écart et cause | Traitement |
+|---|---|
+| Un refus après édition pouvait faire passer la tâche en échec de code et compter dans le plafond des échecs identiques. Une réservation suivait parfois le contrôle de quota trop tard. | Conserver l’arbre et la session dans une phase de reprise fournisseur. Vérifier la disponibilité et la capacité du budget au point d’appel. Tester un refus après édition et un relecteur perdu après validation. |
+| Le choix initial ne garantissait pas la disponibilité du relecteur au moment de l’audit. Le rôle d’origine reste nécessaire à l’indépendance. | Reprendre la validation locale d’un appel déjà terminé et vérifier le relecteur depuis l’identité du développeur enregistrée. |
+| L’attente CI occupait le verrou Git et s’arrêtait à une durée fixe. L’échec vérifié pouvait déclencher automatiquement une nouvelle livraison. | Rendre l’attente bornée et reprendre le suivi du SHA publié sans répéter le push. Vérifier la politique de relivraison sur échec. |
+| Claude Code et PowerShell sont absents de l’environnement Linux. Codex local annonce 0.172.0-alpha.2. | Séparer preuves protocolaires, mesures locales, CI Windows et authentification Windows. |
+| Un relevé sans identité pouvait disparaître au premier compte identifié. Un long appel pouvait traiter ses événements après un relevé plus récent. | Rattacher les refus anonymes au premier compte connu avec prudence et utiliser le début d’appel pour ordonner les événements tamponnés sans horodatage fournisseur. |
+| Le format Claude `json` livre le résultat final. Les événements de limite sont documentés dans le flux structuré. Les crédits Codex peuvent prendre le relais automatiquement et le schéma de quota ne prouve pas l’état de recharge. | Activer `stream-json --verbose` sur les commandes Claude par défaut et conserver le décodage unique. Exiger une déclaration opérateur pour écarter les usages payants Codex et bloquer sur preuves natives contraires. La vérification Windows reste ouverte. |
+| Les avertissements horodatés à la fin d'un appel tamponné pouvaient supplanter un relevé plus récent. La reprise après journalisation d'un appel pouvait créer une deuxième ligne de métriques. | Ordonner les événements non horodatés par démarrage d'appel. Réutiliser une clé d'appel dans le journal existant et conserver les compteurs entre exécution et validation. L'arrêt brutal entre la fin du processus fournisseur et la capture durable de son arbre reste une fenêtre de récupération non certifiée. |
+| Le suivi de livraison conservait l'option d'une correction et d'un nouveau push après un vrai échec CI. | Un échec vérifié termine la livraison. Une reprise d'attente consulte le SHA déjà poussé. Aucun push de correction automatique. |
+| Codex est connecté sur cet hôte, mais son app-server échoue avant l'initialisation avec SQLite en lecture seule. Des répertoires d'état et de log autorisés séparés n'ont pas résolu le démarrage. | BLOCKED pour les mesures natives authentifiées ici. Le processus en échec mesuré a duré 487 ms et consommé 180 ms de CPU utilisateur, 115 ms de CPU système et 22 000 Kio de RSS maximal enfant. Cette mesure ne décrit pas un relevé réussi. |
+| Le coût local augmente dans les scénarios mesurés. Les contrôles de preuve et le choix du relecteur ajoutent des opérations Git et SQLite. | Réduire les lectures répétées et sortir les sondes du parcours de validation purement local. Publier les mesures et la limite de la comparaison sans revendiquer de gain de temps. |
+
+### Recette et limites connues
+
+| Scénario | Verdict et preuve |
+|---|---|
+| 5 h réinitialisée, semaine épuisée | DONE en local. `test_latest_applicable_reset_and_unverified_expiry` conserve le blocage jusqu'à un relevé utilisable de la semaine. |
+| Semaine proche de la limite | DONE en local. `test_warning_changes_preference_but_keeps_independent_reviewer` garde deux rôles et change la préférence. Le seuil de continuité de 10 points sert à départager des observations, sans estimation du coût futur. |
+| Consommation extérieure depuis le dernier relevé | PARTIAL. Relevés périodiques, ancienneté et claim concurrent testés. Mesure native de la consommation extérieure BLOCKED sur l'hôte. |
+| Avertissement puis refus pendant développement | DONE en local. Les fixtures de routage et de continuité distinguent les deux signaux, conservent l'arbre et imposent validation et audit avant intégration. |
+| Relecteur indisponible après validation | DONE en local. `test_inline_reviewer_quota_preserves_work_until_independent_resume` prouve la reprise de l'audit indépendant avec le même arbre. |
+| Deux comptes épuisés, échéances différentes | PARTIAL. Les fixtures couvrent l'échéance maximale des fenêtres d'un fournisseur, la reprise bornée et un refus qui reste incertain. Avec un reset Claude connu sans moyen sûr de relire sa disponibilité, ce fournisseur reste bloqué. |
+| Reset manquant, ancien CLI ou lecture en échec | DONE en local. Les fixtures couvrent export partiel, absence de reset, délai d'attente et déni d'authentification. Un déni natif reste en vigueur jusqu'à une lecture affirmative. |
+| Interruption avant/après reset | PARTIAL. L'attente enregistre la phase, et les reprises de validation, de métriques et de CI sont testées. La coupure réelle du processus fournisseur puis la reprise avec un abonnement réel restent NOT_RUN. |
+| Deux dépôts, compte partagé, mises à jour concurrentes | DONE en local pour un profil commun. `test_quota_state.py` exerce les mises à jour concurrentes SQLite, la cadence et l'ordre des observations. |
+| Compte, fuseau, horloge, 0/100/null | PARTIAL. Tests de fixture pour identité Codex, visites croisées et absence d'identité, nombres et horloge. Contrôle Linux du changement d'heure à New York. Changement de compte natif Windows et identité Claude NOT_RUN. |
+| Crédits d'appoint ou facturation inconnue | DONE en local pour les garde-fous. Déclarations opérateur, refus d'identifiants API et refus d'indicateurs natifs d'appoint. Réglages d'auto-recharge réels NOT_RUN. |
+
+- **Collecte et état · PARTIAL.** Collecte Codex par lecture documentée, partage SQLite et migration testés sur fixtures. Le compte composite Codex doit être établi par la lecture native. Sans identité explicite, l'état reste prudent. Les événements Claude sont traités à partir des appels existants. La capacité Claude de relever un compte sans génération reste UNKNOWN. Les processus MCP directs consultent les fenêtres enregistrées, et le collecteur natif est lancé aux frontières du contrôleur.
+- **Routage et continuité · PARTIAL.** Sélection par modèle approuvé, avertissement, marge, preuve indépendante et attente bornée vérifiés localement. Un refus sans relecture sûre demande une vérification à la reprise et peut rester bloquant. Le second contrôle effectué à l'exécution ne lance pas un app-server sous verrou Git. Si un plan prend plus que le TTL, le prochain relevé natif est reporté à la frontière de routage suivante, avec conservation des refus déjà connus.
+- **Budget et périmètre historique · PARTIAL.** La capacité interne est vérifiée avant le plan/édition, sans augmenter le plafond. Deux tâches avec des prompts distincts utilisent un seul périmètre préapprouvé dans un même dépôt (`test_two_prompts_with_one_approved_repository_profile`). L'inférence et l'autorisation de chemins hors périmètre restent hors chantier.
+- **CI longue · DONE en local.** Reprise sur le SHA déjà publié, sans reprendre les appels ou relancer automatiquement la CI après un échec. La CI GitHub finale Ubuntu/Windows et son SHA figurent dans les checks de la PR.
+- **Certification transversale · NOT_RUN.** MCP et skill natifs, Graphify, interruption réelle, recette Windows Claude/Codex et comparaison des tokens au workflow direct nécessitent des démonstrations natives. La branche ne certifie pas la V1. La protection des paramètres du compte repose aussi sur une configuration CLI approuvée, notamment les éventuels endpoints personnalisés configurés hors Orchestrator.
+
+Les schémas validés sur fixtures s'appuient sur le serveur local Codex 0.172.0-alpha.2
+et la documentation d'utilisation des deux fournisseurs. La recharge et la consommation
+automatique de crédits Codex sont documentées par l'éditeur. [Protocole Codex](https://learn.chatgpt.com/docs/app-server)
+· [Claude Code en mode headless](https://code.claude.com/docs/en/headless)
+· [Crédits Codex](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-freegopluspro-sora)
+
+### Audit technique indépendant
+
+| Axe | Résultat et réserve |
+|---|---|
+| Objectif | Fenêtres et continuité vérifiées en simulation et avec Git/SQLite réels. Certification des fournisseurs PARTIAL. |
+| Conformité | Le lecteur fait des lectures natives documentées, sans demande de génération. L'accès repose sur l'authentification normale de la CLI et les réglages de facturation vérifiés par l'opérateur. |
+| Régressions | Constats corrigés sur les refus historiques, la portée des modèles, l'expiration des dénis de facturation, la reprise de métriques, le statut en lecture seule et la CI à livraison unique. |
+| Code mort | Le chemin de lecture de l'ancien état reste nécessaire à la migration. Suppression du déclenchement automatique d'un deuxième cycle après échec CI. |
+| Doublons | Une lecture de sortie et un journal communs. La réservation du contrôleur intervient à la porte d'exécution. Suppression d'une lecture SQLite redondante lors du choix Codex. |
+| Complexité | Même comptage que #14, 2 695 → 3 525 lignes opérationnelles et 923 → 1 226 décisions AST. L'élargissement du modèle de quota et les contrôles de reprise augmentent la surface à maintenir. |
+| Performances | Mesures locales ci-dessous. La latence, les tokens et les coûts d'un basculement réel restent NOT_RUN. |
+
+Une bascule de compte entre la dernière vérification observable et le lancement
+du CLI reste possible. Le protocole d'exécution existant ne lie pas atomiquement
+un appel au compte relu. Deux répertoires de profil distincts utilisant le même
+abonnement ne mutualisent pas leur cadence. Un refus historique sans échéance
+ni portée vérifiable reste bloquant sans preuve ultérieure appropriée.
+
+Le test d'installation PowerShell de #14 avait un faux login sans déclaration
+de mode abonnement et sans processus de quotas. La fixture de la campagne
+Windows fournit maintenant les deux et vérifie l'affichage d'une fenêtre de
+5 h à 0 %. Son protocole local simulé ne constitue pas un essai d'abonnement.
+
+### Comparaison locale avec #14
+
+Trois répétitions alternées par version et scénario sur le même hôte Linux
+(Python 3.12.14, Git 2.56.1). Versions #14 `8a67c02b` et #15 avec les sources à
+livrer. Le benchmark existant exerce Git, les worktrees, SQLite et la
+validation locale. Les appels, lectures de quota et audits fournisseurs sont
+simulés. Les valeurs sont des médianes, avec minimum et maximum pour la durée.
+Le CPU et le RSS mesurent le processus du contrôleur, sans ses descendants.
+[Mesures brutes](../benchmarks/15-local.jsonl)
+
+| Scénario | Version | Durée ms | CPU ms | RSS Kio | Commandes Git | Appels simulés | Caractères |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Simple | 14 | 709 [671–858] | 143 | 21 092 | 59 | 2 | 9 217 |
+| Simple | 15 | 775 [734–813] | 170 | 21 488 | 61 | 2 | 9 217 |
+| Complexe | 14 | 789 [742–836] | 155 | 20 288 | 59 | 3 | 17 456 |
+| Complexe | 15 | 762 [745–867] | 169 | 21 384 | 61 | 3 | 17 456 |
+| Correction | 14 | 1 026 [1 013–1 103] | 205 | 21 124 | 77 | 3 | 9 593 |
+| Correction | 15 | 1 292 [996–1 396] | 267 | 21 308 | 79 | 3 | 9 593 |
+| Reprise | 14 | 886 [706–999] | 188 | 20 284 | 69 | 2 | 9 217 |
+| Reprise | 15 | 877 [805–937] | 192 | 21 256 | 71 | 2 | 9 217 |
+
+Deux commandes Git de plus vérifient la preuve de base au passage vers l'audit.
+Le CPU médian augmente dans les quatre cas. Les plages de durée se recoupent,
+avec une médiane en hausse sur le parcours simple et la correction. Le nombre
+d'appels simulés et les caractères transmis sont identiques. Aucun gain global
+de temps, de mémoire ou de tokens n'est établi.
+
+Une mesure indépendante de SQLite sur 3 000 lectures alternées en cache local
+donne 107 µs en médiane pour les deux lignes historiques, 195 µs pour six
+fenêtres et 375 µs pour six fenêtres suivies d'un contrôle de cadence. Le fichier
+de fixture passe de 12 288 à 28 672 octets. L'essai ne mesure pas un disque froid,
+la consommation sur un compte distant ni le coût d'un basculement réel.
+
+Validation locale finale du candidat à livrer `163 tests PASS`,
+`compileall -q src scripts` et `git diff --check`. Le résultat de la campagne
+GitHub sur le commit livré est visible dans les [checks de la PR #15](https://github.com/r9327/Orchestrator/pull/15/checks).

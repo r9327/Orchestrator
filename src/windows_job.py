@@ -2,9 +2,9 @@
 import ctypes
 from ctypes import wintypes
 import os
-import threading
 import subprocess
 import sys
+import threading
 
 
 def main():
@@ -18,6 +18,24 @@ def main():
             and kernel.AssignProcessToJobObject(job, wintypes.HANDLE(-1))):
         raise ctypes.WinError(ctypes.get_last_error())
     # Only this supervisor owns the job handle. Exiting also stops grandchildren.
+    if sys.argv[1] == "--forward-stdin":
+        child = subprocess.Popen(sys.argv[2:], stdin=subprocess.PIPE)
+
+        def forward():
+            try:
+                while chunk := os.read(0, 4096):
+                    child.stdin.write(chunk)
+                    child.stdin.flush()
+                child.stdin.close()
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                os._exit(130)
+            except OSError:
+                return
+
+        threading.Thread(target=forward, daemon=True).start()
+        return child.wait()
+
     def parent_closed():
         if not os.read(0, 1):
             os._exit(130)

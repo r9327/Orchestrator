@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import patch
 
@@ -97,7 +98,9 @@ class PlanningTests(unittest.TestCase):
         execute = b.execute.side_effect
         def unavailable(agent, prompt, mode, cwd, *args, **kwargs):
             if mode == "research":
-                c.routing.record(agent, "quota")
+                fixture.record_launch(agent, args, kwargs)
+                c.routing.observe(agent, 1, "quota exceeded", events=[
+                    {"type": "error", "error": {"type": "usage_limit_reached"}}])
                 return 1, "quota exceeded", False, {}, True
             return execute(agent, prompt, mode, cwd, *args, **kwargs)
         with patch.object(b, "execute", side_effect=unavailable):
@@ -107,7 +110,8 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(b.progress("ticket")["phase"], "validated")
         self.assertFalse(c.audit_passed(b.progress("ticket")))
         self.assertFalse(Path(self.repo, "answer").exists())
-        c.routing.record("codex", "ready")
+        observations, verified = c.routing.quota_sources.codex_snapshot({"ordinaryUsageAllowed": True}, time.time())
+        c.routing.quota_state.save("codex", observations, verified_groups=verified)
         state = self.go()
         self.assertTrue(c.audit_passed(state))
         self.assertEqual(state["audit"]["reviewer"], "codex")

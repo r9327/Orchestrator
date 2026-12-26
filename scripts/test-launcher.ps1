@@ -29,11 +29,24 @@ New-Item -ItemType Directory -Path $copy | Out-Null
 Copy-Item -LiteralPath $launcher -Destination $copy
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../src') -Destination $copy -Recurse
 $env:CODEX_BIN = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+$env:ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED = '1'
 $env:CLAUDE_BIN = Join-Path $root 'missing.exe'
 $env:XDG_DATA_HOME = Join-Path $root 'data'
 $env:XDG_CONFIG_HOME = Join-Path $root 'config'
 $env:FIXTURE_COUNT = Join-Path $root 'calls.txt'
 Set-Content -LiteralPath (Join-Path $copy 'login') -Value 'print("Logged in using ChatGPT")'
+@'
+import json
+import sys
+identity = {"account": {"type": "chatgpt", "planType": "plus"}, "userId": "fixture-user"}
+windows = {"accountId": "fixture-account", "ordinaryUsageAllowed": True,
+           "rateLimits": {"primary": {"usedPercent": 0, "windowDurationMins": 300}, "secondary": None}}
+replies = {"initialize": {}, "account/read": identity, "account/rateLimits/read": windows}
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" in message:
+        print(json.dumps({"id": message["id"], "result": replies[message["method"]]}), flush=True)
+'@ | Set-Content -LiteralPath (Join-Path $copy 'app-server') -Encoding utf8
 @'
 import json, os, sys
 from pathlib import Path
@@ -64,6 +77,8 @@ $output = & pwsh @run
 if ($LASTEXITCODE -ne 0) { throw 'Fixture run failed' }
 $result = $output[-1] | ConvertFrom-Json
 if ($result.status.ecc_review.mode -ne 'ADVISORY' -or $result.status.ecc_review.selected -notcontains 'security') { throw 'ECC missing' }
+$quota = $result.status.quotas.codex.windows | Where-Object { $_.window -eq 'primary' }
+if (!$quota -or $quota.used -ne 0 -or $quota.minutes -ne 300) { throw 'Fixture quota missing' }
 if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'rescue') { throw 'Unexpected result' }
 & pwsh @run -Resume $result.task
 if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 3) { throw 'Resume repeated work' }
