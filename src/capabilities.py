@@ -136,7 +136,7 @@ _CHECKS = {
 
 
 def review_checks(policy, objective, agents):
-    mode = policy.get("ecc", "auto")
+    mode = policy.get("ecc", "off")
     if mode not in ("auto", "required", "off"):
         raise ValueError("Invalid ECC policy")
     denied = any(spec.get("allowed") is False

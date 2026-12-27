@@ -149,7 +149,7 @@ class Quotas(unittest.TestCase):
 
     def claude(self, now):
         with patch.object(r.time, "time", return_value=now):
-            return r.check("claude", refresh=False)
+            return r.check("claude")
 
     def test_operator_lifts_only_the_window_that_was_reset(self):
         r.quota_state.save("claude", [window("five_hour", status="rejected", reset=150),
@@ -220,7 +220,7 @@ class Quotas(unittest.TestCase):
         roles = self.choose(101)
         self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("unverified", "claude"))
         with patch.object(r.time, "time", return_value=102):
-            self.assertEqual(r.check("codex", refresh=False), ("unverified", None))
+            self.assertEqual(r.check("codex"), ("unverified", None))
         self.read.side_effect = None
         self.assertEqual(self.choose(110)["availability"]["codex"], "unverified")
         self.assertEqual(self.choose(132)["availability"]["codex"], "ready")

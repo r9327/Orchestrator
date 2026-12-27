@@ -13,7 +13,7 @@ class ChecklistTests(unittest.TestCase):
                                  ("security", "fix", "src/auth/login.js"),
                                  ("queries", "pagination", "report.sql")):
             with self.subTest(name=name):
-                receipt, data = capabilities.review_checks({"paths": [path]}, task, ["claude", "codex"])
+                receipt, data = capabilities.review_checks({"paths": [path], "ecc": "auto"}, task, ["claude", "codex"])
                 self.assertEqual(receipt, dict(mode="ADVISORY", selected=[name]))
                 source = Path(capabilities.__file__).with_name("ecc") / (name + ".md")
                 self.assertEqual(source.read_text(encoding="utf-8"), data)
@@ -22,8 +22,9 @@ class ChecklistTests(unittest.TestCase):
         with patch.object(Path, "read_bytes", side_effect=AssertionError):
             for policy, prompt, expected in (
                 ({"ecc": "off"}, "login", "DISABLED"),
-                ({"capabilities": {"codex": {"plugin:ecc@ecc": {"allowed": False}}}}, "login", "DENIED"),
-                ({}, "Add patterns to documentation", "NOT_APPLICABLE"),
+                ({}, "login", "DISABLED"),
+                ({"ecc": "auto", "capabilities": {"codex": {"plugin:ecc@ecc": {"allowed": False}}}}, "login", "DENIED"),
+                ({"ecc": "auto"}, "Add patterns to documentation", "NOT_APPLICABLE"),
             ):
                 receipt, data = capabilities.review_checks(policy, prompt, ["codex"])
                 self.assertEqual((receipt["mode"], data), (expected, ""))
@@ -31,7 +32,7 @@ class ChecklistTests(unittest.TestCase):
     def test_bad_digest_and_missing_or_refused_file(self):
         for fault in (None, FileNotFoundError(), PermissionError()):
             with patch.object(Path, "read_bytes", side_effect=fault, return_value=b"changed"):
-                receipt, data = capabilities.review_checks({}, "auth", ["claude"])
+                receipt, data = capabilities.review_checks({"ecc": "auto"}, "auth", ["claude"])
                 self.assertEqual((receipt["mode"], data), ("UNAVAILABLE", ""))
                 with self.assertRaises(RuntimeError):
                     capabilities.review_checks({"ecc": "required"}, "auth", ["claude"])

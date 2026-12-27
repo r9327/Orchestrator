@@ -48,7 +48,7 @@ class ProjectTests(unittest.TestCase):
         bridge.git(repo, "add", ".")
         bridge.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
                    "-c", "commit.gpgsign=false", "commit", "-qm", "seed")
-        policy = dict(repo=repo, branch=branch, paths=[target], commands=[command],
+        policy = dict(repo=repo, branch=branch, paths=[target], commands=[command], ecc="auto",
                       scoped_rules={"*.py": "python.md", "*.js": "js.md"},
                       checks=[dict(name="optional", stage="before", required=False,
                                    argv=["missing-project-tool-123"])])

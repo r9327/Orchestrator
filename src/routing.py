@@ -32,7 +32,24 @@ BILLING_TEXT = re.compile(r"credits_required|credit balance is too low|(?:out of
 LIMIT_TEXT = re.compile(r"\b(?:limits?|quotas?|credits?|allowance)\b")
 
 
+# Last confirmed login of each agent, in this process only.
+_LOGINS = {}
+
+
+def _login_files(agent, binary):
+    """What decides the login: the CLI and its saved credentials. None: this cannot be observed."""
+    variable, default = quota_state.PROFILES[agent]
+    folder = os.environ.get(variable) or os.path.join(os.path.expanduser("~"), default)
+    try:
+        found = [(path, os.stat(path)) for path in (
+            binary, os.path.join(folder, "auth.json" if agent == "codex" else ".credentials.json"))]
+    except OSError:
+        return None
+    return [(path, stat.st_size, stat.st_mtime_ns) for path, stat in found]
+
+
 def preflight(agent):
+    """Check billing at every call, and ask the CLI again only when its login may have changed."""
     if agent not in AGENTS or any(os.environ.get(k) for k in BILLING
                                   if k.startswith(("ANTHROPIC", "CLAUDE")) == (agent == "claude")):
         return "billing"
@@ -41,21 +58,27 @@ def preflight(agent):
     args = ["login", "status"] if agent == "codex" else ["auth", "status", "--json"]
     try:
         binary = bridge.agent_binary(agent)
+        files = _login_files(agent, binary)
+        known, until = _LOGINS.pop(agent, (None, 0))
+        if files and files == known and time.monotonic() < until:
+            _LOGINS[agent] = known, until
+            return "ready"
         code, output, _ = bridge.run_local([binary, *args], None, 10, None, None)
         if code:
             reason = classify(output)
             return reason if reason != "cli" else "auth"
         if agent == "codex":
-            if output.strip().splitlines()[-1:] == ["Logged in using ChatGPT"]:
-                return "ready"
+            ready = output.strip().splitlines()[-1:] == ["Logged in using ChatGPT"]
         else:
             data = json.loads(output)
-            if (isinstance(data, dict) and data.get("loggedIn") is True
-                    and data.get("authMethod") == "claude.ai"
-                    and data.get("subscriptionType") in ("pro", "max", "team", "enterprise")
-                    and data.get("apiProvider", "firstParty") == "firstParty"):
-                return "ready"
-        return "auth"
+            ready = (isinstance(data, dict) and data.get("loggedIn") is True
+                     and data.get("authMethod") == "claude.ai"
+                     and data.get("subscriptionType") in ("pro", "max", "team", "enterprise")
+                     and data.get("apiProvider", "firstParty") == "firstParty")
+        if not ready:
+            return "auth"
+        _LOGINS[agent] = files, time.monotonic() + FRESH_SECONDS
+        return "ready"
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
         return "cli"
 
@@ -106,6 +129,8 @@ def record(agent, reason, reset=None, now=None):
         return
     if reset is not None:
         raise ValueError("Technical failures have no subscription reset")
+    if reason in TECHNICAL:
+        _LOGINS.pop(agent, None)
     scope = quota_state.storage_scope(agent)
     os.makedirs(os.path.dirname(bridge.USAGE_DB), exist_ok=True)
     with bridge.open_db() as db, db:
@@ -258,7 +283,7 @@ def _next_reading(agent, reason, rows, now):
         return max(now + 1, (quota_state.claimed(agent) or now) + RESET_PROBE_SECONDS)
 
 
-def _probe(agent, now, refresh):
+def _probe(agent, now):
     recent, native = _failures(agent, now)
     if recent:
         return recent, []
@@ -267,7 +292,7 @@ def _probe(agent, now, refresh):
         record(agent, reason, now=now)
         return reason, []
     rows = quota_state.read(agent)
-    if agent == "codex" and refresh:
+    if agent == "codex":
         elapsed = _awaits_reading(rows, now)
         retry_soon = elapsed or native == "unverified"
         if quota_state.claim(agent, now, RESET_PROBE_SECONDS if retry_soon else FRESH_SECONDS):
@@ -289,9 +314,9 @@ def _probe(agent, now, refresh):
     return native or "ready", rows
 
 
-def check(agent, model=None, *, refresh=True):
-    """Check readiness for one call. The controller refreshes outside its Git lock."""
-    technical, rows = _probe(agent, time.time(), refresh)
+def check(agent, model=None):
+    """Check readiness for one call. A Codex account reading older than FRESH_SECONDS is renewed."""
+    technical, rows = _probe(agent, time.time())
     if technical != "ready":
         return technical, None
     reason, retry, _, _ = _windows(agent, model, time.time(), rows)
@@ -336,7 +361,7 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=()):
     probe_at = time.time() if now is None else now
     with bridge.developer_lock(root):
         previous = bridge.progress(task_id).get("roles", {})
-    health = {agent: _probe(agent, probe_at, refresh=True) for agent in AGENTS}
+    health = {agent: _probe(agent, probe_at) for agent in AGENTS}
     now = time.time() if now is None else now
     by_role = {}
     for agent, (technical, rows) in health.items():

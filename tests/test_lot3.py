@@ -3,12 +3,14 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from src import controller as c
-from src import validation
+from src import routing, validation
 import test_controller
 import test_lot2
 
@@ -165,6 +167,90 @@ class NaturalScope(test_lot2.Scope):
         text = validation.context(self.repo, policy, "sha")
         self.assertIn("deep rule", text)
         self.assertIn("python rule", text)
+
+
+class Technical(unittest.TestCase):
+    """A16: one login reading serves the routing and the launch, until something can have changed it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        self.binary = self.home / "codex.exe"
+        for path in (self.binary, self.home / "auth.json"):
+            path.write_text("one")
+        self.enterContext(patch.dict(routing._LOGINS, clear=True))
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home), ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
+        for name in routing.BILLING:
+            os.environ.pop(name, None)
+        self.enterContext(patch.object(b, "USAGE_DB", str(self.home / "db")))
+        self.enterContext(patch.object(b, "agent_binary", return_value=str(self.binary)))
+        self.run_local = self.enterContext(patch.object(b, "run_local", return_value=(0, "Logged in using ChatGPT", "")))
+
+    def ready(self, calls, expected="ready"):
+        self.assertEqual((routing.preflight("codex"), self.run_local.call_count), (expected, calls))
+
+    def test_shared_until_an_input_changes(self):
+        self.ready(1)
+        self.ready(1)
+        with patch.dict(os.environ, OPENAI_API_KEY="fixture"):
+            self.ready(1, "billing")
+        (self.home / "auth.json").write_text("another account")
+        self.ready(2)
+        self.binary.write_text("new version")
+        self.ready(3)
+        routing.record("codex", "auth")
+        self.ready(4)
+        with patch.object(routing.time, "monotonic", return_value=time.monotonic() + routing.FRESH_SECONDS + 1):
+            self.ready(5)
+
+    def test_failures_and_unobservable_logins_are_not_shared(self):
+        self.run_local.return_value = (0, "Logged in using an API key", "")
+        self.ready(1, "auth")
+        self.ready(2, "auth")
+        self.run_local.return_value = (0, "Logged in using ChatGPT", "")
+        (self.home / "auth.json").unlink()
+        self.ready(3)
+        self.ready(4)
+
+
+class AuditRepair(test_lot2.Repository):
+    """B02: an answer without a usable proof never sends the validated work back to a developer."""
+
+    def spoil(self, *answers):
+        execute, self.prompts, answers = b.execute.side_effect, [], list(answers)
+        def fake(agent, prompt, mode, *args, **kwargs):
+            result = execute(agent, prompt, mode, *args, **kwargs)
+            if "technical audit" in prompt:
+                self.prompts.append(prompt)
+                if answers:
+                    return 0, answers.pop(0), *result[2:]
+            return result
+        return patch.object(b, "execute", side_effect=fake)
+
+    def test_only_the_audit_runs_again(self):
+        with self.spoil("Everything looks fine."):
+            state = self.go()
+        self.assertEqual(self.calls, ["research", "implement", "research", "research"])
+        self.assertEqual((state["delivery"], state["audit_refused"], state["repeats"]), ("COMMITTED", None, 1))
+        self.assertNotIn("refused_answer", self.prompts[0])
+        repeated = json.loads(self.prompts[1].split("\n", 1)[1])["refused_answer"]
+        self.assertEqual(repeated, dict(reason="no JSON object at the end of the answer", answer="Everything looks fine."))
+
+    def test_second_refusal_stops_then_a_resume_only_audits(self):
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 6):
+            with self.spoil("bad", "worse"), self.assertRaisesRegex(c.Blocked, "Incomplete or inconsistent"):
+                self.go()
+            self.assertEqual((self.calls.count("implement"), len(self.prompts)), (1, 2))
+            self.assertEqual(b.progress("ticket")["phase"], "validated")
+            self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual(self.calls.count("implement"), 1)
+
+    def test_no_budget_for_the_repair_names_both_causes(self):
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 3), self.spoil("bad"):
+            with self.assertRaisesRegex(c.Blocked, "technical audit: no JSON.*Raise max_task_calls to 4"):
+                self.go()
+        self.assertEqual(self.calls, ["research", "implement", "research"])
 
 
 if __name__ == "__main__":

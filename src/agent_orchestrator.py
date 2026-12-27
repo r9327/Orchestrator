@@ -1153,7 +1153,7 @@ def launch_refusal(agent, mode, profile, cancel_event, cwd):
         return 130, CANCELLED
     from . import routing
     if agent in routing.AGENTS:
-        reason, _ = routing.check(agent, agent_model(agent, profile, mode), refresh=False)
+        reason, _ = routing.check(agent, agent_model(agent, profile, mode))
         if reason != "ready":
             return 126, "Subscription preflight: " + reason
     from . import capabilities

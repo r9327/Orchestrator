@@ -315,7 +315,7 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(c.audit_passed(dict(state, validation=[])))
 
     def test_reject_bare_approval(self):
-        with patch.object(c, "research", side_effect=["plan", "ACCEPT"]):
+        with patch.object(c, "research", side_effect=["plan", "ACCEPT", "ACCEPT"]):
             with self.assertRaisesRegex(c.Blocked, "technical audit"):
                 self.go()
         self.assertFalse(Path(self.repo, "answer").exists())
@@ -391,6 +391,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_selective_review_after_correction(self):
         self.answers = ["no", "yes"]
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, ecc="auto"))
         state = c.run(self.repo, "ticket", "Repair authentication")
         prompts = [call.args[1] for call in b.execute.call_args_list]
         self.assertEqual(len(prompts), 4)

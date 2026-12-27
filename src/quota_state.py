@@ -10,7 +10,7 @@ from . import agent_orchestrator as bridge
 
 _STATUSES = ("unknown", "allowed", "allowed_warning", "rejected")
 _MAX_EPOCH = 253402300799
-_PROFILES = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
+PROFILES = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
 _LEGACY_ROWS = """SELECT agent, '' AS account, 'subscription' AS quota_group, 'legacy' AS window,
     '' AS model, NULL AS minutes, 'rejected' AS status, NULL AS used, reset, observed,
     'legacy' AS source FROM availability WHERE reason='quota'"""
@@ -18,7 +18,7 @@ _LEGACY_ROWS = """SELECT agent, '' AS account, 'subscription' AS quota_group, 'l
 
 def storage_scope(agent):
     """Share one provider profile across repos without storing its path."""
-    variable, default = _PROFILES[agent]
+    variable, default = PROFILES[agent]
     directory = os.environ.get(variable)
     if not directory:
         return agent
@@ -154,7 +154,7 @@ def read(agent=None):
     """Return only the windows for each provider's currently observed account."""
     if not os.path.isfile(bridge.USAGE_DB):
         return []
-    providers = {storage_scope(name): name for name in (_PROFILES if agent is None else (agent,))}
+    providers = {storage_scope(name): name for name in (PROFILES if agent is None else (agent,))}
     placeholders = ",".join("?" for _ in providers)
     with bridge.open_db() as db:
         db.row_factory = sqlite3.Row

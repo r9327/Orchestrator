@@ -85,12 +85,12 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.choose()["availability"]["codex"], "billing")
         self.assertEqual(self.choose(102)["availability"]["codex"], "billing")
         with patch.object(r.time, "time", return_value=103):
-            self.assertEqual(r.check("codex", refresh=False), ("billing", None))
+            self.assertEqual(r.check("codex"), ("billing", None))
         self.read.assert_called_once()
         self.read.side_effect = r.quota_sources.NativeReadError("timeout")
         self.assertEqual(self.choose(500)["availability"]["codex"], "billing")
         with patch.object(r.time, "time", return_value=501):
-            self.assertEqual(r.check("codex", refresh=False), ("billing", None))
+            self.assertEqual(r.check("codex"), ("billing", None))
         self.read.side_effect = None
         self.assertEqual(self.choose(900)["availability"]["codex"], "ready")
 
