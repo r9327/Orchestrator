@@ -267,7 +267,9 @@ Essai 2 : le premier audit a demandé la prise en charge de durées de plus de 4
 
 Essai 3 (lot 1, un arrondi dans un fichier) : **bloqué au plafond de 6 appels**, 226,7 s, 183 274 tokens Claude et 307 228 Codex. Les tests visibles passaient dès le premier jet et la copie de travail finale passe les tests cachés. Le relecteur a signalé à chaque tour un nouveau cas extrême, comme un taux de `1E-100000000`. La consigne d'audit fixe maintenant un seuil : un critère non respecté dans un usage plausible, une régression, une faille ou une perte de données bloquent ; une limite purement théorique est signalée sans bloquer. Ce seuil n'a pas suffi.
 
-Essai 4 (même lot, avec ce seuil) : livré avec les tests cachés PASS et une revue indépendante, mais au sixième et dernier appel, en 242,5 s, avec 169 726 tokens Claude et 258 663 Codex. La consigne disait que les entrées extérieures sont hostiles : le relecteur a donc exigé des protections que l'objectif ne demandait pas. Le code livré compte 50 lignes ajoutées pour corriger un arrondi. La consigne lie maintenant un refus à un critère approuvé, une règle, un test ou un appelant du dépôt, ou à un risque concret. **Effet à vérifier par un essai réel sur un autre lot.** Aucun des quatre essais n'a été interrompu puis repris.
+Essai 4 (même lot, avec ce seuil) : livré avec les tests cachés PASS et une revue indépendante, mais au sixième et dernier appel, en 242,5 s, avec 169 726 tokens Claude et 258 663 Codex. La consigne disait que les entrées extérieures sont hostiles : le relecteur a donc exigé des protections que l'objectif ne demandait pas. Le code livré compte 50 lignes ajoutées pour corriger un arrondi. La consigne lie maintenant un refus à un critère approuvé, une règle, un test ou un appelant du dépôt, ou à un risque concret.
+
+Essai 5 (lot 2, un export CSV, avec la consigne actuelle) : livré en **2 appels** et 67,9 s, tests cachés PASS, revue indépendante PASS au premier audit, 73 753 tokens Claude et 79 878 Codex. Le même lot avait demandé 4 appels et 159,4 s le matin, avec 480 549 et 283 808 tokens et d'autres réglages. C'est un seul essai. Il ne montre pas que le relecteur refuse encore un vrai défaut avec cette consigne plus souple. Aucun des cinq essais n'a été interrompu puis repris.
 
 **Économie : non démontrée.** Sur ce petit lot, l'Orchestrator utilise 4 fois plus d'appels, 2,7 fois plus de tokens et 7 fois plus de temps que Claude seul. Il apporte en échange une relecture indépendante, un périmètre imposé et une reprise. Les points de quota sont arrondis à l'unité : ils bougent de 0 à 2 points par appel et ne permettent pas de comparaison fine.
 
@@ -282,5 +284,5 @@ Codex : aucun crédit, solde nul, usage inclus autorisé (lecture du compte). Cl
 - Reprise après une vraie coupure, bascule réelle entre IA, retour après un vrai reset.
 - Push, PR et CI pilotés par l'Orchestrator sur un vrai dépôt distant.
 - Audit final de la PR par un relecteur qui n'a pas écrit le code : l'audit ci-dessus a été fait par Claude, auteur des corrections.
-- Deux livraisons réelles réussies sur quatre essais, sur de petits lots. Rien n'est prouvé pour un gros projet.
+- Trois livraisons réelles réussies sur cinq essais, dont une seule avec la consigne d'audit actuelle, sur de petits lots. Rien n'est prouvé pour un gros projet.
 - Réduction nette du code : `src` compte 4 696 lignes, contre 4 232 avant le lot 3.
