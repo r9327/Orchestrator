@@ -30,19 +30,18 @@ def storage_scope(agent):
 def transaction():
     """One atomic change of the evidence. Technical refusals stay apart from the quota windows."""
     with bridge.transaction() as db:
-        if not bridge.has_table(db, "provider_health"):
-            db.execute("""CREATE TABLE IF NOT EXISTS quota_account(
-                agent TEXT PRIMARY KEY, account TEXT NOT NULL DEFAULT '',
-                identity_seen REAL NOT NULL DEFAULT -1, identity_since REAL NOT NULL DEFAULT -1,
-                claimed REAL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS quota_windows(
-                agent TEXT NOT NULL, account TEXT NOT NULL, quota_group TEXT NOT NULL,
-                window TEXT NOT NULL, model TEXT NOT NULL,
-                minutes INTEGER, status TEXT NOT NULL, used REAL, reset REAL,
-                observed REAL NOT NULL, source TEXT NOT NULL,
-                PRIMARY KEY(agent, account, quota_group, window))""")
-            db.execute("""CREATE TABLE provider_health(
-                agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS quota_account(
+            agent TEXT PRIMARY KEY, account TEXT NOT NULL DEFAULT '',
+            identity_seen REAL NOT NULL DEFAULT -1, identity_since REAL NOT NULL DEFAULT -1,
+            claimed REAL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS quota_windows(
+            agent TEXT NOT NULL, account TEXT NOT NULL, quota_group TEXT NOT NULL,
+            window TEXT NOT NULL, model TEXT NOT NULL,
+            minutes INTEGER, status TEXT NOT NULL, used REAL, reset REAL,
+            observed REAL NOT NULL, source TEXT NOT NULL,
+            PRIMARY KEY(agent, account, quota_group, window))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS provider_health(
+            agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))""")
         yield db
 
 

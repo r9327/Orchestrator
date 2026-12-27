@@ -56,11 +56,12 @@ MCP_STDOUT_LOCK = threading.Lock()
 # Optional extensions stay installed, but a delegated call does not load them. The personal
 # settings are never written. Override "args" in config.json to load more.
 # {personal_mcp_off} turns off each MCP server of the personal Codex settings for this call only.
+CODEX_RULES = 32 * 1024  # Codex cuts the project rules after this size. Fixed here, a personal setting could lower it.
 CODEX_MINIMAL = [part for setting in (
     "agents.enabled=false", "skills.include_instructions=false", "skills.bundled.enabled=false",
     "features.plugins=false", "features.apps=false", "features.memories=false", "features.hooks=false",
     "features.image_generation=false", "features.goals=false", "features.fast_mode=false",
-    'service_tier="default"') for part in ("-c", setting)] + ["{personal_mcp_off}"]
+    'service_tier="default"', "project_doc_max_bytes=%d" % CODEX_RULES) for part in ("-c", setting)] + ["{personal_mcp_off}"]
 CLAUDE_MINIMAL = ["--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
                   "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false}',
                   "--disallowedTools", "Agent"]
@@ -1465,18 +1466,11 @@ def checkout_status(run_git, root, branch, *options):
     return head, [s for s in status[2:] if s and not s.startswith("# ")]
 
 
-@functools.lru_cache(maxsize=32)
-def index_tree(root, head, changes):
-    """Tree of a fully staged checkout. Its commit and the object of every changed file decide it, so
-    the same observation has the same tree."""
-    return git(root, "write-tree").strip()
-
-
 def staged_tree(run_git, root, branch, *options):
     """Return HEAD and the staged tree. The tree is None while a file is not staged."""
     head, changes = checkout_status(run_git, root, branch, *options)
     unstaged = any(line[0] in "?!u" or line[3] != "." for line in changes)
-    return head, None if unstaged else index_tree(root, head, tuple(changes))
+    return head, None if unstaged else run_git(root, "write-tree").strip()
 
 
 def clean_head(run_git, root, branch):
@@ -1506,9 +1500,8 @@ def snapshot(run_git, worktree, base, branch):
             raise RuntimeError("Existing validation changed")
         paths.append(path)
     check_paths(paths, trusted_policy())
-    if not dirty:
-        return index_tree(worktree, head, tuple(status))
-    run_git(worktree, "add", "-A", "--", ".")
+    if dirty:
+        run_git(worktree, "add", "-A", "--", ".")
     return run_git(worktree, "write-tree").strip()
 
 

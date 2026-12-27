@@ -14,7 +14,7 @@ class Review(test_audit_cost.Audit):
     def test_the_review_holds_only_what_it_needs(self):
         self.go()
         [(_, prompt, evidence)] = self.reviews()
-        self.assertEqual(set(evidence), {"tree", "criteria", "tests", "diff"})
+        self.assertEqual(set(evidence), {"tree", "criteria", "tests", "diff", "whole_files"})
         self.assertEqual([set(test) for test in evidence["tests"]], [{"argv", "exit_code", "version"}])
         for absent in ("unread", "checks_before_work", "sources holds"):
             self.assertNotIn(absent, prompt.split("\n", 1)[0])
@@ -25,6 +25,21 @@ class Review(test_audit_cost.Audit):
         [(_, prompt, evidence)] = self.reviews()
         self.assertEqual((list(evidence["sources"]), evidence["unread"]), (["small.py"], ["big.py"]))
         self.assertIn("unread", prompt.split("\n", 1)[0])
+
+    def test_the_reviewer_knows_whether_the_diff_is_complete(self):
+        said = "The diff shows the changed files whole"
+        self.assertIn(said, c.audit_prompt(dict(tree="t", diff="d", whole_files=True)))
+        self.assertNotIn(said, c.audit_prompt(dict(tree="t", diff="d")))
+
+    def test_the_diff_is_the_one_of_the_validated_tree(self):
+        Path(self.repo, "answer").write_text("validated")
+        b.git(self.repo, "add", "answer")
+        tree = b.git(self.repo, "write-tree").strip()
+        Path(self.repo, "answer").write_text("later")
+        b.git(self.repo, "add", "answer")
+        diff = c.change_evidence(self.repo, self.base, tree, ["answer"], self.policy, "codex")["diff"]
+        self.assertIn("+validated", diff)
+        self.assertNotIn("later", diff)
 
     def test_accents_are_not_escaped(self):
         self.assertIn("arrondir à l'unité", c.audit_prompt(dict(tree="t", criteria="arrondir à l'unité")))
@@ -57,10 +72,17 @@ class Context(test_audit_cost.Audit):
         self.assertIn("exact test rule", text("claude"))
         self.assertNotIn("exact test rule", text("codex"))
         self.assertIn("near rule", text("codex"))
-        self.add(CLAUDE_md="Voir aussi\n@AGENTS.md\n")
-        self.assertNotIn("exact test rule", text("claude"))
+        # An import can be an example, or a link to a private file: it does not prove what Claude loads.
+        self.add(CLAUDE_md="```\n@AGENTS.md\n```\n")
+        self.assertIn("exact test rule", text("claude"))
+        Path(self.repo, "AGENTS.override.md").write_text("other rule")  # Codex reads it instead of AGENTS.md.
+        self.assertIn("exact test rule", text("codex"))
+        Path(self.repo, "AGENTS.override.md").unlink()
         self.add(AGENTS_md="long rule " * 4000)  # Codex cuts a longer file.
         self.assertIn("long rule", text("codex"))
+
+    def test_a_personal_limit_does_not_cut_the_rules_that_codex_loads(self):
+        self.assertIn("project_doc_max_bytes=32768", b.CODEX_MINIMAL)
 
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
         b.progress("ticket", identity="i")
@@ -75,6 +97,15 @@ class Criteria(test_audit_cost.Audit):
         text = validation.context(self.repo, policy, objective="Write notes\nExact line")
         self.assertIn('Acceptance criteria ["no"]', text)
         self.assertEqual(validation.other_criteria(dict(criteria=None), "x"), [])
+
+    def test_a_finding_that_quotes_a_criterion_does_not_remove_it(self):
+        with patch.object(b, "implement", return_value=("", True)) as implement, \
+                patch.object(b, "progress", return_value=dict(tree="new")):
+            c.develop(self.repo, "ticket", self.policy, dict(feedback="Audit", findings="Broken:\nExact line\nFix it"), dict(
+                worker="claude", lead="codex", mode="pair", phases=dict(implement="correction")), "Write notes", "", False)
+        prompt = implement.call_args.args[1]
+        self.assertIn("Exact line", prompt)
+        self.assertEqual(validation.other_criteria(dict(criteria=["Exact line"]), prompt), ["Exact line"])
 
     def test_the_audit_contract_still_refuses_unproven_claims(self):
         self.assertIn("Reject unproven claims.", c.audit_prompt(dict(tree="t", criteria="x")))
@@ -98,9 +129,23 @@ class Git(test_audit_cost.Audit):
         commands = self.commands()
         # Once in the worktree, once in the checkout that receives the change.
         self.assertEqual(sum(args[:3] == ["diff", "--no-renames", "--name-only"] for args in commands), 2)
-        # One tree for each new state: after the edit, seen clean in the worktree, then in the checkout.
-        self.assertEqual(sum(args[0] == "write-tree" for args in commands), 3)
-        self.assertLessEqual(len(commands), 38)
+        self.assertLessEqual(len(commands), 43)
+
+    def test_a_tree_changed_during_one_observation_is_not_kept(self):
+        def stage(text):
+            Path(self.repo, "answer").write_text(text)
+            real(self.repo, "add", "answer")
+        real = b.git
+        stage("first")
+        first = real(self.repo, "write-tree").strip()
+        def raced(root, *args, **options):
+            if args[0] == "write-tree":
+                stage("second")
+            return real(root, *args, **options)
+        with patch.object(b, "git", raced):
+            b.staged_tree(raced, self.repo, "work/demo")
+        stage("first")
+        self.assertEqual(b.staged_tree(b.git, self.repo, "work/demo")[1], first)
 
     def test_every_observation_still_reads_the_checkout(self):
         self.go()

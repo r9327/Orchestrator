@@ -69,6 +69,8 @@ def tokens(call):
 def spent(call):
     """All tokens of a call, each counted once. Codex has no counter of cache writes."""
     row = tokens(call)
+    if call.get("agent") == "codex":  # Its input is a total, even without the detail of the cache.
+        row = dict(fresh=call.get("input_tokens"), output=row["output"])
     return None if None in (row["fresh"], row["output"]) else sum(row[key] or 0 for key in row if key != "reasoning")
 
 

@@ -379,7 +379,7 @@ def run_direct(home, lot, mode, bridge, light=False):
                 state = dict(tree=tree, worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
                 proof = dict(tree=tree, criteria=goal, tests=[
                     dict(argv=test_command(), exit_code=0, version=bridge.tool_version(sys.executable, str(repo)))])
-                proof.update(controller.change_evidence(str(repo), base, changed, policy, reviewer))
+                proof.update(controller.change_evidence(str(repo), base, tree, changed, policy, reviewer))
                 if refused:
                     proof["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"])
                 text = ask(reviewer, controller.audit_prompt(proof), "research", controller.audit_phase(policy, state, goal))

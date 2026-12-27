@@ -24,6 +24,14 @@ class QuotaStateTests(unittest.TestCase):
             os.environ.pop(variable, None)
         self.enterContext(patch.object(quota_state.bridge, "USAGE_DB", os.path.join(temp.name, "usage.db")))
 
+    def test_a_database_that_only_holds_technical_refusals_gets_the_quota_tables(self):
+        with closing(sqlite3.connect(quota_state.bridge.USAGE_DB)) as db, db:
+            db.execute("CREATE TABLE provider_health(agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))")
+            db.execute("INSERT INTO provider_health VALUES('codex', 'network', 5)")
+        self.assertTrue(quota_state.claim("codex", 100, 30))
+        with quota_state.transaction() as db:
+            self.assertIn(("network",), db.execute("SELECT reason FROM provider_health").fetchall())
+
     def test_partial_and_out_of_order_updates_leave_other_windows_blocked(self):
         save = quota_state.save
         save("codex", [

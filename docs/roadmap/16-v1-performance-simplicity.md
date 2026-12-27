@@ -66,19 +66,19 @@ Source : [audit #15, section 10](../archive/audit-reprise-pr15.md#10-métrologie
 ## Suivi et critères de clôture
 Mettre à jour ici au fil des travaux, DONE / PARTIAL / NOT_DONE / BLOCKED / NOT_RUN / FAIL avec lien test/mesure, raison et restante. Un test vert ne remplace ni un résultat réel ni une preuve de sobriété. Ne pas cocher un critère composite partiellement rempli.
 
-Mesures du 27 décembre 2026, référence `6d09d42`, même machine et mêmes scripts. Aucun appel à une IA.
+Mesures du 28 décembre 2026, référence `6d09d42`, même machine et mêmes scripts. IA simulées.
 
 | Objectif | État | Preuve et reste |
 |---|---|---|
 | Prérequis #15 | DONE | F03 à F05 et documentation dans `6d09d42`, CI Ubuntu et Windows verte. Contre-audit de #15 : à demander par l'utilisateur |
-| P0 Relecture | DONE | Prompt du lot 3 réel : 4 209 à 3 409 caractères. Contrat des sept axes, indépendance et reçu inchangés. Écart de tokens expliqué ci-dessous |
+| P0 Relecture | DONE | Prompt du lot 3 réel : 4 209 à 3 492 caractères. Contrat des sept axes, indépendance et reçu inchangés. Écart de tokens expliqué ci-dessous |
 | P1 Développement | DONE | Deux appels en route simple, comme avant. Règles déjà chargées par la CLI et critères répétés retirés. Effet sur les tokens : non mesuré |
-| P2 Local | DONE | 46 à 38 commandes Git, 11 à 16 % de temps en moins sur un lot simulé, 32 % au prévol |
-| P3 Simplicité | PARTIAL | Cœur : 22 lignes et 18 décisions en moins, une fonction en plus. Scripts : 13 lignes en plus pour P4. Baisse réelle mais faible |
+| P2 Local | PARTIAL | Prévol : 35 % de temps en moins. Lot complet : 46 à 43 commandes Git, 2 à 6 % de temps en moins, dans la dispersion, donc non démontré |
+| P3 Simplicité | PARTIAL | Cœur : 30 lignes et 20 décisions en moins, autant de fonctions. Scripts : 15 lignes en plus pour P4. Baisse réelle mais faible |
 | P4 Mesures | DONE | Bilan par phase, IA, modèle et effort ; échecs comptés ; nul, inconnu et partiel distincts ; une seule formule de tokens. `tests/test_bilan.py` |
-| P5 Validation locale | PARTIAL | 371 tests, compilation, lanceur (Windows PowerShell), avant/après. Relecture du diff faite par l'auteur : aucune relecture indépendante |
+| P5 Validation locale | PARTIAL | 378 tests, compilation, lanceur (Windows PowerShell), avant/après. Relecture indépendante de `c457e1d` : FAIL, sept remarques corrigées. Ces corrections n'ont pas été relues par une autre IA |
 | CI finale | Voir la PR | SHA et résultat dans la description de la PR #16 |
-| Économie native | NOT_RUN | Pas d'essai autorisé. Économie réelle NON DÉMONTRÉE |
+| Économie native | NOT_RUN | Pas d'essai comparatif autorisé. Économie réelle NON DÉMONTRÉE |
 
 ### Écart de relecture
 Reconstruits, les prompts d'audit du script manuel et du moteur étaient presque égaux : 3 904 et 3 891 caractères. Le journal montre un aller-retour d'outil de plus côté moteur, donc un contexte renvoyé une seconde fois. L'écart de 12 250 tokens vient de ce tour, pas de la taille du prompt. Pourquoi Codex a ouvert ce tour n'est pas observable. Le prompt n'invite plus à relire ; l'effet reste à mesurer en réel.
@@ -88,22 +88,35 @@ Médiane de trois passages alternés, (min à max). Git, SQLite et tests réels,
 
 | Scénario | Durée avant (ms) | Durée après (ms) | Git | Texte envoyé (car.) | Appels |
 |---|---|---|---|---|---|
-| Simple | 3 281 (3 196 à 3 325) | 2 757 (2 702 à 2 947) | 46 à 38 | 11 245 à 10 328 | 2 |
-| Deux fichiers | 3 322 (3 258 à 3 402) | 2 847 (2 781 à 3 030) | 46 à 38 | 19 608 à 10 599 | 3 |
-| Correction | 4 485 (4 367 à 4 627) | 3 764 (3 701 à 4 072) | 59 à 50 | 19 674 à 10 757 | 4 |
-| Reprise | 3 626 (3 624 à 3 795) | 3 212 (3 018 à 3 311) | 51 à 43 | 19 120 à 10 225 | 3 |
-| Prévol | 404 (389 à 409) | 274 (266 à 291) | 5 à 3 | 0 | 0 |
+| Simple | 3 296 (3 180 à 3 410) | 3 139 (2 950 à 3 263) | 46 à 43 | 11 245 à 10 411 | 2 |
+| Deux fichiers | 3 192 (3 179 à 3 486) | 3 141 (3 053 à 3 232) | 46 à 43 | 19 608 à 10 682 | 3 |
+| Correction | 4 243 (3 944 à 4 433) | 3 987 (3 932 à 4 232) | 59 à 56 | 19 674 à 10 863 | 4 |
+| Reprise | 3 607 (3 477 à 4 398) | 3 464 (3 306 à 3 889) | 51 à 48 | 19 120 à 10 308 | 3 |
+| Prévol | 399 (394 à 465) | 258 (241 à 271) | 5 à 3 | 0 | 0 |
 
-La forte baisse de texte vient surtout d'une copie de `AGENTS.md`, 8 000 caractères dans ce test, que Codex charge déjà. Elle dépend de la taille des règles du projet. CPU du moteur : dans la dispersion. Mémoire : 36 Mio, inchangée.
+La forte baisse de texte vient surtout d'une copie de `AGENTS.md`, 8 000 caractères dans ce test, que Codex charge déjà. Elle dépend de la taille des règles du projet. CPU du moteur : dans la dispersion. Pic de mémoire du moteur : environ 36 à 32 Mio, cause non étudiée.
 
 ### Taille
 
 | Périmètre | Lignes | Fonctions | Décisions | Octets |
 |---|---|---|---|---|
 | `src` avant | 4 946 | 286 | 1 744 | 255 694 |
-| `src` après | 4 924 | 287 | 1 726 | 253 813 |
+| `src` après | 4 916 | 286 | 1 724 | 253 694 |
 | `scripts` avant | 981 | 42 | 305 | 54 700 |
-| `scripts` après | 994 | 44 | 299 | 55 275 |
+| `scripts` après | 996 | 44 | 300 | 55 454 |
+
+### Relecture indépendante de `c457e1d`
+Un appel autorisé : GPT-6.2 Sol, effort Medium, lecture seule, 838 870 tokens en entrée dont 757 512 en cache. Verdict FAIL. Les sept remarques étaient fondées.
+
+| Remarque | Gravité | Correction |
+|---|---|---|
+| L'arbre Git gardé en mémoire pouvait être celui d'une modification passagère | Bloquante | Mémoire retirée : l'arbre est relu à chaque contrôle. Le diff relu vient de l'arbre validé |
+| Une base avec seulement `provider_health` perdait le suivi des quotas | Bloquante | Chaque table est créée si elle manque |
+| Règles racine omises alors que la CLI peut ne pas les charger | Importante | Toujours envoyées à Claude. Pour Codex, omises sans `AGENTS.override.md` et avec une limite fixée par appel |
+| `CLAUDE.md` pouvait être un lien vers un fichier privé | Importante | Ce fichier n'est plus lu |
+| Une remarque qui cite un critère le faisait disparaître | Importante | Les remarques sont transmises entre guillemets, sur une ligne |
+| Le relecteur ne savait plus si le diff était complet | Mineure | Indication rétablie |
+| Total Codex perdu sans le détail du cache | Mineure | Total calculé sur l'entrée et la sortie |
 
 ### Candidats de simplification
 

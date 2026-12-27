@@ -29,6 +29,11 @@ class Phases(unittest.TestCase):
         self.assertEqual((rows["Développement"]["fresh"], rows["Développement"]["cache_write"]), (12, 6215))
         self.assertEqual((rows["Validation"]["seconds"], rows["Livraison"]["seconds"]), (.4, 1.3))
 
+    def test_a_codex_total_does_not_need_the_cache_detail(self):
+        self.assertEqual(n.spent(CODEX), 82175)
+        self.assertEqual(n.spent(dict(CODEX, cached_input_tokens=None)), 82175)
+        self.assertIsNone(n.spent(dict(CODEX, input_tokens=None)))
+
     def test_zero_unknown_and_partial_stay_apart(self):
         info = dict(calls=[dict(CLAUDE, cache_write_tokens=0), dict(CLAUDE, cache_write_tokens=0, output_tokens=None)])
         row = n.phases(info)["Développement"]

@@ -1,6 +1,7 @@
 """Deterministic local checks. Only trusted host configuration supplies argv."""
 from fnmatch import fnmatchcase
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -10,7 +11,6 @@ from . import agent_orchestrator as bridge, metrics
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
-CODEX_RULES = 32 * 1024  # Codex cuts the project rules after this size.
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
@@ -51,18 +51,16 @@ def rules_for(root, data, paths):
 
 
 def preloaded(root, agent):
-    """The root rules, when this CLI already puts them in its own context."""
-    rules, own = Path(root, "AGENTS.md"), Path(root, "CLAUDE.md")
-    if agent == "codex" and rules.is_file() and rules.stat().st_size <= CODEX_RULES or (
-            agent == "claude" and own.is_file() and re.search(
-                r"^@(\./)?AGENTS\.md\s*$", own.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)):
-        return {"AGENTS.md"}
-    return set()
+    """The root rules, when this CLI surely puts them whole in its own context. Claude gives no such certainty."""
+    rules = Path(root, "AGENTS.md")
+    whole = (agent == "codex" and rules.is_file() and rules.stat().st_size <= bridge.CODEX_RULES
+             and not os.path.lexists(Path(root, "AGENTS.override.md")))
+    return {"AGENTS.md"} if whole else set()
 
 
 def other_criteria(data, objective):
     """Approved criteria that are not already a line of the objective."""
-    return [item for item in data.get("criteria") or [] if item != objective and item not in objective.splitlines()]
+    return [item for item in data.get("criteria") or [] if item != objective and item not in objective.split("\n")]
 
 
 @metrics.span("context")
