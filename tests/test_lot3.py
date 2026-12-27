@@ -529,6 +529,87 @@ class Reserve(unittest.TestCase):
                 self.assertEqual(roles["models"]["claude audit"], "opus medium")
 
 
+class IndependentAudit(test_lot2.Repository):
+    """Defects found by the final audit of PR #15, made by the other provider."""
+
+    def test_unfinished_account_reading_authorizes_nothing(self):
+        now = time.time()
+        self.assertTrue(routing.quota_state.claim("codex", now, 300))
+        with patch.object(routing, "PENDING_SECONDS", 0.5):
+            self.assertEqual(routing.check("codex")[0], "unverified")
+        routing.quota_sources.read_codex.assert_not_called()
+        # A reading that never ended is made again after the short interval.
+        with patch.object(routing.time, "time", return_value=now + routing.RESET_PROBE_SECONDS):
+            self.assertEqual(routing.check("codex")[0], "ready")
+        routing.quota_sources.read_codex.assert_called_once()
+
+    def test_reading_of_another_process_is_awaited(self):
+        now = time.time()
+        routing.quota_state.claim("codex", now, 300)
+        threading.Timer(1, routing.record, ("codex", "native_billing"), dict(now=now)).start()
+        self.assertEqual(routing.check("codex")[0], "billing")
+
+    def test_model_without_effort_keeps_its_phase(self):
+        profile = {"phases": {"plan": {"codex": [["planner", ""]]}, "critical_audit": {"codex": [["auditor", ""]]}}}
+        execute = test_lot2.REAL_EXECUTE
+        with patch.dict(b.PROFILES, mixed=profile), patch.object(b, "cli_command", side_effect=ValueError("stop")) as command, \
+                self.assertRaisesRegex(ValueError, "stop"):
+            execute("codex", "x", "research", self.repo, 5, "mixed", "t", phase="critical_audit")
+        self.assertEqual(tuple(command.call_args.args[-1]), ("auditor", ""))
+
+    def test_hook_that_rewrites_the_commit_is_undone(self):
+        hook = Path(self.repo, ".git/hooks/pre-commit")
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho other > answer\ngit add answer\n", newline="\n")
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(c.Blocked, "Git hook changed the approved content"):
+            self.go()
+        self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+        self.assertEqual(Path(self.repo, "answer").read_text().strip(), "other")
+
+    def interrupted(self, phase):
+        """Stop once the tree is integrated, before its commit."""
+        self.count = Path(self.repo).parent / "count"
+        self.data = Path(self.repo).parent / "data.txt"
+        self.data.write_text("good")
+        code = "import sys; open(%r, 'a').write('x'); assert open(sys.argv[1]).read() != 'bad'" % str(self.count)
+        self.sync(commands=[[sys.executable, "-c", code, str(self.data)]])
+        finish = b.finish_task
+
+        def stop(*args):
+            finish(*args)
+            b.progress("ticket", phase=phase)
+            raise KeyboardInterrupt
+        with patch.object(b, "finish_task", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+        return list(self.calls)
+
+    def test_changed_input_is_tested_before_a_resumed_commit(self):
+        for phase in ("integrated", "integrating"):
+            with self.subTest(phase):
+                calls = self.interrupted(phase)
+                self.data.write_text("bad")
+                with self.assertRaisesRegex(c.Blocked, "no longer pass"):
+                    self.go()
+                self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+                self.data.write_text("new")
+                with patch.dict(os.environ, ANOTHER_TERMINAL="1"):
+                    self.assertEqual(self.go()["delivery"], "COMMITTED")
+                self.assertEqual((self.calls, len(self.count.read_text())), (calls, 3))
+            self.doCleanups()
+            self.setUp()
+
+    def test_check_made_before_the_work_is_not_a_proof(self):
+        self.sync(checks=[dict(name="loads", stage="before", argv=[sys.executable, "-c", "pass"])])
+        self.go()
+        evidence = json.loads(b.execute.call_args_list[-1].args[1].split("\n", 1)[1])
+        self.assertEqual([check["name"] for check in evidence["checks_before_work"]], ["loads"])
+        self.assertEqual(evidence["checks"], [])
+        state = dict(b.progress("ticket"), worktree=self.repo)
+        self.assertNotIn("loads", c.audit_references(state)[0])
+
+
 class AuditContext(test_lot2.Repository):
     """B03: the reviewer receives the change and a short reading list instead of searching for them."""
 
@@ -558,7 +639,8 @@ class AuditContext(test_lot2.Repository):
     def test_theoretical_limits_are_reported_without_blocking(self):
         self.go()
         prompt, _ = self.evidence()
-        self.assertIn("FAIL only when the change breaks an approved criterion, a project rule, a test or a caller", prompt)
+        self.assertIn("FAIL only when the change breaks an approved criterion, a project rule, a test, a caller of this "
+                      "repo or a public interface others can rely on", prompt)
         self.assertIn("a concrete security, data loss or delivery risk", prompt)
         self.assertIn("are not findings: state them in evidence", prompt)
 

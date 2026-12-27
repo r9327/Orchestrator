@@ -20,7 +20,8 @@ AUDIT_RESERVE = 5
 # A model that the account or the CLI refused is tried again after this time.
 MODEL_RECHECK_SECONDS = 86400
 TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit", "unrecognized_limit")
-NATIVE_DENIALS = ("native_billing", "native_auth", "native_unverified")
+NATIVE_DENIALS = ("native_billing", "native_auth", "native_unverified", "native_pending")
+PENDING_SECONDS = 10
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
@@ -150,6 +151,8 @@ def record(agent, reason, reset=None, now=None):
             db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND reason GLOB 'native_*'",
                        (scope, now))
         else:
+            if reason in NATIVE_DENIALS:
+                db.execute("DELETE FROM provider_health WHERE agent=? AND reason='native_pending'", (scope,))
             db.execute("""INSERT INTO provider_health VALUES(?,?,?)
                 ON CONFLICT(agent,reason) DO UPDATE SET observed=excluded.observed
                 WHERE excluded.observed>provider_health.observed""", (scope, reason, now))
@@ -322,11 +325,19 @@ def _probe(agent, now):
         record(agent, reason, now=now)
         return reason, []
     rows = quota_state.read(agent)
-    if agent == "codex" and _read_account(now, RESET_PROBE_SECONDS if (
-            native == "unverified" or _awaits_reading(rows, now)) else FRESH_SECONDS):
+    if agent == "codex":
+        _read_account(now, RESET_PROBE_SECONDS if (
+            native in ("unverified", "pending") or _awaits_reading(rows, now)) else FRESH_SECONDS)
+        native = _reading_result(now)
         rows = quota_state.read(agent)
-        _, native = _failures(agent, now)
     return native or "ready", [] if native in ("auth", "billing") else rows
+
+
+def _reading_result(now):
+    """Wait briefly for a reading started by another process. An unfinished one authorizes nothing."""
+    while (native := _failures("codex", now)[1]) == "pending" and 0 <= time.time() - now < PENDING_SECONDS:
+        time.sleep(0.2)
+    return "unverified" if native == "pending" else native
 
 
 def _read_account(now, interval):

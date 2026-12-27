@@ -1,6 +1,6 @@
 # Agent orchestrator
 
-**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/certification-v1.md). The autonomous controller uses Codex and Claude Code only. One real lot was delivered with both subscriptions; V1 is not certified yet.
+**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/certification-v1.md). The autonomous controller uses Codex and Claude Code only. V1 targets supervised local use on small lots; see its proven scope and limits.
 
 Configure the authorized checkout, file scope and validation commands once.
 The controller uses project rules and optional [path-specific guidance](docs/configuration.md#ecc).

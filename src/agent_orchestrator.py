@@ -1338,7 +1338,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         return (*refusal, False, {}, False)
     before = routing.snapshot(agent)
     try:
-        argv = cli_command(agent, task, mode, profile, *([option] if effort else []))
+        argv = cli_command(agent, task, mode, profile, option)
         if checkpoint is not None:
             argv = session_command(agent, argv, checkpoint.get("session"))
     except Exception:

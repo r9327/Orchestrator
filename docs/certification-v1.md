@@ -1,10 +1,10 @@
 # Certification V1
 
-**État : non certifiée.** Un lot réel a été développé, relu par une autre IA, corrigé puis livré en commit local sous Windows, sans extension facultative ni dépense supplémentaire. Restent à démontrer :
+**Périmètre : usage local et supervisé, sur de petits lots.** Trois lots réels ont été livrés en commit local sous Windows, sur cinq essais, avec relecture par une autre IA et sans dépense supplémentaire signalée. Un audit indépendant du code a été fait et ses remarques sont corrigées.
 
-1. la reprise après une vraie interruption ;
-2. un audit final de la PR par un relecteur indépendant de son auteur ;
-3. la CI globale unique sur le SHA livré.
+La CI du dernier commit et le verdict figurent dans la description de la PR #15.
+
+Restent simulés seulement : la reprise après une vraie coupure, la bascule réelle entre IA, le retour après un reset de quota et la livraison vers une PR distante. Aucune économie n'est démontrée face à Claude seul sur un petit lot.
 
 Mesures, limites et état des PR #1 à #15 : [rapport d'audit](audit-reprise-pr15.md#8-lot-4--résultats).
 

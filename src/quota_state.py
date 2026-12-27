@@ -207,4 +207,9 @@ def claim(agent, now, interval):
             ON CONFLICT(agent) DO UPDATE SET claimed=excluded.claimed
             WHERE claimed IS NULL OR ABS(excluded.claimed - claimed) >= ?""",
             (scope, now, interval))
+        if result.rowcount == 1:
+            # Until the reading ends, nobody may take its absence for a permission.
+            db.execute("""CREATE TABLE IF NOT EXISTS provider_health(
+                agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))""")
+            db.execute("INSERT OR REPLACE INTO provider_health VALUES(?,'native_pending',?)", (scope, now))
         return result.rowcount == 1

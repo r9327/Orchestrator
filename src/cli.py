@@ -129,7 +129,7 @@ def main(args=None):
             bridge.check_ignored(bridge.git, root, policy["paths"])
             ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
         found = capabilities.describe(root, routing.AGENTS, policy)
-        lacking = capabilities.missing(root, routing.AGENTS, policy)
+        lacking = capabilities.missing(root, routing.AGENTS, policy, found)
         if lacking and (policy.get("independent") or len(lacking) == len(routing.AGENTS)):
             raise controller.Blocked(controller.capability_reason(lacking))
 

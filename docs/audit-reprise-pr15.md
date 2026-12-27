@@ -279,10 +279,25 @@ Par rapport à l'essai du matin sur le même lot, un appel Claude passe de 406 9
 
 Codex : aucun crédit, solde nul, usage inclus autorisé (lecture du compte). Claude : `overageStatus=rejected`, `org_level_disabled`, `isUsingOverage=false`, `apiKeySource=none` dans les journaux de l'essai 2. L'opérateur a confirmé les deux réglages avant chaque lancement.
 
+### Audit indépendant du code
+
+GPT-6.2 Sol Medium a relu la PR en lecture seule (`47bdd5a`, 27 décembre 2026, un appel, 157 s). Verdict : FAIL, 7 remarques. Toutes ont été vérifiées dans le code puis corrigées. Six tests les couvrent et échouent sur l'ancien code.
+
+| Remarque | Correction |
+|---|---|
+| Un appel Codex pouvait partir pendant qu'un autre processus lisait encore le compte | Une lecture non terminée n'autorise rien |
+| Un modèle sans effort défini perdait le choix de sa phase | Le modèle vérifié est toujours celui lancé |
+| Un hook Git pouvait laisser un commit local non approuvé | Le commit est annulé, les fichiers restent, rien n'est publié |
+| Une reprise juste avant le commit ne revérifiait pas les entrées des tests | Les tests sont relancés sans appel IA |
+| Un contrôle fait avant le travail était présenté comme preuve finale | Il est séparé et ne compte plus comme preuve |
+| La consigne d'audit oubliait les interfaces publiques | Elles sont ajoutées aux motifs de refus |
+| L'inventaire des capacités était calculé deux fois | Une seule fois |
+
+Ces corrections n'ont pas été relues par une autre IA ni rejouées dans un essai réel.
+
 ### Non démontré
 
 - Reprise après une vraie coupure, bascule réelle entre IA, retour après un vrai reset.
 - Push, PR et CI pilotés par l'Orchestrator sur un vrai dépôt distant.
-- Audit final de la PR par un relecteur qui n'a pas écrit le code : l'audit ci-dessus a été fait par Claude, auteur des corrections.
 - Trois livraisons réelles réussies sur cinq essais, dont une seule avec la consigne d'audit actuelle, sur de petits lots. Rien n'est prouvé pour un gros projet.
-- Réduction nette du code : `src` compte 4 696 lignes, contre 4 232 avant le lot 3.
+- Réduction nette du code : `src` compte 4 764 lignes, contre 4 232 avant le lot 3.
