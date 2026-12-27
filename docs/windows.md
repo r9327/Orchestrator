@@ -84,6 +84,15 @@ par le modèle. Voir [configuration](configuration.md#ecc) et [audit](selective-
 - Les commandes de test et les CLI doivent être fiables. Un worktree ne cloisonne
   pas les processus. Garder les secrets hors des règles, sorties, objectifs et plans.
 
+## Essai réel comparatif
+
+`python scripts/essai_reel.py preparer` crée des dépôts jetables hors de cette copie,
+puis `verifier` contrôle les CLI et les profils sans appel génératif.
+`lancer --lot 1` exécute le premier lot depuis un terminal, après confirmation des
+réglages de facturation. `lancer --lot tous --mode deux` compare avec Claude Code seul.
+Les reçus et réglages de l'essai restent séparés de l'installation normale. Les tests
+cachés jugent les deux résultats de la même façon. `bilan` affiche le tableau.
+
 ## Audit avant livraison
 
 Le statut affiche le reçu technique, le relecteur et l'arbre. Une réponse

@@ -84,6 +84,8 @@ if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAG
 if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 3) { throw 'Resume repeated work' }
 if ((Get-Content (Join-Path $repo 'sample.py')) -ne 'value = 42') { throw 'Wrong staged file' }
 
+& pwsh -NoProfile -File $managed -ConfirmQuota claude:five_hour
+if ($LASTEXITCODE -ne 3) { throw 'Unknown quota window confirmed' }
 
 Add-Content -LiteralPath $policy -Value ' '
 & pwsh @run -DryRun

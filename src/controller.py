@@ -58,7 +58,7 @@ def plan(task, roles, objective):
             raise Blocked(str(exc)) from exc
         if cached:
             return state["plan"]
-        prompt = "Plan read-only. Short plan only. No secrets or delegation.\n" + objective + "\n" + context
+        prompt = "Plan read-only. Short plan only, 2500 characters at most. No secrets or delegation.\n" + objective + "\n" + context
         if evidence:
             prompt += "\nCheck data: " + json.dumps(evidence)
         result = ("Before editing, form a brief plan against these approved acceptance criteria. "
@@ -97,6 +97,23 @@ def cites(observation, references):
     """This proves only that a named item exists, not that the judgement is true."""
     return any(re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w/-]|\.\w)", observation)
                for name in references if name in observation)
+
+
+def audit_answer(text):
+    """Read the JSON object that ends the answer.
+
+    Codex can report progress messages first and models often add a Markdown fence.
+    Text after the object is refused, since it could qualify the verdict.
+    """
+    text = re.sub(r"\s*```\s*$", "", text).rstrip()
+    for start in re.finditer(r"^[ \t]*(?=\{)", text, re.MULTILINE):
+        try:
+            answer = json.loads(text[start.end():])
+        except ValueError:
+            continue
+        if isinstance(answer, dict):
+            return answer
+    raise ValueError("No final JSON object")
 
 
 def valid_observations(observations):
@@ -167,7 +184,7 @@ def review(task, roles, objective):
         if bridge.snapshot(bridge.git, cwd, state["base"], state["branch"]) != tree:
             raise Blocked("Audit modified checkout")
         try:
-            answer = json.loads(result)
+            answer = audit_answer(result)
             observations = answer["evidence"]
             status, issues = answer["status"], answer["findings"].strip()
             if (answer["tree"] != tree or status not in ("PASS", "FAIL")

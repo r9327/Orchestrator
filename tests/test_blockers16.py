@@ -108,6 +108,16 @@ class Provenance(unittest.TestCase):
         for text in ("data.python holds", "extra.py holds", "a.pyc holds"):
             self.assertFalse(c.cites(text, {"src/a.py", "a.py"}), text)
 
+    def test_real_answer_formats(self):
+        answer = {"tree": "a", "evidence": {"objective": "{x}"}}
+        body = json.dumps(answer, indent=2)
+        for text in (body, json.dumps(answer), "```json\n" + body + "\n```\n",
+                     "I will inspect the diff.\n{not json}\n" + body):
+            self.assertEqual(c.audit_answer(text), answer)
+        for text in (body + "\nHowever, one test is missing.", "PASS", "[1]", ""):
+            with self.assertRaises(ValueError):
+                c.audit_answer(text)
+
 
 class Quotas(unittest.TestCase):
     setUp = test_routing.RoutingTests.setUp
