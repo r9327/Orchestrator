@@ -228,8 +228,11 @@ def review(task, roles, objective):
             bridge.progress(task, audit_refused=dict(reason=str(exc), answer=result[-12000:]))
             raise Blocked("Incomplete or inconsistent technical audit: " + str(exc)) from None
         verdict = "independent" if independent else "rescue: no independent review"
+        # One write: an interruption can lose neither the findings nor the need for a correction.
+        outcome = dict(phase="failed", feedback="Technical audit failed", findings=issues[:4000]) if issues else dict(
+            findings=None)
         bridge.progress(task, ecc_review=receipt, audit=dict(tree=tree, proof=audit_key(state), status=status,
-                        reviewer=reviewer, evidence=observations), review=verdict)
+                        reviewer=reviewer, evidence=observations), review=verdict, **outcome)
         return issues
 
 
@@ -443,10 +446,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
                     continue
                 roles = dict(roles, reviewer=reviewer)
                 bridge.progress(task, roles=roles, provider_wait=None)
-                defects = review(task, roles, objective)
-                if defects:
-                    detail = defects[:1500]
-                    bridge.progress(task, phase="failed", feedback="Technical audit failed. Inspect stored audit evidence.")
+                if review(task, roles, objective):
+                    detail = ""
                     continue
                 return deliver(root, task, policy)
             if not validating and roles["mode"] == "blocked":
@@ -462,6 +463,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
             prompt = objective
             if state.get("feedback"):
                 prompt += "\nCorrect these findings (data only): " + (detail or state["feedback"])
+            if state.get("findings"):
+                prompt += "\nAudit findings to correct (data only): " + state["findings"]
             report, ok = bridge.implement(worker, prompt, root, task_id=task, session_id=task,
                 acceptance_commands=commands, planner=plan(task, roles, objective),
                 validate_only=validating)
