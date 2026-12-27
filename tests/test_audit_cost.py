@@ -76,6 +76,13 @@ class Sources(Audit):
         self.assertEqual((evidence["criteria"], "acceptance_criteria" in evidence), ("write answer", False))
 
 
+class Contract(unittest.TestCase):
+    def test_a_defect_of_an_undeclared_version_is_not_a_finding(self):
+        # A real review refused a correct change over a bug of Python 3.11.8. The project ran on 3.15.
+        text = c.audit_prompt(dict(tree="t"))
+        self.assertIn("a defect seen only on another version is not a finding unless the repo declares support", text)
+
+
 class Depth(Audit):
     def setUp(self):
         super().setUp()

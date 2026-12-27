@@ -54,7 +54,7 @@ These fields of the trusted policy control the choice. No model classifies the w
 | `profile` | Name of the profile to use |
 | `complex` | `true` uses the `complex` phase and a separate plan |
 | `critical` | `true` uses the `critical_audit` phase |
-| `light_audit` | `true` lets the `light_audit` phase, low effort first, review a small ordinary change. `false` by default: its quality has not been checked with a real provider |
+| `light_audit` | `true` lets the `light_audit` phase, low effort first, review a small ordinary change. `false` by default: it found the planted defect in one real trial, which does not prove its general quality |
 | `escalate` | `true` allows one stronger attempt when a correction leaves the same failure. The task then stops with an explanation. All refused audits count as one failure |
 | `efforts` | Allowed efforts, `["low", "medium"]` by default. Add `"high"` or more to permit it |
 

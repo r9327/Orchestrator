@@ -331,6 +331,8 @@ def audit_prompt(evidence):
             "repo or a public interface others can rely on, in realistic use, or adds a concrete security, data loss or delivery risk there. Name what is "
             "broken and report every such defect at once. Hardening that nobody asked for and limits reached "
             "only by unrealistic values are not findings: state them in evidence. "
+            "Judge with the tool versions that ran the tests: a defect seen only on another version is not a "
+            "finding unless the repo declares support for it. "
             "End with one JSON object and nothing after it. findings is a string: empty on PASS, actionable "
             "on FAIL. Each evidence value is a distinct sentence of 12 to 800 characters naming an existing "
             "repo file or a supplied PASS check, and at least one names a changed file. PASS needs all seven areas "

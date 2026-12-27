@@ -12,8 +12,8 @@
 | Reprise réelle après une coupure pendant la relecture | PASS sur un essai, code non redemandé |
 | Bascule réelle, retour après un reset, PR distante | NOT_RUN |
 | Économie face à Claude seul | Non démontrée : 2 appels et 59 s contre 1 appel et 13 s |
-| Surcoût face à deux IA avec la même relecture, sans Orchestrator | NOT_RUN : commande `comparer` prête, essai réel non autorisé à ce jour |
-| Relecture à effort bas des petits lots | Désactivée par défaut, qualité non vérifiée en réel |
+| Surcoût face à deux IA avec la même relecture, sans Orchestrator | Mesuré une fois : +8,4 s, même nombre d'appels, dont environ 3 s de travail local. Aucune économie |
+| Relecture à effort bas des petits lots | Désactivée par défaut. Défaut volontaire détecté une fois sur une, avec une remarque fausse en plus |
 
 Mesures, limites et protocole de recette : [rapport, section 9](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats). Métrologie et comparatif : [section 10](audit-reprise-pr15.md#10-métrologie-et-comparatif).
 

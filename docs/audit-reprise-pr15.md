@@ -493,7 +493,7 @@ Ces deux corrections ont été validées depuis.
 
 ## 10. Métrologie et comparatif
 
-Aucun appel à une vraie IA dans ce lot. Les faits réels ci-dessous viennent des journaux du 27 décembre 2026.
+Les faits réels ci-dessous viennent des journaux du 27 décembre 2026.
 
 ### Ce que les anciens essais démontrent
 
@@ -524,17 +524,36 @@ Hypothèse : le relecteur Codex a fait environ 6 allers-retours pour lire de tr�
 | Commandes Git / appels | 46 / 2 | 46 / 2 |
 | Caractères transmis, lot simple | 10 874 | 11 080 |
 | Mémoire maximale, médiane, lot simple | 35,4 Mio | 36,6 Mio |
-| `src` : lignes / fonctions / décisions | 4 657 / 266 / 1 664 | 4 927 / 285 / 1 732 |
+| `src` : lignes / fonctions / décisions | 4 657 / 266 / 1 664 | 4 929 / 285 / 1 732 |
 
-Les écarts de durée sont dans le bruit. Aucun gain n'est démontré : la relecture reçoit un peu plus de texte pour faire moins d'étapes, et seul un essai réel peut dire si le total baisse. Le moteur a grossi de 270 lignes.
+Les écarts de durée sont dans le bruit. La simulation ne montre aucun gain : la relecture reçoit un peu plus de texte pour faire moins d'étapes. Le moteur a grossi de 272 lignes.
 
-### Essai réel à autoriser
+### Essai réel des quatre stratégies (27 décembre 2026, `6b45a61`)
+
+8 appels réels. Lot 3, même dépôt de départ, mêmes tests cachés, Sonnet 5.6 Medium et Sol. Aucune correction, aucune relance.
+
+| Stratégie | Relecture | Appels | Durée | Tokens Claude | Tokens Codex | CPU | Tests cachés |
+|---|---|---:|---:|---:|---:|---:|---|
+| Claude seul | Aucune | 1 | 15,5 s | 88 769 | 0 | 2,8 s | PASS |
+| Codex seul | Aucune | 1 | 74,6 s | 0 | 144 538 | 41,9 s | PASS |
+| Claude et Codex sans Orchestrator | Sol Low | 2 | 29,8 s | 127 788 | 12 219 | 3,7 s | PASS |
+| Orchestrator | Sol Low | 2 | 38,2 s | 134 631 | 24 469 | 7,0 s | PASS |
+
+- **Surcoût d'Orchestrator : 8,4 s.** Environ 3 s de travail local (4,8 s contre 1,8 s), surtout Git. Le reste vient des appels IA, dont la durée varie d'un passage à l'autre.
+- **Face à Claude seul** : 2,5 fois plus long, avec un appel de plus pour la relecture.
+- **Relecture** : 15,4 s et 24 469 tokens Codex, contre 37,4 s et 82 175 au passage précédent. L'effort et les fichiers fournis ont changé ensemble : la part de chacun est inconnue. Codex a lancé une commande, et aucune dans la stratégie sans Orchestrator.
+- **Quota** : Codex passe de 60 à 63 % sur tout l'essai. La fenêtre de 5 h de Claude reste à 12 %. L'arrondi ne permet pas de départager les stratégies.
+- **Code livré** : 17 lignes ajoutées et 4 décisions pour les trois stratégies où Claude développe, 20 et 5 pour Codex.
+
+**Défaut volontaire à effort bas : détecté, mais pas livré.** Low a vu que `None` était mal écrit. Il a aussi affirmé à tort que `\r` n'était pas protégé. La relecture Medium de la version corrigée l'a ensuite refusée pour un défaut de CPython 3.11.8, alors que le projet tourne sous 3.15, où la sortie est correcte. Le plafond de 4 appels a arrêté le lot, sans rien livrer. La consigne demande maintenant de juger avec les versions qui ont lancé les tests. Cette correction n'est vérifiée qu'en simulation.
+
+### Reproduire l'essai
 
 ```powershell
-python scripts/essai_reel.py --dossier D:\claude\orchestrator-comparatif-v1 comparer
+python scripts/essai_reel.py --dossier D:\claude\orchestrator-comparatif-v2 comparer
 ```
 
-Au plus 14 appels : 4 pour le défaut volontaire, 1 pour chaque IA seule, 4 pour chaque stratégie avec relecture. Environ 8 si rien n'est refusé. Relancer la commande reprend les stratégies non terminées, avec de nouveaux appels.
+Dans un dossier neuf. Au plus 14 appels : 4 pour le défaut volontaire, 1 pour chaque IA seule, 4 pour chaque stratégie avec relecture. Environ 8 si rien n'est refusé. Relancer la commande reprend les stratégies non terminées, avec de nouveaux appels.
 
 ### Limites du comparatif
 
