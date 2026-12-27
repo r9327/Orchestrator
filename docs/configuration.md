@@ -152,6 +152,15 @@ Claude Code. If the window is available again, run
 blocking message. This lifts only that window. It refuses a reset still ahead
 and any billing signal, and it starts no provider.
 
+Quota signals are decoded while the CLI runs, so a long answer cannot hide them.
+Within one stream the last explicit signal of a window applies. Between streams
+whose order is uncertain, the refusal applies. A provider message about a limit
+that is not recognized gives `unrecognized_limit`: calls stay blocked, without a
+billing claim or an invented reset. For Codex, a later account reading lifts it.
+For Claude, a structured refusal of unknown type needs `--confirm-quota
+claude:unrecognized` after checking `/usage`. An unknown text error alone blocks
+for five minutes.
+
 If the Codex account cannot be read, the controller cannot tell included usage
 from paid credits. Codex becomes `unverified` and stays unavailable until a
 reading succeeds. Reads are retried at intervals of at least 30 seconds. A
@@ -225,6 +234,9 @@ instructions for one objective. The default is one batch. Set independent=true
 to block if an independent reviewer cannot run. A paired green batch normally
 needs three calls (plan, implementation, review). Configure max_session_calls
 for the whole task in advance. Correction and retry consume that same budget.
+A fresh run, or its dry run, is refused when the limit is below the calls needed
+without any correction. The message gives that number, the number with one
+correction and the `max_task_calls` line to write in config.json.
 The planner checks capacity for the current plan, implementation and review,
 and the minimum for remaining batches before it calls a provider. The existing
 atomic call reservations enforce the configured limit at launch. Corrective
@@ -254,6 +266,8 @@ of the validated tree, original goal and local evidence. It requires separate
 findings on objective, compliance, regressions, dead code, duplication,
 complexity and performance. A malformed response blocks delivery. A negative
 audit goes back to the same task for correction, validation and a fresh audit.
+Its findings are saved with the verdict, so a resumed task receives them without
+repeating the audit.
 The existing task budget applies. A red audit followed by a successful repair
 normally requires five calls including planning. Set max_task_calls accordingly
 before starting. No budget is automatically raised.
@@ -351,7 +365,8 @@ Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
 of automatic waiting across a run (0 by default, maximum 3600). A route must
 have a verifiable retry time for its unavailable quota windows. The controller
 releases the repository lock before waiting and checks provider availability
-again after the deadline. Restart with the same task ID, objective and policy
+again after the deadline. If a Codex reset has passed but the last account
+reading is too recent to repeat, it schedules the next reading instead of stopping. Restart with the same task ID, objective and policy
 when automatic waiting is disabled, exceeds its budget or cannot establish a
 retry time. A validated worktree keeps its local evidence. The review rechecks
 the authorized branch, tree and validation environment before using that evidence.

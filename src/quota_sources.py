@@ -22,7 +22,6 @@ CLAUDE_WINDOWS = {
     "seven_day_sonnet": (10080, "sonnet"),
 }
 STATUSES = ("allowed", "allowed_warning", "rejected")
-OVERAGE_OFF = "overage_off"
 
 
 class NativeReadError(RuntimeError):
@@ -145,10 +144,6 @@ def claude_event(info, observed):
     elif info.get("isUsingOverage") is True or info.get("overageStatus", info.get("overage_status")) in (
             "allowed", "allowed_warning"):
         yield quota_window("subscription", "billing", observed, source, "rejected")
-    elif (info.get("overageStatus") == "rejected" and info.get("isUsingOverage") is False
-          and "credit" not in str(info.get("overageDisabledReason", "credit"))):
-        # The account itself refuses paid overflow. This never lifts a billing refusal.
-        yield quota_window("subscription", OVERAGE_OFF, observed, source, "allowed")
     if info.get("errorCode") == "credits_required":
         status = "rejected"
         if window == "overage":

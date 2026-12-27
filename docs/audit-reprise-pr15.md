@@ -33,6 +33,19 @@ Date : 27 décembre 2026. Candidat audité : `a5ad4961820ee0efac1471b53ac3f17bd7
 
 #1–#8 et #10–#11 fusionnées. Chaîne encore ouverte : #9 → #12 → #13 → #14 → #15. Ne pas traiter main comme candidat complet, ni rouvrir les dix PR fusionnées pour ces corrections. Tout correctif directement nécessaire à la fiabilité et à l'économie du contrôleur peut être traité sur #15 ; autres écarts identifiés, pas de réarchitecture spéculative.
 
+### Suivi des corrections
+
+DONE en local signifie : corrigé et testé avec des fournisseurs simulés. Aucune preuve native, aucune campagne CI finale.
+
+| Constat | Statut | Test | Risque restant |
+|---|---|---|---|
+| A05 | DONE en local | `test_resume17.Interrupted` | Remarques limitées à 4 000 caractères |
+| A07 | DONE en local | `test_resume17.Recheck` | Attente automatique limitée à `quota_wait_seconds` (3 600 s). Claude exige toujours une confirmation après reset |
+| A09 | DONE en local | `test_signals17.LongOutput` | Une ligne JSON de plus de 2 Mio est ignorée |
+| A10 | DONE en local | `test_signals17.Order` | Sans date dans l'événement, un refus peut bloquer plus longtemps que nécessaire |
+| A15 | PARTIAL | `test_resume17.Diagnostics` | Budget annoncé et causes exactes. La sélection des chemins dans un périmètre plus large n'est pas développée |
+| A17 | DONE en local | `test_signals17.Wording` | Un texte inconnu sans mot de limite reste classé `cli` |
+
 ## 2. Constats à traiter dans #15
 
 ### P0 — Bloquants de fiabilité, indépendance et absence de dépenses imprévues

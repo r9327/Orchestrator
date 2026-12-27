@@ -74,6 +74,10 @@ par le modèle. Voir [configuration](configuration.md#ecc) et [audit](selective-
 - Les budgets sont ceux de config.json. La paire nécessite normalement trois appels
   par lot. Un nouvel essai conserve le budget. Après refus de quota, relancer avec
   le même identifiant à partir de retry_at. Aucun ordonnanceur permanent.
+- Pour enchaîner plusieurs tâches sans intervention, lister les étapes dans `batches`,
+  avec `commit: true`, `quota_wait_seconds` (3600 au maximum) et un `max_task_calls`
+  suffisant. `-DryRun` indique les appels nécessaires (`budget_needed`) et refuse un
+  plafond trop bas. Une attente plus longue s'arrête proprement et reprend avec `-Resume ID`.
 - Après un refus de Claude, vérifier `/usage` dans Claude Code puis lancer
   `-ConfirmQuota claude:FENETRE`, avec le nom affiché par le blocage ou le statut.
   Seule cette fenêtre est levée. Une échéance future ou un signal de facturation reste bloquant.

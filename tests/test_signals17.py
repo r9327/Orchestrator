@@ -138,9 +138,6 @@ class Order(unittest.TestCase):
                         seven_day=dict(utilization=0.03, resetsAt=9000, status="allowed")))
         rows = quota_sources.events("claude", [limit_event(**info)], 100)
         self.assertEqual({row["window"]: (row["status"], row["used"], row["reset"]) for row in rows}, {
-            "overage_off": ("allowed", None, None), "seven_day": ("allowed", 3, 9000), "five_hour": ("allowed", 17, 900)})
-        for change, billing in ((dict(isUsingOverage=True), True), (dict(overageDisabledReason="out_of_credits"), False)):
-            windows = {row["window"]: row["status"] for row in quota_sources.events(
-                "claude", [limit_event(**dict(info, **change))], 100)}
-            self.assertNotIn("overage_off", windows)
-            self.assertEqual(windows.get("billing") == "rejected", billing)
+            "seven_day": ("allowed", 3, 9000), "five_hour": ("allowed", 17, 900)})
+        paid = quota_sources.events("claude", [limit_event(**dict(info, isUsingOverage=True))], 100)
+        self.assertIn(("billing", "rejected"), [(row["window"], row["status"]) for row in paid])
