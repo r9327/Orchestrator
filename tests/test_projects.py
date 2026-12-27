@@ -108,7 +108,8 @@ class ProjectTests(unittest.TestCase):
 
         def second(agent, prompt, mode, cwd, *args, **kwargs):
             if mode != "implement":
-                return provider(agent, prompt, mode, cwd, *args, **kwargs)
+                code, text, *rest = provider(agent, prompt, mode, cwd, *args, **kwargs)
+                return code, text.replace("answer checked", "other.txt checked"), *rest
             self.assertIn("Add the second file", prompt)
             fixture.record_launch(agent, args, kwargs)
             Path(cwd, "other.txt").write_text("second", encoding="utf-8")

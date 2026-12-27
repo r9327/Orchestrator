@@ -1141,6 +1141,9 @@ def drain_reader(reader, pid):
             reader.join(timeout=0.5)
 
 
+CAPABILITY_REFUSAL = "Required capability unavailable or unverified: "
+
+
 def launch_refusal(agent, mode, profile, cancel_event, cwd):
     """Return the exit code and reason that forbid this launch, before any budget is used."""
     if cancel_event is not None and cancel_event.is_set():
@@ -1154,7 +1157,7 @@ def launch_refusal(agent, mode, profile, cancel_event, cwd):
     policy = json.loads(os.environ.get("ORCHESTRATOR_POLICY") or "{}")
     lacking = capabilities.missing(cwd, [agent], policy)
     if lacking:
-        return 126, "Required capability unavailable or unverified: " + ", ".join(lacking[agent])
+        return 126, CAPABILITY_REFUSAL + ", ".join(lacking[agent])
 
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
@@ -1563,11 +1566,9 @@ def environment_key(policy):
 
 
 def validation_key(root, worktree, base, tree, policy, task, profile, timeout):
-    # Changes outside the Git tree (including ignored dependencies) disable reuse.
-    if git(worktree, "ls-files", "--others", "--ignored", "--exclude-standard"):
-        return None
-    return fingerprint([root, worktree, base, tree, policy, task, profile, timeout,
-                        environment_key(policy)])
+    outside = outside_key(worktree, policy)
+    return outside and fingerprint([root, worktree, base, tree, policy, task, profile, timeout,
+                                    environment_key(policy), outside])
 
 
 def finish_task(root, task_id, action):
@@ -1660,7 +1661,7 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, validation_
     from . import validation
     if config.get("refresh_graph") and tree != start_tree:
         graph = [c for c in checks if c["name"] == "Graphify"]
-        refreshed, key = validation.preflight(worktree, graph, tree, None, request_id, cancel_event,
+        refreshed, key = validation.preflight(worktree, graph, tree, progress(task_id).get("graph_key"), request_id, cancel_event,
                                               prior=validation_report)
         validation_report.extend(refreshed)
         progress(task_id, graph_key=key)
@@ -1815,6 +1816,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         issue = progress(task_id).get("provider_issue") if code else None
         if code == 126 and output.startswith("Subscription preflight: "):
             issue = output.removeprefix("Subscription preflight: ")
+        elif code == 126 and output.startswith(CAPABILITY_REFUSAL):
+            issue = output
         if code and agent in routing.AGENTS:
             issue = issue or routing.classify(output)
         if issue in ("quota", "rate_limit", "unrecognized_limit", "auth", "network", "billing") or (

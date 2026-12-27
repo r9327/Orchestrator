@@ -67,7 +67,7 @@ def hold_budget(task, policy, agents):
 
 
 def capability_reason(lacking):
-    return "Required capability unavailable or unverified: " + "; ".join(
+    return bridge.CAPABILITY_REFUSAL + "; ".join(
         agent + " " + ", ".join(keys) for agent, keys in lacking.items())
 
 

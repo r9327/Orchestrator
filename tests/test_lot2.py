@@ -55,6 +55,13 @@ class LaunchBudget(Repository):
             for _ in range(5):
                 text = b.call_tool("delegate_agent", args)["content"][0]["text"]
                 self.assertIn("quota", text)
+        self.gate["codex"] = "ready"
+        self.sync(capabilities={"codex": {"tool:absent-tool": {"required": True}}})
+        text = b.call_tool("delegate_agent", dict(args, task_id="other"))["content"][0]["text"]
+        with b.open_db() as db:
+            self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name='agent_calls'").fetchall(), [])
+        self.assertIn("tool:absent-tool", text)
+        self.assertEqual(b.progress("other")["phase"], "quota_wait")
         self.assertIn("0/4", self.used())
 
     def test_group_reserves_only_ready_agents_and_stays_atomic(self):
@@ -207,6 +214,18 @@ class Graph(Repository):
         self.graph.write_text('{"nodes": ["edited"]}')
         self.assertEqual(self.build(check, changed)[2], 3)
 
+    def test_refresh_after_an_edit_skips_unrelated_changes(self):
+        check = self.check(paths=["src/*"])
+        _, key, _ = self.build(check)
+        b.progress("ticket", graph_key=key)
+        for name, runs in (("notes.txt", 1), ("src/a.py", 2)):
+            start = self.tree
+            self.commit(name, "edited")
+            report = []
+            passed, _ = b.supplemental_checks(self.repo, self.tree, start, "ticket", [check], report, [name],
+                                              dict(refresh_graph=True), False, None, None)
+            self.assertEqual((passed, len(self.log.read_text())), (True, runs))
+
     def test_missing_generator_stays_optional(self):
         check = dict(self.check(), argv=["missing-graph-tool"], required=False)
         results, key = validation.preflight(self.repo, [check], self.tree)
@@ -260,6 +279,16 @@ class OutsideProof(Repository):
             self.assertTrue(c.audit_passed(b.progress("ticket")))
             self.assertEqual(self.go()["audit"]["status"], "PASS")
         self.assertEqual(self.calls, calls)
+
+    def test_reusable_receipt_depends_on_outside_folders(self):
+        def key():
+            return b.validation_key(self.repo, self.repo, self.base, "tree", os.environ["ORCHESTRATOR_POLICY"], "x", None, 1)
+        before = key()
+        self.assertEqual(before, key())
+        (self.folder / "input").write_text("two")
+        self.assertNotEqual(before, key())
+        with patch.object(b, "MAX_OUTSIDE_FILES", 0):
+            self.assertIsNone(key())
 
     def test_restored_input_is_accepted_again(self):
         self.stop("deliver")

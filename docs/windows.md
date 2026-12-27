@@ -62,6 +62,8 @@ par le modèle. Voir [configuration](configuration.md#ecc) et [audit](selective-
   ou publication. L'authentification reste NOT_RUN durant ce contrôle.
 - `-Status ID` affiche le dernier état. Pour reprendre, ajouter `-Resume ID`
   à la commande initiale avec le même objectif et le même profil.
+  Après un arrêt, le rapport d'erreur donne la phase enregistrée (`phase`) et la
+  commande de reprise (`resume`). Y remplacer SAME OBJECTIVE par l'objectif initial.
 - `-Install` crée ou actualise un relais dans
   `$HOME\.agent-orchestrator\Orchestrator.ps1`. Conserver la copie source.
   `-Uninstall` retire uniquement le relais géré. Aucun changement de PATH,

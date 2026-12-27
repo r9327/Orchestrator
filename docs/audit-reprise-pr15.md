@@ -40,14 +40,20 @@ DONE en local signifie : corrigé et testé avec des fournisseurs simulés. Aucu
 | Constat | Statut | Test | Risque restant |
 |---|---|---|---|
 | A05 | DONE en local | `test_resume17.Interrupted` | Remarques limitées à 4 000 caractères |
+| A06 | DONE en local | `test_lot2.LaunchBudget` | Un appel lancé puis annulé reste compté |
 | A07 | DONE en local | `test_resume17.Recheck` | Attente automatique limitée à `quota_wait_seconds` (3 600 s). Claude exige toujours une confirmation après reset |
+| A08 | PARTIAL | `test_lot2.OutsideProof` | Entrées couvertes : exécutables, paquets Python, fichiers et dossiers cités par chemin absolu, fichiers ignorés du worktree. Une dépendance externe non citée n'est pas vue. Au-delà de 5 000 fichiers ou 64 Mio, le contrôleur relance les tests, mais l'intégration directe par le pont MCP ne le fait pas |
 | A09 | DONE en local | `test_signals17.LongOutput` | Une ligne JSON de plus de 2 Mio est ignorée |
 | A10 | DONE en local | `test_signals17.Order` | Sans date dans l'événement, un refus peut bloquer plus longtemps que nécessaire |
-| A15 | PARTIAL | `test_resume17.Diagnostics` | Budget annoncé et causes exactes. La sélection des chemins dans un périmètre plus large n'est pas développée |
+| A11 | DONE en local | `test_lot2.Graph` | Générateurs simulés. Sans `paths` sur Graphify, tout changement d'arbre relance la génération |
+| A12 | DONE en local | `test_lot2.CheckDependencies` | Aucun connu |
+| A13 | DONE en local | `test_lot2.Capabilities` | Seuls les exécutables (`tool:`) peuvent être prouvés. Un plugin, serveur MCP ou skill obligatoire bloque toujours |
+| A14 | DONE en local | `test_lot2.Audit` | Le contrôle prouve que les références existent, pas que le jugement est vrai. Un audit imprécis est refusé et son appel reste dépensé |
+| A15 | DONE en local | `test_resume17.Diagnostics`, `test_lot2.Scope`, `test_lot2.BatchBudget` | Le périmètre exige que l'objectif cite le chemin de chaque fichier. Aucun fichier n'est deviné |
 | A17 | DONE en local | `test_signals17.Wording` | Un texte inconnu sans mot de limite reste classé `cli` |
 | B01 | DONE en local | `test_signals17.Order.test_real_claude_event_gives_each_window_counter` | Forme relevée sur Claude Code 2.1.358 uniquement |
 
-B02 à B06 (§7) ne sont pas traités par ces commits.
+Lot 3 non commencé : A16, A18, §4 et B02 à B06 (§7) ne sont pas traités par ces commits.
 
 ## 2. Constats à traiter dans #15
 

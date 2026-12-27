@@ -196,6 +196,8 @@ Add a checks array to ORCHESTRATOR_POLICY. The original commands remain mandator
 Each check uses a unique name, a stage, literal argv, optional cwd under the
 checkout, timeout in seconds (1–3600), required (default true), and needs
 (names of preceding checks). A JSON check requires PASS, or READY for plan.
+Selecting a check also runs the checks it needs, in the approved order. A before
+check cannot need a later one: such a profile is refused before any edit.
 Use an absolute virtual environment interpreter and a required before check
 for its Python version and dependencies. No credentials or caches are copied.
 
@@ -221,15 +223,45 @@ and checks to the approved native commands of the project. Root and nested
 AGENTS.md files are included automatically. Use a before check named Graphify
 with an approved code-only argv. A valid graphify-out/graph.json with nodes
 is required for PASS. Set refresh_graph=true for structural changes.
+The generator must write the graph during its run. If it leaves an older graph
+untouched, it runs once more without that graph, then the result is UNVERIFIED.
+Without paths on this check, any change to the tree makes the graph stale. With
+paths, only a change to a matching file, to the generator or to the graph does.
 No graph tool is installed automatically. For a Python project use
 ["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
 after verifying the project's interpreter and entry points. Project-specific
 requirements, including Doctor where mandatory, remain in the host policy.
 
+### Inputs outside Git
+
+A saved validation also covers the approved executables, the list of Python
+packages beside an interpreter, the content of each file or folder named by an
+absolute path in a command, and the ignored files of the worktree. When one of
+them changes, the checks run again locally. A passed audit is kept if the tree
+and the check results stay the same, so no provider call is spent. Beyond 5,000
+files or 64 MiB the content is not fingerprinted: the controller runs the checks
+again once per launch before reuse. Name every other external input by an absolute path:
+nothing else on the machine is inspected.
+
+### Required capabilities
+
+A capability marked required must be AVAILABLE for the agent that is about to
+run, in its current checkout. This is verified before each plan, implementation,
+review, delegation and consultation. An agent without it gets no role. The other
+agent is used when the profile allows it, otherwise the task stops with the
+missing name. Only `tool:` entries can be proven AVAILABLE. A configured plugin,
+MCP server or skill is not a proof, so marking one as required always blocks.
+
 ## Autonomous batches
 
 The local controller uses the same ORCHESTRATOR_POLICY. Supply exact paths,
-commands and branch before starting. The optional batches list contains ordered
+commands and branch before starting. To reuse one profile for several objectives,
+replace paths with perimeter, a list of exact files and folders ending with a
+slash, such as `["src/", "setup.cfg"]`. Only the files written with their path in
+the objective or the batches are then authorized, even if they are only mentioned.
+A path outside the perimeter, or an objective that names no file, is refused before
+any call. Commands, checks, criteria and protected files never change with the
+objective. The optional batches list contains ordered
 instructions for one objective. The default is one batch. Set independent=true
 to block if an independent reviewer cannot run. A paired green batch normally
 needs three calls (plan, implementation, review). Configure max_session_calls
@@ -238,7 +270,9 @@ A fresh run, or its dry run, is refused when the limit is below the calls needed
 without any correction. The message gives that number, the number with one
 correction and the `max_task_calls` line to write in config.json.
 The planner checks capacity for the current plan, implementation and review,
-and the minimum for remaining batches before it calls a provider. The existing
+and the minimum for remaining batches before it calls a provider. The same check
+precedes each review, so a batch is not committed when the next ones cannot be
+finished. A call refused or never started uses no budget. The existing
 atomic call reservations enforce the configured limit at launch. Corrective
 iterations can require additional approved capacity.
 The controller stores compact plans, findings and phase transitions locally.
@@ -268,6 +302,10 @@ complexity and performance. A malformed response blocks delivery. A negative
 audit goes back to the same task for correction, validation and a fresh audit.
 Its findings are saved with the verdict, so a resumed task receives them without
 repeating the audit.
+PASS requires each of the seven areas to name a repository file or a check that
+passed, and at least one to name a changed file. An area marked NOT_RUN prevents
+approval. The receipt is bound to the tree, the checks, the reviewer that was
+called and its independence from every author.
 The existing task budget applies. A red audit followed by a successful repair
 normally requires five calls including planning. Set max_task_calls accordingly
 before starting. No budget is automatically raised.
