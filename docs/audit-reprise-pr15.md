@@ -355,7 +355,7 @@ Les 22 caractères de plus par audit viennent du champ `rules`. Le gain de duré
 
 | Code `src` | Référence | Maintenant |
 |---|---:|---:|
-| Lignes | 4764 | 4656 |
+| Lignes | 4764 | 4657 |
 | Fonctions | 244 | 266 |
 | Décisions | 1714 | 1664 |
 
@@ -470,6 +470,17 @@ python scripts/essai_reel.py --dossier $essai bilan
 4. **Bascule entre IA**. Seulement si une vraie limite se présente. Ne pas vider un quota exprès.
 
 Comparer les appels, la durée, les tokens séparés, les fenêtres avant et après et les tests cachés, échecs compris. Le défaut volontaire est un cas unique et simple : le réussir ne mesure pas la qualité générale de l'audit.
+
+### Contre-audit indépendant de `8f9d318`
+
+[Rapport de GPT](https://github.com/r9327/Orchestrator/pull/15#issuecomment-8129655905) : deux régressions du lot S1, corrigées. Chaque test échoue sur `8f9d318`.
+
+| Constat | Correction | Test |
+|---|---|---|
+| F01 : une revalidation interrompue bloquait la reprise si l'environnement revenait à l'état initial | Seule une validation encore valide est réutilisée. Sinon les tests locaux sont relancés, sans appel IA de développement | `test_controller` : `interrupted_revalidation_resumes_when_the_environment_is_back` |
+| F02 : le verrou visait l'ancien dépôt après `git worktree repair` | Le chemin n'est plus gardé en mémoire pour un worktree lié | `test_lock` : `lock_follows_a_repaired_worktree` |
+
+Ces deux corrections n'ont pas encore été contre-vérifiées.
 
 ### Non démontré
 

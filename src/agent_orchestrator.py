@@ -1327,10 +1327,10 @@ def _common_dir(root, _identity):
 
 def common_dir(root):
     """The Git folder shared by all worktrees. A checkout replaced at the same path is asked again."""
-    try:
-        entry = os.stat(os.path.join(root, ".git"))
-    except OSError:
+    folder = os.path.join(root, ".git")
+    if not os.path.isdir(folder):  # Git rewrites the .git file of a linked worktree in place.
         return _common_dir.__wrapped__(root, None)
+    entry = os.stat(folder)
     return _common_dir(root, (entry.st_dev, entry.st_ino))
 
 
@@ -1894,7 +1894,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 and previous.get("tree") == tree)
         if validate_only and not done:
             raise RuntimeError("Completed developer tree changed")
-        if not checks and done and previous.get("key") and previous["key"] == validation_key(
+        # An expired validation is in phase checking: only new tests can restore it.
+        if not checks and done and previous["phase"] == "validated" and previous.get("key") and previous["key"] == validation_key(
                 root, worktree, base, tree, policy, task, profile, timeout, **proof_inputs(worktree, policy)):
             return "Reused validated tree {} in {}".format(tree, worktree), True
         if checks:

@@ -151,6 +151,19 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(checks.call_count, 2)
         self.assertEqual(self.calls, ["research", "implement", "research"])
 
+    def test_interrupted_revalidation_resumes_when_the_environment_is_back(self):
+        with patch.object(c, "review", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual(b.progress("ticket")["phase"], "validated")
+        with patch.dict(os.environ, ORCHESTRATOR_TEST_TRANSIENT="yes"), \
+                patch.object(b, "implement", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual(b.progress("ticket")["phase"], "checking")
+        with patch.object(b, "run_acceptance_commands", wraps=b.run_acceptance_commands) as checks:
+            self.assertEqual(self.go()["delivery"], "COMMITTED")
+        checks.assert_called_once()
+        self.assertEqual(self.calls, ["research", "implement", "research"])
+
     def test_automatic_quota_wait_is_bounded_and_unlocked(self):
         self.policy["quota_wait_seconds"] = 10
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)

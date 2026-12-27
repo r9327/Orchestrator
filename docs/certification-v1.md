@@ -1,6 +1,6 @@
 # Certification V1
 
-**V1 terminée dans son périmètre : usage local et supervisé, sur de petits lots.** L'économie et l'usage autonome sur un gros projet ne sont pas démontrés. Le contre-audit indépendant de cette version reste à faire.
+**V1 terminée dans son périmètre : usage local et supervisé, sur de petits lots.** L'économie et l'usage autonome sur un gros projet ne sont pas démontrés. Le contre-audit indépendant a trouvé deux régressions, F01 et F02, corrigées. Leur contre-vérification reste à faire.
 
 | Critère | Statut |
 |---|---|
