@@ -1,15 +1,16 @@
 # Certification V1
 
-**La V1 n'est pas encore démontrée pour l'usage autonome et économique visé.**
+**V1 terminée dans son périmètre : usage local et supervisé, sur de petits lots.** L'économie et l'usage autonome sur un gros projet ne sont pas démontrés. Le contre-audit indépendant de cette version reste à faire.
 
 | Critère | Statut |
 |---|---|
 | Code et tests locaux, Windows | PASS |
 | CI du dernier commit | Voir la description de la PR #15 |
 | Usage réel | PARTIEL : trois petits lots livrés sur cinq essais, avant les lots S0 à S3 |
-| Usage réel depuis les lots S0 à S3 | PASS sur trois essais de petits lots, livrés en 2 appels chacun |
+| Usage réel depuis les lots S0 à S3 | PASS : quatre livraisons sur quatre, sur deux petits lots différents |
 | Refus réel d'un défaut volontaire | PASS sur deux cas simples, dont un livré après correction simulée |
-| Reprise réelle, bascule réelle, PR distante | NOT_RUN |
+| Reprise réelle après une coupure pendant la relecture | PASS sur un essai, code non redemandé |
+| Bascule réelle, retour après un reset, PR distante | NOT_RUN |
 | Économie face à Claude seul | Non démontrée : 2 appels et 59 s contre 1 appel et 13 s |
 
 Mesures, limites et protocole de recette : [rapport, section 9](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats).

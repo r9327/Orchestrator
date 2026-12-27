@@ -433,11 +433,26 @@ Claude Sonnet 5.6 développe, GPT-6.2 Sol Medium relit. Un seul essai par ligne.
 - **Lot 3** : 4 appels et 141,0 s à l'essai 2 de la section 8, 2 appels et 43,9 s ici. La consigne d'audit et le code ont changé entre les deux, et le modèle peut répondre autrement : le gain n'est pas attribuable à une seule cause.
 - **Économie non démontrée** : sur le lot 2, l'Orchestrator prend 4,5 fois plus de temps et 2,3 fois plus de tokens que Claude seul, pour le même résultat aux tests cachés. Il ajoute une relecture indépendante. L'essentiel de l'écart est l'appel de relecture (38,0 s).
 - **Quota** : 0 à 1 point par appel, trop arrondi pour comparer.
-- **Reprise non testée** : le lot 3 a été relancé pour cela, mais il s'est encore terminé sans coupure. Livré en 2 appels et 58,7 s, tests cachés PASS, 92 497 tokens Claude et 69 416 Codex. Le script fait maintenant la coupure lui-même (`--coupure`). Vérifié avec des IA simulées seulement.
+- **Lot 3, second passage** : livré en 2 appels et 58,7 s, tests cachés PASS, 92 497 tokens Claude et 69 416 Codex.
 
-### Protocole réel, à lancer par l'opérateur
+### Essai réel de reprise après coupure (27 décembre 2026, `2659397`)
 
-Chaque commande demande de confirmer les réglages de facturation, sauf `preparer`, `verifier` et `bilan`, qui n'appellent aucune IA. Le dossier doit être neuf. Plafond : 6 appels par lot.
+Lot 3 avec `--coupure` : le script tue l'Orchestrator cinq secondes après le lancement de la relecture, puis reprend la même tâche.
+
+| Contrôle | Résultat |
+|---|---|
+| Code demandé à Claude | 1 fois |
+| Appels lancés | 3 : développement, relecture coupée, relecture complète |
+| Budget | L'appel coupé reste compté |
+| Livraison | Commit local, tests cachés PASS, relecture indépendante PASS, 0 fichier hors périmètre |
+| Durée | 65,1 s, coupure et reprise comprises |
+| Processus restants | Aucun |
+
+Tokens : 111 615 Claude et 97 054 Codex, sans la relecture coupée, dont la consommation est inconnue. Un seul essai, avec une coupure pendant la relecture. Une coupure pendant l'écriture du code reste vérifiée en simulation seulement.
+
+### Protocole réel
+
+Les points 1 à 3 ont été exécutés, résultats ci-dessus. Le point 4 ne l'a pas été. Chaque commande demande de confirmer les réglages de facturation, sauf `preparer`, `verifier` et `bilan`, qui n'appellent aucune IA. Le dossier doit être neuf. Plafond : 6 appels par lot.
 
 ```powershell
 $essai = "D:\claude\orchestrator-essai-s3"
@@ -458,6 +473,9 @@ Comparer les appels, la durée, les tokens séparés, les fenêtres avant et apr
 
 ### Non démontré
 
-- Correction par une vraie IA après un refus depuis S0, reprise après une vraie coupure, bascule réelle, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
+- Bascule réelle entre IA, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
+- Correction par une vraie IA après un refus : vue aux essais 2 et 4 de la section 8, pas depuis S0.
+- Coupure réelle pendant l'écriture du code.
+- Gros projet, publication, lots multiples et demandes sans chemin avec de vraies IA.
 - Économie face à Claude seul. Les deux comparaisons réelles sont défavorables.
 - Codex n'indique pas quel modèle a répondu.
