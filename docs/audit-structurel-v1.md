@@ -2,7 +2,7 @@
 
 27 décembre 2026. Code audité : `354ae3d263b8739ac46b4a7601df38a67254ad0b`. Référence initiale PR #15 : `a5ad4961820ee0efac1471b53ac3f17bd79817b7`. Ce document complète [l'audit de reprise](audit-reprise-pr15.md), [l'audit #14](core14-audit.md) et [les corrections indépendantes après livraison](https://github.com/r9327/Orchestrator/pull/15#issuecomment-8126094981). Les constats vérifiés ne sont pas à recommencer. Priorité utilisateur : V1 réellement utilisable, sans supplément et sans extensions nouvelles. Aucun élargissement V2.
 
-> **Suivi.** S0, S1 et S2 sont faits et testés en local. S3 est partiel : deux essais réels du défaut volontaire, détecté deux fois et livré une fois. Développeur simulé. La cible de 4232 lignes n'est pas atteinte. Détail par point, mesures et protocole : [section 9 du rapport](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats). Le texte ci-dessous décrit le code audité, avant ces lots.
+> **Suivi.** S0, S1 et S2 sont faits et testés en local. S3 est partiel : deux lots réels livrés et un défaut volontaire détecté, mais la reprise réelle n'est pas testée. La cible de 4232 lignes n'est pas atteinte. Détail par point, mesures et protocole : [section 9 du rapport](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats). Le texte ci-dessous décrit le code audité, avant ces lots.
 
 ## 1. Verdict
 

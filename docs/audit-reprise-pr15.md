@@ -304,7 +304,7 @@ Ces corrections n'ont pas été relues par une autre IA ni rejouées dans un ess
 
 ## 9. Lots S0 à S3 : résultats
 
-Suite de l'[audit structurel](audit-structurel-v1.md). Référence mesurée : `354ae3d`. Le défaut volontaire a été essayé deux fois en réel par l'opérateur, plus bas.
+Suite de l'[audit structurel](audit-structurel-v1.md). Référence mesurée : `354ae3d`. Les essais réels, tous lancés par l'opérateur, sont plus bas.
 
 ### S0, sécurité : terminé en local
 
@@ -414,6 +414,27 @@ Développeur simulé par le script, relecteur réel GPT-6.2 Sol Medium. Trois ap
 - L'arrêt sur correction sans effet n'a pas servi ici : il reste vérifié en simulation seulement.
 - Le développeur était simulé. La correction par une vraie IA après un refus n'est pas démontrée par cet essai.
 
+### Essais réels de lots complets (27 décembre 2026, moteur `f0e1830`)
+
+Claude Sonnet 5.6 développe, GPT-6.2 Sol Medium relit. Un seul essai par ligne.
+
+| Mesure | Lot 2, Orchestrator | Lot 2, Claude seul | Lot 3, Orchestrator |
+|---|---:|---:|---:|
+| Tests cachés | PASS | PASS | PASS |
+| Fichiers hors périmètre | 0 | 0 | 0 |
+| Appels IA | 2 | 1 | 2 |
+| Durée | 59,3 s | 13,3 s | 43,9 s |
+| Dont travail local | 5,0 s | 0,3 s | 2,8 s |
+| Tokens Claude, cache inclus | 94 259 | 71 224 | 113 156 |
+| Tokens Codex, cache inclus | 66 055 | 0 | 39 452 |
+| CPU | 11,1 s | 1,4 s | 7,2 s |
+| Relecture indépendante | PASS | Non | PASS |
+
+- **Lot 3** : 4 appels et 141,0 s à l'essai 2 de la section 8, 2 appels et 43,9 s ici. La consigne d'audit et le code ont changé entre les deux, et le modèle peut répondre autrement : le gain n'est pas attribuable à une seule cause.
+- **Économie non démontrée** : sur le lot 2, l'Orchestrator prend 4,5 fois plus de temps et 2,3 fois plus de tokens que Claude seul, pour le même résultat aux tests cachés. Il ajoute une relecture indépendante. L'essentiel de l'écart est l'appel de relecture (38,0 s).
+- **Quota** : 0 à 1 point par appel, trop arrondi pour comparer.
+- **Reprise non testée** : le lot 3 s'est terminé avant toute coupure.
+
 ### Protocole réel, à lancer par l'opérateur
 
 Chaque commande demande de confirmer les réglages de facturation, sauf `preparer`, `verifier` et `bilan`, qui n'appellent aucune IA. Le dossier doit être neuf. Plafond : 6 appels par lot.
@@ -437,7 +458,6 @@ Comparer les appels, la durée, les tokens séparés, les fenêtres avant et apr
 
 ### Non démontré
 
-- Aucun lot complet n'a été rejoué avec de vraies IA depuis S0. Seule la relecture l'a été.
 - Correction par une vraie IA après un refus depuis S0, reprise après une vraie coupure, bascule réelle, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
-- Économie face à Claude seul. La seule comparaison réelle reste celle de la section 8, défavorable.
+- Économie face à Claude seul. Les deux comparaisons réelles sont défavorables.
 - Codex n'indique pas quel modèle a répondu.
