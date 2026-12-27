@@ -103,6 +103,9 @@ class Provenance(unittest.TestCase):
         with patch.object(b, "execute", side_effect=generic), \
                 self.assertRaisesRegex(c.Blocked, "Incomplete or inconsistent"):
             self.go()
+        saved = b.progress("ticket")["audit_refused"]
+        self.assertIn("only 0 of 7", saved["reason"])
+        self.assertIn("generic placeholder", saved["answer"])
         for text in ("src/a.py:12 is fine", "see ./src/a.py.", r"src\a.py holds", "`a.py` holds"):
             self.assertTrue(c.cites(text, {"src/a.py", "a.py"}), text)
         for text in ("data.python holds", "extra.py holds", "a.pyc holds"):
@@ -117,6 +120,25 @@ class Provenance(unittest.TestCase):
         for text in (body + "\nHowever, one test is missing.", "PASS", "[1]", ""):
             with self.assertRaises(ValueError):
                 c.audit_answer(text)
+
+    def test_answer_shapes_seen_with_real_models(self):
+        good = {area: "a.py checked for " + area for area in c.AUDIT_AREAS}
+        def read(**changes):
+            return c.read_audit(json.dumps(dict(dict(tree="t", status="PASS", findings="", evidence=good), **changes)),
+                                "t", {"a.py"})
+        for empty in ("", [], None, {}):
+            self.assertEqual(read(findings=empty), ("PASS", "", good))
+        self.assertEqual(read(status="FAIL", findings=["a.py:1 wrong", {"file": "a.py", "issue": "x"}])[1],
+                         "a.py:1 wrong; a.py; x")
+        shaped = {area: {"file": "a.py", "note": "checked for " + area} for area in c.AUDIT_AREAS}
+        self.assertEqual(read(evidence=shaped)[0], "PASS")
+        self.assertEqual(read(evidence=dict(good, duplication="No duplicated logic found"))[0], "PASS")
+        generic = {area: "Nothing to report on " + area for area in c.AUDIT_AREAS}
+        for changes, reason in ((dict(findings=["bug"]), "PASS with findings"), (dict(status="FAIL"), "FAIL without"),
+                                (dict(tree="other"), "tree"), (dict(status="OK"), "neither"),
+                                (dict(evidence={}), "seven areas"), (dict(evidence=generic), "only 0 of 7")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                read(**changes)
 
 
 class Quotas(unittest.TestCase):
