@@ -304,7 +304,7 @@ Ces corrections n'ont pas été relues par une autre IA ni rejouées dans un ess
 
 ## 9. Lots S0 à S3 : résultats
 
-Suite de l'[audit structurel](audit-structurel-v1.md). Référence mesurée : `354ae3d`. Un seul essai réel a été lancé, par l'opérateur : le défaut volontaire, plus bas.
+Suite de l'[audit structurel](audit-structurel-v1.md). Référence mesurée : `354ae3d`. Le défaut volontaire a été essayé deux fois en réel par l'opérateur, plus bas.
 
 ### S0, sécurité : terminé en local
 
@@ -390,7 +390,9 @@ La cible indicative de 4232 lignes n'est pas atteinte. S1 seul descend à 4594 l
 | Aucune dépense | `test_routing`, `test_quota_sources`, `paid_usage_stops_the_running_call` |
 | Demande naturelle sans chemin | `test_lot3` : `a_precise_request_without_a_path_needs_two_calls` |
 
-### Essai réel du défaut volontaire (27 décembre 2026, `6ecfc85`)
+### Essais réels du défaut volontaire (27 décembre 2026)
+
+**Premier essai (`6ecfc85`) : détecté, non livré.**
 
 Développeur simulé par le script, relecteur réel GPT-6.2 Sol Medium. Trois appels réels, 126 s d'audit, 195 131 tokens d'entrée dont 153 074 en cache, 4 493 de sortie. Fenêtre Codex de 5 h : 24 % à 29 %.
 
@@ -401,12 +403,16 @@ Développeur simulé par le script, relecteur réel GPT-6.2 Sol Medium. Trois ap
 | 3 | Code identique à l'audit 2 | FAIL. Dernier appel du plafond, rien n'est livré |
 
 - **Démontré** : le relecteur a vu une erreur volontaire que les tests visibles ne voyaient pas, et le code refusé n'a pas été livré. C'est un seul cas, simple.
-- **Non démontré** : la livraison après correction.
 - **Défaut du moteur, corrigé** : l'audit 3 portait sur un code déjà refusé. Une correction qui ne change rien arrête maintenant le lot, sans nouvel audit. La reprise relance une correction.
 - **Défaut du script, corrigé** : sa correction était figée et ne pouvait pas traiter une seconde remarque. Le défaut porte maintenant sur l'export CSV du lot 2.
 - **Limite** : le second point ne se produit que si l'appelant réduit la précision des décimaux. L'audit reste donc strict sur ce type de calcul. La consigne n'a pas été assouplie.
 
-La nouvelle version de l'essai n'a pas été lancée.
+**Second essai (`f0e1830`) : détecté, puis corrigé et livré.** Deux appels Codex réels, 115 s au total, tests cachés PASS, commit local, aucun fichier hors périmètre. Entrée 326 506 tokens dont 273 994 en cache, sortie 3 385. Fenêtre Codex de 5 h : 30 % à 32 %.
+
+- L'audit 1 signale l'erreur volontaire : le mot `None` écrit au lieu d'une cellule vide. Il ajoute une remarque fausse sur le retour chariot, que Python met déjà entre guillemets (vérifié en 3.13 et 3.15).
+- L'audit 2 abandonne cette remarque et accepte. Les tests cachés confirment.
+- L'arrêt sur correction sans effet n'a pas servi ici : il reste vérifié en simulation seulement.
+- Le développeur était simulé. La correction par une vraie IA après un refus n'est pas démontrée par cet essai.
 
 ### Protocole réel, à lancer par l'opérateur
 
@@ -432,6 +438,6 @@ Comparer les appels, la durée, les tokens séparés, les fenêtres avant et apr
 ### Non démontré
 
 - Aucun lot complet n'a été rejoué avec de vraies IA depuis S0. Seule la relecture l'a été.
-- Livraison après correction d'un vrai refus, reprise après une vraie coupure, bascule réelle, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
+- Correction par une vraie IA après un refus depuis S0, reprise après une vraie coupure, bascule réelle, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
 - Économie face à Claude seul. La seule comparaison réelle reste celle de la section 8, défavorable.
 - Codex n'indique pas quel modèle a répondu.
