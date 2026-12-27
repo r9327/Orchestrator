@@ -1,9 +1,14 @@
-# Certification V1 — décision suspendue
+# Certification V1
 
-La paire réelle sous Windows n’a pas été exécutée. Ne pas employer ce pilote
-en livraison autonome sur Atlas Doctor avant d’avoir établi les preuves manquantes.
-Aucun fichier Atlas n’a été modifié. Ne pas copier de jeton ou de configuration
-personnelle vers GitHub Actions.
+**État : non certifiée.** Un lot réel a été développé, relu par une autre IA, corrigé puis livré en commit local sous Windows, sans extension facultative ni dépense supplémentaire. Restent à démontrer :
+
+1. la reprise après une vraie interruption ;
+2. un audit final de la PR par un relecteur indépendant de son auteur ;
+3. la CI globale unique sur le SHA livré.
+
+Mesures, limites et état des PR #1 à #15 : [rapport d'audit](audit-reprise-pr15.md#8-lot-4--résultats).
+
+Tout ce qui suit est historique et décrit des versions antérieures.
 
 ## Candidat universel à sélection locale
 

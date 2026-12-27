@@ -11,27 +11,29 @@ Date : 27 décembre 2026. Candidat audité : `a5ad4961820ee0efac1471b53ac3f17bd7
 - Le verdict porte sur le SHA de code ci-dessus. L'ajout documentaire ne constitue ni une correction ni une nouvelle certification, ni une campagne CI finale.
 - Les anomalies ci-dessous sont distinguées en défaut reproduit, défaut constaté par lecture du chemin de code, limite d'exploitation/proof gap ou amélioration mesurable. Les numéros de ligne se réfèrent au candidat exact, pas aux futures éditions.
 
-### État par PR (candidat cumulatif, non main)
+### État par PR (mis à jour au lot 4)
 
-| PR | Périmètre | Verdict | Preuve / suite |
+Ce tableau prévaut sur les cases à cocher des feuilles de route, conservées comme historique.
+
+| PR | Périmètre | État | Preuve ou limite |
 |---|---|---|---|
-| #1 | Import MIT et pont MCP | DONE local / import fusionné | Licence et attribution conservées ; préserver API historique et configurations utiles. |
-| #2 | Validation stricte et échec structuré | DONE local, à préserver | Suite teste commandes imposées, erreurs, verdict accepté interdit si échec ; régression budget MCP A06 et événements tronqués A09. |
-| #3 | Windows, processus, annulation | PARTIAL | CI Windows + tests de processus simulés ; authentification, interruption réelle et fermeture brutale à certifier ; A09. |
-| #4 | Verrou commun Git, isolation et exactitude | PARTIAL | Verrou, arbres et permissions testés ; worktree n'est pas sandbox système ; preuves extra-Git et audit A01/A08. |
-| #5 | Reprise, sessions, journal, correction | PARTIAL | Worktree/états et reprise en simulation ; perte de findings, session tronquée et crash non certifié A05/A09. |
-| #6 | Routage, quotas et secours | PARTIAL / FAIL sur cas limites | Quotas multiples implémentés #15 ; blocage Claude, consommation incertaine, reset et événements A02–A04/A07/A10. |
-| #7 | Validation générique, Graphify, lectures ciblées | PARTIAL / FAIL sur cas limites | Profil générique et checks réels sur dépôts jetables ; faux graphe frais et dépendances de checks A11/A12. Graphify natif requis selon profil seulement. |
-| #8 | Boucle autonome, lots, livraison Git et CI | PARTIAL | CI longue et reprise sur SHA simulées ; livraison réelle NOT_RUN ; défauts de reprise/proof A01/A05/A08. Choix de correction après échec CI à garder explicite, jamais de push caché. |
-| #9 | Lanceur Windows, commande unique, certification | PARTIAL, brouillon | Lanceur CI avec CLI simulées ; accès aux deux abonnements, capacités, livraison, interruptions, tokens NOT_RUN. Profil limité à périmètre approuvé, A13/A15. |
-| #10 | Audit obligatoire à sept axes | PARTIAL / FAIL d'indépendance | Schéma sept axes présent, mais A01/A05/A14 ; un vrai relecteur doit être indépendant de tous les auteurs lorsque requis. |
-| #11 | Fiabilisation des 24 constats | PARTIAL | Beaucoup de garanties présentes ; ne pas réimplémenter. Réouverture ciblée des points 3, 5, 10, 12, 13, 15, 16, 18 selon constats actuels ; autres limites historiques (hooks de confiance, wrappers non supportés, crash, règles GitHub avancées). |
-| #12 | ECC sélectif, mutualisation, certification | PARTIAL, brouillon | Trois checklists MIT vérifiées, aucun agent/hook ECC exécuté ; choix correct de conserver le moteur mince, pas d'intégration complète ECC. Capacités natives et emploi réel non prouvés A13 ; certification ouverte. |
-| #13 | Décodage unique et suppression lectures inutiles | DONE sur micro-benchmark, PARTIAL global | 4 à 1 décodage, CPU synthétique 29,486 → 8,920 ms, 2 à 0 lectures pour tool:git seul ; préserver la mutualisation en corrigeant la perte d'événements A09. Aucun gain natif de tokens démontré. |
-| #14 | Route courte, simplification structurelle et contexte | PARTIAL, brouillon | 3 → 2 appels simulés et 17 043 → 9 216 caractères sur lot simple ; route complexe conservée ; simplification globale, 70–80 % de lectures et tokens réels non démontrés ; A01/A05/A14/A15/A16. |
-| #15 | Quotas multi-fenêtres et continuité | PARTIAL / CHANGES_REQUIRED, brouillon | 163 tests verts et CI ; nouveaux défauts ci-dessous. Le routage par modèles/effort de §4 reste à développer et tester. |
+| #1 | Import MIT et pont MCP | FAIT | Licence, attribution et outils historiques conservés (`ProtocolTests`). |
+| #2 | Validation stricte | FAIT | Commandes imposées, verdict refusé si un test échoue (`AcceptanceTests`, `LaunchBudget`). |
+| #3 | Windows, processus, annulation | FAIT en local | Arrêt des descendants testé sous Windows. Interruption d'une vraie IA : NOT_RUN. |
+| #4 | Verrou Git, isolation | FAIT | `LockTests`, `Scope`. Essai réel : deux fichiers modifiés, aucun hors périmètre. Un worktree n'isole pas les processus. |
+| #5 | Reprise, sessions, correction | PARTIEL | Correction réelle dans la même tâche PASS. Reprise après coupure : simulée seulement. |
+| #6 | Quotas et secours | PARTIEL | Compteurs réels lus avant et après chaque appel. Bascule entre IA et reset : simulés seulement. |
+| #7 | Validation générique, Graphify | FAIT en local | `Graph`, `CheckDependencies`, `ProjectTests`. Graphify reste facultatif, non exercé dans l'essai. |
+| #8 | Boucle autonome, livraison, CI | PARTIEL | Commit local réel PASS. Push, PR et attente de CI par le pilote : simulés seulement. |
+| #9 | Lanceur Windows, certification | PARTIEL | Vraies IA exercées sous Windows par `cli.py`. Le lanceur PowerShell n'est testé qu'en CI, avec des IA simulées. |
+| #10 | Audit à sept axes | FAIT | Deux audits réels par une autre IA, dont un refus suivi d'une correction. La justesse du jugement n'est pas garantie. |
+| #11 | Fiabilisation des 24 constats | FAIT en local | Points rouverts traités par A01 à A17, avec leurs tests. |
+| #12 | ECC sélectif | REPORTÉ en V2 | Désactivé par défaut, listes conservées. Aucun travail dans ce lot. |
+| #13 | Décodage unique | FAIT | Mutualisation conservée (`SimplificationTests`). |
+| #14 | Route courte, simplification | PARTIEL | Route courte exercée en réel. Réduction nette du code non atteinte. |
+| #15 | Quotas multi-fenêtres, modèles | PARTIEL | Réalisé et testé. Il manque les essais réels cités en section 8. |
 
-#1–#8 et #10–#11 fusionnées. Chaîne encore ouverte : #9 → #12 → #13 → #14 → #15. Ne pas traiter main comme candidat complet, ni rouvrir les dix PR fusionnées pour ces corrections. Tout correctif directement nécessaire à la fiabilité et à l'économie du contrôleur peut être traité sur #15 ; autres écarts identifiés, pas de réarchitecture spéculative.
+#1–#8, #10 et #11 sont fusionnées. #9, #12, #13 et #14 sont fermées, leur contenu est dans #15.
 
 ### Suivi des corrections
 
@@ -232,3 +234,49 @@ Le calcul de `scripts/essai_reel.py:summary` distingue correctement les compteur
 - **B06 — ÉLEVÉ — benchmark non comparable en qualité.** Comparer (1) un développeur direct, (2) direct + mêmes contrôles et même revue indépendante, (3) Orchestrator économique, chacun sur mêmes tâches, mêmes modèles/efforts et mêmes conditions cache/configuration, plusieurs répétitions raisonnables selon quota. Ajouter un lot représentatif de plusieurs modifications liées, sans utiliser Atlas réel sans autorisation. Mesurer par étape temps, appels, tokens non cachés/cache/écritures/sortie, fenêtres de quota réelles, qualité cachée, régressions et anomalies de revue détectées, et résultat exact du contrôle de périmètre (incluant commits éventuels). Tracer les échecs et reprises, y compris les appels directs interrompus/repris. Ne jamais présenter le nombre de tokens comme équivalent de quota, ni imposer d'économie chiffrée non vérifiée. Les reports orchestrés portent `checks=[]` : distinguer tests du harnais après livraison et contrôles réellement réalisés avant intégration.
 
 **Verdict : NON CERTIFIÉ sur le critère économie de quota.** L'orchestrateur termine les trois cas avec revue indépendante déclarée, mais aucun gain d'économie démontré. B01–B06 complètent et précisent A01–A18, sans créer une nouvelle PR ni dupliquer les mécanismes. Priorité B01/B02/B04, puis B03/B05/B06 ; préserver les protections et l'audit indépendant final, simplifier plutôt qu'ajouter des couches. Ne pas fusionner avant preuve proportionnée et verdict explicite sur tous les écarts. 
+
+## 8. Lot 4 : résultats
+
+### Corrections
+
+- **B03** : les serveurs MCP personnels de Codex sont coupés pour chaque appel, sans toucher à la configuration. Limite : ceux du `.codex/config.toml` d'un dépôt restent chargés.
+- **B05, réserve** : les 5 points gardés portent sur le modèle prévu pour l'audit.
+- **Substitution** : un appel Claude est arrêté si un autre modèle que celui approuvé répond. Codex n'indique pas le modèle qui a répondu, donc une substitution y serait invisible.
+- **A18** : l'étape de CI liée aux branches fermées #12 et #14 est retirée.
+- **Preuve de test transmise au relecteur** : défaut trouvé par le premier essai réel, détaillé ci-dessous.
+
+### Essai réel (Windows, 27 décembre 2026, lot 3 : deux fichiers)
+
+Claude Sonnet 5.6 développe, GPT-6.2 Sol Medium relit. Côté Claude : 0 serveur MCP, 0 skill, 7 modules intégrés à la CLI.
+
+| Mesure | Essai 1, avant correction | Essai 2, après correction | Claude seul, même modèle |
+|---|---:|---:|---:|
+| Livraison | Bloquée, travail conservé | Commit local | Fichiers modifiés |
+| Tests cachés | PASS sur la copie de travail | PASS | PASS |
+| Appels IA | 6 (plafond) | 4 | 1 |
+| Durée | 208,8 s | 141,0 s | 19,7 s |
+| Tokens Claude, cache inclus | 212 217 | 178 687 | 130 588 |
+| Tokens Codex, cache inclus | 263 173 | 179 859 | 0 |
+| CPU | 50,3 s | 34,5 s | 2,7 s |
+| RAM maximale | 298 Mio | 260 Mio | 345 Mio |
+| Relecture par une autre IA | 3 refus | Oui, PASS | Non |
+
+Essai 1 : le relecteur recevait seulement « python.exe, code 0 », et son bac à sable ne peut pas lancer Python. Il refusait donc un code correct. Il reçoit maintenant la commande approuvée et l'indication que l'Orchestrator l'a exécutée. Il peut toujours refuser.
+
+Essai 2 : le premier audit a demandé la prise en charge de durées de plus de 4 300 chiffres. La demande suit le texte de l'objectif à la lettre, mais elle a coûté deux appels.
+
+**Économie : non démontrée.** Sur ce petit lot, l'Orchestrator utilise 4 fois plus d'appels, 2,7 fois plus de tokens et 7 fois plus de temps que Claude seul. Il apporte en échange une relecture indépendante, un périmètre imposé et une reprise. Les points de quota sont arrondis à l'unité : ils bougent de 0 à 2 points par appel et ne permettent pas de comparaison fine.
+
+Par rapport à l'essai du matin sur le même lot, un appel Claude passe de 406 971 à environ 89 000 tokens et un appel Codex d'environ 111 000 à 90 000. Le réglage du modèle a changé en même temps : le gain ne peut pas être attribué au seul profil minimal.
+
+### Dépenses
+
+Codex : aucun crédit, solde nul, usage inclus autorisé (lecture du compte). Claude : `overageStatus=rejected`, `org_level_disabled`, `isUsingOverage=false`, `apiKeySource=none` dans les journaux de l'essai 2. L'opérateur a confirmé les deux réglages avant chaque lancement.
+
+### Non démontré
+
+- Reprise après une vraie coupure, bascule réelle entre IA, retour après un vrai reset.
+- Push, PR et CI pilotés par l'Orchestrator sur un vrai dépôt distant.
+- Audit final de la PR par un relecteur qui n'a pas écrit le code : l'audit ci-dessus a été fait par Claude, auteur des corrections.
+- Une seule répétition, sur un seul petit lot. Rien n'est prouvé pour un gros projet.
+- Réduction nette du code : `src` compte 4 696 lignes, contre 4 232 avant le lot 3.
