@@ -580,9 +580,12 @@ class NotLaunched(OSError):
     """The process could not be started."""
 
 
+CANCELLED = "Cancelled before agent launch."
+
+
 def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
     if cancel_event and cancel_event.is_set():
-        return 130, "", "Cancelled"
+        return 130, CANCELLED, ""
     env = (env or os.environ).copy()
     env.pop("ORCHESTRATOR_POLICY", None)
     for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
@@ -1147,7 +1150,7 @@ CAPABILITY_REFUSAL = "Required capability unavailable or unverified: "
 def launch_refusal(agent, mode, profile, cancel_event, cwd):
     """Return the exit code and reason that forbid this launch, before any budget is used."""
     if cancel_event is not None and cancel_event.is_set():
-        return 130, "Cancelled before agent launch."
+        return 130, CANCELLED
     from . import routing
     if agent in routing.AGENTS:
         reason, _ = routing.check(agent, agent_model(agent, profile, mode), refresh=False)
@@ -1194,6 +1197,10 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     stream = EventStream()
     try:
         code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event, observe=stream.feed)
+        if (code, output) == (130, CANCELLED):
+            if reserve or admitted:
+                release_agent_call(task_id, agent)
+            return code, output, False, {}, False
     except NotLaunched:
         if reserve or admitted:
             release_agent_call(task_id, agent)
@@ -1328,10 +1335,11 @@ def check_paths(paths, policy):
 
 
 def scope_paths(policy, objective):
-    """Choose the files that the objective names inside the approved perimeter.
+    """Restrict the task to the files that the objective names inside the approved perimeter.
 
-    The perimeter lists exact files and folders ending with a slash. Only the text decides, so a resumed
-    task gets the same files. Nothing is guessed: an unnamed file is not authorized.
+    The perimeter lists exact files and folders ending with a slash. An objective that names no file
+    keeps the whole perimeter, which is already approved, and never more. Only the text decides, so a
+    resumed task gets the same scope.
     """
     perimeter = policy.get("perimeter")
     if (not isinstance(perimeter, list) or not perimeter or policy.get("paths")
@@ -1353,11 +1361,13 @@ def scope_paths(policy, objective):
     if outside:
         raise ValueError("Outside the approved perimeter: {}. Remove it from the objective, or add it to \"perimeter\" "
                          "in the policy after review. No agents were started.".format(", ".join(sorted(outside))))
-    if not found:
-        raise ValueError("The objective names no file of the approved perimeter ({}). Write the path of each file to "
-                         "change. No agents were started.".format(", ".join(perimeter)))
     check_paths(found, policy)
-    return sorted(found)
+    return sorted(found or perimeter)
+
+
+def in_scope(path, paths):
+    """Paths are exact files, or approved folders ending with a slash."""
+    return path in paths or path.startswith(tuple(p for p in paths if p.endswith("/")))
 
 
 def check_ignored(run_git, root, paths):
@@ -1365,6 +1375,8 @@ def check_ignored(run_git, root, paths):
     for item in filter(None, ignored.split("\0")):
         name = os.path.normcase(item)
         for path in paths:
+            if path.endswith("/"):
+                continue  # Build output is normal inside a folder, and ignored files never enter the tree.
             candidate = os.path.normcase(path)
             if (candidate == name or name.startswith(candidate + os.sep)
                     or candidate.startswith(name + os.sep)):
@@ -1503,12 +1515,16 @@ def file_digest(path):
 
 
 def python_packages(binary):
-    """List the packages installed beside an interpreter, without reading their code."""
+    """List the packages installed beside an interpreter, without reading their code. None: not an interpreter."""
     prefix = Path(binary).parent
+    folders = [folder for folder in (
+        prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
+        *prefix.parent.glob("lib/python*/*-packages")) if folder.is_dir()]
+    if not folders or not re.match(r"python[\d.]*(\.exe)?$", Path(binary).name.lower()):
+        return None
     found = []
-    for folder in (prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
-                   *prefix.parent.glob("lib/python*/site-packages")):
-        for entry in sorted(folder.iterdir()) if folder.is_dir() else ():
+    for folder in folders:
+        for entry in sorted(folder.iterdir()):
             record = entry / "RECORD" if entry.is_dir() else entry
             stat = record.stat() if record.is_file() else None
             found.append([str(entry), stat and [stat.st_size, stat.st_mtime_ns]])
@@ -1530,17 +1546,30 @@ def tools_key(commands):
 
 
 def outside_key(worktree, policy):
-    """Fingerprint what the tests can read outside the Git tree: ignored files and named folders.
+    """Fingerprint what the tests can read outside the Git tree: ignored files and named paths.
 
-    None means that there is too much to prove. The tests must then run again before reuse.
+    None means that it cannot be proven: too much content, or a tool whose own dependencies are
+    unknown. The tests must then run again before reuse. The machine is never scanned.
     """
     data = json.loads(policy)
+    commands = data["commands"] + [c["argv"] for c in data.get("checks", [])]
+    if any(python_packages(shutil.which(argv[0]) or argv[0]) is None for argv in commands):
+        return None
     names = [os.path.join(worktree, name) for name in git(
         worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0") if name]
-    for argv in data["commands"] + [c["argv"] for c in data.get("checks", [])]:
+    inside = os.path.join(os.path.realpath(worktree), "")
+    for argv in commands:
         for arg in argv[1:]:
-            if os.path.isabs(arg) and os.path.isdir(arg):
-                for folder, folders, files in os.walk(arg):
+            path = os.path.join(worktree, arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg)
+            if not os.path.exists(path):
+                continue
+            path = os.path.realpath(path)
+            if os.path.join(path, "").startswith(inside):
+                continue
+            if os.path.isfile(path):
+                names.append(path)
+            elif os.path.isdir(path):
+                for folder, folders, files in os.walk(path):
                     folders[:] = [name for name in folders if name not in (".git", "__pycache__")]
                     names.extend(os.path.join(folder, name) for name in files)
                     if len(names) > MAX_OUTSIDE_FILES:
@@ -1553,10 +1582,16 @@ def outside_key(worktree, policy):
     return fingerprint([[name, file_digest(name)] for name in names])
 
 
-def proof_changed(state, policy):
-    """Tell whether an input of the saved validation changed while its Git tree did not."""
-    return (state["environment"] != environment_key(policy) or "outside" not in state
-            or state["outside"] != outside_key(state["worktree"], policy))
+class StaleProof(RuntimeError):
+    """The saved validation no longer proves the tree. Run the local checks again, never a provider."""
+
+
+def require_proof(state, policy, checked=False):
+    """Refuse a saved validation whose inputs changed, or cannot be proven unless just checked."""
+    if (state["environment"] != environment_key(policy) or "outside" not in state
+            or state["outside"] != outside_key(state["worktree"], policy)
+            or (state["outside"] is None and not checked)):
+        raise StaleProof("Validation environment changed or cannot be proven")
 
 
 def environment_key(policy):
@@ -1565,14 +1600,31 @@ def environment_key(policy):
                         tools_key(data["commands"] + [c["argv"] for c in data.get("checks", [])])])
 
 
-def validation_key(root, worktree, base, tree, policy, task, profile, timeout):
-    outside = outside_key(worktree, policy)
+def validation_key(root, worktree, base, tree, policy, task, profile, timeout, environment, outside):
     return outside and fingerprint([root, worktree, base, tree, policy, task, profile, timeout,
-                                    environment_key(policy), outside])
+                                    environment, outside])
 
 
-def finish_task(root, task_id, action):
-    """Host only. Never remove modified worktrees, including after a crash."""
+def revalidate(root, task_id, state, policy):
+    """Run the approved checks again on the saved tree. The caller holds the developer lock."""
+    origin = state.get("origin")
+    if not origin:
+        raise StaleProof("Validation environment changed. This older task cannot be checked again")
+    progress(task_id, phase="checking")
+    report, ok = implement_locked(
+        git, root, state["agent"], "", os.path.join(root, origin["path"]), state.get("profile"), task_id,
+        origin["session"], None, None, validate_acceptance(json.loads(policy)["commands"]),
+        state["timeout"], None, validate_only=True)
+    if not ok:
+        raise RuntimeError("The local checks no longer pass: " + report[-500:])
+    return progress(task_id)
+
+
+def finish_task(root, task_id, action, checked=False):
+    """Host only. Never remove modified worktrees, including after a crash.
+
+    checked means that the local checks already ran in this process.
+    """
     with developer_lock(root):
         state = progress(task_id)
         if not state or state["root"] != root:
@@ -1590,8 +1642,14 @@ def finish_task(root, task_id, action):
         policy = os.environ.get("ORCHESTRATOR_POLICY", "")
         if fingerprint(policy) != state["policy_hash"]:
             raise ValueError("Changed host policy")
-        if proof_changed(state, policy):
-            raise RuntimeError("Validation environment changed")
+        try:
+            # An interrupted integration was already proven when it began.
+            require_proof(state, policy, checked or state["phase"] == "integrating")
+        except StaleProof:
+            # An autonomous task also needs its audit, so its controller runs the checks again.
+            if state.get("workflow") or state["phase"] != "validated":
+                raise
+            state = revalidate(root, task_id, state, policy)
         branch = json.loads(policy)["branch"]
         tree, base, worktree = state["tree"], state["base"], state["worktree"]
         if (git(root, "symbolic-ref", "--short", "HEAD").strip() != branch
@@ -1632,7 +1690,7 @@ def cleanup_locked(root, state):
     git(root, "worktree", "remove", path)
 
 
-def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous):
+def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous, origin):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     unique = uuid.uuid4().hex[:8]
     branch = "agent-orchestrator/{}-{}-{}".format(agent, stamp, unique)
@@ -1642,7 +1700,7 @@ def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, prev
         branch, worktree = previous["branch"], previous["worktree"]
     else:
         progress(task_id, phase="creating", identity=identity, base=base, branch=branch,
-                 worktree=worktree, agent=agent, authors=[],
+                 worktree=worktree, agent=agent, authors=[], origin=origin,
                  root=root, policy_hash=fingerprint(policy))
     if not os.path.exists(worktree) and previous.get("phase", "creating") == "creating":
         run_git(root, "worktree", "add", "-b", branch, worktree, base)
@@ -1682,13 +1740,13 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     source_branch, policy = approved_policy(root, acceptance_commands)
     base = clean_head(run_git, root, source_branch)
     config = json.loads(policy)
+    previous = progress(task_id)
     if "perimeter" in config and not config.get("paths"):
-        config["paths"] = scope_paths(config, task)
+        config["paths"] = previous["scope"] if validate_only else scope_paths(config, task)
     check_ignored(run_git, root, config.get("paths", []))
     checks = validation.freeze(policy)
     validation_report = []
     augmented = task + "\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits and checks."
-    previous = progress(task_id)
     index = previous.get("index", 0)
     if "identity" not in previous:
         previous = {}
@@ -1704,7 +1762,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     if validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
                           or previous.get("agent") != agent):
         raise RuntimeError("No completed implementation to validate")
-    branch, worktree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous)
+    branch, worktree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous,
+                                        dict(path=relative_path, session=session_id))
     # Журнал пишется после diff и приёмки, которых при запуске ещё нет;
     # состояние нужно обработчику ошибок ниже, чтобы завершённый вызов не
     # потерялся из журнала при сбое сбора diff.
@@ -1744,8 +1803,9 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             if validate_only and current != previous.get("tree"):
                 raise RuntimeError("Completed developer tree changed")
             if (not checks and previous["phase"] == "validated" and previous.get("key")
-                    and previous["key"] == validation_key(root, worktree, base, current, policy,
-                                                          task, profile, acceptance_timeout)):
+                    and previous["key"] == validation_key(
+                        root, worktree, base, current, policy, task, profile, acceptance_timeout,
+                        environment_key(policy), outside_key(worktree, policy))):
                 return "Reused validated tree {} in {}".format(current, worktree), True
         if checks:
             start_tree = current if previous else run_git(root, "rev-parse", "HEAD^{tree}").strip()
@@ -1765,7 +1825,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         if evidence:
             augmented += "\nCheck data: " + json.dumps(evidence)
         request_hash = fingerprint([task, agent, profile, context])
-        if (previous.get("phase") == "checking"
+        if (previous.get("phase") in ("checking", "validated")
                 and (validate_only or previous.get("request_hash") == request_hash)
                 and previous.get("exit_code") == 0
                 and current == previous["tree"]):
@@ -1791,7 +1851,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             if authors is not None:
                 progress(task_id, authors=sorted({*authors, agent}))
             progress(task_id, phase="running", audit=None, checks=[], validation_error=False, provider_issue=None,
-                     attempt_id=attempt_id, attempt_metrics=None,
+                     attempt_id=attempt_id, attempt_metrics=None, scope=config.get("paths"),
                      request_hash=request_hash, agent=agent, session=previous.get("session"))
             agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
             os.makedirs(agent_cwd, exist_ok=True)
@@ -1800,6 +1860,10 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
                 request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=True)
             agent_duration = time.monotonic() - started
+            if (code, output) == (130, CANCELLED):
+                # Nothing ran: no usage, no contributor and no failed attempt to remember.
+                progress(task_id, phase="failed", exit_code=code, authors=previous.get("authors") if previous else [])
+                return CANCELLED + " Worktree: " + worktree, False
 
         tree = snapshot(run_git, worktree, base, branch)
         if authors is not None and tree == before:
@@ -1810,7 +1874,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         files = run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").split("\0")[:-1]
         if not code and not files:
             raise RuntimeError("Empty implementation")
-        if config.get("paths") and not set(files).issubset(config["paths"]):
+        if config.get("paths") and not all(in_scope(path, config["paths"]) for path in files):
             raise RuntimeError("Scope changed; replan before running checks")
         diff_hash = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()
         issue = progress(task_id).get("provider_issue") if code else None
@@ -1857,14 +1921,15 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         phase = "validated" if acceptance_status == "passed" and saved else "failed"
         if phase == "failed" and repeats >= 3:
             phase = "blocked"
-        key = None
-        if phase == "validated" and not checks:
-            key = validation_key(root, worktree, base, tree, policy, task, profile, acceptance_timeout)
+        key, proof = None, {}
+        if phase == "validated":
+            proof = dict(environment=environment, outside=outside_key(worktree, policy))
+            if not checks:
+                key = validation_key(root, worktree, base, tree, policy, task, profile, acceptance_timeout, **proof)
         progress(task_id, phase=phase, failure=failure, repeats=repeats, diff_hash=diff_hash, key=key,
                  validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
                                   seconds=r["duration_seconds"]) for r in acceptance_records],
-                 environment=environment_key(policy), outside=outside_key(worktree, policy), profile=profile, timeout=acceptance_timeout,
-                 attempt_metrics=None)
+                 profile=profile, timeout=acceptance_timeout, attempt_metrics=None, **proof)
         if planner:
             return acceptance_output[-1500:], phase == "validated"
         diff = run_git(worktree, "diff", base, "--no-ext-diff", "--binary", "--full-index", "--")

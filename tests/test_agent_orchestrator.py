@@ -605,17 +605,19 @@ class ImplementAcceptanceTests(unittest.TestCase):
                 recorded = bridge.record_outcome(
                     {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
                 self.assertIn("accepted", recorded)
-                with mock.patch.dict(os.environ, CHANGED_VALIDATION_INPUT="yes"):
-                    with self.assertRaisesRegex(RuntimeError, "environment"):
-                        bridge.finish_task(repo, "task-acc", "integrate")
                 original = bridge.integrate_tree
                 def crash(*args):
                     original(*args)
                     raise KeyboardInterrupt
-                with mock.patch.object(bridge, "integrate_tree", side_effect=crash):
+                changed = mock.patch.dict(os.environ, CHANGED_VALIDATION_INPUT="yes")
+                with changed, mock.patch.object(bridge, "integrate_tree", side_effect=crash), mock.patch.object(
+                        bridge, "run_acceptance_commands", wraps=bridge.run_acceptance_commands) as checks:
                     with self.assertRaises(KeyboardInterrupt):
                         bridge.finish_task(repo, "task-acc", "integrate")
-                with mock.patch.object(bridge, "integrate_tree") as apply:
+                    checks.assert_called_once()  # The new environment was checked before the integration.
+                with self.assertRaisesRegex(RuntimeError, "environment"):
+                    bridge.finish_task(repo, "task-acc", "integrate")
+                with changed, mock.patch.object(bridge, "integrate_tree") as apply:
                     state = bridge.finish_task(repo, "task-acc", "integrate")
                     self.assertEqual(state["phase"], "integrated")
                     apply.assert_not_called()

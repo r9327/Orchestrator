@@ -18,10 +18,6 @@ class ProviderUnavailable(Blocked):
     pass
 
 
-class ValidationExpired(Blocked):
-    pass
-
-
 def research(agent, prompt, cwd, task):
     try:
         code, text, expired, _, _ = bridge.execute(agent, prompt, "research", cwd,
@@ -258,9 +254,7 @@ def review(task, roles, objective):
             raise Blocked("Source branch changed since validation")
         if bridge.snapshot(bridge.git, cwd, state["base"], state["branch"]) != tree:
             raise Blocked("Changed checkout")
-        if bridge.proof_changed(state, raw_policy):
-            expire_validation(task, state)
-            raise ValidationExpired("Validation environment changed")
+        bridge.require_proof(state, raw_policy, checked=True)
         if audit_passed(state):
             return ""
         if bridge.git(root, "rev-parse", state["base"] + "^{tree}").strip() == tree:
@@ -354,12 +348,12 @@ def pull_request(root, branch, publish):
     return dict(pr, baseRefOid=live["commit"]["sha"])
 
 
-def deliver(root, task, policy):
+def deliver(root, task, policy, checked):
     state = bridge.progress(task)
     if not audit_passed(state, policy):
         raise Blocked("Missing approval")
     if state["phase"] != "integrated":
-        state = bridge.finish_task(root, task, "integrate")
+        state = bridge.finish_task(root, task, "integrate", checked)
     def git(*args):
         return bridge.git(root, *args).strip()
 
@@ -490,14 +484,15 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
     # Short waits before a new account reading must not use up the attempts.
     for _ in range(2 * bridge.MAX_SESSION_AGENT_CALLS + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
         state = bridge.progress(task)
-        if state.get("phase") == "validated" and (
-                bridge.proof_changed(state, os.environ["ORCHESTRATOR_POLICY"])
-                or (state["outside"] is None and not validated_here)):
-            expire_validation(task, state)
-            state = bridge.progress(task)
+        if state.get("phase") == "validated" and not validated_here:
+            try:
+                bridge.require_proof(state, os.environ["ORCHESTRATOR_POLICY"])
+            except bridge.StaleProof:
+                expire_validation(task, state)
+                state = bridge.progress(task)
         if state.get("phase") in ("integrated", "integrating") or (
                 state.get("phase") == "validated" and audit_passed(state)):
-            return deliver(root, task, policy)
+            return deliver(root, task, policy, validated_here)
         if state.get("phase") in ("blocked", "abandoned"):
             raise Blocked("Task is %s. Worktree preserved: %s. Start a new task to try again" % (
                 state["phase"], state.get("worktree")))
@@ -532,7 +527,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
                 if review(task, roles, objective):
                     detail = ""
                     continue
-                return deliver(root, task, policy)
+                return deliver(root, task, policy, validated_here)
             if not validating and roles["mode"] == "blocked":
                 wait_for_quota(task, state, roles.get("retry_at"), "No eligible provider combination" + shortage,
                                wait_remaining)
@@ -574,8 +569,10 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
             failures = [r["name"] for r in failed.get("checks", []) if r["status"] != "PASS"]
             failures.extend(r["command"] for r in failed["validation"] if r["exit_code"])
             bridge.progress(task, feedback="Failed checks: " + ", ".join(failures))
-        except (ProviderUnavailable, ValidationExpired):
+        except ProviderUnavailable:
             continue
+        except bridge.StaleProof:
+            validated_here = False
     raise Blocked("Retry limit reached")
 
 

@@ -2,6 +2,7 @@
 from fnmatch import fnmatchcase
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 
@@ -14,7 +15,9 @@ def context(root, policy, base):
     paths = data.get("paths", [])
     rules = list(data.get("rules", []))
     for pattern, rule in data.get("scoped_rules", {}).items():
-        if any(fnmatchcase(p.replace("\\", "/"), pattern) for p in paths):
+        literal = re.split(r"[*?\[]", pattern)[0]
+        if any(fnmatchcase(p.replace("\\", "/"), pattern) or (
+                p.endswith("/") and (literal.startswith(p) or p.startswith(literal))) for p in paths):
             rules.append(rule)
     parents = set()
     for candidate in ["AGENTS.md", *paths]:
@@ -28,6 +31,11 @@ def context(root, policy, base):
             if rule.is_file():
                 rules.append(str(rule.relative_to(root)))
             parent = parent.parent
+    folders = [p for p in paths if p.endswith("/")]
+    if folders:
+        # The files to change are not known yet, so every rule below these folders applies.
+        rules.extend(name for name in bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+                     if Path(name).name == "AGENTS.md")
     sections = ["Base " + base, "Scope " + json.dumps(paths)]
     if data.get("criteria"):
         sections.append("Acceptance criteria " + json.dumps(data["criteria"]))

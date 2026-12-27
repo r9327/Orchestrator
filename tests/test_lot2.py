@@ -282,7 +282,9 @@ class OutsideProof(Repository):
 
     def test_reusable_receipt_depends_on_outside_folders(self):
         def key():
-            return b.validation_key(self.repo, self.repo, self.base, "tree", os.environ["ORCHESTRATOR_POLICY"], "x", None, 1)
+            policy = os.environ["ORCHESTRATOR_POLICY"]
+            return b.validation_key(self.repo, self.repo, self.base, "tree", policy, "x", None, 1,
+                                    b.environment_key(policy), b.outside_key(self.repo, policy))
         before = key()
         self.assertEqual(before, key())
         (self.folder / "input").write_text("two")
@@ -294,7 +296,8 @@ class OutsideProof(Repository):
         self.stop("deliver")
         target = self.folder / "input"
         target.write_text("two")
-        self.assertTrue(b.proof_changed(b.progress("ticket"), os.environ["ORCHESTRATOR_POLICY"]))
+        with self.assertRaises(b.StaleProof):
+            b.require_proof(b.progress("ticket"), os.environ["ORCHESTRATOR_POLICY"])
         target.write_text("one")
         self.go()
         self.assertEqual(self.runs(), 1)
@@ -459,7 +462,6 @@ class Scope(Repository):
     def test_refusals_say_what_to_change_and_start_nothing(self):
         for prompt, changes, reason in (
                 ("Fix src/a.py and lib/b.py", {}, "Outside the approved perimeter: lib/b.py"),
-                ("Fix the rounding", {}, "names no file of the approved perimeter (src/, setup.cfg)"),
                 ("Fix src/a.py", dict(batches=["src/a.py", "docs/x.md"]), "docs/x.md"),
                 ("Fix src/.env.local", {}, "Protected"),
                 ("Fix src/a.py", dict(perimeter=["*"]), "without wildcards"),
