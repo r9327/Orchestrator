@@ -261,8 +261,9 @@ def _agent_budget(task_id, agents, *, reserve, path=None):
             calls_reserved, agent_names = 0, set()
         requested_agents = set(agents)
         if calls_reserved + len(agents) > MAX_SESSION_AGENT_CALLS:
-            raise ValueError("task {!r} has used {}/{} agent calls; this request needs {} more. No agents were started.".format(
-                task_id, calls_reserved, MAX_SESSION_AGENT_CALLS, len(agents)))
+            raise ValueError("task {!r} has used {}/{} agent calls; this request needs {} more. No agents were started. "
+                             "Raise max_task_calls in {} to continue.".format(
+                task_id, calls_reserved, MAX_SESSION_AGENT_CALLS, len(agents), CONFIG_PATH))
         combined_agents = agent_names | requested_agents
         if len(combined_agents) > MAX_SESSION_PEERS:
             raise ValueError("task {!r} already involves {} distinct peer agents; the limit is {}. No agents were started.".format(
@@ -1731,7 +1732,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
         if code is not None:
             record_usage()
-            progress(task_id, phase="failed", validation_error=True)
+            progress(task_id, phase="failed", validation_error=True, error=str(exc)[:500])
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
                 "Agent response:\n{}".format(agent, worktree, branch, base, exc, output if output is not None else "(agent did not start)"), False)

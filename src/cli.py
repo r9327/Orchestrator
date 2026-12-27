@@ -5,12 +5,25 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import sys
 import time
 import uuid
 
+
+
+def cause(exc):
+    """Give the real reason of a stop, without credentials."""
+    if isinstance(exc, KeyError):
+        text = "Missing field " + str(exc)
+    elif isinstance(exc, json.JSONDecodeError):
+        text = "Invalid JSON: " + str(exc)
+    else:
+        text = str(exc) or type(exc).__name__
+    text = re.sub(r"://[^/@\s]+@", "://***@", text)
+    return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
 
 
 def summary(task):
@@ -106,9 +119,11 @@ def main(args=None):
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
                               cli=installed, ecc=ecc,
                               authentication="NOT_RUN", budget=bridge.MAX_SESSION_AGENT_CALLS,
+                              budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy))),
                               capabilities=found,
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
+            controller.check_budget(task, policy)
             return 3 if dirty else 0
         if opts.resume and not summary(task):
             raise controller.Blocked("Unknown task")
@@ -127,7 +142,7 @@ def main(args=None):
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error,
             bridge.subprocess.TimeoutExpired) as exc:
         print(json.dumps(dict(task=task, error=type(exc).__name__,
-                              reason=str(exc) if isinstance(exc, controller.Blocked) else "Check local policy, CLI and Git state",
+                              reason=cause(exc),
                               status=summary(task))), file=sys.stderr)
         return 3
 

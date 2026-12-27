@@ -35,6 +35,28 @@ def research(agent, prompt, cwd, task):
     return text.strip()
 
 
+def short_plan(policy):
+    """One approved file with explicit criteria needs no separate planning call."""
+    return (policy.get("planning", "auto") != "full" and len(policy["paths"]) == 1
+            and len(policy.get("batches", [""])) == 1 and not policy.get("publish")
+            and bool(policy.get("criteria")))
+
+
+def call_needs(policy):
+    """Return the calls needed when all goes well, and with one correction and its new audit."""
+    minimum = 2 if short_plan(policy) else 3 * len(policy.get("batches", [""]))
+    return minimum, minimum + 2
+
+
+def check_budget(task, policy):
+    """Refuse before the first call a profile that cannot finish."""
+    minimum, advised = call_needs(policy)
+    if bridge.MAX_SESSION_AGENT_CALLS < minimum and not bridge.progress(task).get("workflow"):
+        raise Blocked("This profile needs %d agent calls, or %d with one correction, but the limit is %d. "
+                      "Set \"max_task_calls\": %d in %s. No agents were started." % (
+                          minimum, advised, bridge.MAX_SESSION_AGENT_CALLS, advised, bridge.CONFIG_PATH))
+
+
 def plan(task, roles, objective):
     def prepare(cwd, context, evidence):
         state = bridge.progress(task)
@@ -43,9 +65,7 @@ def plan(task, roles, objective):
             manifest = capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
             context += "\nLocal capabilities: " + json.dumps(manifest, sort_keys=True)
         criteria = policy.get("criteria", [])
-        inline = (policy.get("planning", "auto") != "full" and len(policy["paths"]) == 1
-                  and len(policy.get("batches", [""])) == 1 and not policy.get("publish")
-                  and roles["mode"] == "pair" and bool(criteria))
+        inline = short_plan(policy) and roles["mode"] == "pair"
         key = bridge.fingerprint([objective, context, state["identity"], evidence, inline, criteria])
         cached = state.get("plan_key") == key
         remaining = len(policy.get("batches", [""])) - state.get("index", 0) - 1
@@ -421,7 +441,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
                 state.get("phase") == "validated" and audit_passed(state)):
             return deliver(root, task, policy)
         if state.get("phase") in ("blocked", "abandoned"):
-            raise Blocked(state["phase"])
+            raise Blocked("Task is %s. Worktree preserved: %s. Start a new task to try again" % (
+                state["phase"], state.get("worktree")))
         independent = policy.get("independent", False) or state.get("planning") == "inline"
         wait_remaining = wait_seconds - (state.get("quota_wait_seconds", 0) - initial_wait)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
@@ -476,12 +497,14 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
                 continue
             if failed.get("exit_code") == 130:
                 raise KeyboardInterrupt
+            if failed.get("phase") == "blocked":
+                raise Blocked("The same failure happened three times. Worktree preserved: " + failed["worktree"])
             if failed.get("phase") != "failed":
-                raise Blocked("Preflight, budget or checkout failed")
+                raise Blocked("Work stopped in phase %s: %s" % (failed.get("phase"), report[-500:]))
             if failed.get("exit_code"):
                 continue
             if failed.get("validation_error"):
-                raise Blocked("Invalid validation evidence")
+                raise Blocked("Invalid validation evidence: " + failed.get("error", "unknown cause"))
             detail = report[-1500:]
             # Persist actionable check names, not raw test output.
             failures = [r["name"] for r in failed.get("checks", []) if r["status"] != "PASS"]
@@ -521,6 +544,8 @@ def run(root, task, objective):
         raise Blocked("Invalid batch list")
     if len(batches) > 1 and not policy.get("commit"):
         raise Blocked("Multiple batches require authorized local commits")
+    if policy.get("paths"):
+        check_budget(task, policy)
     initial_wait = bridge.progress(task).get("quota_wait_seconds", 0)
     while True:
         index = bridge.progress(task).get("index", 0)

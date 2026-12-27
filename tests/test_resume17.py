@@ -56,3 +56,36 @@ class Recheck(unittest.TestCase):
         self.read.side_effect = r.quota_sources.NativeReadError("timeout")
         roles = self.choose(100)
         self.assertEqual((roles["availability"]["codex"], roles["retry_at"]), ("unverified", 130))
+
+
+class Diagnostics(unittest.TestCase):
+    setUp = test_controller.ControllerTests.setUp
+    go = test_controller.ControllerTests.go
+
+    def test_low_limit_is_announced_before_the_first_call(self):
+        self.policy["batches"] = ["one", "two"]
+        with patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)):
+            with self.assertRaisesRegex(c.Blocked, r'needs 6 agent calls, or 8 .*limit is 4.*"max_task_calls": 8'):
+                self.go()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(c.call_needs(dict(self.policy, batches=[""], criteria=["done"])), (2, 4))
+
+    def test_command_reports_the_real_cause_without_secrets(self):
+        def reason(policy):
+            path = os.path.join(os.path.dirname(self.repo), "policy.json")
+            with open(path, "w", encoding="utf-8") as output:
+                output.write(policy)
+            with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(["--policy", path, "--prompt", "x"]), 3)
+            return json.loads(err.getvalue())["reason"]
+        self.assertIn("Invalid JSON", reason("{"))
+        self.assertIn("Missing field 'commands'", reason(json.dumps(dict(repo=self.repo))))
+        self.assertIn("authorized working branch", reason(json.dumps(dict(self.policy, branch="main"))))
+        text = cli.cause(ValueError("https://me:pw@host/x ghp_abcdefghijkl Bearer abc"))
+        self.assertEqual(text, "https://***@host/x *** ***")
+
+    def test_scope_error_is_named(self):
+        self.policy["paths"] = ["other"]
+        with patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)):
+            with self.assertRaisesRegex(c.Blocked, "Scope changed"):
+                self.go()
