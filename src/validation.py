@@ -46,8 +46,32 @@ def context(root, policy, base):
             raise ValueError("Rule outside repository")
         if path not in loaded:
             loaded.add(path)
-            sections.append(name + "\\n" + path.read_bytes().decode("utf-8"))
-    return "\\n".join(sections)
+            sections.append(name + "\n" + path.read_bytes().decode("utf-8"))
+    return "\n".join(sections)
+
+
+def related(root, files, graph=False, limit=20):
+    """Name the tracked files that mention the changed ones: from a fresh graph, else from Git.
+
+    This is a reading hint, never a proof. It costs no call.
+    """
+    names = set(files)
+    found = set()
+    if graph:
+        data = json.loads(Path(root, "graphify-out", "graph.json").read_text(encoding="utf-8"))
+        source = {node.get("id"): str(node.get("source_file") or "").replace("\\", "/") for node in data["nodes"]}
+        for link in data.get("links") or data.get("edges") or ():
+            ends = {source.get(link.get("source")), source.get(link.get("target"))}
+            if ends & names:
+                found |= ends
+    else:
+        stems = sorted({Path(name).stem for name in files} - {"__init__", "index", "main"})[:20]
+        stems = [stem for stem in stems if len(stem) > 2]
+        if stems:
+            code, output, _ = bridge.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
+                part for stem in stems for part in ("-e", stem))], None, 30, None, None, separate=True)
+            found = set(output.split("\0")) if not code else set()
+    return sorted(found - names - {"", None})[:limit]
 
 
 def preflight(root, checks, tree, previous=None, request=None, cancel=None, prior=()):
@@ -88,6 +112,14 @@ def freeze(policy):
         raise ValueError("Expected nonempty acceptance criteria")
     if data.get("planning", "auto") not in ("auto", "full"):
         raise ValueError("Expected planning auto or full")
+    for key in ("complex", "critical", "escalate"):
+        if type(data.get(key, False)) is not bool:
+            raise ValueError(key + " must be true or false")
+    efforts = data.get("efforts", [])
+    if not isinstance(efforts, list) or set(map(str, efforts)) - set(bridge.EFFORTS):
+        raise ValueError("efforts must be a list among " + ", ".join(bridge.EFFORTS))
+    if data.get("profile") is not None and data["profile"] not in bridge.PROFILES:
+        raise ValueError("unknown model profile: " + str(data["profile"]))
     checks = data.get("checks", [])
     seen = {}
     commands = {tuple(argv) for argv in data.get("commands", [])}

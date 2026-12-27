@@ -11,7 +11,7 @@ class SimplificationTests(unittest.TestCase):
             dict(type="thread.started", thread_id="observed"),
             dict(type="item.completed", item=dict(type="agent_message", text="Done")),
             dict(type="turn.completed", usage=dict(input_tokens=12, output_tokens=3))))
-        with patch("src.routing.preflight", return_value="ready"), \
+        with patch("src.routing.check", return_value=("ready", None)), patch("src.routing.measure", return_value=[]), \
                 patch("src.routing.record"), patch.object(bridge, "cli_command", return_value=["fixture"]), \
                 patch.object(bridge, "run_local", return_value=(0, raw, "")), \
                 patch.object(bridge, "store_usage"), patch.object(bridge, "progress") as progress, \

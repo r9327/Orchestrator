@@ -15,6 +15,10 @@ FRESH_SECONDS = 300
 RESET_PROBE_SECONDS = 30
 # Ignore small differences in point-in-time measurements when keeping a session.
 CONTINUITY_MARGIN = 10
+# Points of a reported window that development must leave for the audit.
+AUDIT_RESERVE = 5
+# A model that the account or the CLI refused is tried again after this time.
+MODEL_RECHECK_SECONDS = 86400
 TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit", "unrecognized_limit")
 NATIVE_DENIALS = ("native_billing", "native_auth", "native_unverified")
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
@@ -29,6 +33,9 @@ QUOTA_TEXT = re.compile(
     r"|(?:usage|session|daily|weekly|monthly|hour|opus|sonnet) limit (?:reached|exceeded|hit)")
 BILLING_TEXT = re.compile(r"credits_required|credit balance is too low|(?:out of|insufficient) credits"
                           r"|spend(?:ing)?[ _]limit")
+MODEL_TEXT = re.compile(r"issue with the selected model|model_not_found"
+                        r"|model\b[^.\n]{0,60}(?:not found|does not exist|not supported|not available|unsupported)"
+                        r"|(?:unsupported|invalid|unknown)[^.\n]{0,30}(?:model|effort)\b")
 LIMIT_TEXT = re.compile(r"\b(?:limits?|quotas?|credits?|allowance)\b")
 
 
@@ -153,7 +160,7 @@ def _rejection(observed, reset=None, window="unscoped"):
                 used=None, reset=reset, model=None, observed=observed, source="execution")
 
 
-def observe(agent, code, output, events=None, started=None):
+def observe(agent, code, output, events=None, started=None, model=None):
     now = time.time()
     # Without a date in the event, a permission counts from the start of the call and a
     # refusal from its end. If another stream overlapped, the refusal therefore wins.
@@ -161,7 +168,17 @@ def observe(agent, code, output, events=None, started=None):
     events = bridge.json_events(output) if events is None else events
     windows = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
                for row in quota_sources.latest(quota_sources.events(agent, events, seen))]
-    reason = classify(provider_errors(output, events)) if code else None
+    if agent == "claude" and quota_sources.paid(events):
+        quota_state.save(agent, windows, snapshot_started=started)
+        record(agent, "billing", now=now)
+        return "billing"
+    errors = provider_errors(output, events) if code else ""
+    if model and MODEL_TEXT.search(errors.lower()):
+        # Only this model is refused. The other approved choices stay usable.
+        quota_state.save(agent, [*windows, dict(_rejection(now, window="model:" + model), group="model", model=model)],
+                         snapshot_started=started)
+        return "model"
+    reason = classify(errors) if code else None
     if reason == "quota" and not any(w["status"] == "rejected" for w in windows):
         # Codex gives no date in text, but its account reading can lift this window.
         windows.append(_rejection(now, window="restriction" if agent == "codex" else "unscoped"))
@@ -204,7 +221,20 @@ def _applies(agent, scope, model):
     return requested == scope.lower()
 
 
+def usable(agent, options, rows=None, now=None):
+    """The first approved choice with no known refusal, else the preferred one with its reason."""
+    if agent not in AGENTS or len(options) == 1:
+        return options[0]
+    rows = quota_state.read(agent) if rows is None else rows
+    now = time.time() if now is None else now
+    return next((option for option in options if _windows(agent, option[0], now, rows)[0] == "ready"), options[0])
+
+
 def _windows(agent, model, now, rows):
+    absent = [row["observed"] + MODEL_RECHECK_SECONDS for row in rows if row["group"] == "model" and row["model"] == model]
+    if absent and now < max(absent):
+        return "model", max(absent), None, False
+    rows = [row for row in rows if row["group"] != "model"]
     applicable = [row for row in rows if _applies(agent, row.get("model"), model)]
     if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
         return "billing", None, None, False
@@ -272,7 +302,7 @@ def _fresh(row, now):
 
 def _awaits_reading(rows, now):
     """A refusal with no future reset can only be settled by another account reading."""
-    return any(row["status"] == "rejected" and not row["window"].startswith("billing")
+    return any(row["status"] == "rejected" and not row["window"].startswith("billing") and row["group"] != "model"
                and (row.get("reset") is None or row["reset"] <= now) for row in rows)
 
 
@@ -292,26 +322,55 @@ def _probe(agent, now):
         record(agent, reason, now=now)
         return reason, []
     rows = quota_state.read(agent)
-    if agent == "codex":
-        elapsed = _awaits_reading(rows, now)
-        retry_soon = elapsed or native == "unverified"
-        if quota_state.claim(agent, now, RESET_PROBE_SECONDS if retry_soon else FRESH_SECONDS):
-            try:
-                account, observations, verified = quota_sources.read_codex()
-            except RuntimeError as error:
-                if getattr(error, "reason", None) in ("auth", "billing"):
-                    record(agent, "native_" + error.reason, now=now)
-                    return error.reason, []
-                # Without a reading, included usage and paid credits are indistinguishable.
-                record(agent, "native_unverified", now=now)
-                _, native = _failures(agent, now)
-            else:
-                quota_state.save(agent, observations, account, snapshot_started=now, verified_groups=verified)
-                rows = quota_state.read(agent)
-                if native:
-                    record(agent, "native_ready", now=now)
-                    _, native = _failures(agent, now)
-    return native or "ready", rows
+    if agent == "codex" and _read_account(now, RESET_PROBE_SECONDS if (
+            native == "unverified" or _awaits_reading(rows, now)) else FRESH_SECONDS):
+        rows = quota_state.read(agent)
+        _, native = _failures(agent, now)
+    return native or "ready", [] if native in ("auth", "billing") else rows
+
+
+def _read_account(now, interval):
+    """Read the Codex account without generation, unless a reading younger than interval exists."""
+    if not quota_state.claim("codex", now, interval):
+        return False
+    try:
+        account, observations, verified = quota_sources.read_codex()
+    except RuntimeError as error:
+        # Without a reading, included usage and paid credits are indistinguishable.
+        reason = getattr(error, "reason", None)
+        record("codex", "native_" + (reason if reason in ("auth", "billing") else "unverified"), now=now)
+    else:
+        quota_state.save("codex", observations, account, snapshot_started=now, verified_groups=verified)
+        record("codex", "native_ready", now=now)
+    return True
+
+
+def snapshot(agent):
+    return [row for row in quota_state.read(agent) if row["used"] is not None] if agent in AGENTS else []
+
+
+def measure(agent):
+    """Date the counters after a call. The next routing reuses this Codex reading instead of its own."""
+    if agent == "codex" and os.path.isfile(bridge.USAGE_DB) and quota_state.claimed(agent) is not None:
+        _read_account(time.time(), RESET_PROBE_SECONDS)
+    return snapshot(agent)
+
+
+def consumption(before, after, started):
+    """Compare each window around a call. A change is known only between two fresh readings of one period.
+
+    Other sessions of the same account can contribute to it.
+    """
+    earlier = {(row["group"], row["window"]): row for row in before}
+    result = []
+    for row in after:
+        old = earlier.get((row["group"], row["window"]))
+        known = (old and row["observed"] >= started and row["observed"] > old["observed"] and started - old["observed"] <= FRESH_SECONDS
+                 and abs((old["reset"] or 0) - (row["reset"] or 0)) <= 120)
+        result.append(dict(window=row["window"], model=row["model"], before=old and old["used"], after=row["used"],
+                           before_at=old and old["observed"], after_at=row["observed"], reset=row["reset"],
+                           change=round(row["used"] - old["used"], 2) if known else None))
+    return result
 
 
 def check(agent, model=None):
@@ -353,11 +412,21 @@ def status(now=None):
     return report
 
 
-def choose(root, task_id, independent=False, now=None, authors=(), unable=()):
+def _keeps_reserve(agent, model, now, rows):
+    """An unknown counter cannot prove a shortage, so it does not block."""
+    tight = [row.get("reset") for row in rows if _fresh(row, now) and _applies(agent, row.get("model"), model)
+             and (row.get("used") or 0) > 100 - AUDIT_RESERVE]
+    return not tight, max(tight) if tight and all(tight) else None
+
+
+def choose(root, task_id, independent=False, now=None, authors=(), unable=(), profile=None, phases=None, reserve=False):
     """Pick a safe pair or rescue route using shared evidence and approved models.
 
     unable lists the agents that lack a required capability in the current checkout.
+    phases names the work of each mode. reserve keeps a margin for the audit that must follow.
     """
+    phases = phases or {}
+    models = {}
     probe_at = time.time() if now is None else now
     with bridge.developer_lock(root):
         previous = bridge.progress(task_id).get("roles", {})
@@ -369,9 +438,14 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=()):
             by_role.update({(agent, mode): ("capability", None, None, False) for mode in ("implement", "research")})
             continue
         for mode in ("implement", "research"):
-            model = bridge.agent_model(agent, mode=mode)
+            model, effort = usable(agent, bridge.model_options(agent, profile, mode, phases.get(mode)), rows, now)
+            models[agent + " " + mode] = " ".join(filter(None, (model or "CLI default", effort)))
             reason, retry, used, warning = (_windows(agent, model, now, rows) if technical == "ready"
                                             else (technical, None, None, False))
+            if reserve and mode == "research" and reason == "ready":
+                enough, reset = _keeps_reserve(agent, model, now, rows)
+                if not enough:
+                    reason, retry = "audit_reserve", reset
             by_role[agent, mode] = reason, retry or _next_reading(agent, reason, rows, now), used, warning
     workers = [a for a in AGENTS if by_role[a, "implement"][0] == "ready"]
     reviewers = [a for a in AGENTS if by_role[a, "research"][0] == "ready"]
@@ -414,7 +488,7 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=()):
             wake.append(max(signal[1] for signal in pending))
     switches = previous.get("switches", 0) + int(bool(last_worker and worker and worker != last_worker))
     roles = dict(lead=lead, worker=worker, last_worker=worker or last_worker, switches=switches,
-                 mode=mode, reason=route_reason,
+                 mode=mode, reason=route_reason, models=models, phases=phases,
                  availability={a: by_role[a, "research"][0] for a in AGENTS},
                  implementation_availability={a: by_role[a, "implement"][0] for a in AGENTS},
                  cross_review_available=bool(pairs), retry_at=min(wake, default=None) if mode == "blocked" else None,

@@ -49,13 +49,40 @@ MCP_REQUESTS = {}
 MCP_STATE_LOCK = threading.RLock()
 MCP_STDOUT_LOCK = threading.Lock()
 
+# Optional extensions stay installed, but a delegated call does not load them. The personal
+# settings are never written. Override "args" in config.json to load more.
+CODEX_MINIMAL = [part for setting in (
+    "agents.enabled=false", "skills.include_instructions=false", "skills.bundled.enabled=false",
+    "features.plugins=false", "features.apps=false", "features.memories=false", "features.hooks=false",
+    "features.image_generation=false", "features.goals=false", "features.fast_mode=false",
+    'service_tier="default"') for part in ("-c", setting)]
+CLAUDE_MINIMAL = ["--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
+                  "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false}',
+                  "--disallowedTools", "Agent"]
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+FREE_EFFORTS = ("low", "medium")  # A higher one needs "efforts" in the trusted policy.
+
+# Preferences, not verified capabilities: the first usable choice of a phase wins, in this order.
+ECONOMICAL = {
+    "description": "Least costly adequate model and effort for each phase",
+    "phases": {
+        "plan": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["sonnet", "medium"]]},
+        "implement": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["sonnet", "medium"]]},
+        "complex": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["opus", "medium"]]},
+        "correction": {"codex": [["gpt-6.2-sol", "low"]], "claude": [["sonnet", "low"]]},
+        "escalation": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["opus", "medium"]]},
+        "audit": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["sonnet", "medium"]]},
+        "critical_audit": {"codex": [["gpt-6.3-astra", "low"], ["gpt-6.2-sol", "high"]], "claude": [["opus", "medium"]]},
+    },
+}
+
 DEFAULT_AGENTS = {
     "codex": {
         "env": "CODEX_BIN", "command": "codex", "label": "Codex CLI",
-        "model_args": ["--model", "{model}"],
+        "model_args": ["--model", "{model}"], "effort_args": ["-c", 'model_reasoning_effort="{effort}"'],
         "args": {
-            "research": ["exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", "--json"],
-            "implement": ["exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", "--json"],
+            "research": ["exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", *CODEX_MINIMAL, "--json"],
+            "implement": ["exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", *CODEX_MINIMAL, "--json"],
         },
         "task_args": {"research": ["--", "{task}"], "implement": ["--", "{task}"]},
     },
@@ -70,10 +97,10 @@ DEFAULT_AGENTS = {
     },
     "claude": {
         "env": "CLAUDE_BIN", "command": "claude", "label": "Claude Code",
-        "model_args": ["--model", "{model}"],
+        "model_args": ["--model", "{model}"], "effort_args": ["--effort", "{effort}"],
         "args": {
-            "research": ["--permission-mode", "plan", "--print", "--output-format", "stream-json", "--verbose"],
-            "implement": ["--permission-mode", "acceptEdits", "--print", "--output-format", "stream-json", "--verbose"],
+            "research": [*CLAUDE_MINIMAL, "--permission-mode", "plan", "--print", "--output-format", "stream-json", "--verbose"],
+            "implement": [*CLAUDE_MINIMAL, "--permission-mode", "acceptEdits", "--print", "--output-format", "stream-json", "--verbose"],
         },
         "task_args": {"research": ["--", "{task}"], "implement": ["--", "{task}"]},
     },
@@ -100,7 +127,8 @@ def load_config(path=CONFIG_PATH):
     """Загружает настройки пользователей, не требуя их для штатного запуска."""
     settings = {
         "agents": {},
-        "profiles": {"native": {"description": "Use each CLI's configured default model", "models": {}}},
+        "profiles": {"native": {"description": "Use each CLI's configured default model", "models": {}},
+                     "economical": ECONOMICAL},
         "default_profile": "native",
         "max_session_calls": DEFAULT_MAX_SESSION_CALLS,
         "max_session_peers": DEFAULT_MAX_SESSION_PEERS,
@@ -168,9 +196,9 @@ def load_config(path=CONFIG_PATH):
             raise ValueError("agent {!r} preferred_models may contain research and implement only".format(name))
         if any(not isinstance(model, str) for model in preferred_models.values()):
             raise ValueError("agent {!r} preferred_models must contain strings".format(name))
-        if "model_args" in spec and (not isinstance(spec["model_args"], list)
-                                     or not all(isinstance(value, str) for value in spec["model_args"])):
-            raise ValueError("agent {!r} model_args must be a list of strings".format(name))
+        for key in ("model_args", "effort_args"):
+            if key in spec and (not isinstance(spec[key], list) or not all(isinstance(value, str) for value in spec[key])):
+                raise ValueError("agent {!r} {} must be a list of strings".format(name, key))
         if (spec.get("preferred_model") or any(preferred_models.values())) and not spec.get("model_args"):
             raise ValueError("agent {!r} needs model_args to use preferred models".format(name))
         if not isinstance(spec["label"], str):
@@ -193,9 +221,27 @@ def load_config(path=CONFIG_PATH):
         for agent, model in profile.get("models", {}).items():
             if model and not agents[agent].get("model_args"):
                 raise ValueError("agent {!r} needs model_args to use a profile model".format(agent))
+        check_phases(name, profile.get("phases", {}), agents)
     if settings["default_profile"] not in profiles:
         raise ValueError("default_profile must name a profile in config")
     return agents, profiles, settings["default_profile"], settings["max_session_calls"], settings["max_session_peers"]
+
+
+def check_phases(name, phases, agents):
+    """A phase lists, for each agent, its approved [model, effort] choices in order of preference."""
+    if not isinstance(phases, dict) or set(phases) - set(ECONOMICAL["phases"]):
+        raise ValueError("profile {!r} phases must be among: {}".format(name, ", ".join(ECONOMICAL["phases"])))
+    for phase, choices in phases.items():
+        for agent, options in choices.items() if isinstance(choices, dict) else [(None, None)]:
+            if name == "economical" and agent not in agents:
+                continue  # A disabled built-in agent.
+            if agent not in agents or not isinstance(options, list) or not options or not all(
+                    isinstance(option, list) and len(option) == 2 and isinstance(option[0], str)
+                    and option[1] in ("", *EFFORTS) for option in options):
+                raise ValueError("profile {!r} phase {!r} must map known agents to lists of [model, effort]".format(name, phase))
+            spec = agents[agent]
+            if any(model and not spec.get("model_args") or effort and not spec.get("effort_args") for model, effort in options):
+                raise ValueError("agent {!r} needs model_args and effort_args for phase {!r}".format(agent, phase))
 
 
 def load_settings(path=CONFIG_PATH):
@@ -304,6 +350,7 @@ USAGE_EXTRA_COLUMNS = {
     "acceptance_json": "TEXT",
     "verdict": "TEXT",
     "attempt_id": "TEXT",
+    "details_json": "TEXT",
 }
 
 
@@ -348,7 +395,7 @@ def ensure_usage_columns(database):
 
 def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage, path=None,
                 session_id=None, profile=None, base_commit=None, diff_hash=None,
-                acceptance_status=None, acceptance=None, verdict=None, attempt_id=None):
+                acceptance_status=None, acceptance=None, verdict=None, attempt_id=None, details=None):
     """Сохраняет только метаданные вызова и сообщённые CLI счётчики; текст задачи не сохраняется.
 
     Рядом с затратами пишутся исходы: машинная приёмка (команды и их коды, без
@@ -366,8 +413,8 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
             task_id, agent, model, mode, created_at, exit_code, timed_out, duration_seconds,
             usage_reported, input_tokens, output_tokens, cached_input_tokens,
             cache_write_tokens, reasoning_tokens, total_tokens,
-            session_id, profile, base_commit, diff_hash, acceptance_status, acceptance_json, verdict, attempt_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            session_id, profile, base_commit, diff_hash, acceptance_status, acceptance_json, verdict, attempt_id, details_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(attempt_id) DO UPDATE SET diff_hash=excluded.diff_hash,
             acceptance_status=excluded.acceptance_status, acceptance_json=excluded.acceptance_json""", (
             task_id, agent, model, mode, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -377,6 +424,7 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
             values.get("reasoning_tokens"), values.get("total_tokens"),
             session_id, profile, base_commit, diff_hash, acceptance_status,
             json.dumps(acceptance) if acceptance is not None else None, verdict, attempt_id,
+            json.dumps(details) if details else None,
         ))
         row_id = (database.execute("SELECT id FROM agent_calls WHERE attempt_id=?", (attempt_id,)).fetchone()[0]
                   if attempt_id is not None else cursor.lastrowid)
@@ -461,6 +509,28 @@ def agent_model(agent, profile=None, mode=None):
     return (PROFILES[profile].get("models", {}).get(agent)
             or AGENTS[agent].get("preferred_models", {}).get(mode, "")
             or AGENTS[agent].get("preferred_model", ""))
+
+def model_options(agent, profile=None, mode=None, phase=None):
+    """Approved (model, effort) choices of one phase, best first. The policy must authorize a high effort."""
+    phases = PROFILES.get(profile or DEFAULT_PROFILE, {}).get("phases", {})
+    phase = phase or ("plan" if mode == "research" else mode)
+    options = phases.get(phase, {}).get(agent)
+    if not options:
+        return [(agent_model(agent, profile, mode) if profile else agent_model(agent, mode=mode), "")]
+    allowed = json.loads(os.environ.get("ORCHESTRATOR_POLICY") or "{}").get("efforts", FREE_EFFORTS)
+    usable = [(model, effort) for model, effort in options if not effort or effort in allowed]
+    if not usable:
+        raise ValueError("Phase {} of {} needs effort {}, which \"efforts\" does not authorize. No agents were started.".format(
+            phase, agent, options[0][1]))
+    return usable
+
+
+def work_profile(policy):
+    """The approved profile, else the operator's own preferences, else the economical one."""
+    own = DEFAULT_PROFILE != "native" or any(
+        spec.get("preferred_model") or spec.get("preferred_models") for spec in AGENTS.values())
+    return policy.get("profile") or (DEFAULT_PROFILE if own else "economical")
+
 
 def profile_schema():
     return {"type": "string", "enum": sorted(PROFILES), "default": DEFAULT_PROFILE,
@@ -597,10 +667,14 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
         proc = launch(argv, cwd, env, request_id, separate)
     except OSError as exc:
         raise NotLaunched(str(exc)) from exc
+    def watch(chunk):
+        if observe(chunk):
+            signal_child_group(proc.pid, KILL_SIGNAL)
+
     readers = []
     for stream in (proc.stdout, proc.stderr):
         if stream:
-            collect, result_text = read_bounded_stream(stream, observe=observe)
+            collect, result_text = read_bounded_stream(stream, observe=watch if observe else None)
             thread = threading.Thread(target=collect, daemon=True)
             thread.start()
             readers.append((thread, stream, result_text))
@@ -664,23 +738,25 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
     return records, passed, "".join(outputs)[-MAX_ACCEPTANCE_OUTPUT:]
 
 
-def cli_command(agent, task, mode, profile=None):
+def cli_command(agent, task, mode, profile=None, option=None):
     if agent not in available_agents():
         raise ValueError("unknown agent: {}".format(agent))
     if mode not in ("research", "implement"):
         raise ValueError("unknown mode: {}".format(mode))
     binary = agent_binary(agent)
     spec = AGENTS[agent]
-    model = agent_model(agent, profile, mode)
+    model, effort = option or model_options(agent, profile, mode)[0]
     def expand(parts):
         values = []
         for part in parts:
-            value = str(part).replace("{task}", task).replace("{model}", model).replace("{agent}", agent).replace("{mode}", mode)
+            value = str(part).replace("{task}", task).replace("{model}", model).replace("{effort}", effort).replace("{agent}", agent).replace("{mode}", mode)
             values.append(value)
         return values
     args = [binary] + expand(spec["args"][mode])
     if model and spec.get("model_args"):
         args.extend(expand(spec["model_args"]))
+    if effort and spec.get("effort_args"):
+        args.extend(expand(spec["effort_args"]))
     args.extend(expand(spec["task_args"][mode]))
     return args
 
@@ -942,6 +1018,21 @@ def session_budget_line(task_id, path=None):
     return "Task agent budget ({}): {}/{} calls used; {}/{} distinct peer agents.".format(
         task_id, calls_used, MAX_SESSION_AGENT_CALLS, agent_count, MAX_SESSION_PEERS)
 
+def detail_texts(details):
+    """Requested and observed values stay apart. An unknown quota change is not a zero."""
+    if not details:
+        return []
+    texts = ["phase {}".format(details["phase"]),
+             "observed model {}".format(details["observed_model"] or "unknown"),
+             "effort {} requested, applied unknown".format(details["effort"] or "CLI default")]
+    if details.get("loaded"):
+        texts.append("loaded " + ", ".join("{} {}".format(count, key) for key, count in details["loaded"].items()))
+    texts.extend("quota {} {} -> {} ({})".format(
+        row["window"], *("?" if row[key] is None else "{:g}%".format(row[key]) for key in ("before", "after")),
+        "change unknown" if row["change"] is None else "{:+g} points".format(row["change"])) for row in details["quota"])
+    return texts
+
+
 def usage_report(args):
     if not isinstance(args, dict):
         raise ValueError("arguments must be an object")
@@ -975,6 +1066,7 @@ def usage_report(args):
                     extras.append("verdict {}".format(row["verdict"]))
                 if row["profile"]:
                     extras.append("profile {}".format(row["profile"]))
+                extras.extend(detail_texts(json.loads(row["details_json"] or "{}")))
                 report.append("- {} | {} | {} / {} | exit {}{} | {:.1f}s | {}{}".format(
                     row["created_at"], row["agent"], row["mode"], row["model"], row["exit_code"],
                     " / timed out" if row["timed_out"] else "", row["duration_seconds"],
@@ -1078,6 +1170,10 @@ class EventStream:
                 kind == "system" and event.get("subtype") == "init"):
             return (kind,)
 
+    def essentials(self):
+        with self.lock:
+            return [event for _, event in self.kept.values()]
+
     def events(self):
         with self.lock:
             if self.pending:
@@ -1093,12 +1189,14 @@ def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
     total = 0
     truncated = False
     lock = threading.Lock()
+    # read() waits for a full block, so an event would only be seen long after it was written.
+    read = getattr(stream, "read1", stream.read)
 
     def collect():
         nonlocal total, truncated
         try:
             while True:
-                chunk = stream.read(65536)
+                chunk = read(65536)
                 if not chunk:
                     break
                 if observe:
@@ -1147,13 +1245,13 @@ def drain_reader(reader, pid):
 CAPABILITY_REFUSAL = "Required capability unavailable or unverified: "
 
 
-def launch_refusal(agent, mode, profile, cancel_event, cwd):
+def launch_refusal(agent, mode, profile, cancel_event, cwd, model=None):
     """Return the exit code and reason that forbid this launch, before any budget is used."""
     if cancel_event is not None and cancel_event.is_set():
         return 130, CANCELLED
     from . import routing
     if agent in routing.AGENTS:
-        reason, _ = routing.check(agent, agent_model(agent, profile, mode))
+        reason, _ = routing.check(agent, model)
         if reason != "ready":
             return 126, "Subscription preflight: " + reason
     from . import capabilities
@@ -1163,9 +1261,24 @@ def launch_refusal(agent, mode, profile, cancel_event, cwd):
         return 126, CAPABILITY_REFUSAL + ", ".join(lacking[agent])
 
 
+def call_facts(events, model, effort):
+    """What was requested, and what the CLI reports about it. Unknown is never guessed."""
+    init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
+    observed = init.get("model") if isinstance(init.get("model"), str) else None
+    facts = dict(model=model or None, effort=effort or None, observed_model=observed, observed_effort=None,
+                 speed="standard", observed_speed=init.get("fast_mode_state"),
+                 billing=init.get("apiKeySource"),
+                 loaded={key: len(init[key]) for key in ("tools", "mcp_servers", "skills", "plugins", "agents")
+                         if isinstance(init.get(key), list)} or None)
+    if model and observed and model.lower() not in observed.lower():
+        facts["substituted"] = True
+        print("The CLI answered with {} instead of {}".format(observed, model), file=sys.stderr)
+    return facts
+
+
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
-            reserve=False, admitted=False):
+            reserve=False, admitted=False, phase=None):
     """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
 
     При defer_store строка журнала не пишется здесь: implement дополнит её
@@ -1178,12 +1291,16 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     """
     started = time.monotonic()
     task_id = resolve_task_id(task_id)
-    refusal = None if admitted else launch_refusal(agent, mode, profile, cancel_event, cwd)
+    from . import quota_sources, routing
+    options = model_options(agent, profile, mode, phase)
+    # The last evidence decides here too, so the model that starts is the one that was checked.
+    model, effort = option = routing.usable(agent, options)
+    refusal = None if admitted else launch_refusal(agent, mode, profile, cancel_event, cwd, model)
     if refusal:
         return (*refusal, False, {}, False)
-    from . import routing
+    before = routing.snapshot(agent)
     try:
-        argv = cli_command(agent, task, mode, profile)
+        argv = cli_command(agent, task, mode, profile, *([option] if effort else []))
         if checkpoint is not None:
             argv = session_command(agent, argv, checkpoint.get("session"))
     except Exception:
@@ -1195,8 +1312,15 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     timed_out = False
     observation_started = time.time()
     stream = EventStream()
+
+    def observe(chunk):
+        stream.feed(chunk)
+        return agent == "claude" and quota_sources.paid(stream.essentials())
+    # This variable would silently replace the approved effort.
+    clean = dict(env={k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_EFFORT_LEVEL"}) if (
+        effort and "CLAUDE_CODE_EFFORT_LEVEL" in os.environ) else {}
     try:
-        code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event, observe=stream.feed)
+        code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe, **clean)
         if (code, output) == (130, CANCELLED):
             if reserve or admitted:
                 release_agent_call(task_id, agent)
@@ -1219,18 +1343,21 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         "session not found", "no conversation found", "thread not found"))
     provider_issue = None
     if agent in routing.AGENTS and code != 130 and not expired:
-        provider_issue = routing.observe(agent, code, output, events, started=observation_started)
+        provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model)
+    details = dict(phase=phase or mode, choice=options.index(option) + 1, **call_facts(events, model, effort),
+                   quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
         session = observed_session(agent, output, events) or checkpoint.get("session")
         if expired:
             session = None
-        progress(task_id, session=session, provider_issue=provider_issue if code else None)
+        progress(task_id, session=session, provider_issue=provider_issue if code else None,
+                 **(dict(call_details=details) if defer_store else {}))
     output, usage = extract_usage(agent, output, events)
     saved = False
     if not defer_store:
         try:
-            store_usage(task_id, agent, agent_model(agent, profile, mode) or "cli-default", mode,
-                        code, timed_out, time.monotonic() - started, usage, **(usage_extra or {}))
+            store_usage(task_id, agent, model or "cli-default", mode, code, timed_out,
+                        time.monotonic() - started, usage, details=details, **(usage_extra or {}))
             saved = True
         except (sqlite3.Error, OSError):
             print("Unable to save usage metrics", file=sys.stderr)
@@ -1259,7 +1386,9 @@ def consult(args, request_id=None, cancel_event=None):
         raise ValueError("agents must contain two or three distinct names")
     if len(set(agents)) != len(agents) or any(a not in available_agents() for a in agents):
         raise ValueError("agents must be distinct installed peer agents")
-    refusals = {a: launch_refusal(a, "research", profile, cancel_event, path) for a in agents}
+    from . import routing
+    refusals = {a: launch_refusal(a, "research", profile, cancel_event, path,
+                                  routing.usable(a, model_options(a, profile, "research"))[0]) for a in agents}
     ready = [a for a in agents if not refusals[a]]
     if ready:
         # One atomic reservation: either every available consultant starts or none does.
@@ -1439,7 +1568,7 @@ def snapshot(run_git, worktree, base, branch):
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
-              planner=None, validate_only=False):
+              planner=None, validate_only=False, phase=None):
     def run_git(*args):
         return git(*args, request_id=request_id, cancel_event=cancel_event)
 
@@ -1459,7 +1588,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with developer_lock(root, request_id=request_id, cancel_event=cancel_event):
             report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
                                           session_id, request_id, cancel_event,
-                                          acceptance_commands, acceptance_timeout, planner, validate_only)
+                                          acceptance_commands, acceptance_timeout, planner, validate_only, phase)
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -1734,7 +1863,7 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, validation_
 
 def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
                      request_id, cancel_event, acceptance_commands, acceptance_timeout, planner,
-                     validate_only=False):
+                     validate_only=False, phase=None):
     relative_path = os.path.relpath(path, root)
     from . import routing, validation
     source_branch, policy = approved_policy(root, acceptance_commands)
@@ -1784,12 +1913,13 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         if state["recorded"]:
             return state["saved"]
         try:
-            store_usage(task_id, agent, agent_model(agent, profile, "implement") or "cli-default",
+            details = progress(task_id).get("call_details") or {}
+            store_usage(task_id, agent, details.get("model") or agent_model(agent, profile, "implement") or "cli-default",
                         "implement", code if code is not None else 1, timed_out, agent_duration, usage,
                         session_id=session_id, profile=profile or DEFAULT_PROFILE,
                         base_commit=base, diff_hash=diff_hash,
                         acceptance_status=acceptance_status,
-                        acceptance=acceptance_records or None, attempt_id=attempt_id)
+                        acceptance=acceptance_records or None, attempt_id=attempt_id, details=details)
             state["saved"] = True
         except Exception as exc:
             sys.stderr.write("agent-orchestrator: unable to save usage metrics: {}\n".format(exc))
@@ -1851,14 +1981,14 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             if authors is not None:
                 progress(task_id, authors=sorted({*authors, agent}))
             progress(task_id, phase="running", audit=None, checks=[], validation_error=False, provider_issue=None,
-                     attempt_id=attempt_id, attempt_metrics=None, scope=config.get("paths"),
+                     attempt_id=attempt_id, attempt_metrics=None, call_details=None, scope=config.get("paths"),
                      request_hash=request_hash, agent=agent, session=previous.get("session"))
             agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
             os.makedirs(agent_cwd, exist_ok=True)
             started = time.monotonic()
             code, output, timed_out, usage, _saved = execute(
                 agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
-                request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=True)
+                request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=True, phase=phase)
             agent_duration = time.monotonic() - started
             if (code, output) == (130, CANCELLED):
                 # Nothing ran: no usage, no contributor and no failed attempt to remember.
@@ -1884,7 +2014,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             issue = output
         if code and agent in routing.AGENTS:
             issue = issue or routing.classify(output)
-        if issue in ("quota", "rate_limit", "unrecognized_limit", "auth", "network", "billing") or (
+        if issue in ("quota", "rate_limit", "unrecognized_limit", "auth", "network", "billing", "model") or (
                 code == 126 and issue):
             if code != 126:
                 record_usage()

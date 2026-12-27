@@ -41,9 +41,14 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(self.go()["planning"], "separate")
 
     def test_multifile_keeps_planning(self):
-        self.policy["paths"].append("other")
+        self.policy["paths"] += ["other", "third", "fourth"]
         self.sync()
         self.assertEqual(self.go()["planning"], "separate")
+
+    def test_few_exact_files_need_no_separate_plan(self):
+        for change, mode in ((dict(paths=["answer", "other"]), "inline"), (dict(paths=["answer", "src/"]), "separate"),
+                             (dict(complex=True), "separate")):
+            self.assertEqual(c.short_plan(dict(self.policy, **change)), mode == "inline")
 
     def test_correction_keeps_budget_and_rules(self):
         self.answers = ["no", "yes"]

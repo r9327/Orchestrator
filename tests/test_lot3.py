@@ -13,6 +13,7 @@ from src import controller as c
 from src import routing, validation
 import test_controller
 import test_lot2
+import test_routing
 
 b = c.bridge
 
@@ -251,6 +252,251 @@ class AuditRepair(test_lot2.Repository):
             with self.assertRaisesRegex(c.Blocked, "technical audit: no JSON.*Raise max_task_calls to 4"):
                 self.go()
         self.assertEqual(self.calls, ["research", "implement", "research"])
+
+
+def limit_event(used, kind="seven_day", **extra):
+    return dict(type="rate_limit_event", rate_limit_info=dict(
+        dict(status="allowed", rateLimitType=kind, utilization=used, resetsAt=time.time() + 9000), **extra))
+
+
+class Models(test_lot2.Repository):
+    """B04: each phase has an approved model and effort, checked again at the launch."""
+
+    def launches(self):
+        """Phase of every call, with the choice that the real gate would make."""
+        found = []
+        for call in b.execute.call_args_list:
+            agent, _, mode, _, _, profile, *_ = call.args
+            phase = call.kwargs["phase"]
+            found.append((agent, phase, *b.model_options(agent, profile, mode, phase)[0]))
+        return found
+
+    def test_each_phase_of_a_corrected_lot(self):
+        self.answers = ["no", "yes"]
+        state = self.go()
+        self.assertEqual(self.launches(), [
+            ("codex", "plan", "gpt-6.2-sol", "medium"), ("claude", "implement", "sonnet", "medium"),
+            ("claude", "correction", "sonnet", "low"), ("codex", "audit", "gpt-6.2-sol", "medium")])
+        self.assertEqual(state["roles"]["models"]["codex research"], "gpt-6.2-sol medium")
+
+    def test_complex_and_critical_are_approved_by_the_policy_only(self):
+        self.sync(complex=True, critical=True, criteria=["yes"])
+        self.go()
+        self.assertEqual([row[1:] for row in self.launches()], [
+            ("plan", "gpt-6.2-sol", "medium"), ("complex", "opus", "medium"), ("critical_audit", "gpt-6.3-astra", "low")])
+
+    def test_one_escalation_for_each_finding_then_an_explained_stop(self):
+        self.sync(escalate=True)
+        self.answers = ["no", "nope", "never", "yes"]
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9), self.assertRaisesRegex(c.Blocked, "stronger attempt"):
+            self.go()
+        self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "escalation"])
+
+    def test_no_escalation_without_permission(self):
+        self.answers = ["no", "nope", "yes"]
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9):
+            self.go()
+        self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "correction", "audit"])
+
+    def test_solved_escalation_is_still_audited(self):
+        self.sync(escalate=True)
+        self.answers = ["no", "nope", "yes"]
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9):
+            self.assertEqual(self.go()["delivery"], "COMMITTED")
+
+    def test_high_effort_needs_the_policy(self):
+        phases = {"audit": {"codex": [["gpt-6.2-sol", "high"]]}}
+        with patch.dict(b.PROFILES, mine=dict(phases=phases)):
+            with self.assertRaisesRegex(ValueError, "needs effort high"):
+                b.model_options("codex", "mine", "research", "audit")
+            self.sync(efforts=["low", "medium", "high"])
+            self.assertEqual(b.model_options("codex", "mine", "research", "audit"), [("gpt-6.2-sol", "high")])
+        self.assertEqual(len(b.model_options("codex", "economical", "research", "critical_audit")), 2)
+        for key, value in (("efforts", ["huge"]), ("complex", "yes"), ("profile", "absent")):
+            with self.subTest(key), self.assertRaises(ValueError):
+                validation.freeze(json.dumps({key: value}))
+
+    def test_operator_preferences_replace_the_built_in_profile(self):
+        self.assertEqual(b.work_profile({}), "economical")
+        self.assertEqual(b.work_profile(dict(profile="native")), "native")
+        agents = dict(b.AGENTS, claude=dict(b.AGENTS["claude"], preferred_models={"implement": "opus"}))
+        with patch.object(b, "AGENTS", agents):
+            self.assertEqual(b.work_profile({}), "native")
+            self.assertEqual(b.model_options("claude", "native", "implement"), [("opus", "")])
+
+    def test_invalid_profiles_are_refused(self):
+        for phases in ({"dream": {}}, {"plan": []}, {"plan": {"codex": [["x", "turbo"]]}}, {"plan": {"nobody": [["x", ""]]}},
+                       {"plan": {"agy": [["x", "low"]]}}):
+            with self.subTest(phases), self.assertRaises(ValueError):
+                b.check_phases("mine", phases, b.AGENTS)
+
+
+class Launch(unittest.TestCase):
+    """B04 and B05 at the last gate, with a local program in place of the provider."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = folder.name
+        self.enterContext(patch.object(b, "USAGE_DB", os.path.join(self.root, "usage.db")))
+        self.enterContext(patch.object(routing, "preflight", return_value="ready"))
+        self.read = self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [], ())))
+        self.options = []
+
+    def run_cli(self, agent, *events, code=0, phase=None, pause=0):
+        script = "import time\nfor line in %r: print(line, flush=True)\ntime.sleep(%d)\nraise SystemExit(%d)" % (
+            [json.dumps(event) for event in events], pause, code)
+        def command(agent, task, mode, profile, option=None):
+            self.options.append(option)
+            return [sys.executable, "-c", script]
+        with patch.object(b, "cli_command", side_effect=command):
+            result = b.execute(agent, "x", "research", self.root, 60, "economical", "t", phase=phase)
+        with b.open_db() as db:
+            rows = db.execute("SELECT model, details_json FROM agent_calls ORDER BY id").fetchall()
+        return result, rows[-1][0], json.loads(rows[-1][1])
+
+    def test_command_carries_the_choice_and_a_minimal_profile(self):
+        with patch.object(b, "agent_binary", return_value="cli"):
+            codex = b.cli_command("codex", "x", "research", "economical")
+            claude = b.cli_command("claude", "x", "implement", "economical")
+        self.assertEqual(codex[-6:], ["--model", "gpt-6.2-sol", "-c", 'model_reasoning_effort="medium"', "--", "x"])
+        self.assertEqual(claude[-6:], ["--model", "sonnet", "--effort", "medium", "--", "x"])
+        self.assertIn("features.plugins=false", codex)
+        self.assertEqual([codex.count("read-only"), claude.count("acceptEdits")], [1, 1])
+        for option in ("--strict-mcp-config", "--disable-slash-commands"):
+            self.assertIn(option, claude)
+        self.assertEqual(claude[claude.index("--setting-sources") + 1], "project,local")
+
+    def test_refused_model_gives_way_to_the_approved_alternative_only(self):
+        error = dict(type="result", subtype="error", is_error=True, result="There's an issue with the selected model (opus).")
+        choices = {"audit": {"claude": [["opus", "medium"], ["sonnet", "medium"]]}}
+        with patch.dict(b.PROFILES, economical=dict(phases=choices)):
+            self.run_cli("claude", error, code=1, phase="audit")
+            self.assertEqual(routing.check("claude", "opus")[0], "model")
+            self.assertEqual(routing.check("claude", "sonnet"), ("ready", None))
+            _, model, details = self.run_cli("claude", dict(type="result", subtype="success", result="ok"), phase="audit")
+            self.assertEqual((model, details["choice"], self.options), ("sonnet", 2, [("opus", "medium"), ("sonnet", "medium")]))
+            routing.record("claude", "ready")
+            with patch.dict(choices["audit"], claude=[["opus", "medium"]]):
+                result = b.execute("claude", "x", "research", self.root, 9, "economical", "t", phase="audit")
+        self.assertEqual(result[:2], (126, "Subscription preflight: model"))
+
+    def test_quota_of_one_model_leaves_the_other_usable(self):
+        routing.quota_state.save("claude", [routing.quota_sources.quota_window(
+            "subscription", "seven_day_opus", time.time(), "x", "rejected", model="opus")])
+        self.assertEqual(routing.usable("claude", [("opus", "medium"), ("sonnet", "low")]), ("sonnet", "low"))
+
+    def test_observed_values_are_recorded_and_never_invented(self):
+        init = dict(type="system", subtype="init", model="claude-sonnet-5-6", apiKeySource="none", tools=["Read", "Bash"],
+                    mcp_servers=[], skills=[], plugins=[])
+        done = dict(type="result", subtype="success", result="ok")
+        _, _, details = self.run_cli("claude", init, done)
+        self.assertEqual((details["observed_model"], details["observed_effort"], details["effort"]),
+                         ("claude-sonnet-5-6", None, "medium"))
+        self.assertEqual(details["loaded"], dict(tools=2, mcp_servers=0, skills=0, plugins=0))
+        self.assertNotIn("substituted", details)
+        _, _, details = self.run_cli("claude", dict(init, model="claude-opus-4-8"), done)
+        self.assertTrue(details["substituted"])
+        report = b.usage_report({"task_id": "t"})
+        self.assertIn("effort medium requested, applied unknown", report)
+        self.assertIn("loaded 2 tools, 0 mcp_servers", report)
+
+    def test_forced_effort_variable_does_not_reach_the_cli(self):
+        with patch.dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL="max"), \
+                patch.object(b, "agent_binary", return_value="cli"), \
+                patch.object(b, "run_local", return_value=(0, "", "")) as run:
+            b.execute("claude", "x", "research", self.root, 9, "economical", "t")
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", run.call_args.kwargs["env"])
+
+    def test_paid_usage_stops_the_running_call(self):
+        for number, event in enumerate((limit_event(1, isUsingOverage=True),
+                                        dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY"))):
+            with self.subTest(event["type"]), patch.object(b, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
+                started = time.monotonic()
+                result, _, _ = self.run_cli("claude", event, pause=40)
+                self.assertLess(time.monotonic() - started, 20)
+                self.assertNotEqual(result[0], 0)
+                self.assertEqual(routing.check("claude", "sonnet")[0], "billing")
+
+    def test_subscription_login_is_not_paid(self):
+        for source in ("none", "oauth", None):
+            self.assertFalse(routing.quota_sources.paid([dict(type="system", subtype="init", apiKeySource=source)]))
+
+    def test_change_of_a_window_is_known_only_between_two_fresh_readings(self):
+        done = dict(type="result", subtype="success", result="ok")
+        reset = dict(resetsAt=time.time() + 5000)
+        _, _, first = self.run_cli("claude", limit_event(0.10, **reset), done)
+        self.assertEqual([(row["before"], row["after"], row["change"]) for row in first["quota"]], [(None, 10, None)])
+        _, _, second = self.run_cli("claude", limit_event(0.125, **reset), done)
+        self.assertEqual([(row["window"], row["before"], row["change"]) for row in second["quota"]], [("seven_day", 10, 2.5)])
+        _, _, same = self.run_cli("claude", limit_event(0.125, **reset), done)
+        self.assertEqual(same["quota"][0]["change"], 0)
+        _, _, silent = self.run_cli("claude", done)
+        self.assertIsNone(silent["quota"][0]["change"])
+        with patch.object(routing, "FRESH_SECONDS", 0):
+            _, _, old = self.run_cli("claude", limit_event(0.2, **reset), done)
+        self.assertIsNone(old["quota"][0]["change"])
+        self.assertIn("quota seven_day 10% -> 12.5% (+2.5 points)", b.usage_report({"task_id": "t"}))
+
+    def test_one_codex_reading_serves_the_end_of_a_call_and_the_next_routing(self):
+        clock = [time.time()]
+        done = dict(type="turn.completed")
+        with patch.object(routing.time, "time", side_effect=lambda: clock[0]):
+            self.run_cli("codex", done)
+            self.assertEqual(self.read.call_count, 1)  # The reading of the gate is still recent.
+            clock[0] += 60
+            self.run_cli("codex", done)
+            self.assertEqual(self.read.call_count, 2)
+            routing.check("codex")
+            self.assertEqual(self.read.call_count, 2)
+
+
+class Reserve(unittest.TestCase):
+    """B05: development does not start when nothing is left for the audit."""
+    setUp = test_routing.RoutingTests.setUp
+
+    def test_margin_before_development_only(self):
+        window = test_routing.window
+        routing.quota_state.save("codex", [window("week", used=96, reset=900)])
+        roles = routing.choose(self.root, "task", True, 101, reserve=True)
+        self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("audit_reserve", "codex"))
+        self.assertEqual(routing.choose(self.root, "task", False, 102)["availability"]["codex"], "ready")
+        routing.quota_state.save("claude", [window("week", used=97, reset=800)])
+        roles = routing.choose(self.root, "task", False, 103, reserve=True)
+        self.assertEqual((roles["mode"], roles["retry_at"]), ("blocked", 800))
+
+
+class AuditContext(test_lot2.Repository):
+    """B03: the reviewer receives the change and a short reading list instead of searching for them."""
+
+    def evidence(self):
+        prompt = b.execute.call_args_list[-1].args[1]
+        return prompt, json.loads(prompt.split("\n", 1)[1])
+
+    def test_small_change_is_supplied(self):
+        Path(self.repo, "caller.py").write_text("open('answer')")
+        Path(self.repo, "other.py").write_text("nothing")
+        b.git(self.repo, "add", ".")
+        b.git(self.repo, "commit", "-m", "callers")
+        self.go()
+        prompt, evidence = self.evidence()
+        self.assertEqual((evidence["files"], evidence["related"]), (["answer"], ["caller.py"]))
+        self.assertIn("+yes", evidence["diff"])
+        self.assertIn("Inspect the supplied diff", prompt)
+
+    def test_long_change_is_left_to_the_reviewer(self):
+        with patch.object(c, "MAX_AUDIT_DIFF", 10):
+            self.go()
+        prompt, evidence = self.evidence()
+        self.assertNotIn("diff", evidence)
+        self.assertIn("Inspect git diff --cached HEAD", prompt)
+
+    def test_fresh_graph_replaces_the_text_search(self):
+        Path(self.repo, "graphify-out").mkdir()
+        Path(self.repo, "graphify-out/graph.json").write_text(json.dumps(dict(
+            nodes=[dict(id="a", source_file="src\\a.py"), dict(id="b", source_file="src/b.py"), dict(id="c", source_file="c.py")],
+            links=[dict(source="a", target="b"), dict(source="b", target="c")])))
+        self.assertEqual(validation.related(self.repo, ["src/a.py"], graph=True), ["src/b.py"])
 
 
 if __name__ == "__main__":

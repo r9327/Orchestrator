@@ -62,7 +62,7 @@ def summary(task):
         if not row:
             return {}
         data = json.loads(row[0])
-        fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning",
+        fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning", "call_details",
                   "provider_wait", "provider_issue", "quota_wait_seconds")
         report = {key: data[key] for key in fields if key in data}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='task_agent_budgets'").fetchone():

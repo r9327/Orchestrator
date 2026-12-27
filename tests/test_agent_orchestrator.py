@@ -24,8 +24,8 @@ class CommandTests(unittest.TestCase):
                 with mock.patch.object(bridge, "agent_binary", return_value="/bin/codex"):
                     research = bridge.cli_command("codex", "inspect this", "research")
                     implementation = bridge.cli_command("codex", "edit this", "implement")
-        self.assertEqual(research, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", "--json", "--model", "gpt-6.1-terra", "--", "inspect this"])
-        self.assertEqual(implementation, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", "--json", "--model", "gpt-6-luna", "--", "edit this"])
+        self.assertEqual(research, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", *bridge.CODEX_MINIMAL, "--json", "--model", "gpt-6.1-terra", "--", "inspect this"])
+        self.assertEqual(implementation, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", *bridge.CODEX_MINIMAL, "--json", "--model", "gpt-6-luna", "--", "edit this"])
 
     def test_agy_receives_prompt_as_print_value(self):
         agents = dict(bridge.AGENTS)
@@ -705,6 +705,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
             command = [sys.executable, "-c", "print('session not found');exit(1)"]
             with mock.patch.object(bridge, "USAGE_DB", path), \
                     mock.patch("src.routing.preflight", return_value="ready"), \
+                    mock.patch("src.routing.quota_sources.read_codex", return_value=(None, [], ())), \
                     mock.patch.object(bridge, "cli_command", return_value=command + ["--", "task"]):
                 bridge.progress("ticket", session="expired")
                 bridge.execute("codex", "task", "implement", tmp, 10, task_id="ticket",

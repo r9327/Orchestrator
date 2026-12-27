@@ -173,6 +173,18 @@ def claude_event(info, observed):
                        used=used * 100 if used is not None else None, reset=reset, minutes=minutes, model=model)
 
 
+def paid(events):
+    """A Claude stream that reports paid usage. An account that merely allows it is blocked before the next call."""
+    for event in events:
+        info = event.get("rate_limit_info")
+        if isinstance(info, dict) and info.get("isUsingOverage") is True:
+            return True
+        source = event.get("apiKeySource") if event.get("subtype") == "init" else None
+        if isinstance(source, str) and source not in ("none", "oauth"):
+            return True
+    return False
+
+
 def written_at(event, earliest):
     """Return the time the CLI wrote this event, when it states a plausible one."""
     try:
