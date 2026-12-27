@@ -187,6 +187,13 @@ def forget(agent, rows):
                  row["status"], row["observed"])).rowcount for row in rows) == len(rows)
 
 
+def claimed(agent):
+    """Return the time of the last reserved refresh."""
+    with _open() as db:
+        row = db.execute("SELECT claimed FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone()
+        return row[0] if row else None
+
+
 def claim(agent, now, interval):
     """Reserve one short refresh interval without holding a database lock during I/O."""
     scope = storage_scope(agent)

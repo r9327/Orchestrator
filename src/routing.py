@@ -245,6 +245,19 @@ def _fresh(row, now):
             and (row.get("reset") is None or now < row["reset"]))
 
 
+def _awaits_reading(rows, now):
+    """A refusal with no future reset can only be settled by another account reading."""
+    return any(row["status"] == "rejected" and not row["window"].startswith("billing")
+               and (row.get("reset") is None or row["reset"] <= now) for row in rows)
+
+
+def _next_reading(agent, reason, rows, now):
+    """Date the next Codex reading when the last one is too recent to repeat."""
+    if agent == "codex" and (reason == "unverified" or (
+            reason in ("quota", "unrecognized_limit") and _awaits_reading(rows, now))):
+        return max(now + 1, (quota_state.claimed(agent) or now) + RESET_PROBE_SECONDS)
+
+
 def _probe(agent, now, refresh):
     recent, native = _failures(agent, now)
     if recent:
@@ -255,8 +268,7 @@ def _probe(agent, now, refresh):
         return reason, []
     rows = quota_state.read(agent)
     if agent == "codex" and refresh:
-        elapsed = any(row["status"] == "rejected" and row.get("reset")
-                      and row["observed"] <= row["reset"] <= now for row in rows)
+        elapsed = _awaits_reading(rows, now)
         retry_soon = elapsed or native == "unverified"
         if quota_state.claim(agent, now, RESET_PROBE_SECONDS if retry_soon else FRESH_SECONDS):
             try:
@@ -327,8 +339,9 @@ def choose(root, task_id, independent=False, now=None, authors=()):
     for agent, (technical, rows) in health.items():
         for mode in ("implement", "research"):
             model = bridge.agent_model(agent, mode=mode)
-            by_role[agent, mode] = (_windows(agent, model, now, rows) if technical == "ready"
-                                    else (technical, None, None, False))
+            reason, retry, used, warning = (_windows(agent, model, now, rows) if technical == "ready"
+                                            else (technical, None, None, False))
+            by_role[agent, mode] = reason, retry or _next_reading(agent, reason, rows, now), used, warning
     workers = [a for a in AGENTS if by_role[a, "implement"][0] == "ready"]
     reviewers = [a for a in AGENTS if by_role[a, "research"][0] == "ready"]
     # Once a provider has written part of an independent lot, only it can continue:

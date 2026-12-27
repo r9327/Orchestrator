@@ -387,7 +387,7 @@ def review_provider(state, roles, independent):
 def review_retry(roles, candidates):
     retries = roles.get("retry_by_agent", {})
     return min((retries[agent] for agent in candidates
-                if roles["availability"][agent] == "quota" and retries.get(agent) is not None),
+                if roles["availability"][agent] != "ready" and retries.get(agent) is not None),
                default=None)
 
 
@@ -414,7 +414,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
         policy.pop("publish", None)
     detail = ""
     wait_seconds = policy.get("quota_wait_seconds", 0)
-    for _ in range(2 * bridge.MAX_SESSION_AGENT_CALLS + 2):
+    # Short waits before a new account reading must not use up the attempts.
+    for _ in range(2 * bridge.MAX_SESSION_AGENT_CALLS + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
         state = bridge.progress(task)
         if state.get("phase") in ("integrated", "integrating") or (
                 state.get("phase") == "validated" and audit_passed(state)):

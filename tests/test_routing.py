@@ -46,7 +46,7 @@ class RoutingTests(unittest.TestCase):
         r.quota_state.save("codex", [window("five_hour", used=0, reset=500, seen=111)])
         self.assertEqual(self.choose(112)["availability"]["codex"], "quota")
         self.assertEqual(self.choose(141)["mode"], "blocked")
-        self.assertIsNone(self.choose(142)["retry_at"])
+        self.assertEqual(self.choose(142)["retry_at"], 141 + r.RESET_PROBE_SECONDS)
         r.quota_state.save("codex", [window("week", used=0, reset=750, seen=143)])
         self.assertEqual(self.choose(144)["mode"], "rescue")
         self.assertEqual(self.choose(145, True)["mode"], "blocked")
