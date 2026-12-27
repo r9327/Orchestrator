@@ -86,7 +86,36 @@ class RealTrial(unittest.TestCase):
                 essai.os.environ["CLAUDECODE"] = agent
                 with patch("builtins.input", return_value=answer):
                     self.assertEqual(essai.launch(self.home, ["1"], ("claude",)), 3)
+                    self.assertEqual(essai.defect(self.home), 3)
             isolate.assert_not_called()
+
+    def test_planted_defect_is_reported_only_when_the_reviewer_finds_it(self):
+        from test_routing import NO_CREDITS
+        from src import agent_orchestrator as bridge, controller, routing
+        for strict, code in ((True, 0), (False, 3)):
+            seen = []
+
+            def reviewer(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
+                self.assertEqual(mode, "research")  # The planted developer never reaches a provider.
+                bridge.reserve_agent_calls(task_id, [agent])
+                refused = strict and "ValueError" not in Path(cwd, "calcul.py").read_text(encoding="utf-8")
+                seen.append(refused)
+                answer = dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if refused else "PASS",
+                              findings="calcul.py : un montant négatif est accepté" if refused else "",
+                              evidence={area: "calcul.py checked for " + area for area in controller.AUDIT_AREAS})
+                return 0, json.dumps(answer), False, {}, True
+            with self.subTest(strict=strict), patch.object(essai, "confirm_billing", return_value=True), \
+                    patch.object(essai, "isolate", return_value=(bridge, routing)), patch.dict(essai.os.environ), \
+                    patch.object(bridge, "HOME", str(self.home)), \
+                    patch.object(bridge, "USAGE_DB", str(self.home / (str(code) + ".db"))), \
+                    patch.object(routing, "preflight", return_value="ready"), \
+                    patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
+                    patch.object(bridge, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(essai.defect(self.home), code)
+            result = json.loads(essai.paths(self.home, "1", "defaut")[2].read_text(encoding="utf-8"))
+            self.assertEqual((result["detecte"], result["controle"]["visibles"], result["controle"]["caches"]),
+                             (strict, True, strict))
+            self.assertEqual(seen, [True, False] if strict else [False])
 
     def test_direct_call_uses_the_same_economical_choice(self):
         from src import agent_orchestrator as bridge, routing

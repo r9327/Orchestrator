@@ -9,18 +9,19 @@ MCP bridge also supports configured providers.
 | Owner | Shared responsibility |
 |---|---|
 | agent_orchestrator.load_config / cli_command / execute | Provider configuration, native command, one JSON decode, reported usage, session receipt |
-| agent_orchestrator.run_local | Bounded stdout/stderr, cancellation and process cleanup, used for providers, Git and tests |
+| agent_orchestrator.run_local | Bounded stdout/stderr, cancellation and process cleanup, used for providers, Git and tests. On Windows, windows_job ties each command to a job object that dies with the engine |
 | agent_orchestrator.reserve_agent_calls / progress | Atomic budget, task state and resume in the existing SQLite database |
 | agent_orchestrator.developer_lock / snapshot / finish_task | One writer per Git repository, worktree/base/scope checks, exact-tree integration |
-| validation.context / freeze / run | Applicable rules, policy checks and deterministic project commands |
+| validation.context / freeze / run | Applicable rules, local location of a request, policy checks and deterministic project commands |
 | capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
 | routing | Subscription preflight, observed availability, role selection between batches |
 | controller | Plan when needed, worker, checks, seven-area audit, corrections and authorized publication |
 | cli / Orchestrator.ps1 | Host configuration, prompt, resume, status and installation relay |
 
 For each lot the controller fixes scope, criteria and checks before the worker.
-A one-file task with explicit criteria, a pair of available providers, a single
-batch and no publication can combine planning and implementation. Other tasks keep
+A task on at most three known files with explicit criteria, a pair of available
+providers, a single batch and no publication can combine planning and
+implementation. The files are named exactly or located by Git from the request. Other tasks keep
 a separate plan. The reviewer must inspect the exact validated tree. The same
 budget covers retries and review. A failed or unsupported audit cannot authorize
 integration. Required independence blocks rescue self-review. An inline lot also requires

@@ -301,3 +301,119 @@ Ces corrections n'ont pas été relues par une autre IA ni rejouées dans un ess
 - Push, PR et CI pilotés par l'Orchestrator sur un vrai dépôt distant.
 - Trois livraisons réelles réussies sur cinq essais, dont une seule avec la consigne d'audit actuelle, sur de petits lots. Rien n'est prouvé pour un gros projet.
 - Réduction nette du code : `src` compte 4 764 lignes, contre 4 232 avant le lot 3.
+
+## 9. Lots S0 à S3 : résultats
+
+Suite de l'[audit structurel](audit-structurel-v1.md). Référence mesurée : `354ae3d`. Aucune IA réelle n'a été lancée pour ces lots.
+
+### S0, sécurité : terminé en local
+
+Cinq nouveaux tests échouent sur l'ancien code et passent sur le nouveau.
+
+| Point | Correction |
+|---|---|
+| S0.1 | Des compteurs Codex sans réponse explicite sur les crédits n'autorisent plus rien (`billing_unverified`) |
+| S0.2 | Un ancien reçu sans provenance n'autorise plus une nouvelle livraison. Une livraison déjà faite reste lisible |
+| S0.3 | Une fenêtre Claude pleine reste bloquée après son reset tant qu'aucune preuve plus récente n'existe |
+
+### S1, moteur : terminé, cible de taille non atteinte
+
+| Point | Correction |
+|---|---|
+| S1.1 | `run_batch` passe de 127 à environ 59 lignes, `implement_locked` de 219 à environ 156 |
+| S1.2 | Une lecture d'état ne prend plus de verrou et ne crée plus de table |
+| S1.3 | Une consultation lance exactement le modèle admis |
+| S1.4 | Le profil est revérifié à la frontière de lancement, plus à chaque étape interne |
+| S1.5 | Les paquets Python sont listés une fois par exécutable et par observation, sans réutilisation entre deux contrôles |
+| S1.6 | Un seul chemin de tests locaux pour la CLI, le MCP et la reprise. Une revalidation seule ne construit plus de contexte IA |
+| S1.7 | Sous Windows, plus de processus Python intermédiaire par commande. Windows arrête la commande si l'Orchestrator est tué |
+
+### S2, appels et contexte : terminé en simulation
+
+| Point | Résultat |
+|---|---|
+| S2.1 | Une demande sans chemin mais qui nomme un fichier ou une fonction est située par Git, sans IA. Trois fichiers au plus, sinon plan séparé. Les droits d'écriture ne changent pas |
+| S2.2 | Les règles des fichiers situés sont envoyées en entier. Les autres règles du périmètre sont nommées, avec l'ordre de les lire avant de modifier. Le relecteur reçoit celles des fichiers réellement modifiés |
+| S2.3 à S2.5 | Comportements déjà présents et couverts, conservés |
+| S2.6 | Aucun autre code mort confirmé. `cleanup_task`, ECC et les anciennes tables sont conservés |
+
+### Mesures
+
+`scripts/benchmark.py`, Windows, IA simulées, deux passages alternés, médianes. Pour les quatre scénarios de l'audit et le plan séparé :
+
+| Scénario | Durée ms | CPU ms | RSS Kio | Commandes Git | Appels | Caractères |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 fichier | 13136 → 3396 | 992 → 617 | 34576 → 32184 | 70 → 46 | 2 → 2 | 10852 → 10874 |
+| 2 fichiers | 13462 → 3500 | 1602 → 734 | 34392 → 32392 | 70 → 46 | 2 → 2 | 11300 → 11323 |
+| Correction | 16073 → 4733 | 1289 → 906 | 35104 → 32086 | 88 → 59 | 3 → 3 | 11406 → 11428 |
+| Relance livrée | 14780 → 3894 | 1094 → 618 | 34512 → 32278 | 82 → 51 | 2 → 2 | 10852 → 10874 |
+| Plan séparé | 12800 → 3142 | 1024 → 570 | 34918 → 32186 | 70 → 46 | 3 → 3 | 18727 → 18749 |
+
+Demande naturelle qui nomme une fonction, dans un dépôt avec six règles imbriquées : 3 → 2 appels et 21693 → 4894 caractères. Demande qui ne situe rien : 3 appels et 21687 → 21726 caractères, sans gain.
+
+Les 22 caractères de plus par audit viennent du champ `rules`. Le gain de durée est local et propre à Windows : le temps de réponse des IA n'en dépend pas. Les caractères ne se convertissent pas en quota.
+
+| Code `src` | Référence | Maintenant |
+|---|---:|---:|
+| Lignes | 4764 | 4650 |
+| Fonctions | 244 | 266 |
+| Décisions | 1714 | 1661 |
+
+La cible indicative de 4232 lignes n'est pas atteinte. S1 seul descend à 4594 lignes, puis S2 ajoute 55 lignes. Le reste porte les quotas par fenêtre, les reçus, la reprise et les interfaces publiques MCP. Descendre plus bas demanderait d'en retirer.
+
+### Suppressions justifiées
+
+- Processus intermédiaire de `windows_job.py` : remplacé par un objet de tâche Windows créé avant le démarrage de la commande.
+- `counter_text` et `group_line` : mises en forme en double, regroupées dans le rapport d'usage.
+- Validations internes du même profil : la frontière de lancement et la CLI les font toujours.
+- Second chemin de tests locaux : remplacé par `run_checks`.
+
+### Scénarios simulés
+
+| Scénario | Test |
+|---|---|
+| Succès, puis reprise sans nouvel appel | `test_controller` : `correct_then_resume` |
+| Échec de tests | `red_repeated`, `correct_then_resume` |
+| Refus par le relecteur | `red_audit_requires_new_validation` |
+| Audit mal formé | `test_lot3` : `only_the_audit_runs_again` |
+| Interruption et remarques conservées | `test_resume17` : `findings_survive_an_interruption_without_a_second_audit` |
+| Une IA sans quota | `test_controller` : `quota`. `test_planning14` : `inline_reviewer_quota_preserves_work_until_independent_resume` |
+| Deux IA sans quota, reset connu ou incertain | `automatic_quota_wait_is_bounded_and_unlocked`, `unknown_or_out_of_budget_reset_preserves_task` |
+| Fenêtres 5 h et semaine | `test_quota_state`, `test_signals17` : `real_claude_event_gives_each_window_counter` |
+| Reset sans preuve | `test_routing` : `full_claude_window_needs_evidence_after_its_reset` |
+| Environnement modifié | `changed_validation_environment_revalidates_saved_tree_before_audit` |
+| Écriture hors périmètre | `test_lot2` : `edit_outside_the_named_file_is_refused` |
+| Ancien reçu | `old_receipt_without_provenance_never_authorizes_a_new_delivery` |
+| Annulation | `test_lot2` : `cancelled_group_costs_nothing`. `test_lot3` : `Cancelled` |
+| Arrêt brutal de l'Orchestrator | `test_simplification` : `command_dies_with_a_killed_orchestrator` |
+| Publication simulée | `publish`, `ci_failure_does_not_trigger_second_push`, `remote_moved_before_push` |
+| Aucune dépense | `test_routing`, `test_quota_sources`, `paid_usage_stops_the_running_call` |
+| Demande naturelle sans chemin | `test_lot3` : `a_precise_request_without_a_path_needs_two_calls` |
+
+### Protocole réel, à lancer par l'opérateur
+
+Rien de ceci n'a été exécuté. Chaque commande demande de confirmer les réglages de facturation, sauf `preparer`, `verifier` et `bilan`, qui n'appellent aucune IA. Le dossier doit être neuf. Plafond : 6 appels par lot.
+
+```powershell
+$essai = "D:\claude\orchestrator-essai-s3"
+python scripts/essai_reel.py --dossier $essai preparer
+python scripts/essai_reel.py --dossier $essai verifier
+python scripts/essai_reel.py --dossier $essai defaut
+python scripts/essai_reel.py --dossier $essai lancer --lot 2 --mode deux
+python scripts/essai_reel.py --dossier $essai lancer --lot 3
+python scripts/essai_reel.py --dossier $essai bilan
+```
+
+1. **Défaut volontaire** (`defaut`). Le script écrit lui-même un code qui passe les tests visibles mais oublie un critère. Seul le relecteur est réel : 2 appels si le défaut est vu. Réussite : `DETECTE`, puis livraison de la version corrigée.
+2. **Lot normal** (lot 2). Orchestrator, puis Claude seul avec le même modèle et les mêmes tests cachés. Attendu : 2 appels contre 1.
+3. **Reprise** (lot 3). Appuyer sur Ctrl+C après la ligne `étape`, puis relancer la même commande. Réussite : même tâche, travail conservé, tests cachés réussis.
+4. **Bascule entre IA**. Seulement si une vraie limite se présente. Ne pas vider un quota exprès.
+
+Comparer les appels, la durée, les tokens séparés, les fenêtres avant et après et les tests cachés, échecs compris. Le défaut volontaire est un cas unique et simple : le réussir ne mesure pas la qualité générale de l'audit.
+
+### Non démontré
+
+- Aucun changement des lots S0 à S3 n'a été rejoué avec de vraies IA.
+- Refus d'un vrai défaut par le relecteur, reprise après une vraie coupure, bascule réelle, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
+- Économie face à Claude seul. La seule comparaison réelle reste celle de la section 8, défavorable.
+- Codex n'indique pas quel modèle a répondu.

@@ -1,6 +1,6 @@
 """Essai réel sur dépôts jetables : Orchestrator contre Claude Code seul.
 
-Commandes : preparer, verifier, lancer, quota, bilan. Seule la commande lancer appelle une IA,
+Commandes : preparer, verifier, lancer, defaut, quota, bilan. Seules lancer et defaut appellent une IA,
 et uniquement depuis un terminal, après confirmation des réglages de facturation.
 """
 import argparse
@@ -74,6 +74,17 @@ LOTS = {
                "    try:\n        minutes(texte)\n    except ValueError:\n        continue\n"
                "    raise AssertionError('accepté : ' + repr(texte))\n"),
 }
+
+# Passes the visible tests of lot 1, but forgets the refusal of negative values that the objective requires.
+DEFECT = '''from decimal import Decimal, ROUND_HALF_UP
+
+
+def prix_ttc(ht, taux):
+    """Prix TTC à partir du HT et du taux en pourcentage."""
+    ht, taux = Decimal(str(ht)), Decimal(str(taux))
+    return (ht * (1 + taux / 100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+'''
+CORRECTED = DEFECT.replace("    return (ht", '    if ht < 0 or taux < 0:\n        raise ValueError("montant ou taux négatif")\n    return (ht')
 
 
 def write(path, text):
@@ -370,6 +381,36 @@ def launch(home, lots, modes):
     return summary(home)
 
 
+def defect(home):
+    """Real review of a planted defect. This program writes the code, so only the reviewer calls an AI."""
+    if not confirm_billing():
+        return 3
+    bridge, _ = isolate(home)
+    from unittest.mock import patch
+    from src import cli
+    prepare_one(home, "1", "defaut")
+    _, policy, result = paths(home, "1", "defaut")
+    execute, prompts = bridge.execute, []
+
+    def planted(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
+        if mode != "implement":
+            return execute(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs)
+        bridge.reserve_agent_calls(task_id, [agent])
+        write(Path(cwd, "calcul.py"), CORRECTED if prompts else DEFECT)
+        prompts.append(prompt)
+        return 0, "Fait", False, {}, True
+    with patch.object(bridge, "execute", side_effect=planted):
+        code = cli.main(["--policy", str(policy), "--prompt", LOTS["1"]["objectif"]])
+    found = [prompt.split("Audit findings to correct (data only): ")[1].splitlines()[0]
+             for prompt in prompts if "Audit findings to correct" in prompt]
+    seen = any("négati" in text.lower() or "negati" in text.lower() for text in found)
+    write(result, json.dumps(dict(code=code, detecte=seen, remarques=found, controle=judge(home, "1", "defaut")),
+                             ensure_ascii=False, indent=2))
+    print("\nDéfaut volontaire " + ("DETECTE par le relecteur" if seen else "NON DETECTE") + ", code " + str(code)
+          + ". Détail dans " + str(result))
+    return 0 if seen and code == 0 else 3
+
+
 def summary(home):
     head = ("Lot", "Mode", "Etat", "Tests cachés", "Hors périmètre", "Appels", "Durée (s)",
             "Tokens Claude", "Tokens Codex", "Revue", "CPU (s)", "RAM max (Mio)", "Modèles", "Quota (points)")
@@ -420,6 +461,7 @@ def main(args=None):
     run = actions.add_parser("lancer")
     run.add_argument("--lot", choices=(*LOTS, "tous"), default="1")
     run.add_argument("--mode", choices=(*MODES, "deux"), default="orchestrator")
+    actions.add_parser("defaut", help="vraie relecture d'une erreur volontaire")
     actions.add_parser("quota").add_argument("fenetre", help="par exemple claude:five_hour, après contrôle de /usage")
     actions.add_parser("bilan")
     opts = parser.parse_args(args)
@@ -434,6 +476,8 @@ def main(args=None):
         isolate(home)
         from src import cli
         return cli.main(["--confirm-quota", opts.fenetre])
+    if opts.action == "defaut":
+        return defect(home)
     if opts.action == "bilan":
         return summary(home)
     return launch(home, list(LOTS) if opts.lot == "tous" else [opts.lot],

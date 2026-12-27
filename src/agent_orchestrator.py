@@ -1791,7 +1791,8 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     every check result, the output, and on success what this validation depends on.
     """
     from . import validation
-    config, checks = json.loads(policy), validation.freeze(policy)
+    config = json.loads(policy)
+    checks = config.get("checks", [])  # The caller already refused an invalid profile.
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
     environment, results = environment_key(policy), list(prior)
     records, passed, output = run_acceptance_commands(

@@ -1,12 +1,17 @@
 # Certification V1
 
-**Périmètre : usage local et supervisé, sur de petits lots.** Trois lots réels ont été livrés en commit local sous Windows, sur cinq essais, avec relecture par une autre IA et sans dépense supplémentaire signalée. Un audit indépendant du code a été fait et ses remarques sont corrigées.
+**La V1 n'est pas encore démontrée pour l'usage autonome et économique visé.**
 
-La CI du dernier commit et le verdict figurent dans la description de la PR #15.
+| Critère | Statut |
+|---|---|
+| Code et tests locaux, Windows | PASS |
+| CI du dernier commit | Voir la description de la PR #15 |
+| Usage réel | PARTIEL : trois petits lots livrés sur cinq essais, avant les lots S0 à S3 |
+| Usage réel depuis les lots S0 à S3 | NOT_RUN |
+| Refus réel d'un défaut, reprise réelle, bascule réelle, PR distante | NOT_RUN |
+| Économie face à Claude seul | Non démontrée : 4 appels et 141 s contre 1 appel et 20 s |
 
-Restent simulés seulement : la reprise après une vraie coupure, la bascule réelle entre IA, le retour après un reset de quota et la livraison vers une PR distante. Aucune économie n'est démontrée face à Claude seul sur un petit lot.
-
-Mesures, limites et état des PR #1 à #15 : [rapport d'audit](audit-reprise-pr15.md#8-lot-4--résultats).
+Mesures, limites et protocole de recette : [rapport, section 9](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats).
 
 Tout ce qui suit est historique et décrit des versions antérieures.
 

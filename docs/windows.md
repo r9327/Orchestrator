@@ -97,6 +97,7 @@ par le modèle. Voir [configuration](configuration.md#ecc) et [audit](selective-
 puis `verifier` contrôle les CLI et les profils sans appel génératif.
 `lancer --lot 1` exécute le premier lot depuis un terminal, après confirmation des
 réglages de facturation. `lancer --lot tous --mode deux` compare avec Claude Code seul.
+`defaut` fait relire une erreur volontaire par la vraie IA de relecture, avec la même confirmation.
 Les reçus et réglages de l'essai restent séparés de l'installation normale. Les tests
 cachés jugent les deux résultats de la même façon. `bilan` affiche le tableau.
 
