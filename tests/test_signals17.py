@@ -129,3 +129,18 @@ class Order(unittest.TestCase):
         self.stream(limit_event("rejected", resetsAt=900), start=100, end=200)
         self.stream(dict(limit_event("allowed", resetsAt=900), written_at="1970-01-01T00:04:00Z"), start=150, end=250)
         self.assertEqual(self.state(), "allowed")
+
+    def test_real_claude_event_gives_each_window_counter(self):
+        # Shape recorded with Claude Code 2.1.358.
+        info = dict(resetsAt=900, overageStatus="rejected", overageDisabledReason="org_level_disabled",
+                    isUsingOverage=False, unifiedWindows=dict(
+                        five_hour=dict(utilization=0.17, resetsAt=900, status="allowed"),
+                        seven_day=dict(utilization=0.03, resetsAt=9000, status="allowed")))
+        rows = quota_sources.events("claude", [limit_event(**info)], 100)
+        self.assertEqual({row["window"]: (row["status"], row["used"], row["reset"]) for row in rows}, {
+            "overage_off": ("allowed", None, None), "seven_day": ("allowed", 3, 9000), "five_hour": ("allowed", 17, 900)})
+        for change, billing in ((dict(isUsingOverage=True), True), (dict(overageDisabledReason="out_of_credits"), False)):
+            windows = {row["window"]: row["status"] for row in quota_sources.events(
+                "claude", [limit_event(**dict(info, **change))], 100)}
+            self.assertNotIn("overage_off", windows)
+            self.assertEqual(windows.get("billing") == "rejected", billing)

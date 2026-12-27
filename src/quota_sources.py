@@ -22,6 +22,7 @@ CLAUDE_WINDOWS = {
     "seven_day_sonnet": (10080, "sonnet"),
 }
 STATUSES = ("allowed", "allowed_warning", "rejected")
+OVERAGE_OFF = "overage_off"
 
 
 class NativeReadError(RuntimeError):
@@ -141,8 +142,13 @@ def claude_event(info, observed):
     billing = info.get("overageEnabled", info.get("overage_enabled"))
     if type(billing) is bool:
         yield quota_window("subscription", "billing", observed, source, "rejected" if billing else "allowed")
-    elif info.get("overageStatus", info.get("overage_status")) in ("allowed", "allowed_warning"):
+    elif info.get("isUsingOverage") is True or info.get("overageStatus", info.get("overage_status")) in (
+            "allowed", "allowed_warning"):
         yield quota_window("subscription", "billing", observed, source, "rejected")
+    elif (info.get("overageStatus") == "rejected" and info.get("isUsingOverage") is False
+          and "credit" not in str(info.get("overageDisabledReason", "credit"))):
+        # The account itself refuses paid overflow. This never lifts a billing refusal.
+        yield quota_window("subscription", OVERAGE_OFF, observed, source, "allowed")
     if info.get("errorCode") == "credits_required":
         status = "rejected"
         if window == "overage":
@@ -153,8 +159,15 @@ def claude_event(info, observed):
     # clear it or refresh an earlier model- or window-specific observation.
     if window == "restriction" and status == "allowed":
         status = "unknown"
+    # Recent versions give one counter per window beside the window that triggered the event.
+    counters = info.get("unifiedWindows")
+    counters = counters if isinstance(counters, dict) else {}
+    for name, item in counters.items():
+        if name != window and identifier(name) and isinstance(item, dict) and item.get("status") in STATUSES:
+            yield from claude_event(dict(item, rateLimitType=name), observed)
     minutes, model = CLAUDE_WINDOWS.get(window, (None, None))
-    used = number(info.get("utilization"), 0, 1)
+    own = counters.get(window)
+    used = number(info.get("utilization", own.get("utilization") if isinstance(own, dict) else None), 0, 1)
     if status == "allowed" and used == 1:
         status = "unknown"
     reset = epoch(info.get("resetsAt", info.get("resets_at")))
