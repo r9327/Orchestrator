@@ -1924,7 +1924,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     check_ignored(run_git, root, config.get("paths", []))
     checks = validation.freeze(policy)
     validation_report = []
-    augmented = task + "\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits and checks."
+    augmented = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits. "
+                        "The orchestrator runs the approved checks after you: do not insist if a command is refused.")
     index = previous.get("index", 0)
     if "identity" not in previous:
         previous = {}

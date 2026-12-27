@@ -547,6 +547,14 @@ class AuditContext(test_lot2.Repository):
         self.assertIn("+yes", evidence["diff"])
         self.assertIn("Inspect the supplied diff", prompt)
 
+    def test_reviewer_knows_the_command_behind_each_result(self):
+        self.go()
+        prompt, evidence = self.evidence()
+        policy = json.loads(os.environ["ORCHESTRATOR_POLICY"])
+        self.assertEqual([test["argv"] for test in evidence["tests"]], policy["commands"])
+        self.assertEqual({test["exit_code"] for test in evidence["tests"]}, {0})
+        self.assertIn("Being unable to run them again is not a defect", prompt)
+
     def test_long_change_is_left_to_the_reviewer(self):
         with patch.object(c, "MAX_AUDIT_DIFF", 10):
             self.go()
