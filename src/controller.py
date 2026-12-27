@@ -57,6 +57,15 @@ def check_budget(task, policy):
                           minimum, advised, bridge.MAX_SESSION_AGENT_CALLS, advised, bridge.CONFIG_PATH))
 
 
+def hold_budget(task, policy, agents):
+    """Check the next calls and the minimum of the remaining batches before any is spent."""
+    remaining = len(policy.get("batches", [""])) - bridge.progress(task).get("index", 0) - 1
+    try:
+        bridge.ensure_agent_budget(task, agents + [agents[-1]] * (3 * remaining))
+    except ValueError as exc:
+        raise Blocked(str(exc)) from exc
+
+
 def capability_reason(lacking):
     return "Required capability unavailable or unverified: " + "; ".join(
         agent + " " + ", ".join(keys) for agent, keys in lacking.items())
@@ -73,14 +82,7 @@ def plan(task, roles, objective):
         inline = short_plan(policy) and roles["mode"] == "pair"
         key = bridge.fingerprint([objective, context, state["identity"], evidence, inline, criteria])
         cached = state.get("plan_key") == key
-        remaining = len(policy.get("batches", [""])) - state.get("index", 0) - 1
-        planned = [roles["worker"], roles["lead"]] + [roles["lead"]] * (3 * remaining)
-        if not (cached or inline):
-            planned.append(roles["lead"])
-        try:
-            bridge.ensure_agent_budget(task, planned)
-        except ValueError as exc:
-            raise Blocked(str(exc)) from exc
+        hold_budget(task, policy, [roles["worker"], roles["lead"]] + [roles["lead"]] * (not (cached or inline)))
         if cached:
             return state["plan"]
         prompt = "Plan read-only. Short plan only, 2500 characters at most. No secrets or delegation.\n" + objective + "\n" + context
@@ -285,6 +287,8 @@ def review(task, roles, objective):
                   + json.dumps(dict(tree=tree, status="PASS or FAIL", findings="",
                                     evidence={area: "file.py: what was checked" for area in AUDIT_AREAS}))
                   + "\n" + json.dumps(evidence, separators=(",", ":")))
+        # Also keeps this lot uncommitted when the following ones could not be finished.
+        hold_budget(task, policy, [reviewer])
         result = research(reviewer, prompt, cwd, task)
         if bridge.snapshot(bridge.git, cwd, state["base"], state["branch"]) != tree:
             raise Blocked("Audit modified checkout")

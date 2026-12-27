@@ -281,8 +281,8 @@ def _agent_budget(task_id, agents, *, reserve, path=None):
             calls_reserved, agent_names = 0, Counter()
         if calls_reserved + len(agents) > MAX_SESSION_AGENT_CALLS:
             raise ValueError("task {!r} has used {}/{} agent calls; this request needs {} more. No agents were started. "
-                             "Raise max_task_calls in {} to continue.".format(
-                task_id, calls_reserved, MAX_SESSION_AGENT_CALLS, len(agents), CONFIG_PATH))
+                             "Raise max_task_calls to {} in {} to continue.".format(
+                task_id, calls_reserved, MAX_SESSION_AGENT_CALLS, len(agents), calls_reserved + len(agents), CONFIG_PATH))
         combined_agents = agent_names + Counter(agents)
         if len(combined_agents) > MAX_SESSION_PEERS:
             raise ValueError("task {!r} already involves {} distinct peer agents; the limit is {}. No agents were started.".format(
@@ -1324,6 +1324,39 @@ def check_paths(paths, policy):
             raise RuntimeError("Protected validation path, secret or artifact changed")
 
 
+def scope_paths(policy, objective):
+    """Choose the files that the objective names inside the approved perimeter.
+
+    The perimeter lists exact files and folders ending with a slash. Only the text decides, so a resumed
+    task gets the same files. Nothing is guessed: an unnamed file is not authorized.
+    """
+    perimeter = policy.get("perimeter")
+    if (not isinstance(perimeter, list) or not perimeter or policy.get("paths")
+            or not all(isinstance(p, str) and re.fullmatch(r"(?!/)[^\\:*?\[\]]+", p)
+                       and not {"", ".", ".."} & set(p.removesuffix("/").split("/")) for p in perimeter)):
+        raise ValueError("perimeter must list files or folders such as \"src/\", without wildcards, and replaces paths")
+    folders = tuple(p for p in perimeter if p.endswith("/"))
+    found, outside = set(), set()
+    for word in re.findall(r"""[^\s"'`<>()\[\]{},;«»]+""", objective):
+        if "://" in word:
+            continue
+        name = re.sub(r"(:\d+)*[.:!?]*$", "", word).replace("\\", "/").removeprefix("./")
+        parts = name.split("/")
+        if name in perimeter and name not in folders:
+            found.add(name)
+        elif "." in parts[-1] and len(parts) > 1:
+            clean = not {"", ".", ".."} & set(parts)
+            (found if clean and name.startswith(folders) else outside).add(name)
+    if outside:
+        raise ValueError("Outside the approved perimeter: {}. Remove it from the objective, or add it to \"perimeter\" "
+                         "in the policy after review. No agents were started.".format(", ".join(sorted(outside))))
+    if not found:
+        raise ValueError("The objective names no file of the approved perimeter ({}). Write the path of each file to "
+                         "change. No agents were started.".format(", ".join(perimeter)))
+    check_paths(found, policy)
+    return sorted(found)
+
+
 def check_ignored(run_git, root, paths):
     ignored = run_git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
     for item in filter(None, ignored.split("\0")):
@@ -1648,6 +1681,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     source_branch, policy = approved_policy(root, acceptance_commands)
     base = clean_head(run_git, root, source_branch)
     config = json.loads(policy)
+    if "perimeter" in config and not config.get("paths"):
+        config["paths"] = scope_paths(config, task)
     check_ignored(run_git, root, config.get("paths", []))
     checks = validation.freeze(policy)
     validation_report = []

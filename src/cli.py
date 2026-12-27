@@ -26,6 +26,30 @@ def cause(exc):
     return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
 
 
+def resume_command(task, opts):
+    """Return the exact command that continues a saved task. The objective is never repeated."""
+    options = [("Resume", task)] + [(name, getattr(opts, name.lower())) for name in ("Repo", "Branch", "Policy")]
+    options += [("PolicyHash", opts.policy_hash), ("Prompt", "SAME OBJECTIVE")]
+    options = [(name, str(value).replace("'", "''")) for name, value in options if value]
+    if os.name == "nt":
+        script = str(Path(__file__).resolve().parents[1] / "Orchestrator.ps1").replace("'", "''")
+        return "& '%s' " % script + " ".join("-%s '%s'" % option for option in options)
+    names = {"PolicyHash": "policy-hash"}
+    return "python -B -m src.cli " + " ".join(
+        "--%s '%s'" % (names.get(name, name.lower()), value) for name, value in options)
+
+
+def stopped(task, opts, **details):
+    """Report why the work stopped, the saved phase and how to continue."""
+    status = summary(task)
+    report = dict(task=task, **details, status=status)
+    if status:
+        report["phase"] = status.get("phase", "preflight")
+        if report["phase"] not in ("blocked", "abandoned"):
+            report["resume"] = resume_command(task, opts)
+    print(json.dumps(report), file=sys.stderr)
+
+
 def summary(task):
     from . import agent_orchestrator as bridge, routing
     path = Path(bridge.USAGE_DB)
@@ -85,6 +109,8 @@ def main(args=None):
             parser.error("Provide --policy or ORCHESTRATOR_POLICY")
         policy = json.loads(raw)
         root = os.path.realpath(opts.repo or policy["repo"])
+        if "perimeter" in policy:
+            policy["paths"] = bridge.scope_paths(policy, "\n".join([opts.prompt or "", *policy.get("batches", [])]))
         policy["report_progress"] = True
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy, sort_keys=True)
         os.environ["ORCHESTRATOR_REPO"] = root
@@ -120,7 +146,7 @@ def main(args=None):
                               cli=installed, ecc=ecc,
                               authentication="NOT_RUN", budget=bridge.MAX_SESSION_AGENT_CALLS,
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy))),
-                              capabilities=found,
+                              capabilities=found, paths=policy["paths"],
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
             controller.check_budget(task, policy)
@@ -138,12 +164,11 @@ def main(args=None):
         return 0 if not policy.get("publish") or state.get("ci") == "PASS" else 3
     except KeyboardInterrupt:
         bridge.stop_active_children()
+        stopped(task, opts, reason="Interrupted")
         return 130
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error,
             bridge.subprocess.TimeoutExpired) as exc:
-        print(json.dumps(dict(task=task, error=type(exc).__name__,
-                              reason=cause(exc),
-                              status=summary(task))), file=sys.stderr)
+        stopped(task, opts, error=type(exc).__name__, reason=cause(exc))
         return 3
 
 

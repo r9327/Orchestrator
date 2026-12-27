@@ -1,4 +1,6 @@
 """Second hardening lot: budget, evidence outside Git, graphs, checks, capabilities, audit and scope."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -9,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from src import controller as c
-from src import capabilities, routing, validation
+from src import capabilities, cli, routing, validation
 import test_controller
 
 b = c.bridge
@@ -376,6 +378,114 @@ class Audit(Repository):
         self.assertTrue(c.audit_passed(state))
         self.assertFalse(c.audit_passed(state, dict(independent=True)))
         self.assertFalse(c.audit_passed(dict(state, planning="inline")))
+
+
+class Scope(Repository):
+    """A15: one approved profile for several objectives, with an exact reason and next step."""
+
+    def setUp(self):
+        super().setUp()
+        self.profile = Path(self.repo).parent / "it's a profile.json"
+        self.target = "src/a.py"
+        self.asked = []
+        audit = b.execute.side_effect
+
+        def fake(agent, prompt, mode, cwd, *args, **kwargs):
+            if mode == "research":
+                code, text, *rest = audit(agent, prompt, mode, cwd, *args, **kwargs)
+                return code, text.replace("answer checked", self.target + " checked"), *rest
+            test_controller.record_launch(agent, args, kwargs)
+            self.asked.append(prompt)
+            Path(cwd, "src").mkdir(exist_ok=True)
+            Path(cwd, self.target).write_text("new")
+            return 0, "done", False, {}, True
+        self.enterContext(patch.object(b, "execute", side_effect=fake))
+        self.policy.pop("paths")
+        self.policy.update(perimeter=["src/", "setup.cfg"], commands=[[sys.executable, "--version"]])
+
+    def cli(self, prompt, *extra, **changes):
+        self.profile.write_text(json.dumps(dict(self.policy, **changes)))
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            code = cli.main(["--policy", str(self.profile), "--prompt", prompt, *extra])
+        out, err = ([json.loads(line) for line in text.getvalue().splitlines() if line.startswith("{")]
+                    for text in (out, err))
+        return code, out, err[-1] if err else {}
+
+    def test_two_objectives_share_one_profile(self):
+        for name in ("src/a.py", "src/deep/../b.py", "src/b.py"):
+            self.target = name.replace("deep/../", "")
+            code, out, err = self.cli("Corrige l'erreur de `%s:12`." % name)
+            if ".." in name:
+                self.assertEqual((code, len(self.asked)), (3, 1))
+                self.assertIn("Outside the approved perimeter: src/deep/../b.py", err["reason"])
+            else:
+                self.assertEqual((code, out[0]["paths"]), (0, [name]), err)
+
+    def test_edit_outside_the_named_file_is_refused(self):
+        self.target = "src/other.py"
+        code, _, err = self.cli("Fix src/a.py")
+        self.assertEqual(code, 3)
+        self.assertIn("Scope changed", err["reason"])
+
+    def test_refusals_say_what_to_change_and_start_nothing(self):
+        for prompt, changes, reason in (
+                ("Fix src/a.py and lib/b.py", {}, "Outside the approved perimeter: lib/b.py"),
+                ("Fix the rounding", {}, "names no file of the approved perimeter (src/, setup.cfg)"),
+                ("Fix src/a.py", dict(batches=["src/a.py", "docs/x.md"]), "docs/x.md"),
+                ("Fix src/.env.local", {}, "Protected"),
+                ("Fix src/a.py", dict(perimeter=["*"]), "without wildcards"),
+                ("Fix src/a.py", dict(perimeter=["../x/"]), "without wildcards"),
+                ("Fix src/a.py", dict(paths=["src/a.py"]), "replaces paths")):
+            with self.subTest(reason):
+                code, _, err = self.cli(prompt, **changes)
+                self.assertEqual(code, 3)
+                self.assertIn(reason, err["reason"])
+                self.assertNotIn("resume", err)
+        self.assertEqual((self.asked, self.calls), ([], []))
+
+    def test_addresses_and_context_words_are_not_paths(self):
+        found = b.scope_paths(self.policy, "See https://site.org/src/z.py and HTTP/1 in src: update setup.cfg, v1.2")
+        self.assertEqual(found, ["setup.cfg"])
+
+    def test_bridge_applies_the_perimeter_too(self):
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+        with self.assertRaisesRegex(ValueError, "Outside the approved perimeter"):
+            b.implement("codex", "Fix lib/a.py", self.repo, None, "ticket", "chat",
+                        acceptance_commands=self.policy["commands"])
+        self.assertEqual(self.asked, [])
+
+    def test_unavailable_audit_gives_phase_and_working_command(self):
+        with patch.object(c, "review_provider", return_value=None):
+            code, _, err = self.cli("Fix src/a.py", "--repo", self.repo)
+        self.assertEqual((code, err["phase"]), (3, "validated"))
+        self.assertIn("No eligible reviewer", err["reason"])
+        self.assertIn(err["task"], err["resume"])
+        self.assertIn("it''s a profile.json", err["resume"])
+        self.assertNotIn("src/a.py", err["resume"])
+        self.assertEqual(self.cli("Fix src/a.py", "--repo", self.repo, "--resume", err["task"])[0], 0)
+        self.assertEqual(len(self.asked), 1)
+
+
+class BatchBudget(Repository):
+    """A15: a lot is not committed when the following ones can no longer be finished."""
+
+    def test_audit_keeps_the_calls_of_the_next_batch(self):
+        self.sync(batches=["one", "two"])
+        self.answers = ["yes", "yes\n"]
+        real = c.review
+        def spend(task, *args):
+            if b.progress(task).get("index", 0) == 0 and not getattr(self, "spent", False):
+                self.spent = True
+                b.reserve_agent_calls(task, ["claude"])
+            return real(task, *args)
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 6), patch.object(c, "review", side_effect=spend):
+            with self.assertRaisesRegex(c.Blocked, "Raise max_task_calls to 7"):
+                self.go()
+        state = b.progress("ticket")
+        self.assertEqual((state["phase"], self.calls), ("validated", ["research", "implement"]))
+        self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 7):
+            self.assertEqual(self.go()["index"], 1)
 
 
 if __name__ == "__main__":
