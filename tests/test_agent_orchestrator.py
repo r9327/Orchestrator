@@ -21,11 +21,12 @@ class CommandTests(unittest.TestCase):
         agents["codex"] = dict(agents["codex"], preferred_models={"research": "gpt-6.1-terra", "implement": "gpt-6-luna"})
         with mock.patch.object(bridge, "AGENTS", agents):
             with mock.patch.object(bridge, "PROFILES", {"native": {"models": {}}}):
-                with mock.patch.object(bridge, "agent_binary", return_value="/bin/codex"):
+                with mock.patch.object(bridge, "agent_binary", return_value="/bin/codex"), \
+                        mock.patch.object(bridge, "personal_mcp_off", return_value=[]):
                     research = bridge.cli_command("codex", "inspect this", "research")
                     implementation = bridge.cli_command("codex", "edit this", "implement")
-        self.assertEqual(research, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", *bridge.CODEX_MINIMAL, "--json", "--model", "gpt-6.1-terra", "--", "inspect this"])
-        self.assertEqual(implementation, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", *bridge.CODEX_MINIMAL, "--json", "--model", "gpt-6-luna", "--", "edit this"])
+        self.assertEqual(research, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", *bridge.CODEX_MINIMAL[:-1], "--json", "--model", "gpt-6.1-terra", "--", "inspect this"])
+        self.assertEqual(implementation, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", *bridge.CODEX_MINIMAL[:-1], "--json", "--model", "gpt-6-luna", "--", "edit this"])
 
     def test_agy_receives_prompt_as_print_value(self):
         agents = dict(bridge.AGENTS)

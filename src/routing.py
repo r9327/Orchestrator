@@ -160,7 +160,7 @@ def _rejection(observed, reset=None, window="unscoped"):
                 used=None, reset=reset, model=None, observed=observed, source="execution")
 
 
-def observe(agent, code, output, events=None, started=None, model=None):
+def observe(agent, code, output, events=None, started=None, model=None, substituted=False):
     now = time.time()
     # Without a date in the event, a permission counts from the start of the call and a
     # refusal from its end. If another stream overlapped, the refusal therefore wins.
@@ -173,8 +173,8 @@ def observe(agent, code, output, events=None, started=None, model=None):
         record(agent, "billing", now=now)
         return "billing"
     errors = provider_errors(output, events) if code else ""
-    if model and MODEL_TEXT.search(errors.lower()):
-        # Only this model is refused. The other approved choices stay usable.
+    if model and (substituted or MODEL_TEXT.search(errors.lower())):
+        # Only this model is refused or replaced. The other approved choices stay usable.
         quota_state.save(agent, [*windows, dict(_rejection(now, window="model:" + model), group="model", model=model)],
                          snapshot_started=started)
         return "model"
@@ -420,11 +420,12 @@ def _keeps_reserve(agent, model, now, rows):
     return not tight, max(tight) if tight and all(tight) else None
 
 
-def choose(root, task_id, independent=False, now=None, authors=(), unable=(), profile=None, phases=None, reserve=False):
+def choose(root, task_id, independent=False, now=None, authors=(), unable=(), profile=None, phases=None, audit=None):
     """Pick a safe pair or rescue route using shared evidence and approved models.
 
     unable lists the agents that lack a required capability in the current checkout.
-    phases names the work of each mode. reserve keeps a margin for the audit that must follow.
+    phases names the work of each mode. audit names the audit phase that must follow this work:
+    its own model must then be usable, with a margin, before anything is written.
     """
     phases = phases or {}
     models = {}
@@ -443,9 +444,12 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=(), pr
             models[agent + " " + mode] = " ".join(filter(None, (model or "CLI default", effort)))
             reason, retry, used, warning = (_windows(agent, model, now, rows) if technical == "ready"
                                             else (technical, None, None, False))
-            if reserve and mode == "research" and reason == "ready":
+            if audit and mode == "research" and reason == "ready":
+                model, effort = usable(agent, bridge.model_options(agent, profile, mode, audit), rows, now)
+                models[agent + " audit"] = " ".join(filter(None, (model or "CLI default", effort)))
+                reason, retry, _, _ = _windows(agent, model, now, rows)
                 enough, reset = _keeps_reserve(agent, model, now, rows)
-                if not enough:
+                if reason == "ready" and not enough:
                     reason, retry = "audit_reserve", reset
             by_role[agent, mode] = reason, retry or _next_reading(agent, reason, rows, now), used, warning
     workers = [a for a in AGENTS if by_role[a, "implement"][0] == "ready"]

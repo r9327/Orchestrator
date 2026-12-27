@@ -410,9 +410,7 @@ class Launch(unittest.TestCase):
         self.assertEqual((details["observed_model"], details["observed_effort"], details["effort"]),
                          ("claude-sonnet-5-6", None, "medium"))
         self.assertEqual(details["loaded"], dict(tools=2, mcp_servers=0, skills=0, plugins=0))
-        self.assertNotIn("substituted", details)
-        _, _, details = self.run_cli("claude", dict(init, model="claude-opus-4-8"), done)
-        self.assertTrue(details["substituted"])
+        self.assertIsNone(details["substitute"])
         report = b.usage_report({"task_id": "t"})
         self.assertIn("effort medium requested, applied unknown", report)
         self.assertIn("loaded 2 tools, 0 mcp_servers", report)
@@ -423,6 +421,40 @@ class Launch(unittest.TestCase):
                 patch.object(b, "run_local", return_value=(0, "", "")) as run:
             b.execute("claude", "x", "research", self.root, 9, "economical", "t")
         self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", run.call_args.kwargs["env"])
+
+    def test_unapproved_model_stops_the_call(self):
+        init = dict(type="system", subtype="init", model="claude-sonnet-5-6")
+        later = dict(type="assistant", message=dict(model="claude-opus-5-6", content=[]))
+        done = dict(type="result", subtype="success", result="ok")
+        for number, (events, pause) in enumerate((
+                ([dict(init, model="claude-opus-5-6")], 40), ([init, later], 40), ([init, later, done], 0))):
+            with self.subTest(number), patch.object(b, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
+                started = time.monotonic()
+                result, _, details = self.run_cli("claude", *events, pause=pause)
+                self.assertLess(time.monotonic() - started, 20)
+                self.assertNotEqual(result[0], 0)
+                self.assertIn("claude-opus-5-6 answered instead of the approved sonnet", result[1])
+                self.assertEqual(details["substitute"], "claude-opus-5-6")
+                self.assertEqual(routing.check("claude", "sonnet")[0], "model")
+                self.assertEqual(routing.check("claude", "opus")[0], "ready")
+
+    def test_same_model_under_another_name_is_accepted(self):
+        for asked, seen in (("sonnet", "claude-sonnet-5-6"), ("sonnet", "claude-sonnet-5-6[1m]"), ("claude-opus-5-6", "claude-opus-5-6"),
+                            ("claude-opus-5-6[1m]", "claude-opus-5-6-20261101"), ("best", "claude-opus-5-6"), ("", "claude-haiku-5-5")):
+            self.assertIsNone(b.substitute(asked, {seen}), (asked, seen))
+        for asked, seen in (("claude-opus-5", "claude-opus-5-6"), ("sonnet", "claude-haiku-5-5"), ("opus", "gpt-6")):
+            self.assertEqual(b.substitute(asked, {seen}), seen)
+
+    def test_personal_codex_servers_are_off_for_the_call_only(self):
+        config = Path(self.root, "config.toml")
+        config.write_text('[mcp_servers.alpha]\ncommand = "a"\n[mcp_servers.beta]\ncommand = "b"\n')
+        before = config.read_bytes()
+        with patch.object(b, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
+            command = b.cli_command("codex", "x", "research")
+        self.assertIn("mcp_servers.alpha.enabled=false", command)
+        self.assertIn("mcp_servers.beta.enabled=false", command)
+        self.assertNotIn("{personal_mcp_off}", command)
+        self.assertEqual(config.read_bytes(), before)
 
     def test_paid_usage_stops_the_running_call(self):
         for number, event in enumerate((limit_event(1, isUsingOverage=True),
@@ -474,12 +506,27 @@ class Reserve(unittest.TestCase):
     def test_margin_before_development_only(self):
         window = test_routing.window
         routing.quota_state.save("codex", [window("week", used=96, reset=900)])
-        roles = routing.choose(self.root, "task", True, 101, reserve=True)
+        roles = routing.choose(self.root, "task", True, 101, audit="audit")
         self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("audit_reserve", "codex"))
         self.assertEqual(routing.choose(self.root, "task", False, 102)["availability"]["codex"], "ready")
         routing.quota_state.save("claude", [window("week", used=97, reset=800)])
-        roles = routing.choose(self.root, "task", False, 103, reserve=True)
+        roles = routing.choose(self.root, "task", False, 103, audit="audit")
         self.assertEqual((roles["mode"], roles["retry_at"]), ("blocked", 800))
+
+
+    def test_margin_is_the_one_of_the_audit_model(self):
+        window = test_routing.window
+        phases = {"plan": {"claude": [["sonnet", "medium"]]}, "audit": {"claude": [["opus", "medium"]]},
+                  "critical_audit": {"claude": [["sonnet", "medium"]]}}
+        for number, (row, reason) in enumerate(((window("seven_day_opus", used=97, reset=900, model="opus"), "audit_reserve"),
+                              (window("seven_day_opus", status="rejected", reset=900, model="opus"), "quota"),
+                              (window("seven_day_sonnet", used=97, reset=900, model="sonnet"), "ready"))):
+            with self.subTest(reason), patch.dict(b.PROFILES, mine=dict(phases=phases)), \
+                    patch.object(b, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
+                routing.quota_state.save("claude", [row])
+                roles = routing.choose(self.root, "task", False, 101, profile="mine", audit="audit")
+                self.assertEqual(roles["availability"]["claude"], reason)
+                self.assertEqual(roles["models"]["claude audit"], "opus medium")
 
 
 class AuditContext(test_lot2.Repository):

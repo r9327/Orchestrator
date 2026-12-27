@@ -51,11 +51,12 @@ MCP_STDOUT_LOCK = threading.Lock()
 
 # Optional extensions stay installed, but a delegated call does not load them. The personal
 # settings are never written. Override "args" in config.json to load more.
+# {personal_mcp_off} turns off each MCP server of the personal Codex settings for this call only.
 CODEX_MINIMAL = [part for setting in (
     "agents.enabled=false", "skills.include_instructions=false", "skills.bundled.enabled=false",
     "features.plugins=false", "features.apps=false", "features.memories=false", "features.hooks=false",
     "features.image_generation=false", "features.goals=false", "features.fast_mode=false",
-    'service_tier="default"') for part in ("-c", setting)]
+    'service_tier="default"') for part in ("-c", setting)] + ["{personal_mcp_off}"]
 CLAUDE_MINIMAL = ["--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
                   "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false}',
                   "--disallowedTools", "Agent"]
@@ -741,6 +742,16 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
     return records, passed, "".join(outputs)[-MAX_ACCEPTANCE_OUTPUT:]
 
 
+def personal_mcp_off():
+    """Codex has no option that ignores all its MCP servers, but each one can be turned off by name."""
+    from . import capabilities, quota_state
+    variable, default = quota_state.PROFILES["codex"]
+    folder = os.environ.get(variable) or os.path.join(os.path.expanduser("~"), default)
+    servers = capabilities.read_config(Path(folder, "config.toml")).get("mcp_servers", {})
+    return [part for name in sorted(servers) if re.fullmatch(r"[\w-]+", name)
+            for part in ("-c", "mcp_servers.{}.enabled=false".format(name))]
+
+
 def cli_command(agent, task, mode, profile=None, option=None):
     if agent not in available_agents():
         raise ValueError("unknown agent: {}".format(agent))
@@ -752,6 +763,9 @@ def cli_command(agent, task, mode, profile=None, option=None):
     def expand(parts):
         values = []
         for part in parts:
+            if part == "{personal_mcp_off}":
+                values.extend(personal_mcp_off())
+                continue
             value = str(part).replace("{task}", task).replace("{model}", model).replace("{effort}", effort).replace("{agent}", agent).replace("{mode}", mode)
             values.append(value)
         return values
@@ -1028,6 +1042,8 @@ def detail_texts(details):
     texts = ["phase {}".format(details["phase"]),
              "observed model {}".format(details["observed_model"] or "unknown"),
              "effort {} requested, applied unknown".format(details["effort"] or "CLI default")]
+    if details.get("substitute"):
+        texts.append("stopped, unapproved model {}".format(details["substitute"]))
     if details.get("loaded"):
         texts.append("loaded " + ", ".join("{} {}".format(count, key) for key, count in details["loaded"].items()))
     texts.extend("quota {} {} -> {} ({})".format(
@@ -1103,6 +1119,26 @@ def usage_report(args):
     report.append("Pass a task_id to inspect its individual calls. Records are stored locally at {}.".format(USAGE_DB))
     return "\n".join(report)
 
+def answering_models(event):
+    """Models that a Claude event names as the author of the answers."""
+    message = event.get("message") if event.get("type") == "assistant" else None
+    named = [event.get("model") if event.get("subtype") == "init" else None,
+             message.get("model") if isinstance(message, dict) else None]
+    return [model for model in named if isinstance(model, str) and model and model != "<synthetic>"]
+
+
+def substitute(requested, observed):
+    """Name an observed model that is not the approved one. An alias of unknown meaning proves nothing."""
+    requested = (requested or "").lower().split("[")[0]
+    if requested in ("opus", "sonnet", "haiku", "fable"):
+        same = re.compile(r"(?:.*[-.])?{}(?:[-@\[].*)?".format(requested))
+    elif requested.startswith("claude-"):
+        same = re.compile(re.escape(requested) + r"(?:[-@]\d{8})?(?:\[.*\])?")
+    else:
+        return None
+    return next((model for model in sorted(observed) if not same.fullmatch(model.lower())), None)
+
+
 class EventStream:
     """Decode a CLI event stream once, as it arrives, in bounded memory.
 
@@ -1119,6 +1155,7 @@ class EventStream:
         self.count = self.size = 0
         self.recent = deque()
         self.kept = {}
+        self.models = set()
 
     def feed(self, chunk):
         with self.lock:
@@ -1145,6 +1182,7 @@ class EventStream:
         except (ValueError, RecursionError):
             return
         self.count += 1
+        self.models.update(answering_models(event))
         self.recent.append((self.count, len(raw), event))
         self.size += len(raw)
         while self.size > self.max_bytes:
@@ -1273,9 +1311,6 @@ def call_facts(events, model, effort):
                  billing=init.get("apiKeySource"),
                  loaded={key: len(init[key]) for key in ("tools", "mcp_servers", "skills", "plugins", "agents")
                          if isinstance(init.get(key), list)} or None)
-    if model and observed and model.lower() not in observed.lower():
-        facts["substituted"] = True
-        print("The CLI answered with {} instead of {}".format(observed, model), file=sys.stderr)
     return facts
 
 
@@ -1318,7 +1353,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
 
     def observe(chunk):
         stream.feed(chunk)
-        return agent == "claude" and quota_sources.paid(stream.essentials())
+        return agent == "claude" and (quota_sources.paid(stream.essentials()) or substitute(model, stream.models))
     # This variable would silently replace the approved effort.
     clean = dict(env={k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_EFFORT_LEVEL"}) if (
         effort and "CLAUDE_CODE_EFFORT_LEVEL" in os.environ) else {}
@@ -1342,12 +1377,18 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         raise
     events = stream.events() or json_events(output)
     code = agent_exit_status(agent, code, output, events)
+    other = substitute(model, stream.models or {name for event in events for name in answering_models(event)}
+                       ) if agent == "claude" else None
+    if other:
+        code, output, events = code or 1, "Stopped: {} answered instead of the approved {}".format(other, model), [
+            event for event in events if event.get("type") != "result"]
     expired = code and any(m in output.lower() for m in (
         "session not found", "no conversation found", "thread not found"))
     provider_issue = None
     if agent in routing.AGENTS and code != 130 and not expired:
-        provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model)
-    details = dict(phase=phase or mode, choice=options.index(option) + 1, **call_facts(events, model, effort),
+        provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
+                                         substituted=bool(other))
+    details = dict(phase=phase or mode, choice=options.index(option) + 1, substitute=other, **call_facts(events, model, effort),
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
         session = observed_session(agent, output, events) or checkpoint.get("session")
@@ -1377,13 +1418,18 @@ def git(path, *args, request_id=None, cancel_event=None):
 def repo_root(path):
     return git(path, "rev-parse", "--show-toplevel").strip()
 
+def requested_profile(args):
+    profile = args.get("profile")
+    if profile is not None and profile not in PROFILES:
+        raise ValueError("unknown model profile: {}".format(profile))
+    return profile
+
+
 def consult(args, request_id=None, cancel_event=None):
     task, path = validate_args(args)
     task_id = required_task_id(args)
     session_id = required_session_id(args)
-    profile = args.get("profile")
-    if profile is not None and profile not in PROFILES:
-        raise ValueError("unknown model profile: {}".format(profile))
+    profile = requested_profile(args)
     agents = args.get("agents")
     if not isinstance(agents, list) or len(agents) < 2 or len(agents) > MAX_CONSULTANTS:
         raise ValueError("agents must contain two or three distinct names")
@@ -2099,15 +2145,13 @@ def call_tool(name, args, request_id=None, cancel_event=None):
         return record_outcome(args)
     if cancel_event is not None and cancel_event.is_set():
         return text_result("Cancelled before agent launch.", True)
-    task, path = validate_args(args)
     if name == "consult_agents":
         return consult(args, request_id, cancel_event)
+    task, path = validate_args(args)
     agent, mode = args.get("agent"), args.get("mode")
     if agent not in available_agents() or mode not in ("research", "implement"):
         raise ValueError("select an agent and mode research or implement")
-    profile = args.get("profile")
-    if profile is not None and profile not in PROFILES:
-        raise ValueError("unknown model profile: {}".format(profile))
+    profile = requested_profile(args)
     if mode == "implement":
         task_id = required_task_id(args)
         session_id = required_session_id(args)

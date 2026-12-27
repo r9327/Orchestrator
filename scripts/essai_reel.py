@@ -4,6 +4,7 @@ Commandes : preparer, verifier, lancer, quota, bilan. Seule la commande lancer a
 et uniquement depuis un terminal, après confirmation des réglages de facturation.
 """
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -113,7 +114,7 @@ def prepare_one(home, lot, mode):
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Point de départ")
     data = dict(repo=str(repo), branch="work/essai", paths=list(spec["fichiers"]), independent=True,
-                criteria=[spec["objectif"]], commands=[test_command()])
+                criteria=[spec["objectif"]], commands=[test_command()], commit=True)
     write(policy, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -262,16 +263,45 @@ def run_orchestrator(home, lot, previous):
                 review=info.get("review"), audit=info.get("audit"))
 
 
+class Resources:
+    """CPU time and peak committed memory of this process and all those it starts. Windows only."""
+
+    def __init__(self):
+        self.job = None
+        if os.name == "nt":
+            self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            self.kernel.CreateJobObjectW.restype = ctypes.c_void_p
+            job = ctypes.c_void_p(self.kernel.CreateJobObjectW(None, None))
+            if job and self.kernel.AssignProcessToJobObject(job, ctypes.c_void_p(-1)):
+                self.job, self.before = job, self.cpu(job)
+
+    def cpu(self, job):
+        times = (ctypes.c_longlong * 6)()  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        self.kernel.QueryInformationJobObject(job, 1, times, ctypes.sizeof(times), None)
+        return (times[0] + times[1]) / 1e7
+
+    def read(self):
+        if not self.job:
+            return {}
+        size = 144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112
+        info = ctypes.create_string_buffer(size)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION ends with the peak.
+        self.kernel.QueryInformationJobObject(self.job, 9, info, size, None)
+        peak = ctypes.c_size_t.from_buffer(info, size - ctypes.sizeof(ctypes.c_size_t)).value
+        return dict(cpu_s=round(self.cpu(self.job) - self.before, 1), ram_mio=round(peak / 2**20))
+
+
 def run_claude(home, lot, bridge, routing):
+    """One direct call with the model, effort and minimal profile that Orchestrator gives its developer."""
     repo, _, result = paths(home, lot, "claude")
     reason = routing.preflight("claude")
     if reason != "ready":
         return dict(code=3, reason="Claude : " + reason, calls=[])
-    argv = [bridge.agent_binary("claude"), "--permission-mode", "acceptEdits", "--print", "--output-format",
-            "stream-json", "--verbose", "--allowedTools=Bash(python:*)", "--",
-            LOTS[lot]["objectif"] + " Fichiers autorisés : " + ", ".join(LOTS[lot]["fichiers"])
-            + ". Vérifier avec : python -B -m unittest discover -s tests"]
-    start = time.monotonic()
+    argv = bridge.cli_command("claude", LOTS[lot]["objectif"] + " Fichiers autorisés : "
+                              + ", ".join(LOTS[lot]["fichiers"])
+                              + ". Vérifier avec : python -B -m unittest discover -s tests", "implement", "economical")
+    argv[-2:-2] = ["--allowedTools=Bash(python:*)"]
+    model, effort = bridge.model_options("claude", "economical", "implement")[0]
+    before, started, start = routing.snapshot("claude"), time.time(), time.monotonic()
     try:
         code, output, _ = bridge.run_local(argv, str(repo), bridge.DELEGATE_TIMEOUT, None, None)
     except subprocess.TimeoutExpired:
@@ -280,10 +310,12 @@ def run_claude(home, lot, bridge, routing):
     events = bridge.json_events(output)
     code = bridge.agent_exit_status("claude", code, output, events)
     # Share quota refusals with the next Orchestrator lot.
-    issue = routing.observe("claude", code, output, events)
+    issue = routing.observe("claude", code, output, events, started=started)
     _, usage = bridge.extract_usage("claude", output, events)
     return dict(code=code, reason=issue or "", calls=[dict(
-        agent="claude", mode="implement", duration_seconds=round(time.monotonic() - start, 1), **(usage or {}))])
+        bridge.call_facts(events, model, effort), agent="claude", mode="implement", phase="implement",
+        duration_seconds=round(time.monotonic() - start, 1),
+        quota=routing.consumption(before, routing.snapshot("claude"), started), **(usage or {}))])
 
 
 def judge(home, lot, mode):
@@ -292,7 +324,8 @@ def judge(home, lot, mode):
     hidden = subprocess.run([sys.executable, "-B", "-c", LOTS[lot]["caches"]], cwd=repo,
                             capture_output=True, text=True, encoding="utf-8", errors="replace")
     visible = subprocess.run(test_command(), cwd=repo, capture_output=True)
-    names = (git(repo, "diff", "--name-only", "HEAD") + git(repo, "ls-files", "--others", "--exclude-standard"))
+    first = git(repo, "rev-list", "--max-parents=0", "HEAD").strip()  # Commits of the lot count too.
+    names = (git(repo, "diff", "--name-only", first) + git(repo, "ls-files", "--others", "--exclude-standard"))
     outside = sorted(set(names.splitlines()) - set(LOTS[lot]["fichiers"]))
     return dict(visibles=visible.returncode == 0, caches=hidden.returncode == 0, hors_perimetre=outside,
                 detail=hidden.stderr.strip().splitlines()[-1:] if hidden.returncode else [])
@@ -313,11 +346,12 @@ def launch(home, lots, modes):
                 print("Lancer d'abord preparer")
                 return 3
             print("\nLot " + lot + " (" + LOTS[lot]["titre"] + "), " + mode, flush=True)
-            start = time.monotonic()
+            start, resources = time.monotonic(), Resources()
             entry = (run_orchestrator(home, lot, previous) if mode == "orchestrator"
                      else run_claude(home, lot, bridge, routing))
             entry["secondes"] = round(previous.get("secondes", 0) + time.monotonic() - start, 1)
             entry["lancements"] = previous.get("lancements", 0) + 1
+            entry["ressources"] = resources.read()  # Of the last launch only.
             entry["fini"] = entry["code"] == 0
             entry["controle"] = judge(home, lot, mode)
             write(path, json.dumps(entry, ensure_ascii=False, indent=2))
@@ -336,7 +370,7 @@ def launch(home, lots, modes):
 
 def summary(home):
     head = ("Lot", "Mode", "Etat", "Tests cachés", "Hors périmètre", "Appels", "Durée (s)",
-            "Tokens Claude", "Tokens Codex", "Revue")
+            "Tokens Claude", "Tokens Codex", "Revue", "CPU (s)", "RAM max (Mio)", "Modèles", "Quota (points)")
     rows = []
 
     def tokens(calls, agent):
@@ -350,16 +384,23 @@ def summary(home):
         for mode in MODES:
             path = paths(home, lot, mode)[2]
             if not path.exists():
-                rows.append((lot, mode, "à faire", *["-"] * 7))
+                rows.append((lot, mode, "à faire", *["-"] * 11))
                 continue
             data = json.loads(path.read_text(encoding="utf-8"))
-            check, calls = data["controle"], data["calls"]
+            check, calls, used = data["controle"], data["calls"], data.get("ressources") or {}
+            quota = ["{} {} {}".format(c["agent"], q["window"], "inconnu" if q["change"] is None else "%+g" % q["change"])
+                     for c in calls for q in c.get("quota") or ()]
             rows.append((lot, mode, "fini" if data["fini"] else "bloqué", "oui" if check["caches"] else "NON",
                          ", ".join(check["hors_perimetre"]) or "non", str(len(calls)), str(data["secondes"]),
-                         tokens(calls, "claude"), tokens(calls, "codex"), data.get("review") or "-"))
+                         tokens(calls, "claude"), tokens(calls, "codex"), data.get("review") or "-",
+                         str(used.get("cpu_s", "-")), str(used.get("ram_mio", "-")),
+                         ", ".join("{} {}".format(c.get("observed_model") or c.get("model") or "?", c.get("effort") or "")
+                                   for c in calls), ", ".join(quota) or "inconnu"))
     table = "\n".join("| " + " | ".join(row) + " |" for row in (head, ("---",) * len(head), *rows))
     write(home / "bilan.md", "# Bilan de l'essai réel\n\n" + table + "\n\nTokens : entrée, cache compris, et sortie déclarées par "
-          "chaque outil. Ils ne mesurent pas le pourcentage de quota.\n")
+          "chaque outil. Ils ne mesurent pas le pourcentage de quota. CPU et RAM : arbre de processus complet, dernier "
+          "lancement, mémoire engagée. Quota : variation relevée autour de chaque appel, arrondie par le fournisseur, "
+          "autres usages du compte compris.\n")
     print("\n" + table + "\n\nEnregistré dans " + str(home / "bilan.md"))
     return 0
 

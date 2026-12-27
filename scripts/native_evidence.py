@@ -28,7 +28,10 @@ def evidence(task):
             for record in db.execute("SELECT * FROM agent_calls WHERE task_id=? ORDER BY id", (task,)):
                 fields = ("agent", "mode", "duration_seconds", "exit_code", "timed_out",
                           "acceptance_status", *bridge.USAGE_FIELDS)
-                calls.append({k: record[k] for k in fields if k in record.keys()})
+                call = {k: record[k] for k in ("model", *fields) if k in record.keys()}
+                call.update(json.loads(record["details_json"] or "{}") if "details_json" in record.keys() else {},
+                            model=call.get("model"))
+                calls.append(call)
         return dict(status="RECORDED", calls=calls, sha=state.get("sha"),
                     delivery=state.get("delivery", "NOT_RUN"), ci=state.get("ci", "NOT_RUN"),
                     audit=bool(state.get("workflow") and audit_passed(state)),

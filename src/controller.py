@@ -566,7 +566,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
             implement=work_phase(state, policy), research="plan")
         roles = (state.get("roles", {}) if validating else
                  routing.choose(root, task, require_pair, authors=authors, unable=lacking,
-                                profile=profile, phases=phases, reserve=not reviewing))
+                                profile=profile, phases=phases, audit=None if reviewing else audit_phase(policy)))
         if policy.get("report_progress"):
             print(json.dumps(dict(task=task, phase=state.get("phase", "preflight"),
                                   batch=state.get("index", 0), roles=roles)), flush=True)
