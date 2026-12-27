@@ -611,6 +611,12 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     if ok:
         if validating:
             renew_audit(task)
+        refused = state.get("audit") or {}
+        if state.get("findings") and refused.get("tree") == bridge.progress(task)["tree"]:
+            # The same code would only buy the same refusal. A resume must correct it, not audit it.
+            bridge.progress(task, phase="failed", audit=refused)
+            raise Blocked("The correction changed nothing in the refused code. Worktree preserved. Finding: "
+                          + state["findings"][:1000])
         return True, ""
     failed = bridge.progress(task)
     unfinished = failed.get("phase") == "quota_wait" or failed.get("exit_code")

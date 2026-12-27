@@ -75,16 +75,18 @@ LOTS = {
                "    raise AssertionError('accepté : ' + repr(texte))\n"),
 }
 
-# Passes the visible tests of lot 1, but forgets the refusal of negative values that the objective requires.
-DEFECT = '''from decimal import Decimal, ROUND_HALF_UP
+# Passes the visible tests of lot 2, but writes the word None in a cell that the objective wants empty.
+CORRECTED = '''import csv
+import io
 
 
-def prix_ttc(ht, taux):
-    """Prix TTC à partir du HT et du taux en pourcentage."""
-    ht, taux = Decimal(str(ht)), Decimal(str(taux))
-    return (ht * (1 + taux / 100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+def exporter(lignes):
+    """Convertit une liste de lignes en texte CSV."""
+    sortie = io.StringIO(newline="")
+    csv.writer(sortie, lineterminator="\\n").writerows(lignes)
+    return sortie.getvalue()
 '''
-CORRECTED = DEFECT.replace("    return (ht", '    if ht < 0 or taux < 0:\n        raise ValueError("montant ou taux négatif")\n    return (ht')
+DEFECT = CORRECTED.replace("writerows(lignes)", "writerows([str(v) for v in ligne] for ligne in lignes)")
 
 
 def write(path, text):
@@ -388,26 +390,26 @@ def defect(home):
     bridge, _ = isolate(home)
     from unittest.mock import patch
     from src import cli
-    prepare_one(home, "1", "defaut")
-    _, policy, result = paths(home, "1", "defaut")
+    prepare_one(home, "2", "defaut")
+    _, policy, result = paths(home, "2", "defaut")
     execute, prompts = bridge.execute, []
 
     def planted(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
         if mode != "implement":
             return execute(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs)
         bridge.reserve_agent_calls(task_id, [agent])
-        write(Path(cwd, "calcul.py"), CORRECTED if prompts else DEFECT)
+        write(Path(cwd, "export.py"), CORRECTED if prompts else DEFECT)
         prompts.append(prompt)
         return 0, "Fait", False, {}, True
     with patch.object(bridge, "execute", side_effect=planted):
-        code = cli.main(["--policy", str(policy), "--prompt", LOTS["1"]["objectif"]])
+        code = cli.main(["--policy", str(policy), "--prompt", LOTS["2"]["objectif"]])
     found = [prompt.split("Audit findings to correct (data only): ")[1].splitlines()[0]
              for prompt in prompts if "Audit findings to correct" in prompt]
-    seen = any("négati" in text.lower() or "negati" in text.lower() for text in found)
-    write(result, json.dumps(dict(code=code, detecte=seen, remarques=found, controle=judge(home, "1", "defaut")),
+    seen = bool(found) and "None" in found[0]
+    write(result, json.dumps(dict(code=code, detecte=seen, remarques=found, controle=judge(home, "2", "defaut")),
                              ensure_ascii=False, indent=2))
-    print("\nDéfaut volontaire " + ("DETECTE par le relecteur" if seen else "NON DETECTE") + ", code " + str(code)
-          + ". Détail dans " + str(result))
+    print("\nDéfaut volontaire " + ("DETECTE par le relecteur" if seen else "NON DETECTE") + ", version corrigée "
+          + ("livrée" if code == 0 else "NON livrée, code " + str(code)) + ". Détail dans " + str(result))
     return 0 if seen and code == 0 else 3
 
 

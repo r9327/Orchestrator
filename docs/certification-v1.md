@@ -7,8 +7,9 @@
 | Code et tests locaux, Windows | PASS |
 | CI du dernier commit | Voir la description de la PR #15 |
 | Usage réel | PARTIEL : trois petits lots livrés sur cinq essais, avant les lots S0 à S3 |
-| Usage réel depuis les lots S0 à S3 | NOT_RUN |
-| Refus réel d'un défaut, reprise réelle, bascule réelle, PR distante | NOT_RUN |
+| Usage réel depuis les lots S0 à S3 | PARTIEL : relecture seule, trois appels, aucune livraison |
+| Refus réel d'un défaut volontaire | PASS sur un seul cas |
+| Livraison après ce refus, reprise réelle, bascule réelle, PR distante | NOT_RUN ou non démontré |
 | Économie face à Claude seul | Non démontrée : 4 appels et 141 s contre 1 appel et 20 s |
 
 Mesures, limites et protocole de recette : [rapport, section 9](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats).

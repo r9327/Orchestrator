@@ -69,6 +69,19 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(self.calls, ["implement", "research", "implement", "research"])
         self.assertTrue(c.audit_passed(state))
 
+    def test_correction_that_changes_nothing_is_not_audited_again(self):
+        self.answers = ["yes", "yes", "yes\n"]
+        self.defects = ["missing newline"]
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 6):
+            with self.assertRaisesRegex(c.Blocked, "changed nothing.*missing newline"):
+                self.go()
+            self.assertEqual(self.calls, ["implement", "research", "implement"])
+            self.assertFalse(Path(self.repo, "answer").exists())
+            # A resume corrects again and never audits the refused tree.
+            state = self.go()
+        self.assertEqual(self.calls[3:], ["implement", "research"])
+        self.assertTrue(c.audit_passed(state))
+
     def test_required_independence_still_blocks(self):
         self.policy["independent"] = True
         self.sync()

@@ -304,7 +304,7 @@ Ces corrections n'ont pas été relues par une autre IA ni rejouées dans un ess
 
 ## 9. Lots S0 à S3 : résultats
 
-Suite de l'[audit structurel](audit-structurel-v1.md). Référence mesurée : `354ae3d`. Aucune IA réelle n'a été lancée pour ces lots.
+Suite de l'[audit structurel](audit-structurel-v1.md). Référence mesurée : `354ae3d`. Un seul essai réel a été lancé, par l'opérateur : le défaut volontaire, plus bas.
 
 ### S0, sécurité : terminé en local
 
@@ -355,9 +355,9 @@ Les 22 caractères de plus par audit viennent du champ `rules`. Le gain de duré
 
 | Code `src` | Référence | Maintenant |
 |---|---:|---:|
-| Lignes | 4764 | 4650 |
+| Lignes | 4764 | 4656 |
 | Fonctions | 244 | 266 |
-| Décisions | 1714 | 1661 |
+| Décisions | 1714 | 1664 |
 
 La cible indicative de 4232 lignes n'est pas atteinte. S1 seul descend à 4594 lignes, puis S2 ajoute 55 lignes. Le reste porte les quotas par fenêtre, les reçus, la reprise et les interfaces publiques MCP. Descendre plus bas demanderait d'en retirer.
 
@@ -390,9 +390,27 @@ La cible indicative de 4232 lignes n'est pas atteinte. S1 seul descend à 4594 l
 | Aucune dépense | `test_routing`, `test_quota_sources`, `paid_usage_stops_the_running_call` |
 | Demande naturelle sans chemin | `test_lot3` : `a_precise_request_without_a_path_needs_two_calls` |
 
+### Essai réel du défaut volontaire (27 décembre 2026, `6ecfc85`)
+
+Développeur simulé par le script, relecteur réel GPT-6.2 Sol Medium. Trois appels réels, 126 s d'audit, 195 131 tokens d'entrée dont 153 074 en cache, 4 493 de sortie. Fenêtre Codex de 5 h : 24 % à 29 %.
+
+| Audit | Code | Résultat |
+|---|---|---|
+| 1 | Refus des valeurs négatives oublié | FAIL : l'oubli est signalé, plus un second point sur la précision des décimaux |
+| 2 | Oubli corrigé, second point non traité | FAIL sur ce second point |
+| 3 | Code identique à l'audit 2 | FAIL. Dernier appel du plafond, rien n'est livré |
+
+- **Démontré** : le relecteur a vu une erreur volontaire que les tests visibles ne voyaient pas, et le code refusé n'a pas été livré. C'est un seul cas, simple.
+- **Non démontré** : la livraison après correction.
+- **Défaut du moteur, corrigé** : l'audit 3 portait sur un code déjà refusé. Une correction qui ne change rien arrête maintenant le lot, sans nouvel audit. La reprise relance une correction.
+- **Défaut du script, corrigé** : sa correction était figée et ne pouvait pas traiter une seconde remarque. Le défaut porte maintenant sur l'export CSV du lot 2.
+- **Limite** : le second point ne se produit que si l'appelant réduit la précision des décimaux. L'audit reste donc strict sur ce type de calcul. La consigne n'a pas été assouplie.
+
+La nouvelle version de l'essai n'a pas été lancée.
+
 ### Protocole réel, à lancer par l'opérateur
 
-Rien de ceci n'a été exécuté. Chaque commande demande de confirmer les réglages de facturation, sauf `preparer`, `verifier` et `bilan`, qui n'appellent aucune IA. Le dossier doit être neuf. Plafond : 6 appels par lot.
+Chaque commande demande de confirmer les réglages de facturation, sauf `preparer`, `verifier` et `bilan`, qui n'appellent aucune IA. Le dossier doit être neuf. Plafond : 6 appels par lot.
 
 ```powershell
 $essai = "D:\claude\orchestrator-essai-s3"
@@ -413,7 +431,7 @@ Comparer les appels, la durée, les tokens séparés, les fenêtres avant et apr
 
 ### Non démontré
 
-- Aucun changement des lots S0 à S3 n'a été rejoué avec de vraies IA.
-- Refus d'un vrai défaut par le relecteur, reprise après une vraie coupure, bascule réelle, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
+- Aucun lot complet n'a été rejoué avec de vraies IA depuis S0. Seule la relecture l'a été.
+- Livraison après correction d'un vrai refus, reprise après une vraie coupure, bascule réelle, retour après un vrai reset, livraison par l'Orchestrator sur une PR distante.
 - Économie face à Claude seul. La seule comparaison réelle reste celle de la section 8, défavorable.
 - Codex n'indique pas quel modèle a répondu.

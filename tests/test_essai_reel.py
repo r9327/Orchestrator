@@ -98,11 +98,11 @@ class RealTrial(unittest.TestCase):
             def reviewer(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
                 self.assertEqual(mode, "research")  # The planted developer never reaches a provider.
                 bridge.reserve_agent_calls(task_id, [agent])
-                refused = strict and "ValueError" not in Path(cwd, "calcul.py").read_text(encoding="utf-8")
+                refused = strict and "str(v)" in Path(cwd, "export.py").read_text(encoding="utf-8")
                 seen.append(refused)
                 answer = dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if refused else "PASS",
-                              findings="calcul.py : un montant négatif est accepté" if refused else "",
-                              evidence={area: "calcul.py checked for " + area for area in controller.AUDIT_AREAS})
+                              findings="export.py : None est écrit au lieu d'une cellule vide" if refused else "",
+                              evidence={area: "export.py checked for " + area for area in controller.AUDIT_AREAS})
                 return 0, json.dumps(answer), False, {}, True
             with self.subTest(strict=strict), patch.object(essai, "confirm_billing", return_value=True), \
                     patch.object(essai, "isolate", return_value=(bridge, routing)), patch.dict(essai.os.environ), \
@@ -112,7 +112,7 @@ class RealTrial(unittest.TestCase):
                     patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
                     patch.object(bridge, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.defect(self.home), code)
-            result = json.loads(essai.paths(self.home, "1", "defaut")[2].read_text(encoding="utf-8"))
+            result = json.loads(essai.paths(self.home, "2", "defaut")[2].read_text(encoding="utf-8"))
             self.assertEqual((result["detecte"], result["controle"]["visibles"], result["controle"]["caches"]),
                              (strict, True, strict))
             self.assertEqual(seen, [True, False] if strict else [False])
