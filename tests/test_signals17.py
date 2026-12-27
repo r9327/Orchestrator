@@ -40,7 +40,8 @@ class Wording(unittest.TestCase):
         with patch.object(r.time, "time", return_value=100):
             r.observe("codex", 1, '{"type":"turn.failed","error":{"message":"You\'ve hit your usage limit."}}')
         rows, verified = quota_sources.codex_snapshot(
-            dict(ordinaryUsageAllowed=True, rateLimits=dict(primary=dict(usedPercent=1), secondary=None)), 500)
+            dict(ordinaryUsageAllowed=True, rateLimits=dict(
+                primary=dict(usedPercent=1), secondary=None, credits=dict(hasCredits=False, unlimited=False))), 500)
         self.read.return_value = (None, rows, verified)
         self.assertEqual(self.choose(500)["availability"]["codex"], "ready")
 

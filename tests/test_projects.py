@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_routing import NO_CREDITS
 from src import cli, controller, routing, agent_orchestrator as bridge
 
 
@@ -58,7 +59,7 @@ class ProjectTests(unittest.TestCase):
         self.enterContext(patch.object(bridge, "HOME", str(home)))
         self.enterContext(patch.object(bridge, "USAGE_DB", str(home / "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
-        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [], ())))
+        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
 
         def provider(agent, prompt, mode, cwd, *args, **kwargs):
             if kwargs.get("reserve"):

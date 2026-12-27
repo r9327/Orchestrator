@@ -183,6 +183,8 @@ def verify(home):
             try:
                 _, rows, _ = routing.quota_sources.read_codex()
                 reason, _, used, _ = routing._windows(agent, None, time.time(), rows)
+                if reason == "ready" and not routing.states_credits(rows):
+                    reason = "billing_unverified"
                 report("codex quota lisible sans appel IA", reason == "ready", reason)
                 if used is not None:
                     print("        quota Codex utilisé : " + str(used) + " %")

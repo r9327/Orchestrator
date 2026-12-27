@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_routing import NO_CREDITS
 from src import capabilities, cli, routing, agent_orchestrator as bridge
 
 
@@ -73,7 +74,7 @@ class CliTests(unittest.TestCase):
         self.enterContext(patch.object(bridge, "HOME", str(self.root)))
         self.enterContext(patch.object(bridge, "USAGE_DB", str(self.root / "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
-        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [], ())))
+        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         def fixture(agent, prompt, mode, *_):
             if mode == "research":
                 from src.controller import AUDIT_AREAS

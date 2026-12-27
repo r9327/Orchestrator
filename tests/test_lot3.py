@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from test_routing import NO_CREDITS
 from src import controller as c
 from src import routing, validation
 import test_controller
@@ -356,7 +357,7 @@ class Launch(unittest.TestCase):
         self.root = folder.name
         self.enterContext(patch.object(b, "USAGE_DB", os.path.join(self.root, "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
-        self.read = self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [], ())))
+        self.read = self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         self.options = []
 
     def run_cli(self, agent, *events, code=0, phase=None, pause=0):

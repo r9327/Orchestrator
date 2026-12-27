@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest import mock
 
+from test_routing import NO_CREDITS
 from src import agent_orchestrator as bridge
 
 
@@ -706,7 +707,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
             command = [sys.executable, "-c", "print('session not found');exit(1)"]
             with mock.patch.object(bridge, "USAGE_DB", path), \
                     mock.patch("src.routing.preflight", return_value="ready"), \
-                    mock.patch("src.routing.quota_sources.read_codex", return_value=(None, [], ())), \
+                    mock.patch("src.routing.quota_sources.read_codex", return_value=(None, [NO_CREDITS], ())), \
                     mock.patch.object(bridge, "cli_command", return_value=command + ["--", "task"]):
                 bridge.progress("ticket", session="expired")
                 bridge.execute("codex", "task", "implement", tmp, 10, task_id="ticket",

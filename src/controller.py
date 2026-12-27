@@ -227,12 +227,15 @@ def valid_observations(observations):
 
 def audit_passed(state, policy=None):
     receipt = state.get("audit") or {}
-    return (valid_observations(receipt.get("evidence")) and state.get("tree")
+    if "independent" in receipt:
+        independent = not needs_independence(state, policy) or receipt["reviewer"] not in contributors(state)
+    else:
+        # Receipt of an earlier version: it documents a finished delivery, and never authorizes a new one.
+        independent = state.get("phase") == "integrated" and bool(state.get("delivery"))
+    return (independent and valid_observations(receipt.get("evidence")) and state.get("tree")
             and receipt.get("tree") == state["tree"]
             and receipt.get("proof") == receipt_proof(state, receipt)
-            and receipt.get("status") == "PASS" and bool(receipt.get("reviewer"))
-            and ("independent" not in receipt or not needs_independence(state, policy)
-                 or receipt["reviewer"] not in contributors(state)))
+            and receipt.get("status") == "PASS" and bool(receipt.get("reviewer")))
 
 
 def needs_independence(state, policy=None):
@@ -542,6 +545,8 @@ def wait_for_quota(task, state, retry_at, reason, remaining):
         pending = routing.unverified("claude")
         hint = ("; Claude quota needs a manual check: open /usage in Claude Code, then run --confirm-quota "
                 + " or ".join(pending)) if pending else ""
+        if state.get("roles", {}).get("availability", {}).get("codex") == "billing_unverified":
+            hint += "; Codex did not report that paid credits are off: update Codex, then check its usage page"
         raise Blocked(reason + "; progress preserved, resume the same task after checking availability" + hint)
     started = time.monotonic()
     try:

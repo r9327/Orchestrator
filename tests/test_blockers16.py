@@ -207,7 +207,7 @@ class Quotas(unittest.TestCase):
         self.event(120, "allowed", 1)
         self.assertEqual(self.claude(121), ("quota", 600))
         self.assertEqual(self.claude(599), ("quota", 600))
-        self.assertEqual(self.claude(601), ("ready", None))
+        self.assertEqual(self.claude(601), ("quota", None))
         self.event(610, "allowed_warning", 1, 900)
         self.assertEqual(self.claude(611), ("quota", 900))
         self.event(620, "allowed", 0.2, 900)

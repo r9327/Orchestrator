@@ -20,7 +20,8 @@ AUDIT_RESERVE = 5
 # A model that the account or the CLI refused is tried again after this time.
 MODEL_RECHECK_SECONDS = 86400
 TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit", "unrecognized_limit")
-NATIVE_DENIALS = ("native_billing", "native_auth", "native_unverified", "native_pending")
+NATIVE_DENIALS = ("native_billing", "native_auth", "native_billing_unverified", "native_unverified", "native_pending")
+UNPROVEN = ("billing_unverified", "unverified")
 PENDING_SECONDS = 10
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
@@ -242,9 +243,9 @@ def _windows(agent, model, now, rows):
     if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
         return "billing", None, None, False
     rejected = [row for row in applicable if row["status"] == "rejected"]
-    # An allowed status with a full counter is contradictory. It is not a refusal,
-    # so it stops applying at its reset, but it cannot authorize a call before then.
-    full = [row for row in applicable if _saturated(row, now)]
+    # An allowed status with a full counter is contradictory: it cannot authorize a call.
+    # Its reset alone proves nothing for Claude, which has no reading that could confirm it.
+    full = [row for row in applicable if _saturated(row)]
     retry = None
     if (rejected or full) and (agent == "codex" or not rejected) and all(
             row.get("reset") and row["observed"] <= now for row in rejected + full):
@@ -260,18 +261,14 @@ def _windows(agent, model, now, rows):
     return reason, retry, used, warning
 
 
-def _saturated(row, now):
-    return (row["status"] != "rejected" and (row.get("used") or 0) >= 100
-            and (row.get("reset") is None or now < row["reset"]))
+def _saturated(row):
+    return row["status"] != "rejected" and (row.get("used") or 0) >= 100
 
 
 def _needs_confirmation(row, now):
     """Refusals which no later local signal is guaranteed to lift."""
-    if row["window"].startswith("billing"):
-        return False
-    if row["status"] == "rejected":
-        return row.get("reset") is None or row["reset"] <= now
-    return row.get("reset") is None and _saturated(row, now)
+    return (not row["window"].startswith("billing") and (row["status"] == "rejected" or _saturated(row))
+            and (row.get("reset") is None or row["reset"] <= now))
 
 
 def unverified(agent, now=None):
@@ -311,7 +308,7 @@ def _awaits_reading(rows, now):
 
 def _next_reading(agent, reason, rows, now):
     """Date the next Codex reading when the last one is too recent to repeat."""
-    if agent == "codex" and (reason == "unverified" or (
+    if agent == "codex" and (reason in UNPROVEN or (
             reason in ("quota", "unrecognized_limit") and _awaits_reading(rows, now))):
         return max(now + 1, (quota_state.claimed(agent) or now) + RESET_PROBE_SECONDS)
 
@@ -327,7 +324,7 @@ def _probe(agent, now):
     rows = quota_state.read(agent)
     if agent == "codex":
         _read_account(now, RESET_PROBE_SECONDS if (
-            native in ("unverified", "pending") or _awaits_reading(rows, now)) else FRESH_SECONDS)
+            native in (*UNPROVEN, "pending") or _awaits_reading(rows, now)) else FRESH_SECONDS)
         native = _reading_result(now)
         rows = quota_state.read(agent)
     return native or "ready", [] if native in ("auth", "billing") else rows
@@ -352,8 +349,13 @@ def _read_account(now, interval):
         record("codex", "native_" + (reason if reason in ("auth", "billing") else "unverified"), now=now)
     else:
         quota_state.save("codex", observations, account, snapshot_started=now, verified_groups=verified)
-        record("codex", "native_ready", now=now)
+        record("codex", "native_ready" if states_credits(observations) else "native_billing_unverified", now=now)
     return True
+
+
+def states_credits(rows):
+    """Counters alone do not tell whether Codex can spend a credit balance. Only an explicit answer does."""
+    return any(row["window"] == "billing-credits" for row in rows)
 
 
 def snapshot(agent):

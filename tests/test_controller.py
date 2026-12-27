@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_routing import NO_CREDITS
 from src import controller as c
 
 b = c.bridge
@@ -36,7 +37,7 @@ class ControllerTests(unittest.TestCase):
                            commands=[[sys.executable, "-c", "assert open('answer').read().strip() == 'yes'"]])
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
-        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=(None, [], ())))
+        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         self.calls = []
         self.answers = ["yes"]
         self.defects = []
@@ -388,6 +389,34 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(c.audit_passed(state))
         state["ecc"] = {"mode": "ADVISORY"}
         self.assertFalse(c.audit_passed(state))
+
+    def test_old_receipt_without_provenance_never_authorizes_a_new_delivery(self):
+        """A01/A14: only a finished delivery keeps the receipt of an earlier version."""
+        done = self.go()
+        old = dict(done, authors=["codex", "claude"], planning="inline",
+                   audit={k: v for k, v in done["audit"].items() if k != "independent"})
+        def signed(**changes):
+            state = dict(old, **changes)
+            state["audit"] = dict(state["audit"], proof=c.audit_key(state))
+            return state
+        self.assertTrue(c.audit_passed(signed(), dict(independent=True)))
+        self.assertFalse(c.audit_passed(dict(signed(), tree="other")))
+        for phase, delivery in (("validated", None), ("integrating", None), ("integrated", None)):
+            with self.subTest(phase):
+                self.assertFalse(c.audit_passed(signed(phase=phase, delivery=delivery), dict(independent=True)))
+                self.assertFalse(c.audit_passed(signed(phase=phase, delivery=delivery, authors=["claude"])))
+
+    def test_undelivered_old_receipt_is_audited_again(self):
+        finish = b.finish_task
+        with patch.object(b, "finish_task", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        state = b.progress("ticket")
+        state["audit"].pop("independent")
+        b.progress("ticket", audit=dict(state["audit"], proof=c.audit_key(state)))
+        self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual(self.calls, ["research", "implement", "research", "research"])
+        self.assertIn("independent", b.progress("ticket")["audit"])
+        self.assertIs(b.finish_task, finish)
 
     def test_selective_review_after_correction(self):
         self.answers = ["no", "yes"]

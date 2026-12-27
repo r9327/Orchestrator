@@ -11,6 +11,10 @@ def window(name, *, status="allowed", used=None, reset=None, seen=100, model=Non
                 observed=seen, model=model, source="fixture")
 
 
+# What a real account reading reports when no paid credit can be used.
+NO_CREDITS = window("billing-credits")
+
+
 class RoutingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -18,7 +22,7 @@ class RoutingTests(unittest.TestCase):
         self.root = tmp.name
         r.bridge.git(self.root, "init", "-q")
         self.enterContext(patch.object(r.bridge, "USAGE_DB", os.path.join(self.root, "usage.db")))
-        self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=(None, [], ())))
+        self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         self.auth = r.preflight
         self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
 
@@ -127,3 +131,38 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(self.auth("claude"), "auth")
             run.return_value = (0, '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}', "")
             self.assertEqual(self.auth("claude"), "ready")
+
+    def test_codex_counters_without_a_credit_answer_do_not_authorize(self):
+        """A03: included usage and paid credits look the same without an explicit answer."""
+        def answer(**bucket):
+            payload = dict(ordinaryUsageAllowed=True, rateLimits=dict(
+                primary=dict(usedPercent=10), secondary=dict(usedPercent=20), **bucket))
+            return (None, *r.quota_sources.codex_snapshot(payload, now))
+        off = dict(hasCredits=False, unlimited=False)
+        for now, bucket, expected in (
+                (1000, {}, "billing_unverified"), (2000, dict(spendControlReached=False), "billing_unverified"),
+                (3000, dict(credits=dict(hasCredits=False)), "billing_unverified"), (4000, dict(credits=off), "ready"),
+                (5000, {}, "billing_unverified"), (6000, dict(credits=dict(off, hasCredits=True)), "billing"),
+                (7000, dict(credits=off, spendControlReached=True), "billing")):
+            with self.subTest(bucket=bucket, now=now), patch.object(r.time, "time", return_value=now):
+                self.read.return_value = answer(**bucket)
+                self.assertEqual(r.check("codex", "gpt-6.2-sol")[0], expected)
+
+    def test_full_claude_window_needs_evidence_after_its_reset(self):
+        """A04: a reset date alone does not turn a full counter into a permission."""
+        def full(seen, reset):
+            info = dict(status="allowed", rateLimitType="five_hour", utilization=1, resetsAt=reset)
+            r.quota_state.save("claude", r.quota_sources.claude_event(info, seen))
+        full(100, 200)
+        state = lambda now: r._windows("claude", "sonnet", now, r.quota_state.read("claude"))[:2]
+        self.assertEqual([state(150), state(201)], [("quota", 200), ("quota", None)])
+        self.assertEqual([r.unverified("claude", now) for now in (150, 201)], [[], ["claude:five_hour"]])
+        with self.assertRaises(ValueError):
+            r.confirm("claude:five_hour", 150)
+        self.assertEqual(r.confirm("claude:five_hour", 201), [])
+        self.assertEqual(state(202)[0], "ready")
+        full(210, 300)
+        r.quota_state.save("claude", [window("five_hour", used=2, reset=600, seen=310)])
+        self.assertEqual(state(311)[0], "ready")
+        r.quota_state.save("claude", [window("five_hour", status="rejected", used=100, reset=600, seen=320)])
+        self.assertEqual(state(321)[0], "quota")

@@ -40,7 +40,8 @@ import json
 import sys
 identity = {"account": {"type": "chatgpt", "planType": "plus"}, "userId": "fixture-user"}
 windows = {"accountId": "fixture-account", "ordinaryUsageAllowed": True,
-           "rateLimits": {"primary": {"usedPercent": 0, "windowDurationMins": 300}, "secondary": None}}
+           "rateLimits": {"primary": {"usedPercent": 0, "windowDurationMins": 300}, "secondary": None,
+                          "credits": {"hasCredits": False, "unlimited": False}}}
 replies = {"initialize": {}, "account/read": identity, "account/rateLimits/read": windows}
 for line in sys.stdin:
     message = json.loads(line)
