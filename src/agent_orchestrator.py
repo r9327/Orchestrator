@@ -1448,17 +1448,23 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def environment_key(policy):
+def tools_key(commands):
+    """Fingerprint the approved executables."""
     binaries = []
-    data = json.loads(policy)
-    for argv in data["commands"] + [c["argv"] for c in data.get("checks", [])]:
+    for argv in commands:
         path = shutil.which(argv[0])
         if path:
             stat = os.stat(path)
             binaries.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns])
         else:
             binaries.append(None)
-    return fingerprint([sys.version, sys.executable, os.name, {k: v for k, v in os.environ.items() if k not in ("_", "SHLVL", "OLDPWD")}, binaries])
+    return fingerprint(binaries)
+
+
+def environment_key(policy):
+    data = json.loads(policy)
+    return fingerprint([sys.version, sys.executable, os.name, {k: v for k, v in os.environ.items() if k not in ("_", "SHLVL", "OLDPWD")},
+                        tools_key(data["commands"] + [c["argv"] for c in data.get("checks", [])])])
 
 
 def validation_key(root, worktree, base, tree, policy, task, profile, timeout):

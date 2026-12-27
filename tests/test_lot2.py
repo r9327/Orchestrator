@@ -143,5 +143,66 @@ class CheckDependencies(unittest.TestCase):
                 validation.freeze(json.dumps(dict(checks=checks)))
 
 
+class Graph(Repository):
+    """A11: a graph is fresh only if the approved generator wrote it for these sources."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = Path(self.repo).parent / "runs"
+        self.graph = Path(self.repo, "graphify-out", "graph.json")
+        Path(self.repo, "src").mkdir()
+        self.commit("src/a.py", "one")
+
+    def commit(self, name, text):
+        Path(self.repo, name).write_text(text)
+        b.git(self.repo, "add", name)
+        self.tree = b.git(self.repo, "write-tree").strip()
+
+    def check(self, write="True", **extra):
+        code = ("import json, pathlib; open(%r, 'a').write('x'); g = pathlib.Path('graphify-out/graph.json')\n"
+                "if %s: g.parent.mkdir(exist_ok=True); g.write_text(json.dumps(dict(nodes=[1])))" % (str(self.log), write))
+        return dict(name="Graphify", stage="before", argv=[sys.executable, "-c", code], **extra)
+
+    def build(self, check, previous=None):
+        results, key = validation.preflight(self.repo, [check], self.tree, previous)
+        return results[0]["status"], key, len(self.log.read_text()) if self.log.exists() else 0
+
+    def old_graph(self):
+        self.graph.parent.mkdir(exist_ok=True)
+        self.graph.write_text('{"nodes": ["old"]}')
+
+    def test_old_graph_and_idle_generator_are_not_fresh(self):
+        self.old_graph()
+        self.assertEqual(self.build(self.check("False")), ("UNVERIFIED", None, 2))
+        self.assertIn("old", self.graph.read_text())
+        self.assertFalse(validation.passed([dict(status="UNVERIFIED", required=True)]))
+
+    def test_incremental_generator_is_forced_once(self):
+        self.old_graph()
+        status, key, runs = self.build(self.check("not g.exists()"))
+        self.assertEqual((status, runs), ("PASS", 2))
+        self.assertNotIn("old", self.graph.read_text())
+        self.assertEqual([p.name for p in self.graph.parent.iterdir()], ["graph.json"])
+        self.assertEqual(self.build(self.check("not g.exists()"), key), ("PASS", key, 2))
+
+    def test_only_declared_sources_trigger_a_rebuild(self):
+        check = self.check(paths=["src/*"])
+        _, key, _ = self.build(check)
+        self.commit("notes.txt", "outside")
+        self.assertEqual(self.build(check, key), ("PASS", key, 1))
+        with patch.dict(os.environ, UNRELATED="1"):
+            self.assertEqual(self.build(check, key), ("PASS", key, 1))
+        self.commit("src/a.py", "two")
+        status, changed, runs = self.build(check, key)
+        self.assertEqual((status, changed != key, runs), ("PASS", True, 2))
+        self.graph.write_text('{"nodes": ["edited"]}')
+        self.assertEqual(self.build(check, changed)[2], 3)
+
+    def test_missing_generator_stays_optional(self):
+        check = dict(self.check(), argv=["missing-graph-tool"], required=False)
+        results, key = validation.preflight(self.repo, [check], self.tree)
+        self.assertEqual((results[0]["status"], key, validation.passed(results)), ("NOT_RUN", None, True))
+
+
 if __name__ == "__main__":
     unittest.main()

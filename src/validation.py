@@ -53,13 +53,15 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
                     for n in check.get("needs", ())):
                 results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
                 continue
-        results.extend(run(root, [check], [], "before", request, cancel, [*prior, *results]))
+        def execute():
+            return run(root, [check], [], "before", request, cancel, [*prior, *results])
         if check["name"] == "Graphify":
-            key = graph_key(root, tree, checks)
+            results.append(build_graph(root, execute))
+            key = graph_key(root, tree, checks) if results[-1]["status"] == "PASS" else None
             if not key and results[-1]["status"] == "PASS":
                 results[-1]["status"] = "FAIL"
-            if results[-1]["status"] != "PASS":
-                key = None
+        else:
+            results.extend(execute())
         if not passed(results):
             break
     return results, key
@@ -156,8 +158,45 @@ def passed(results):
     return all(r["status"] == "PASS" for r in results if r["required"])
 
 
+def build_graph(root, execute):
+    """Accept a graph only if the approved generator wrote it during this run.
+
+    A generator that succeeds without touching an older graph proves nothing about this tree.
+    It gets one full run without that graph, then the result stays UNVERIFIED.
+    """
+    graph = Path(root, "graphify-out", "graph.json")
+
+    def stamp():
+        if graph.is_file():
+            stat = graph.stat()
+            return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino
+    before = stamp()
+    [result] = execute()
+    if result["status"] != "PASS" or not before or stamp() != before:
+        return result
+    aside = graph.with_name("graph.json.previous")
+    graph.replace(aside)
+    try:
+        [result] = execute()
+    finally:
+        if graph.exists():
+            aside.unlink()
+        else:
+            aside.replace(graph)
+            result.update(status="UNVERIFIED", tail="The generator did not write a graph for this tree")
+    return result
+
+
+def graph_sources(root, tree, patterns):
+    """Without declared paths the whole tree matters. Otherwise only the matching files do."""
+    if not patterns:
+        return tree
+    return [entry for entry in bridge.git(root, "ls-tree", "-r", "-z", tree).split("\0")
+            if any(fnmatchcase(entry.partition("\t")[2], pattern) for pattern in patterns)]
+
+
 def graph_key(root, tree, checks):
-    """Only reuse graph output when both the source tree and graph still match."""
+    """Only reuse graph output when its sources, its generator and the graph still match."""
     graph = Path(root, "graphify-out", "graph.json")
     if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
         return None
@@ -169,5 +208,6 @@ def graph_key(root, tree, checks):
     except (ValueError, AttributeError):
         return None
     digest = hashlib.sha256(raw).hexdigest()
-    return bridge.fingerprint([tree, checks, digest, bridge.environment_key(
-        json.dumps({"commands": [c["argv"] for c in checks if c["name"] == "Graphify"]}))])
+    generator = [c for c in checks if c["name"] == "Graphify"]
+    sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
+    return bridge.fingerprint([sources, generator, digest, bridge.tools_key([c["argv"] for c in generator])])
