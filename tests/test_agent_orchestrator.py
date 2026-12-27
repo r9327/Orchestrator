@@ -289,7 +289,8 @@ class BudgetTests(unittest.TestCase):
                       "task_id": "task-b", "session_id": "same-chat"}
             with mock.patch.object(bridge, "HOME", os.path.realpath(directory)), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
-                    mock.patch.object(bridge, "execute", return_value=(0, "ok", False, {}, True)):
+                    mock.patch.object(bridge, "cli_command", return_value=["agy"]), \
+                    mock.patch.object(bridge, "run_local", return_value=(0, "ok", "")):
                 for _ in range(4):
                     bridge.call_tool("delegate_agent", args_a)
                 with self.assertRaisesRegex(ValueError, "used 4/4"):
@@ -305,7 +306,8 @@ class BudgetTests(unittest.TestCase):
                     "task_id": "task-one", "session_id": "chat-one"}
             with mock.patch.object(bridge, "HOME", os.path.realpath(directory)), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
-                    mock.patch.object(bridge, "execute", return_value=(0, "ok", False, {}, True)) as execute:
+                    mock.patch.object(bridge, "cli_command", return_value=["agy"]), \
+                    mock.patch.object(bridge, "run_local", return_value=(0, "ok", "")) as execute:
                 for _ in range(4):
                     bridge.call_tool("delegate_agent", args)
                 with self.assertRaisesRegex(ValueError, "used 4/4"):
@@ -664,7 +666,12 @@ class ImplementAcceptanceTests(unittest.TestCase):
                     mock.patch.object(bridge, "HOME", home), \
                     mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")):
                 args = ("codex", "edit", repo, None, "stable", "chat")
+                def reserved(*a, **kw):
+                    self.assertTrue(kw["reserve"])
+                    bridge.reserve_agent_calls("stable", ["codex"])
+                    return 0, "", False, {}, False
                 def interrupted(*a, **kw):
+                    reserved(*a, **kw)
                     self.fake_execute(*a)
                     bridge.progress("stable", session="real-id")
                     raise KeyboardInterrupt
@@ -672,7 +679,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
                     with self.assertRaises(KeyboardInterrupt):
                         bridge.implement(*args, acceptance_commands=[command])
                 before = bridge.progress("stable")
-                with mock.patch.object(bridge, "execute", return_value=(0, "", False, {}, False)) as execute:
+                with mock.patch.object(bridge, "execute", side_effect=reserved) as execute:
                     with mock.patch.object(bridge, "run_acceptance_commands", side_effect=KeyboardInterrupt):
                         with self.assertRaises(KeyboardInterrupt):
                             bridge.implement(*args, acceptance_commands=[command])

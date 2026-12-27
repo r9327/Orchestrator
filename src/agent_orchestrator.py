@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Локальный stdio-мост MCP для контролируемой передачи задач кодовым CLI."""
-from collections import deque
+from collections import Counter, deque
 import concurrent.futures
 import contextlib
 import copy
@@ -243,6 +243,23 @@ def ensure_agent_budget(task_id, agents):
     _agent_budget(task_id, agents, reserve=False)
 
 
+def release_agent_call(task_id, agent):
+    """Return the slot of a call whose process never started. A launched call is never refunded."""
+    with open_db() as database, database:
+        database.execute("BEGIN IMMEDIATE")
+        calls, names = database.execute("SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?",
+                                        (task_id,)).fetchone()
+        counts = _slot_counts(names)
+        counts[agent] -= 1
+        database.execute("UPDATE task_agent_budgets SET calls_reserved=?, agents_json=? WHERE task_id=?",
+                         (calls - 1, json.dumps(+counts, sort_keys=True), task_id))
+
+
+def _slot_counts(text):
+    """Slots per agent. Older records only list the names."""
+    return Counter(json.loads(text))
+
+
 def _agent_budget(task_id, agents, *, reserve, path=None):
     path = path or USAGE_DB
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -256,15 +273,14 @@ def _agent_budget(task_id, agents, *, reserve, path=None):
         row = database.execute("SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?",
                                (task_id,)).fetchone()
         if row:
-            calls_reserved, agent_names = row[0], set(json.loads(row[1]))
+            calls_reserved, agent_names = row[0], _slot_counts(row[1])
         else:
-            calls_reserved, agent_names = 0, set()
-        requested_agents = set(agents)
+            calls_reserved, agent_names = 0, Counter()
         if calls_reserved + len(agents) > MAX_SESSION_AGENT_CALLS:
             raise ValueError("task {!r} has used {}/{} agent calls; this request needs {} more. No agents were started. "
                              "Raise max_task_calls in {} to continue.".format(
                 task_id, calls_reserved, MAX_SESSION_AGENT_CALLS, len(agents), CONFIG_PATH))
-        combined_agents = agent_names | requested_agents
+        combined_agents = agent_names + Counter(agents)
         if len(combined_agents) > MAX_SESSION_PEERS:
             raise ValueError("task {!r} already involves {} distinct peer agents; the limit is {}. No agents were started.".format(
                 task_id, len(agent_names), MAX_SESSION_PEERS))
@@ -272,7 +288,7 @@ def _agent_budget(task_id, agents, *, reserve, path=None):
             return
         database.execute("""INSERT INTO task_agent_budgets(task_id, calls_reserved, agents_json) VALUES (?, ?, ?)
             ON CONFLICT(task_id) DO UPDATE SET calls_reserved=excluded.calls_reserved, agents_json=excluded.agents_json""",
-            (task_id, calls_reserved + len(agents), json.dumps(sorted(combined_agents))))
+            (task_id, calls_reserved + len(agents), json.dumps(combined_agents, sort_keys=True)))
         database.commit()
     os.chmod(path, 0o600)
 
@@ -557,6 +573,10 @@ def validate_acceptance_timeout(value):
     return value
 
 
+class NotLaunched(OSError):
+    """The process could not be started."""
+
+
 def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
     if cancel_event and cancel_event.is_set():
         return 130, "", "Cancelled"
@@ -567,7 +587,10 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
             env[variable] = os.path.realpath(os.path.expanduser(env[variable]))
     env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
                ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
-    proc = launch(argv, cwd, env, request_id, separate)
+    try:
+        proc = launch(argv, cwd, env, request_id, separate)
+    except OSError as exc:
+        raise NotLaunched(str(exc)) from exc
     readers = []
     for stream in (proc.stdout, proc.stderr):
         if stream:
@@ -1115,25 +1138,36 @@ def drain_reader(reader, pid):
             reader.join(timeout=0.5)
 
 
+def launch_refusal(agent, mode, profile, cancel_event):
+    """Return the exit code and reason that forbid this launch, before any budget is used."""
+    if cancel_event is not None and cancel_event.is_set():
+        return 130, "Cancelled before agent launch."
+    from . import routing
+    if agent in routing.AGENTS:
+        reason, _ = routing.check(agent, agent_model(agent, profile, mode), refresh=False)
+        if reason != "ready":
+            return 126, "Subscription preflight: " + reason
+
+
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
-            reserve=False):
+            reserve=False, admitted=False):
     """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
 
     При defer_store строка журнала не пишется здесь: implement дополнит её
     хэшем diff и приёмкой, которых в момент запуска ещё не существует, и
     запишет сам. Возвращаемый флаг saved при этом всегда False — вызывающий
     обязан записать строку сам.
+
+    reserve takes the budget slot after the last refusal and before the launch.
+    admitted means that a group already passed the refusals and holds its slots.
     """
     started = time.monotonic()
     task_id = resolve_task_id(task_id)
-    if cancel_event is not None and cancel_event.is_set():
-        return 130, "Cancelled before agent launch.", False, {}, False
+    refusal = None if admitted else launch_refusal(agent, mode, profile, cancel_event)
+    if refusal:
+        return (*refusal, False, {}, False)
     from . import routing
-    if agent in routing.AGENTS:
-        reason, _ = routing.check(agent, agent_model(agent, profile, mode), refresh=False)
-        if reason != "ready":
-            return 126, "Subscription preflight: " + reason, False, {}, False
     argv = cli_command(agent, task, mode, profile)
     if checkpoint is not None:
         argv = session_command(agent, argv, checkpoint.get("session"))
@@ -1144,6 +1178,10 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     stream = EventStream()
     try:
         code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event, observe=stream.feed)
+    except NotLaunched:
+        if reserve or admitted:
+            release_agent_call(task_id, agent)
+        raise
     except subprocess.TimeoutExpired as exc:
         code, timed_out = 124, True
         output = (exc.output or b"").decode("utf-8", "replace") + "\nTimed out"
@@ -1198,14 +1236,18 @@ def consult(args, request_id=None, cancel_event=None):
         raise ValueError("agents must contain two or three distinct names")
     if len(set(agents)) != len(agents) or any(a not in available_agents() for a in agents):
         raise ValueError("agents must be distinct installed peer agents")
-    reserve_agent_calls(task_id, agents)
+    refusals = {a: launch_refusal(a, "research", profile, cancel_event) for a in agents}
+    ready = [a for a in agents if not refusals[a]]
+    if ready:
+        # One atomic reservation: either every available consultant starts or none does.
+        reserve_agent_calls(task_id, ready)
     prompt = task + "\n\nRead-only consultation: do not edit files or run commands that change project state. Give reasoning, risks, and a recommended approach."
-    outputs = {}
-    statuses = {}
+    outputs = {a: "### {} — not started\n{}".format(a, refusal[1]) for a, refusal in refusals.items() if refusal}
+    statuses = {a: (refusal[0], False) for a, refusal in refusals.items() if refusal}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(agents)) as pool:
         futures = {pool.submit(execute, a, prompt, "research", path, CONSULT_TIMEOUT, profile,
-                               task_id, request_id, cancel_event,
-                               usage_extra={"session_id": session_id, "profile": profile or DEFAULT_PROFILE}): a for a in agents}
+                               task_id, request_id, cancel_event, admitted=True,
+                               usage_extra={"session_id": session_id, "profile": profile or DEFAULT_PROFILE}): a for a in ready}
         for future in concurrent.futures.as_completed(futures):
             agent = futures[future]
             try:
@@ -1636,7 +1678,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 if not resumed or previous.get("plan") != instructions:
                     augmented += "\nPlan: " + instructions
             if not planner:
-                reserve_agent_calls(task_id, [agent])
+                ensure_agent_budget(task_id, [agent])
             attempt_id = uuid.uuid4().hex
             before = current if previous else run_git(root, "rev-parse", "HEAD^{tree}").strip()
             # Record provenance before launch so a crash cannot hide a contributor.
@@ -1652,7 +1694,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             started = time.monotonic()
             code, output, timed_out, usage, _saved = execute(
                 agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
-                request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=bool(planner))
+                request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=True)
             agent_duration = time.monotonic() - started
 
         tree = snapshot(run_git, worktree, base, branch)
@@ -1774,9 +1816,8 @@ def call_tool(name, args, request_id=None, cancel_event=None):
         raise ValueError("acceptance_commands and acceptance_timeout apply only to implement mode")
     task_id = required_task_id(args)
     session_id = required_session_id(args)
-    reserve_agent_calls(task_id, [agent])
     code, output, timed_out, usage, saved = execute(
-        agent, task, mode, path, CONSULT_TIMEOUT, profile, task_id, request_id, cancel_event,
+        agent, task, mode, path, CONSULT_TIMEOUT, profile, task_id, request_id, cancel_event, reserve=True,
         usage_extra={"session_id": session_id, "profile": profile or DEFAULT_PROFILE})
     return text_result("Task ID: {} (usage record {})\nAgent: {}\nExit code: {}{}\n{}".format(task_id, "saved" if saved else "not saved", agent, code, " (timed out)" if timed_out else "", output), code != 0 or timed_out)
 
