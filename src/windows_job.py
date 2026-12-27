@@ -1,48 +1,44 @@
-"""Start the command only after joining a private kill-on-close Windows job."""
+"""Kill-on-close Windows jobs: no process of a command outlives the command or the orchestrator."""
 import ctypes
-from ctypes import wintypes
-import os
 import subprocess
-import sys
-import threading
+
+CREATE_SUSPENDED = 0x4
+KILL_ON_JOB_CLOSE = 0x2000
 
 
-def main():
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateJobObjectW.restype = wintypes.HANDLE
-    job = wintypes.HANDLE(kernel.CreateJobObjectW(None, None))
-    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, LimitFlags follows two LARGE_INTEGERs.
-    info = ctypes.create_string_buffer(144 if ctypes.sizeof(job) == 8 else 112)
-    wintypes.DWORD.from_buffer(info, 16).value = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    if not (job and kernel.SetInformationJobObject(job, 9, info, len(info))
-            and kernel.AssignProcessToJobObject(job, wintypes.HANDLE(-1))):
-        raise ctypes.WinError(ctypes.get_last_error())
-    # Only this supervisor owns the job handle. Exiting also stops grandchildren.
-    if sys.argv[1] == "--forward-stdin":
-        child = subprocess.Popen(sys.argv[2:], stdin=subprocess.PIPE)
+class Job:
+    """Own the only handle of the job. Windows closes it, and so ends the job, if this process dies."""
 
-        def forward():
-            try:
-                while chunk := os.read(0, 4096):
-                    child.stdin.write(chunk)
-                    child.stdin.flush()
-                child.stdin.close()
-                child.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                os._exit(130)
-            except OSError:
-                return
+    def __init__(self, argv, **options):
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel.CreateJobObjectW.restype = ctypes.c_void_p
+        self.handle = ctypes.c_void_p(self.kernel.CreateJobObjectW(None, None))
+        # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, LimitFlags follows two LARGE_INTEGERs.
+        info = ctypes.create_string_buffer(144 if ctypes.sizeof(self.handle) == 8 else 112)
+        ctypes.c_uint32.from_buffer(info, 16).value = KILL_ON_JOB_CLOSE
+        proc = None
+        try:
+            self._require(self.handle and self.kernel.SetInformationJobObject(self.handle, 9, info, len(info)))
+            # The command runs no instruction before it has joined the job.
+            proc = self.proc = subprocess.Popen(argv, creationflags=CREATE_SUSPENDED, **options)
+            process = ctypes.c_void_p(int(proc._handle))
+            self._require(self.kernel.AssignProcessToJobObject(self.handle, process))
+            if ctypes.WinDLL("ntdll").NtResumeProcess(process):
+                raise OSError("Unable to resume the process: " + argv[0])
+        except BaseException:
+            if proc:
+                proc.kill()
+                proc.wait()
+            self.close()
+            raise
 
-        threading.Thread(target=forward, daemon=True).start()
-        return child.wait()
+    @staticmethod
+    def _require(done):
+        if not done:
+            raise ctypes.WinError(ctypes.get_last_error())
 
-    def parent_closed():
-        if not os.read(0, 1):
-            os._exit(130)
+    def stop(self):
+        self.kernel.TerminateJobObject(self.handle, 1)
 
-    threading.Thread(target=parent_closed, daemon=True).start()
-    return subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL)
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    def close(self):
+        self.kernel.CloseHandle(self.handle)

@@ -46,6 +46,14 @@ class LaunchBudget(Repository):
     def consult(self, **extra):
         return b.consult(dict(self.args, agents=["codex", "claude"]), **extra)["content"][0]["text"]
 
+    def test_consultation_starts_the_model_that_was_admitted(self):
+        offers = iter([("first", "")] * 2 + [("other", "")] * 2)
+        with patch.object(routing, "usable", side_effect=lambda *a: next(offers)), \
+                patch.object(b, "cli_command", side_effect=lambda agent, *a: [sys.executable, "-c", "print()"]) as command:
+            self.consult()
+        self.assertEqual([call.args[4] for call in command.call_args_list], [("first", "")] * 2)
+        self.assertIn("2/4", self.used())
+
     def test_refused_research_and_implementation_cost_nothing(self):
         self.gate["codex"] = "quota"
         for mode in ("research", "implement"):

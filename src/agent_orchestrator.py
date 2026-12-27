@@ -4,6 +4,7 @@ from collections import Counter, deque
 import concurrent.futures
 import contextlib
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -33,6 +34,7 @@ CONSULT_TIMEOUT = 7200
 SHUTDOWN_GRACE_SECONDS = 5.0
 MAX_CONSULTANTS = 3
 ACCEPTANCE_TIMEOUT = 900
+WORK_BRANCHES = ("feature/", "fix/", "roadmap/", "work/")
 MAX_ACCEPTANCE_COMMANDS = 5
 MAX_ACCEPTANCE_ARGV = 32
 MAX_ACCEPTANCE_OUTPUT = 8000
@@ -124,108 +126,89 @@ CONFIG_PATH = os.path.join(CONFIG_ROOT, "agent-orchestrator", "config.json")
 DATA_ROOT = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
 USAGE_DB = os.path.join(DATA_ROOT, "agent-orchestrator", "usage.sqlite3")
 
+def _texts(value):
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def agent_spec(name, override, spec):
+    """Merge the operator's settings of one CLI into its defaults, and refuse an unusable result."""
+    for key, value in override.items():
+        if key in ("args", "task_args") and isinstance(value, dict):
+            spec.setdefault(key, {}).update(value)
+        elif key != "enabled":
+            spec[key] = value
+    for key in ("command", "label", "args", "task_args"):
+        if key not in spec:
+            raise ValueError("agent {!r} needs {!r} in config".format(name, key))
+    preferred = spec.get("preferred_models", {})
+    problems = (
+        (not isinstance(spec["command"], str) or not spec["command"].strip(), "command must be a non-empty string"),
+        (not isinstance(spec.get("env", ""), str), "env must be a string"),
+        (not all(_texts(spec[key].get(mode)) for key in ("args", "task_args") for mode in ("research", "implement")),
+         "needs args and task_args for research and implement modes"),
+        (not isinstance(spec.get("preferred_model", ""), str), "preferred_model must be a string"),
+        (not isinstance(preferred, dict) or set(preferred) - {"research", "implement"},
+         "preferred_models may contain research and implement only"),
+        (isinstance(preferred, dict) and not _texts(list(preferred.values())), "preferred_models must contain strings"),
+        (not _texts(spec.get("model_args", [])), "model_args must be a list of strings"),
+        (not _texts(spec.get("effort_args", [])), "effort_args must be a list of strings"),
+        ((spec.get("preferred_model") or isinstance(preferred, dict) and any(preferred.values()))
+         and not spec.get("model_args"), "needs model_args to use preferred models"),
+        (not isinstance(spec["label"], str), "label must be a string"),
+        (spec.get("parser", "plain") not in ("codex", "claude", "agy", "opencode", "plain"),
+         "parser must be one of codex, claude, agy, opencode, plain"))
+    for wrong, message in problems:
+        if wrong:
+            raise ValueError("agent {!r} {}".format(name, message))
+    return spec
+
+
 def load_config(path=CONFIG_PATH):
     """Загружает настройки пользователей, не требуя их для штатного запуска."""
-    settings = {
-        "agents": {},
-        "profiles": {"native": {"description": "Use each CLI's configured default model", "models": {}},
-                     "economical": ECONOMICAL},
-        "default_profile": "native",
-        "max_session_calls": DEFAULT_MAX_SESSION_CALLS,
-        "max_session_peers": DEFAULT_MAX_SESSION_PEERS,
-    }
+    user = {}
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as source:
-            user_settings = json.load(source)
-        if not isinstance(user_settings, dict):
+            user = json.load(source)
+        if not isinstance(user, dict):
             raise ValueError("{} must contain a JSON object".format(path))
-        if not isinstance(user_settings.get("agents", {}), dict):
-            raise ValueError("config 'agents' must be an object")
-        if not isinstance(user_settings.get("profiles", {}), dict):
-            raise ValueError("config 'profiles' must be an object")
-        settings["agents"].update(user_settings.get("agents", {}))
-        settings["profiles"].update(user_settings.get("profiles", {}))
-        settings["default_profile"] = user_settings.get("default_profile", "native")
-        if "max_task_calls" in user_settings:
-            settings["max_session_calls"] = user_settings["max_task_calls"]
-        elif "max_session_calls" in user_settings:
-            settings["max_session_calls"] = user_settings["max_session_calls"]
-        if "max_task_peers" in user_settings:
-            settings["max_session_peers"] = user_settings["max_task_peers"]
-        elif "max_session_peers" in user_settings:
-            settings["max_session_peers"] = user_settings["max_session_peers"]
-
-    for limit_key in ("max_session_calls", "max_session_peers"):
-        limit_val = settings[limit_key]
-        if not isinstance(limit_val, int) or isinstance(limit_val, bool) or limit_val < 1:
-            raise ValueError("config {!r} must be a positive integer".format(limit_key))
-
+    for key in ("agents", "profiles"):
+        if not isinstance(user.get(key, {}), dict):
+            raise ValueError("config {!r} must be an object".format(key))
+    limits = []
+    for key, older, default in (("max_task_calls", "max_session_calls", DEFAULT_MAX_SESSION_CALLS),
+                                ("max_task_peers", "max_session_peers", DEFAULT_MAX_SESSION_PEERS)):
+        limits.append(user.get(key, user.get(older, default)))
+        if type(limits[-1]) is not int or limits[-1] < 1:
+            raise ValueError("config {!r} must be a positive integer".format(older))
     agents = copy.deepcopy(DEFAULT_AGENTS)
-    for name, override in settings["agents"].items():
+    for name, override in user.get("agents", {}).items():
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
             raise ValueError("invalid agent name {!r}; use lowercase letters, numbers, '_' or '-'".format(name))
         if not isinstance(override, dict):
             raise ValueError("agent {!r} settings must be an object".format(name))
         if override.get("enabled", True) is False:
             agents.pop(name, None)
-            continue
-        spec = copy.deepcopy(agents.get(name, {}))
-        for key, value in override.items():
-            if key == "enabled":
-                continue
-            if key in ("args", "task_args") and isinstance(value, dict):
-                spec.setdefault(key, {}).update(value)
-            else:
-                spec[key] = value
-        for key in ("command", "label", "args", "task_args"):
-            if key not in spec:
-                raise ValueError("agent {!r} needs {!r} in config".format(name, key))
-        if not isinstance(spec["command"], str) or not spec["command"].strip():
-            raise ValueError("agent {!r} command must be a non-empty string".format(name))
-        if "env" in spec and not isinstance(spec["env"], str):
-            raise ValueError("agent {!r} env must be a string".format(name))
-        for mode in ("research", "implement"):
-            if (not isinstance(spec["args"].get(mode), list)
-                    or not all(isinstance(value, str) for value in spec["args"][mode])
-                    or not isinstance(spec["task_args"].get(mode), list)
-                    or not all(isinstance(value, str) for value in spec["task_args"][mode])):
-                raise ValueError("agent {!r} needs args and task_args for {} mode".format(name, mode))
-        if "preferred_model" in spec and not isinstance(spec["preferred_model"], str):
-            raise ValueError("agent {!r} preferred_model must be a string".format(name))
-        preferred_models = spec.get("preferred_models", {})
-        if not isinstance(preferred_models, dict) or set(preferred_models) - {"research", "implement"}:
-            raise ValueError("agent {!r} preferred_models may contain research and implement only".format(name))
-        if any(not isinstance(model, str) for model in preferred_models.values()):
-            raise ValueError("agent {!r} preferred_models must contain strings".format(name))
-        for key in ("model_args", "effort_args"):
-            if key in spec and (not isinstance(spec[key], list) or not all(isinstance(value, str) for value in spec[key])):
-                raise ValueError("agent {!r} {} must be a list of strings".format(name, key))
-        if (spec.get("preferred_model") or any(preferred_models.values())) and not spec.get("model_args"):
-            raise ValueError("agent {!r} needs model_args to use preferred models".format(name))
-        if not isinstance(spec["label"], str):
-            raise ValueError("agent {!r} label must be a string".format(name))
-        if "parser" in spec and spec["parser"] not in ("codex", "claude", "agy", "opencode", "plain"):
-            raise ValueError("agent {!r} parser must be one of codex, claude, agy, opencode, plain".format(name))
-        agents[name] = spec
-
-    profiles = settings["profiles"]
-    if not profiles or any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name) for name in profiles):
-        raise ValueError("profile names must use lowercase letters, numbers, '_' or '-'")
+        else:
+            agents[name] = agent_spec(name, override, agents.get(name, {}))
+    profiles = {"native": {"description": "Use each CLI's configured default model", "models": {}},
+                "economical": ECONOMICAL, **user.get("profiles", {})}
     for name, profile in profiles.items():
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
+            raise ValueError("profile names must use lowercase letters, numbers, '_' or '-'")
         if not isinstance(profile, dict) or not isinstance(profile.get("models", {}), dict):
             raise ValueError("profile {!r} must contain a models object".format(name))
-        unknown = set(profile.get("models", {})) - set(agents)
-        if unknown:
-            raise ValueError("profile {!r} refers to unknown agents: {}".format(name, ", ".join(sorted(unknown))))
-        if any(not isinstance(model, str) for model in profile.get("models", {}).values()):
-            raise ValueError("profile {!r} model names must be strings".format(name))
         for agent, model in profile.get("models", {}).items():
+            if agent not in agents:
+                raise ValueError("profile {!r} refers to unknown agents: {}".format(name, agent))
+            if not isinstance(model, str):
+                raise ValueError("profile {!r} model names must be strings".format(name))
             if model and not agents[agent].get("model_args"):
                 raise ValueError("agent {!r} needs model_args to use a profile model".format(agent))
         check_phases(name, profile.get("phases", {}), agents)
-    if settings["default_profile"] not in profiles:
+    default = user.get("default_profile", "native")
+    if default not in profiles:
         raise ValueError("default_profile must name a profile in config")
-    return agents, profiles, settings["default_profile"], settings["max_session_calls"], settings["max_session_peers"]
+    return agents, profiles, default, *limits
 
 
 def check_phases(name, phases, agents):
@@ -278,6 +261,21 @@ def open_db(path=None):
     return contextlib.closing(sqlite3.connect(path or USAGE_DB, timeout=10))
 
 
+@contextlib.contextmanager
+def transaction(path=None):
+    """One atomic write, private to the user. Reading never takes this lock."""
+    path = path or USAGE_DB
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open_db(path) as database, database:
+        database.execute("BEGIN IMMEDIATE")
+        yield database
+    os.chmod(path, 0o600)
+
+
+def has_table(database, name):
+    return database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
 def reserve_agent_calls(task_id, agents, path=None):
     """Atomically reserves CLI-call slots per task_id, including parallel consultations."""
     _agent_budget(task_id, agents, reserve=True, path=path)
@@ -290,101 +288,61 @@ def ensure_agent_budget(task_id, agents):
 
 def release_agent_call(task_id, agent):
     """Return the slot of a call whose process never started. A launched call is never refunded."""
-    with open_db() as database, database:
-        database.execute("BEGIN IMMEDIATE")
-        calls, names = database.execute("SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?",
-                                        (task_id,)).fetchone()
-        counts = _slot_counts(names)
+    with transaction() as database:
+        calls, counts = _slots(database, task_id)
         counts[agent] -= 1
         database.execute("UPDATE task_agent_budgets SET calls_reserved=?, agents_json=? WHERE task_id=?",
                          (calls - 1, json.dumps(+counts, sort_keys=True), task_id))
 
 
-def _slot_counts(text):
-    """Slots per agent. Older records only list the names."""
-    return Counter(json.loads(text))
+def _slots(database, task_id):
+    """Calls reserved for a task, and their count per agent. Older records only list the names."""
+    row = has_table(database, "task_agent_budgets") and database.execute(
+        "SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?", (task_id,)).fetchone()
+    return (row[0], Counter(json.loads(row[1]))) if row else (0, Counter())
+
+
+def used_slots(task_id, path=None):
+    if not os.path.isfile(path or USAGE_DB):
+        return 0, Counter()
+    with open_db(path) as database:
+        return _slots(database, task_id)
 
 
 def _agent_budget(task_id, agents, *, reserve, path=None):
-    path = path or USAGE_DB
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open_db(path) as database, database:
-        database.execute("""CREATE TABLE IF NOT EXISTS task_agent_budgets (
-            task_id TEXT PRIMARY KEY,
-            calls_reserved INTEGER NOT NULL,
-            agents_json TEXT NOT NULL
-        )""")
-        database.execute("BEGIN IMMEDIATE")
-        row = database.execute("SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?",
-                               (task_id,)).fetchone()
-        if row:
-            calls_reserved, agent_names = row[0], _slot_counts(row[1])
-        else:
-            calls_reserved, agent_names = 0, Counter()
-        if calls_reserved + len(agents) > MAX_SESSION_AGENT_CALLS:
+    with transaction(path) if reserve else contextlib.nullcontext() as database:
+        calls, names = _slots(database, task_id) if reserve else used_slots(task_id, path)
+        if calls + len(agents) > MAX_SESSION_AGENT_CALLS:
             raise ValueError("task {!r} has used {}/{} agent calls; this request needs {} more. No agents were started. "
                              "Raise max_task_calls to {} in {} to continue.".format(
-                task_id, calls_reserved, MAX_SESSION_AGENT_CALLS, len(agents), calls_reserved + len(agents), CONFIG_PATH))
-        combined_agents = agent_names + Counter(agents)
-        if len(combined_agents) > MAX_SESSION_PEERS:
+                task_id, calls, MAX_SESSION_AGENT_CALLS, len(agents), calls + len(agents), CONFIG_PATH))
+        combined = names + Counter(agents)
+        if len(combined) > MAX_SESSION_PEERS:
             raise ValueError("task {!r} already involves {} distinct peer agents; the limit is {}. No agents were started.".format(
-                task_id, len(agent_names), MAX_SESSION_PEERS))
-        if not reserve:
-            return
-        database.execute("""INSERT INTO task_agent_budgets(task_id, calls_reserved, agents_json) VALUES (?, ?, ?)
-            ON CONFLICT(task_id) DO UPDATE SET calls_reserved=excluded.calls_reserved, agents_json=excluded.agents_json""",
-            (task_id, calls_reserved + len(agents), json.dumps(combined_agents, sort_keys=True)))
-        database.commit()
-    os.chmod(path, 0o600)
+                task_id, len(names), MAX_SESSION_PEERS))
+        if reserve:
+            database.execute("""CREATE TABLE IF NOT EXISTS task_agent_budgets (
+                task_id TEXT PRIMARY KEY, calls_reserved INTEGER NOT NULL, agents_json TEXT NOT NULL)""")
+            database.execute("INSERT OR REPLACE INTO task_agent_budgets(task_id, calls_reserved, agents_json) VALUES (?, ?, ?)",
+                             (task_id, calls + len(agents), json.dumps(combined, sort_keys=True)))
 
-USAGE_EXTRA_COLUMNS = {
-    "session_id": "TEXT",
-    "profile": "TEXT",
-    "base_commit": "TEXT",
-    "diff_hash": "TEXT",
-    "acceptance_status": "TEXT",
-    "acceptance_json": "TEXT",
-    "verdict": "TEXT",
-    "attempt_id": "TEXT",
-    "details_json": "TEXT",
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens")
+USAGE_COLUMNS = {
+    **dict.fromkeys(("task_id", "agent", "model", "mode", "created_at"), "TEXT NOT NULL"),
+    "exit_code": "INTEGER NOT NULL", "timed_out": "INTEGER NOT NULL", "duration_seconds": "REAL NOT NULL",
+    "usage_reported": "INTEGER NOT NULL", **dict.fromkeys(USAGE_FIELDS, "INTEGER"),
+    **dict.fromkeys(("session_id", "profile", "base_commit", "diff_hash", "acceptance_status", "acceptance_json",
+                     "verdict", "attempt_id", "details_json"), "TEXT"),
 }
 
 
 def ensure_usage_columns(database):
-    """Создаёт журнал вызовов и добавляет колонки исходов в существующие базы.
-
-    Колонки добавляются по одной только если их ещё нет: журнал пишется потоком
-    долгих вызовов, и миграция обязана быть идемпотентной на старых базах.
-    """
-    database.execute("""CREATE TABLE IF NOT EXISTS agent_calls (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        task_id TEXT NOT NULL,
-        agent TEXT NOT NULL,
-        model TEXT NOT NULL,
-        mode TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        exit_code INTEGER NOT NULL,
-        timed_out INTEGER NOT NULL,
-        duration_seconds REAL NOT NULL,
-        usage_reported INTEGER NOT NULL,
-        input_tokens INTEGER,
-        output_tokens INTEGER,
-        cached_input_tokens INTEGER,
-        cache_write_tokens INTEGER,
-        reasoning_tokens INTEGER,
-        total_tokens INTEGER,
-        session_id TEXT,
-        profile TEXT,
-        base_commit TEXT,
-        diff_hash TEXT,
-        acceptance_status TEXT,
-        acceptance_json TEXT,
-        verdict TEXT
-    )""")
+    """Создаёт журнал вызовов и добавляет недостающие колонки в базы прежних версий."""
+    database.execute("CREATE TABLE IF NOT EXISTS agent_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, {})".format(
+        ", ".join(map(" ".join, USAGE_COLUMNS.items()))))
     existing = {row[1] for row in database.execute("PRAGMA table_info(agent_calls)")}
-    for name, declaration in USAGE_EXTRA_COLUMNS.items():
-        if name not in existing:
-            database.execute("ALTER TABLE agent_calls ADD COLUMN {} {}".format(name, declaration))
+    for name in USAGE_COLUMNS.keys() - existing:
+        database.execute("ALTER TABLE agent_calls ADD COLUMN {} {}".format(name, USAGE_COLUMNS[name]))
     database.execute("CREATE INDEX IF NOT EXISTS idx_agent_calls_task_id ON agent_calls(task_id)")
     database.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_calls_attempt ON agent_calls(attempt_id)")
 
@@ -397,35 +355,20 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
     Рядом с затратами пишутся исходы: машинная приёмка (команды и их коды, без
     вывода команд), хэш diff и вердикт ведущего. Без исходов журнал умел
     оптимизировать только дешёвость и не мог ничего сказать о качестве.
-    Возвращает id записанной строки.
     """
-    path = path or USAGE_DB
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    values = usage or {}
-    with open_db(path) as database, database:
-        database.execute("BEGIN IMMEDIATE")
+    record = dict(
+        task_id=task_id, agent=agent, model=model, mode=mode, created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        exit_code=int(exit_code), timed_out=int(timed_out), duration_seconds=round(duration, 3),
+        usage_reported=int(bool(usage)), **{field: (usage or {}).get(field) for field in USAGE_FIELDS},
+        session_id=session_id, profile=profile, base_commit=base_commit, diff_hash=diff_hash,
+        acceptance_status=acceptance_status, acceptance_json=None if acceptance is None else json.dumps(acceptance),
+        verdict=verdict, attempt_id=attempt_id, details_json=json.dumps(details) if details else None)
+    with transaction(path) as database:
         ensure_usage_columns(database)
-        cursor = database.execute("""INSERT INTO agent_calls (
-            task_id, agent, model, mode, created_at, exit_code, timed_out, duration_seconds,
-            usage_reported, input_tokens, output_tokens, cached_input_tokens,
-            cache_write_tokens, reasoning_tokens, total_tokens,
-            session_id, profile, base_commit, diff_hash, acceptance_status, acceptance_json, verdict, attempt_id, details_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(attempt_id) DO UPDATE SET diff_hash=excluded.diff_hash,
-            acceptance_status=excluded.acceptance_status, acceptance_json=excluded.acceptance_json""", (
-            task_id, agent, model, mode, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            int(exit_code), int(timed_out), round(duration, 3), int(bool(usage)),
-            values.get("input_tokens"), values.get("output_tokens"),
-            values.get("cached_input_tokens"), values.get("cache_write_tokens"),
-            values.get("reasoning_tokens"), values.get("total_tokens"),
-            session_id, profile, base_commit, diff_hash, acceptance_status,
-            json.dumps(acceptance) if acceptance is not None else None, verdict, attempt_id,
-            json.dumps(details) if details else None,
-        ))
-        row_id = (database.execute("SELECT id FROM agent_calls WHERE attempt_id=?", (attempt_id,)).fetchone()[0]
-                  if attempt_id is not None else cursor.lastrowid)
-    os.chmod(path, 0o600)
-    return row_id
+        database.execute("""INSERT INTO agent_calls ({}) VALUES (:{})
+            ON CONFLICT(attempt_id) DO UPDATE SET diff_hash=excluded.diff_hash,
+            acceptance_status=excluded.acceptance_status, acceptance_json=excluded.acceptance_json""".format(
+                ", ".join(record), ", :".join(record)), record)
 
 
 def record_outcome(args, path=None):
@@ -441,53 +384,39 @@ def record_outcome(args, path=None):
     if verdict not in OUTCOME_VERDICTS:
         raise ValueError("verdict must be one of: {}".format(", ".join(OUTCOME_VERDICTS)))
     session_id = resolve_task_id(args["session_id"]) if args.get("session_id") else None
-    path = path or USAGE_DB
-    if not os.path.isfile(path):
+    if not os.path.isfile(path or USAGE_DB):
         raise ValueError("No usage records found for task_id {}".format(task_id))
-    with open_db(path) as database, database:
-        database.execute("BEGIN IMMEDIATE")
+    with transaction(path) as database:
+        database.row_factory = sqlite3.Row
         ensure_usage_columns(database)
-        row = database.execute(
-            "SELECT id, session_id, exit_code, timed_out, acceptance_status FROM agent_calls WHERE task_id = ? AND mode = 'implement' ORDER BY id DESC LIMIT 1",
-            (task_id,)).fetchone()
+        row = database.execute("SELECT * FROM agent_calls WHERE task_id = ? AND mode = 'implement' ORDER BY id DESC LIMIT 1",
+                               (task_id,)).fetchone()
         if not row:
             raise ValueError("No implementation call found for task_id {}".format(task_id))
-        if session_id and row[1] and row[1] != session_id:
+        if session_id and row["session_id"] and row["session_id"] != session_id:
             raise ValueError("session_id does not match the session recorded for task_id {}".format(task_id))
-        if verdict == "accepted" and (row[2] != 0 or row[3] or row[4] != "passed"):
-            raise ValueError("accepted requires a successful implementation and passed acceptance checks")
         if verdict == "accepted":
-            if not database.execute("SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone():
+            if row["exit_code"] != 0 or row["timed_out"] or row["acceptance_status"] != "passed":
+                raise ValueError("accepted requires a successful implementation and passed acceptance checks")
+            state = _saved_state(database, task_id)
+            if not state:
                 raise ValueError("Missing validation receipt")
-            saved = database.execute("SELECT state FROM progress WHERE task_id=?", (task_id,)).fetchone()
-            state = json.loads(saved[0]) if saved else {}
-            digest = database.execute("SELECT diff_hash FROM agent_calls WHERE id=?", (row[0],)).fetchone()[0]
-            if not digest or digest != state.get("diff_hash") or state.get("phase") not in ("validated", "integrated"):
+            if (not row["diff_hash"] or row["diff_hash"] != state.get("diff_hash")
+                    or state.get("phase") not in ("validated", "integrated")):
                 raise ValueError("Stale validation receipt")
-        database.execute("UPDATE agent_calls SET verdict = ? WHERE id = ?", (verdict, row[0]))
-    os.chmod(path, 0o600)
+        database.execute("UPDATE agent_calls SET verdict = ? WHERE id = ?", (verdict, row["id"]))
     return "Outcome recorded for task_id {}: verdict {}.".format(task_id, verdict)
 
 
 def outcome_summary(rows):
     """Сворачивает приёмку и вердикты строк в одну строку; пусто, если исходов нет."""
-    parts = []
-    statuses = [row["acceptance_status"] for row in rows if row["acceptance_status"]]
-    run = [status for status in statuses if status in ("passed", "failed")]
-    if run:
-        parts.append("acceptance passed {}/{} run".format(run.count("passed"), len(run)))
-    if statuses.count("not_run"):
-        parts.append("acceptance not_run {}".format(statuses.count("not_run")))
-    if statuses.count("skipped"):
-        parts.append("acceptance skipped {}".format(statuses.count("skipped")))
-    verdicts = {}
-    for row in rows:
-        if row["verdict"]:
-            verdicts[row["verdict"]] = verdicts.get(row["verdict"], 0) + 1
-    if verdicts:
-        parts.append("verdicts " + ", ".join(
-            "{}={}".format(name, verdicts[name]) for name in OUTCOME_VERDICTS if name in verdicts))
-    return "; ".join(parts)
+    statuses = Counter(row["acceptance_status"] for row in rows)
+    verdicts = Counter(row["verdict"] for row in rows)
+    run = statuses["passed"] + statuses["failed"]
+    parts = ["acceptance passed {}/{} run".format(statuses["passed"], run)] if run else []
+    parts.extend("acceptance {} {}".format(name, statuses[name]) for name in ("not_run", "skipped") if statuses[name])
+    named = ["{}={}".format(name, verdicts[name]) for name in OUTCOME_VERDICTS if verdicts[name]]
+    return "; ".join(parts + (["verdicts " + ", ".join(named)] if named else []))
 
 def agent_binary(agent):
     """Находит CLI по переопределению или в текущем PATH."""
@@ -696,8 +625,6 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
             drain_reader(thread, proc.pid)
             if not thread.is_alive():
                 stream.close()
-        if proc.stdin:
-            proc.stdin.close()
         unregister_child(request_id, proc.pid)
     if cancel_event and cancel_event.is_set():
         return 130, "", "Cancelled"
@@ -713,33 +640,24 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
     запускаются: дорогой прогон тестов ради уже проваленной приёмки ни к
     чему, но состав проверки в журнале должен остаться полным.
     """
-    records = []
-    outputs = []
-    stopped = False
+    records, output, passed = [], "", bool(commands)
     for argv in commands:
-        if stopped:
-            records.append({"argv": list(argv), "exit_code": None, "duration_seconds": 0.0,
-                            "timed_out": False, "skipped": True})
+        record = dict(argv=list(argv), exit_code=None, duration_seconds=0.0, timed_out=False, skipped=not passed)
+        records.append(record)
+        if not passed:
             continue
         started = time.monotonic()
-        timed_out = False
         try:
-            exit_code, output, _ = run_local(argv, workdir, timeout, request_id, cancel_event)
+            code, text, _ = run_local(argv, workdir, timeout, request_id, cancel_event)
         except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            exit_code = 124
-            output = (exc.output or b"").decode("utf-8", errors="replace") if isinstance(exc.output, (bytes, bytearray)) else ""
+            code, text = 124, (exc.output or b"").decode("utf-8", errors="replace")
+            record["timed_out"] = True
         except OSError as exc:
-            exit_code = 127
-            output = "{}: {}".format(argv[0], exc)
-        records.append({"argv": list(argv), "exit_code": exit_code,
-                        "duration_seconds": round(time.monotonic() - started, 3),
-                        "timed_out": timed_out, "skipped": False})
-        outputs.append("$ {}\n{}".format(" ".join(argv), output))
-        if exit_code != 0:
-            stopped = True
-    passed = bool(records) and all(record["exit_code"] == 0 for record in records)
-    return records, passed, "".join(outputs)[-MAX_ACCEPTANCE_OUTPUT:]
+            code, text = 127, "{}: {}".format(argv[0], exc)
+        record.update(exit_code=code, duration_seconds=round(time.monotonic() - started, 3))
+        output += "$ {}\n{}".format(" ".join(argv), text)
+        passed = code == 0
+    return records, passed, output[-MAX_ACCEPTANCE_OUTPUT:]
 
 
 def personal_mcp_off():
@@ -877,30 +795,19 @@ def agent_exit_status(agent, return_code, output, events=None):
     """Trust structured CLI failure status even when the CLI exits zero."""
     parser = agent_parser(agent)
     events = json_events(output) if events is None else events
+    failed = False
     if parser == "agy":
-        for event in reversed(events):
-            if "status" not in event and "error" not in event and "finished_reason" not in event:
-                continue
-            status = event.get("status")
-            error = event.get("error")
-            finished_reason = event.get("finished_reason")
-            if error or (status is not None and status != "SUCCESS") or finished_reason in (
-                    "error", "print_timeout", "interrupted"):
-                return return_code if return_code else 1
-            break
-    if parser == "claude" and any(event.get("is_error") is True or (
-            event.get("type") == "result" and isinstance(event.get("subtype"), str)
-            and event["subtype"].startswith("error")) for event in events):
-        return return_code if return_code else 1
-    if parser == "codex" and any(event.get("type") == "turn.failed" for event in events):
-        return return_code if return_code else 1
-    if not return_code and parser in ("claude", "codex"):
-        expected = "result" if parser == "claude" else "turn.completed"
-        if not any(event.get("type") == expected and
-                   (parser != "claude" or event.get("subtype") == "success")
-                   for event in events):
-            return 1
-    return return_code
+        last = next((event for event in reversed(events) if {"status", "error", "finished_reason"} & set(event)), {})
+        failed = (last.get("error") or last.get("status") not in (None, "SUCCESS")
+                  or last.get("finished_reason") in ("error", "print_timeout", "interrupted"))
+    elif parser == "claude":
+        failed = any(event.get("is_error") is True or event.get("type") == "result"
+                     and str(event.get("subtype")).startswith("error") for event in events) or not (
+            return_code or any(event.get("type") == "result" and event.get("subtype") == "success" for event in events))
+    elif parser == "codex":
+        kinds = {event.get("type") for event in events}
+        failed = "turn.failed" in kinds or not return_code and "turn.completed" not in kinds
+    return return_code or int(bool(failed))
 
 def register_child(request_id, pid):
     with MCP_STATE_LOCK:
@@ -911,43 +818,43 @@ def register_child(request_id, pid):
 def unregister_child(request_id, pid):
     with MCP_STATE_LOCK:
         ACTIVE_CHILD_GROUPS.discard(pid)
-        WINDOWS_PROCESSES.pop(pid, None)
-        if request_id is not None:
-            children = ACTIVE_CHILDREN_BY_REQUEST.get(request_id)
-            if children:
-                children.discard(pid)
-                if not children:
-                    ACTIVE_CHILDREN_BY_REQUEST.pop(request_id, None)
+        job = WINDOWS_JOBS.pop(pid, None)
+        if job:
+            job.close()
+        children = ACTIVE_CHILDREN_BY_REQUEST.get(request_id, set())
+        children.discard(pid)
+        if not children:
+            ACTIVE_CHILDREN_BY_REQUEST.pop(request_id, None)
 
 KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
-WINDOWS_PROCESSES = {}
+WINDOWS_JOBS = {}
 
 
 def launch(argv, cwd, env, request_id, separate=False, pipe_input=False):
-    argv = list(argv)
+    options = dict(cwd=cwd, env=env, stdin=subprocess.PIPE if pipe_input else subprocess.DEVNULL,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT)
     if os.name == "nt":
+        from .windows_job import Job
         binary = shutil.which(argv[0])
         if not binary:
             raise FileNotFoundError(argv[0])
         if binary.lower().endswith((".cmd", ".bat", ".ps1")):
             raise OSError("Use a native executable instead of a shell wrapper: " + binary)
-        argv = [sys.executable, "-I", os.path.join(os.path.dirname(__file__), "windows_job.py"),
-                *(["--forward-stdin"] if pipe_input else []), binary, *argv[1:]]
-    stdin = subprocess.PIPE if pipe_input or os.name == "nt" else subprocess.DEVNULL
-    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=stdin,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT,
-        start_new_session=os.name != "nt")
-    if os.name == "nt":
-        WINDOWS_PROCESSES[proc.pid] = proc
+        job = Job([binary, *argv[1:]], **options)
+        proc = job.proc
+        WINDOWS_JOBS[proc.pid] = job
+    else:
+        proc = subprocess.Popen(argv, start_new_session=True, **options)
     register_child(request_id, proc.pid)
     return proc
 
 
 def signal_child_group(pid, signum):
     if os.name == "nt":
-        proc = WINDOWS_PROCESSES.get(pid)
-        if proc:
-            proc.kill()
+        with MCP_STATE_LOCK:  # A handle closed meanwhile could already name something else.
+            job = WINDOWS_JOBS.get(pid)
+            if job:
+                job.stop()
         return
     try:
         os.killpg(pid, signum)
@@ -974,7 +881,6 @@ def cancel_request(request_id):
         escalation.start()
     return True
 
-USAGE_FIELDS = ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens")
 USAGE_LABELS = {"input_tokens": "input", "output_tokens": "output", "cached_input_tokens": "cached input",
                 "cache_write_tokens": "cache write", "reasoning_tokens": "reasoning", "total_tokens": "total"}
 
@@ -989,51 +895,26 @@ def counter_groups(rows):
 
     Разные провайдеры считают кэш и рассуждения по-разному, поэтому сложение между
     группами дало бы число без смысла. NULL означает «не сообщено» и в сумму не входит,
-    а ноль — сообщённое значение, поэтому покрытие считается отдельно от суммы.
+    а ноль — сообщённое значение, поэтому покрытие (сообщивших вызовов / всех вызовов)
+    считается отдельно от суммы.
     """
     groups = {}
     for row in rows:
-        key = (row["agent"], row["model"])
-        group = groups.get(key)
-        if group is None:
-            group = groups[key] = {"agent": row["agent"], "model": row["model"], "calls": 0, "reported": 0,
-                                   "present": dict.fromkeys(USAGE_FIELDS, 0), "sums": dict.fromkeys(USAGE_FIELDS, 0)}
-        group["calls"] += 1
-        group["reported"] += 1 if row["usage_reported"] else 0
+        groups.setdefault((row["agent"], row["model"]), []).append(row)
+    for (agent, model), calls in groups.items():
+        parts = []
         for field in USAGE_FIELDS:
-            if row[field] is not None:
-                group["present"][field] += 1
-                group["sums"][field] += row[field]
-    return list(groups.values())
-
-def counter_text(group):
-    """Выводит сумму и покрытие (сообщивших вызовов / всех вызовов) для каждого счётчика."""
-    parts = []
-    for field in USAGE_FIELDS:
-        present = group["present"][field]
-        if present:
-            parts.append("{} {} ({}/{})".format(USAGE_LABELS[field], group["sums"][field], present, group["calls"]))
-        else:
-            parts.append("{} unavailable (0/{})".format(USAGE_LABELS[field], group["calls"]))
-    return ", ".join(parts)
-
-def group_line(group):
-    return "{} / {}: {} calls, {} with usage reported | {}".format(
-        group["agent"], group["model"], group["calls"], group["reported"], counter_text(group))
+            known = [row[field] for row in calls if row[field] is not None]
+            parts.append("{} {} ({}/{})".format(USAGE_LABELS[field], sum(known) if known else "unavailable",
+                                                len(known), len(calls)))
+        yield "- {} / {}: {} calls, {} with usage reported | {}".format(
+            agent, model, len(calls), sum(1 for row in calls if row["usage_reported"]), ", ".join(parts))
 
 def session_budget_line(task_id, path=None):
     """Shows consumed reservations for one task_id."""
-    path = path or USAGE_DB
-    if not os.path.isfile(path):
-        calls_used, agent_count = 0, 0
-    else:
-        with open_db(path) as database:
-            exists = database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_agent_budgets'").fetchone()
-            row = database.execute("SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?",
-                                   (task_id,)).fetchone() if exists else None
-        calls_used, agent_count = (row[0], len(json.loads(row[1]))) if row else (0, 0)
+    calls, agents = used_slots(task_id, path)
     return "Task agent budget ({}): {}/{} calls used; {}/{} distinct peer agents.".format(
-        task_id, calls_used, MAX_SESSION_AGENT_CALLS, agent_count, MAX_SESSION_PEERS)
+        task_id, calls, MAX_SESSION_AGENT_CALLS, len(agents), MAX_SESSION_PEERS)
 
 def detail_texts(details):
     """Requested and observed values stay apart. An unknown quota change is not a zero."""
@@ -1052,70 +933,60 @@ def detail_texts(details):
     return texts
 
 
+def call_line(row):
+    usage = {key: row[key] for key in USAGE_FIELDS if row[key] is not None}
+    extras = ["{} {}".format(label, row[key]) for label, key in (
+        ("acceptance", "acceptance_status"), ("verdict", "verdict"), ("profile", "profile")) if row[key]]
+    extras.extend(detail_texts(json.loads(row["details_json"] or "{}")))
+    return "- {} | {} | {} / {} | exit {}{} | {:.1f}s | {}{}".format(
+        row["created_at"], row["agent"], row["mode"], row["model"], row["exit_code"],
+        " / timed out" if row["timed_out"] else "", row["duration_seconds"],
+        usage_summary(usage if row["usage_reported"] else None), " | " + "; ".join(extras) if extras else "")
+
+
 def usage_report(args):
     if not isinstance(args, dict):
         raise ValueError("arguments must be an object")
     task_id = resolve_task_id(args.get("task_id")) if args.get("task_id") else None
     session_id = resolve_task_id(args.get("session_id")) if args.get("session_id") else None
     limit = args.get("limit", 20)
-    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+    if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer from 1 to 100")
     if not os.path.isfile(USAGE_DB):
-        if task_id:
-            return session_budget_line(task_id)
-        return "No usage records yet. Records are stored locally at {}.".format(USAGE_DB)
+        return session_budget_line(task_id) if task_id else (
+            "No usage records yet. Records are stored locally at {}.".format(USAGE_DB))
     if session_id and not task_id:
         return "Budgets are tracked per task_id. Pass task_id to inspect a task's budget and usage."
-    with open_db(USAGE_DB) as database:
+    with open_db() as database:
         database.row_factory = sqlite3.Row
-        database.execute("BEGIN IMMEDIATE")
-        ensure_usage_columns(database)
-        database.commit()
-        if task_id:
-            rows = database.execute("SELECT * FROM agent_calls WHERE task_id = ? ORDER BY id", (task_id,)).fetchall()
-            if not rows:
-                return "No usage records found for task_id {}. {}".format(task_id, session_budget_line(task_id))
-            report = ["Usage for task_id {} ({} calls).".format(task_id, len(rows)), session_budget_line(task_id)]
-            for row in rows:
-                usage = {key: row[key] for key in USAGE_FIELDS if row[key] is not None}
-                extras = []
-                if row["acceptance_status"]:
-                    extras.append("acceptance {}".format(row["acceptance_status"]))
-                if row["verdict"]:
-                    extras.append("verdict {}".format(row["verdict"]))
-                if row["profile"]:
-                    extras.append("profile {}".format(row["profile"]))
-                extras.extend(detail_texts(json.loads(row["details_json"] or "{}")))
-                report.append("- {} | {} | {} / {} | exit {}{} | {:.1f}s | {}{}".format(
-                    row["created_at"], row["agent"], row["mode"], row["model"], row["exit_code"],
-                    " / timed out" if row["timed_out"] else "", row["duration_seconds"],
-                    usage_summary(usage) if row["usage_reported"] else "Token usage: not reported by CLI.",
-                    " | " + "; ".join(extras) if extras else ""))
-            outcomes = outcome_summary(rows)
-            if outcomes:
-                report.append("Outcomes: {}.".format(outcomes))
-            report.append("Counters by agent and model. Sums include only calls from that agent and model; (present/calls) is how many of those calls reported the counter. Groups are not combined.")
-            report.extend("- " + group_line(group) for group in counter_groups(rows))
-            report.append("Cache counters are shown as each provider reports them; do not infer a shared relationship between cache and input fields.")
-            return "\n".join(report)
-        tasks = database.execute("""SELECT task_id, MIN(created_at) AS first_seen, COUNT(*) AS calls, MAX(id) AS last_id
-            FROM agent_calls GROUP BY task_id ORDER BY last_id DESC LIMIT ?""", (limit,)).fetchall()
-        if not tasks:
-            return "No usage records yet."
-        task_ids = [task["task_id"] for task in tasks]
-        call_rows = database.execute("SELECT * FROM agent_calls WHERE task_id IN ({}) ORDER BY id".format(
-            ",".join("?" * len(task_ids))), task_ids).fetchall()
-    calls_by_task = {}
-    for row in call_rows:
-        calls_by_task.setdefault(row["task_id"], []).append(row)
+        # Only a database of an earlier version needs a write before it can be read.
+        if USAGE_COLUMNS.keys() - {row["name"] for row in database.execute("PRAGMA table_info(agent_calls)")}:
+            with transaction() as older:
+                ensure_usage_columns(older)
+        tasks = [task_id] if task_id else [row["task_id"] for row in database.execute(
+            "SELECT task_id FROM agent_calls GROUP BY task_id ORDER BY MAX(id) DESC LIMIT ?", (limit,))]
+        calls = [database.execute("SELECT * FROM agent_calls WHERE task_id = ? ORDER BY id", (task,)).fetchall()
+                 for task in tasks]
+    if task_id:
+        [rows] = calls
+        if not rows:
+            return "No usage records found for task_id {}. {}".format(task_id, session_budget_line(task_id))
+        outcomes = outcome_summary(rows)
+        return "\n".join([
+            "Usage for task_id {} ({} calls).".format(task_id, len(rows)), session_budget_line(task_id),
+            *map(call_line, rows), *(["Outcomes: {}.".format(outcomes)] if outcomes else []),
+            "Counters by agent and model. Sums include only calls from that agent and model; (present/calls) is how many of those calls reported the counter. Groups are not combined.",
+            *counter_groups(rows),
+            "Cache counters are shown as each provider reports them; do not infer a shared relationship between cache and input fields."])
+    if not tasks:
+        return "No usage records yet."
     report = ["Recent task usage. Counters are summed per agent and model only; (present/calls) is how many of those calls reported the counter."]
-    for task in tasks:
-        rows = calls_by_task.get(task["task_id"], [])
+    for task, rows in zip(tasks, calls):
         outcomes = outcome_summary(rows)
         report.append("- {} | task_id={} | {} calls, {} with usage reported{}".format(
-            task["first_seen"], task["task_id"], len(rows), sum(row["usage_reported"] for row in rows),
+            min(row["created_at"] for row in rows), task, len(rows), sum(row["usage_reported"] for row in rows),
             " | " + outcomes if outcomes else ""))
-        report.extend("  - " + group_line(group) for group in counter_groups(rows))
+        report.extend("  " + line for line in counter_groups(rows))
     report.append("Pass a task_id to inspect its individual calls. Records are stored locally at {}.".format(USAGE_DB))
     return "\n".join(report)
 
@@ -1227,8 +1098,7 @@ class EventStream:
 def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
     """Читает поток в кольцевой буфер, не позволяя бесконечному выводу исчерпать память."""
     chunks = deque()
-    total = 0
-    truncated = False
+    total, truncated = 0, False
     lock = threading.Lock()
     # read() waits for a full block, so an event would only be seen long after it was written.
     read = getattr(stream, "read1", stream.read)
@@ -1236,38 +1106,25 @@ def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
     def collect():
         nonlocal total, truncated
         try:
-            while True:
-                chunk = read(65536)
-                if not chunk:
-                    break
+            while chunk := read(65536):
                 if observe:
                     observe(chunk)
                 with lock:
                     chunks.append(chunk)
                     total += len(chunk)
-                    excess = total - max_bytes
-                    if excess > 0:
+                    while total > max_bytes:
                         truncated = True
-                        while excess > 0 and chunks:
-                            head = chunks[0]
-                            if len(head) <= excess:
-                                chunks.popleft()
-                                total -= len(head)
-                                excess -= len(head)
-                            else:
-                                chunks[0] = head[excess:]
-                                total -= excess
-                                excess = 0
+                        head = chunks.popleft()
+                        rest = head[total - max_bytes:]
+                        total -= len(head) - len(rest)
+                        if rest:
+                            chunks.appendleft(rest)
         except OSError:
             pass
 
     def text():
         with lock:
-            body = b"".join(chunks).decode("utf-8", errors="replace")
-            was_truncated = truncated
-        if was_truncated:
-            return "...[earlier output truncated]\n" + body
-        return body
+            return ("...[earlier output truncated]\n" if truncated else "") + b"".join(chunks).decode("utf-8", errors="replace")
 
     return collect, text
 
@@ -1306,17 +1163,16 @@ def call_facts(events, model, effort):
     """What was requested, and what the CLI reports about it. Unknown is never guessed."""
     init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
     observed = init.get("model") if isinstance(init.get("model"), str) else None
-    facts = dict(model=model or None, effort=effort or None, observed_model=observed, observed_effort=None,
-                 speed="standard", observed_speed=init.get("fast_mode_state"),
-                 billing=init.get("apiKeySource"),
-                 loaded={key: len(init[key]) for key in ("tools", "mcp_servers", "skills", "plugins", "agents")
+    return dict(model=model or None, effort=effort or None, observed_model=observed, observed_effort=None,
+                speed="standard", observed_speed=init.get("fast_mode_state"),
+                billing=init.get("apiKeySource"),
+                loaded={key: len(init[key]) for key in ("tools", "mcp_servers", "skills", "plugins", "agents")
                          if isinstance(init.get(key), list)} or None)
-    return facts
 
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
-            reserve=False, admitted=False, phase=None):
+            reserve=False, admitted=None, phase=None):
     """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
 
     При defer_store строка журнала не пишется здесь: implement дополнит её
@@ -1325,14 +1181,14 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     обязан записать строку сам.
 
     reserve takes the budget slot after the last refusal and before the launch.
-    admitted means that a group already passed the refusals and holds its slots.
+    admitted is the choice with which a group passed the refusals and took its slots.
     """
     started = time.monotonic()
     task_id = resolve_task_id(task_id)
     from . import quota_sources, routing
     options = model_options(agent, profile, mode, phase)
     # The last evidence decides here too, so the model that starts is the one that was checked.
-    model, effort = option = routing.usable(agent, options)
+    model, effort = option = admitted or routing.usable(agent, options)
     refusal = None if admitted else launch_refusal(agent, cancel_event, cwd, model)
     if refusal:
         return (*refusal, False, {}, False)
@@ -1436,8 +1292,8 @@ def consult(args, request_id=None, cancel_event=None):
     if len(set(agents)) != len(agents) or any(a not in available_agents() for a in agents):
         raise ValueError("agents must be distinct installed peer agents")
     from . import routing
-    refusals = {a: launch_refusal(a, cancel_event, path,
-                                  routing.usable(a, model_options(a, profile, "research"))[0]) for a in agents}
+    choices = {a: routing.usable(a, model_options(a, profile, "research")) for a in agents}
+    refusals = {a: launch_refusal(a, cancel_event, path, choices[a][0]) for a in agents}
     ready = [a for a in agents if not refusals[a]]
     if ready:
         # One atomic reservation: either every available consultant starts or none does.
@@ -1447,7 +1303,7 @@ def consult(args, request_id=None, cancel_event=None):
     statuses = {a: (refusal[0], False) for a, refusal in refusals.items() if refusal}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(agents)) as pool:
         futures = {pool.submit(execute, a, prompt, "research", path, CONSULT_TIMEOUT, profile,
-                               task_id, request_id, cancel_event, admitted=True,
+                               task_id, request_id, cancel_event, admitted=choices[a],
                                usage_extra={"session_id": session_id, "profile": profile or DEFAULT_PROFILE}): a for a in ready}
         for future in concurrent.futures.as_completed(futures):
             agent = futures[future]
@@ -1464,12 +1320,24 @@ def consult(args, request_id=None, cancel_event=None):
     failed = all(code != 0 or timed_out for code, timed_out in statuses.values())
     return text_result(report, failed)
 
+@functools.lru_cache(maxsize=8)
+def _common_dir(root, _identity):
+    return os.path.realpath(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+
+
+def common_dir(root):
+    """The Git folder shared by all worktrees. A checkout replaced at the same path is asked again."""
+    try:
+        entry = os.stat(os.path.join(root, ".git"))
+    except OSError:
+        return _common_dir.__wrapped__(root, None)
+    return _common_dir(root, (entry.st_dev, entry.st_ino))
+
+
 @contextlib.contextmanager
-def developer_lock(root, **options):
-    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir", **options).strip()
+def developer_lock(root):
     # The file stays in place. Removing it could split contenders across two inodes.
-    path = os.path.join(os.path.realpath(common), "orchestrator.lock")
-    with open(path, "a+b") as handle:
+    with open(os.path.join(common_dir(root), "orchestrator.lock"), "a+b") as handle:
         handle.seek(0)
         try:
             if os.name == "nt":
@@ -1491,7 +1359,7 @@ def approved_policy(root, commands):
             validate_acceptance(policy.get("commands")) != commands):
         raise ValueError("Implementation requires matching host-approved commands")
     branch = policy.get("branch", "")
-    if not branch.startswith(("feature/", "fix/", "roadmap/", "work/")):
+    if not branch.startswith(WORK_BRANCHES):
         raise ValueError("Expected an authorized working branch")
     return branch, raw
 
@@ -1563,24 +1431,31 @@ def check_ignored(run_git, root, paths):
 
 def integrate_tree(root, branch, base, tree):
     """Caller owns developer_lock. Update only a clean authorized working branch."""
-    if not branch.startswith(("feature/", "fix/", "roadmap/", "work/")):
+    if not branch.startswith(WORK_BRANCHES):
         raise RuntimeError("Protected branch")
     check_ignored(git, root, git(root, "diff", "--name-only", "-z", base, tree).split("\0"))
     if clean_head(git, root, branch) != base:
         raise RuntimeError("Integration requires unchanged HEAD")
     print("Applying validated Git tree", file=sys.stderr)
     git(root, "read-tree", "-m", "-u", base, tree)
-    if git(root, "write-tree").strip() != tree:
+    if staged_tree(git, root, branch) != (base, tree):
         raise RuntimeError("Integrated tree differs from validated tree")
 
 
-def checkout_status(run_git, root, branch):
+def checkout_status(run_git, root, branch, *options):
     # One Git observation for branch, object and file changes avoids mismatched reads.
     status = run_git(root, "status", "--porcelain=v2", "--branch", "-z",
-                     "--no-renames", "--untracked-files=all").split("\0")
+                     "--no-renames", "--untracked-files=all", *options).split("\0")
     if len(status) < 2 or not status[0].startswith("# branch.oid ") or status[1] != "# branch.head " + branch:
         raise RuntimeError("Unexpected branch")
     return status[0].removeprefix("# branch.oid "), [s for s in status[2:] if s and not s.startswith("# ")]
+
+
+def staged_tree(run_git, root, branch, *options):
+    """Return HEAD and the staged tree. The tree is None while a file is not staged."""
+    head, changes = checkout_status(run_git, root, branch, *options)
+    unstaged = any(line[0] in "?!u" or line[3] != "." for line in changes)
+    return head, None if unstaged else run_git(root, "write-tree").strip()
 
 
 def clean_head(run_git, root, branch):
@@ -1634,7 +1509,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     if os.environ.get("ORCHESTRATOR_CHILD"):
         raise RuntimeError("Recursive implementation refused")
     try:
-        with developer_lock(root, request_id=request_id, cancel_event=cancel_event):
+        with developer_lock(root):
             report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
                                           session_id, request_id, cancel_event,
                                           acceptance_commands, acceptance_timeout, planner, validate_only, phase)
@@ -1645,17 +1520,23 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     return report, ok
 
 
+def _saved_state(database, task_id):
+    row = has_table(database, "progress") and database.execute(
+        "SELECT state FROM progress WHERE task_id=?", (task_id,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
 def progress(task_id, **changes):
-    """Update a single task atomically without replacing legacy usage or budgets."""
-    os.makedirs(os.path.dirname(USAGE_DB), exist_ok=True)
-    with open_db() as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    """Read the state of a task, or update it atomically. Only an update takes the write lock."""
+    if not changes:
+        if not os.path.isfile(USAGE_DB):
+            return {}
+        with open_db() as db:
+            return _saved_state(db, task_id)
+    with transaction() as db:
         db.execute("CREATE TABLE IF NOT EXISTS progress(task_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
-        row = db.execute("SELECT state FROM progress WHERE task_id=?", (task_id,)).fetchone()
-        state = json.loads(row[0]) if row else {}
-        if changes:
-            state.update(changes)
-            db.execute("INSERT OR REPLACE INTO progress VALUES (?,?)", (task_id, json.dumps(state)))
+        state = dict(_saved_state(db, task_id), **changes)
+        db.execute("INSERT OR REPLACE INTO progress VALUES (?,?)", (task_id, json.dumps(state)))
         return state
 
 
@@ -1709,21 +1590,21 @@ def python_packages(binary):
     return found
 
 
-def tools_key(commands):
+def tools_key(commands, packages=None):
     """Fingerprint approved executables, their Python packages and the outside files they name."""
     found = []
     for argv in commands:
         path = shutil.which(argv[0])
         if path:
             stat = os.stat(path)
-            found.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns, python_packages(path)])
+            found.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns, (packages or python_packages)(path)])
         else:
             found.append(None)
         found.extend([arg, file_digest(arg)] for arg in argv[1:] if os.path.isabs(arg) and os.path.isfile(arg))
     return fingerprint(found)
 
 
-def outside_key(worktree, policy):
+def outside_key(worktree, policy, packages=None):
     """Fingerprint what the tests can read outside the Git tree: ignored files and named paths.
 
     None means that it cannot be proven: too much content, or a tool whose own dependencies are
@@ -1731,7 +1612,7 @@ def outside_key(worktree, policy):
     """
     data = json.loads(policy)
     commands = approved_commands(data)
-    if any(python_packages(shutil.which(argv[0]) or argv[0]) is None for argv in commands):
+    if any((packages or python_packages)(shutil.which(argv[0]) or argv[0]) is None for argv in commands):
         return None
     names = [os.path.join(worktree, name) for name in git(
         worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0") if name]
@@ -1766,16 +1647,21 @@ class StaleProof(RuntimeError):
 
 def require_proof(state, policy, checked=False):
     """Refuse a saved validation whose inputs changed, or cannot be proven unless just checked."""
-    if (state["environment"] != environment_key(policy) or "outside" not in state
-            or state["outside"] != outside_key(state["worktree"], policy)
-            or (state["outside"] is None and not checked)):
+    now = proof_inputs(state["worktree"], policy)
+    if (state["environment"] != now["environment"] or "outside" not in state or state["outside"] != now["outside"]
+            or (now["outside"] is None and not checked)):
         raise StaleProof("Validation environment changed or cannot be proven")
 
 
-def environment_key(policy):
-    data = json.loads(policy)
+def environment_key(policy, packages=None):
     return fingerprint([sys.version, sys.executable, os.name, {k: v for k, v in os.environ.items() if k not in ("_", "SHLVL", "OLDPWD")},
-                        tools_key(approved_commands(data))])
+                        tools_key(approved_commands(json.loads(policy)), packages)])
+
+
+def proof_inputs(worktree, policy):
+    """Everything outside the Git tree that a validation depends on, in one observation."""
+    packages = functools.cache(python_packages)
+    return dict(environment=environment_key(policy, packages), outside=outside_key(worktree, policy, packages))
 
 
 def validation_key(root, worktree, base, tree, policy, task, profile, timeout, environment, outside):
@@ -1828,18 +1714,12 @@ def finish_task(root, task_id, action, checked=False):
             if state.get("workflow") or state["phase"] != "validated":
                 raise
             state = revalidate(root, task_id, state, policy)
-        branch = json.loads(policy)["branch"]
-        tree, base, worktree = state["tree"], state["base"], state["worktree"]
-        if (git(root, "symbolic-ref", "--short", "HEAD").strip() != branch
-                or git(root, "rev-parse", "HEAD").strip() != base
-                or snapshot(git, worktree, base, state["branch"]) != tree):
+        branch, tree, base = json.loads(policy)["branch"], state["tree"], state["base"]
+        if snapshot(git, state["worktree"], base, state["branch"]) != tree:
             raise RuntimeError("HEAD or validated tree changed")
-        if state["phase"] == "validated" or git(root, "write-tree").strip() != tree:
+        if state["phase"] == "validated" or staged_tree(git, root, branch) != (base, tree):
             progress(task_id, phase="integrating")
             integrate_tree(root, branch, base, tree)
-        if (git(root, "diff", "--name-only") or git(root, "ls-files", "--others", "--exclude-standard")
-                or git(root, "write-tree").strip() != tree):
-            raise RuntimeError("Checkout does not match validated tree")
         return progress(task_id, phase="integrated")
 
 
@@ -1855,80 +1735,127 @@ def cleanup_locked(root, state):
     path = state["worktree"]
     if not os.path.exists(path):
         return
-    if (git(root, "rev-parse", "HEAD^{tree}").strip() != state["tree"]
-            or git(path, "symbolic-ref", "--short", "HEAD").strip() != state["branch"]
-            or git(path, "write-tree").strip() != state["tree"]
-            or git(path, "diff", "--name-only").strip()
-            or git(path, "ls-files", "--others", "-z")):
+    delivered, tree = git(root, "rev-parse", "HEAD", "HEAD^{tree}").split()
+    head, saved = staged_tree(git, path, state["branch"], "--ignored")
+    if not tree == saved == state["tree"]:
         raise RuntimeError("Preserving worktree until committed and clean")
-    if git(path, "rev-parse", "HEAD").strip() == state["base"]:
-        git(path, "switch", "--detach", git(root, "rev-parse", "HEAD").strip())
+    if head == state["base"]:
+        git(path, "switch", "--detach", delivered)
     if git(path, "status", "--porcelain", "--ignored").strip():
         raise RuntimeError("Worktree changed during cleanup")
     git(root, "worktree", "remove", path)
 
 
 def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous, origin):
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    unique = uuid.uuid4().hex[:8]
-    branch = "agent-orchestrator/{}-{}-{}".format(agent, stamp, unique)
-    worktree = os.path.join(HOME, ".agent-orchestrator", "worktrees", os.path.basename(root) + "-" + stamp + "-" + unique)
-    os.makedirs(os.path.dirname(worktree), exist_ok=True)
+    """Create the worktree of a new task, or find the saved one. The caller checks its branch and content."""
     if previous:
         branch, worktree = previous["branch"], previous["worktree"]
     else:
+        name = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8]
+        branch = "agent-orchestrator/{}-{}".format(agent, name)
+        worktree = os.path.join(HOME, ".agent-orchestrator", "worktrees", os.path.basename(root) + "-" + name)
         progress(task_id, phase="creating", identity=identity, base=base, branch=branch,
                  worktree=worktree, agent=agent, authors=[], origin=origin,
                  root=root, policy_hash=fingerprint(policy))
     if not os.path.exists(worktree) and previous.get("phase", "creating") == "creating":
+        os.makedirs(os.path.dirname(worktree), exist_ok=True)
         run_git(root, "worktree", "add", "-b", branch, worktree, base)
-    if (os.path.realpath(run_git(worktree, "rev-parse", "--show-toplevel").strip()) != worktree
-            or checkout_status(run_git, worktree, branch)[0] != base
-            or not os.path.samefile(run_git(worktree, "rev-parse", "--path-format=absolute",
-                                           "--git-common-dir").strip(),
-                                    run_git(root, "rev-parse", "--path-format=absolute",
-                                            "--git-common-dir").strip())):
+    top, common = run_git(worktree, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").splitlines()
+    if os.path.realpath(top) != worktree or not os.path.samefile(common, common_dir(root)):
         raise RuntimeError("Saved checkout changed")
     return branch, worktree
 
 
-def supplemental_checks(worktree, tree, start_tree, task_id, checks, validation_report,
+def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
                         files, config, intermediate, request_id, cancel_event):
     from . import validation
     if config.get("refresh_graph") and tree != start_tree:
         graph = [c for c in checks if c["name"] == "Graphify"]
         refreshed, key = validation.preflight(worktree, graph, tree, progress(task_id).get("graph_key"), request_id, cancel_event,
-                                              prior=validation_report)
-        validation_report.extend(refreshed)
+                                              prior=results)
+        results.extend(refreshed)
         progress(task_id, graph_key=key)
     stage = "batch" if config.get("targeted") and intermediate else "final"
-    validation_report.extend(validation.run(worktree, checks, files, stage,
-                                            request_id, cancel_event, validation_report))
-    passed = validation.passed(validation_report)
-    progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"}
-                              for r in validation_report])
-    return passed, json.dumps(validation_report, ensure_ascii=False)
+    results.extend(validation.run(worktree, checks, files, stage, request_id, cancel_event, results))
+    return validation.passed(results), json.dumps(results, ensure_ascii=False)
+
+
+def changed_files(run_git, worktree, base):
+    return run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").split("\0")[:-1]
+
+
+def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate, request_id=None, cancel_event=None):
+    """Run the approved commands and checks on the saved tree, without any provider call.
+
+    The tree and the environment must be the same before and after. Return the command records,
+    every check result, the output, and on success what this validation depends on.
+    """
+    from . import validation
+    config, checks = json.loads(policy), validation.freeze(policy)
+    worktree, base, tree = state["worktree"], state["base"], state["tree"]
+    environment, results = environment_key(policy), list(prior)
+    records, passed, output = run_acceptance_commands(
+        worktree, validate_acceptance(config["commands"]), state["timeout"], request_id, cancel_event)
+    if checks and passed:
+        passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
+                                              changed_files(run_git, worktree, base), config, intermediate,
+                                              request_id, cancel_event)
+        output += "\n" + details
+    if snapshot(run_git, worktree, base, state["branch"]) != tree:
+        raise RuntimeError("Validation changed the developer tree")
+    proof = proof_inputs(worktree, policy) if passed else dict(environment=environment_key(policy))
+    if proof["environment"] != environment:
+        raise RuntimeError("Environment changed during validation")
+    return records, results, output, proof if passed else None
+
+
+def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request_id, cancel_event, **saved):
+    """Launch the developer once. The provenance is saved first, so a crash cannot hide a contributor."""
+    # Tasks saved by older versions have no list of authors and remain unknown.
+    authors = previous.get("authors") if previous else []
+    attempt = uuid.uuid4().hex
+    progress(task_id, phase="running", audit=None, checks=[], validation_error=False, provider_issue=None,
+             attempt_id=attempt, attempt_metrics=None, call_details=None, agent=agent, session=previous.get("session"),
+             authors=authors if authors is None else sorted({*authors, agent}), **saved)
+    os.makedirs(cwd, exist_ok=True)
+    started = time.monotonic()
+    code, output, timed_out, usage, _ = execute(
+        agent, prompt, "implement", cwd, DELEGATE_TIMEOUT, profile, task_id,
+        request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=True, phase=phase)
+    return authors, dict(code=code, output=output, timed_out=timed_out, usage=usage,
+                         duration=time.monotonic() - started, attempt_id=attempt)
+
+
+def provider_refusal(task_id, agent, code, output):
+    """Name the limit of the provider that stopped this call. None: the work itself can be judged."""
+    from . import routing
+    if code == 126 and output.startswith("Subscription preflight: "):
+        return output.removeprefix("Subscription preflight: ")
+    if code == 126 and output.startswith(CAPABILITY_REFUSAL):
+        return output
+    issue = code and (progress(task_id).get("provider_issue") or agent in routing.AGENTS and routing.classify(output))
+    if issue in ("quota", "rate_limit", "unrecognized_limit", "auth", "network", "billing", "model") or code == 126:
+        return issue or None
 
 
 def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
-                     request_id, cancel_event, acceptance_commands, acceptance_timeout, planner,
+                     request_id, cancel_event, commands, timeout, planner,
                      validate_only=False, phase=None):
+    from . import validation
     relative_path = os.path.relpath(path, root)
-    from . import routing, validation
-    source_branch, policy = approved_policy(root, acceptance_commands)
+    source_branch, policy = approved_policy(root, commands)
     base = clean_head(run_git, root, source_branch)
     config = json.loads(policy)
-    previous = progress(task_id)
-    if "perimeter" in config and not config.get("paths"):
-        config["paths"] = previous["scope"] if validate_only else scope_paths(config, task)
-    check_ignored(run_git, root, config.get("paths", []))
     checks = validation.freeze(policy)
-    validation_report = []
-    augmented = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits. "
-                        "The orchestrator runs the approved checks after you: do not insist if a command is refused.")
+    previous = progress(task_id)
     index = previous.get("index", 0)
     if "identity" not in previous:
         previous = {}
+    if "perimeter" in config and not config.get("paths"):
+        config["paths"] = previous["scope"] if validate_only else scope_paths(config, task)
+    check_ignored(run_git, root, config.get("paths", []))
+    prompt = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits. "
+                     "The orchestrator runs the approved checks after you: do not insist if a command is refused.")
     identity = fingerprint([root, relative_path, source_branch, base, policy, session_id])
     if previous:
         if previous["identity"] != identity:
@@ -1937,198 +1864,136 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             raise RuntimeError("Task is " + previous["phase"])
         if previous["agent"] != agent:
             previous["session"] = None
-            augmented += " Previous developer stopped at tree " + str(previous.get("tree"))
+            prompt += " Previous developer stopped at tree " + str(previous.get("tree"))
     if validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
                           or previous.get("agent") != agent):
         raise RuntimeError("No completed implementation to validate")
     branch, worktree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous,
                                         dict(path=relative_path, session=session_id))
-    # Журнал пишется после diff и приёмки, которых при запуске ещё нет;
-    # состояние нужно обработчику ошибок ниже, чтобы завершённый вызов не
-    # потерялся из журнала при сбое сбора diff.
-    state = {"recorded": False, "saved": False}
-    code = None
-    output = None
-    timed_out = False
-    usage = {}
-    agent_duration = 0.0
-    attempt_id = None
-    diff_hash = None
-    acceptance_records = []
-    acceptance_status = "not_run"
-    acceptance_output = ""
-    authors = before = None
+    # Журнал пишется после diff и приёмки; при сбое между ними завершённый вызов не должен потеряться.
+    call, results = None, []
+    outcome = dict(diff_hash=None, acceptance_status="not_run", acceptance=None)
 
     def record_usage():
-        if state["recorded"]:
-            return state["saved"]
+        details = progress(task_id).get("call_details") or {}
         try:
-            details = progress(task_id).get("call_details") or {}
             store_usage(task_id, agent, details.get("model") or agent_model(agent, profile, "implement") or "cli-default",
-                        "implement", code if code is not None else 1, timed_out, agent_duration, usage,
-                        session_id=session_id, profile=profile or DEFAULT_PROFILE,
-                        base_commit=base, diff_hash=diff_hash,
-                        acceptance_status=acceptance_status,
-                        acceptance=acceptance_records or None, attempt_id=attempt_id, details=details)
-            state["saved"] = True
+                        "implement", call["code"], call["timed_out"], call["duration"], call["usage"],
+                        session_id=session_id, profile=profile or DEFAULT_PROFILE, base_commit=base,
+                        attempt_id=call["attempt_id"], details=details, **outcome)
+            return True
         except Exception as exc:
-            sys.stderr.write("agent-orchestrator: unable to save usage metrics: {}\n".format(exc))
-            sys.stderr.flush()
-        state["recorded"] = True
-        return state["saved"]
+            print("agent-orchestrator: unable to save usage metrics:", exc, file=sys.stderr)
+            return False
 
     try:
-        if previous:
-            current = snapshot(run_git, worktree, base, branch)
-            if validate_only and current != previous.get("tree"):
-                raise RuntimeError("Completed developer tree changed")
-            if (not checks and previous["phase"] == "validated" and previous.get("key")
-                    and previous["key"] == validation_key(
-                        root, worktree, base, current, policy, task, profile, acceptance_timeout,
-                        environment_key(policy), outside_key(worktree, policy))):
-                return "Reused validated tree {} in {}".format(current, worktree), True
-        if checks:
-            start_tree = current if previous else run_git(root, "rev-parse", "HEAD^{tree}").strip()
-            validation_report, graph_key = validation.preflight(
-                worktree, checks, start_tree, previous.get("graph_key"), request_id, cancel_event)
-            progress(task_id, graph_key=graph_key)
-            if not validation.passed(validation_report):
-                raise RuntimeError("Preflight failed: " + json.dumps(validation_report))
-            if snapshot(run_git, worktree, base, branch) != start_tree:
-                raise RuntimeError("Preflight changed the checkout")
-        context = validation.context(worktree, policy, base)
-        context_hash = fingerprint(context)
-        resumed = previous.get("session") and previous.get("context_hash") == context_hash
-        if not resumed:
-            augmented += "\n" + context
-        evidence = [(r["name"], r["status"]) for r in validation_report]
-        if evidence:
-            augmented += "\nCheck data: " + json.dumps(evidence)
-        request_hash = fingerprint([task, agent, profile, context])
-        if (previous.get("phase") in ("checking", "validated")
-                and (validate_only or previous.get("request_hash") == request_hash)
-                and previous.get("exit_code") == 0
-                and current == previous["tree"]):
-            code, output = 0, "Recovered completed CLI call. Review the saved worktree."
-            attempt_id = previous.get("attempt_id")
-            metrics = previous.get("attempt_metrics") or {}
-            usage = metrics.get("usage")
-            agent_duration = metrics.get("duration", 0.0)
-        elif validate_only:
+        tree = start_tree = (snapshot(run_git, worktree, base, branch) if previous
+                             else run_git(root, "rev-parse", base + "^{tree}").strip())
+        done = (previous.get("phase") in ("checking", "validated") and previous.get("exit_code") == 0
+                and previous.get("tree") == tree)
+        if validate_only and not done:
             raise RuntimeError("Completed developer tree changed")
+        if not checks and done and previous.get("key") and previous["key"] == validation_key(
+                root, worktree, base, tree, policy, task, profile, timeout, **proof_inputs(worktree, policy)):
+            return "Reused validated tree {} in {}".format(tree, worktree), True
+        if checks:
+            results, graph_key = validation.preflight(
+                worktree, checks, tree, previous.get("graph_key"), request_id, cancel_event)
+            progress(task_id, graph_key=graph_key)
+            if not validation.passed(results):
+                raise RuntimeError("Preflight failed: " + json.dumps(results))
+            if snapshot(run_git, worktree, base, branch) != tree:
+                raise RuntimeError("Preflight changed the checkout")
+        context_hash = previous.get("context_hash")
+        if not validate_only:
+            context = validation.context(worktree, policy, base)
+            request_hash = fingerprint([task, agent, profile, context])
+            done = done and previous.get("request_hash") == request_hash
+        if done:
+            metrics = previous.get("attempt_metrics") or {}
+            call = dict(code=0, output="Recovered completed CLI call. Review the saved worktree.", timed_out=False,
+                        usage=metrics.get("usage"), duration=metrics.get("duration", 0.0), attempt_id=previous.get("attempt_id"))
         else:
+            resumed = previous.get("session") and context_hash == fingerprint(context)
+            context_hash = fingerprint(context)
+            evidence = [(r["name"], r["status"]) for r in results]
+            prompt += ("" if resumed else "\n" + context) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
             if planner:
                 instructions = planner(worktree, context, evidence)
                 if not resumed or previous.get("plan") != instructions:
-                    augmented += "\nPlan: " + instructions
-            if not planner:
+                    prompt += "\nPlan: " + instructions
+            else:
                 ensure_agent_budget(task_id, [agent])
-            attempt_id = uuid.uuid4().hex
-            before = current if previous else run_git(root, "rev-parse", "HEAD^{tree}").strip()
-            # Record provenance before launch so a crash cannot hide a contributor.
-            # Tasks saved by older versions have no list and remain unknown.
-            authors = previous.get("authors") if previous else []
-            if authors is not None:
-                progress(task_id, authors=sorted({*authors, agent}))
-            progress(task_id, phase="running", audit=None, checks=[], validation_error=False, provider_issue=None,
-                     attempt_id=attempt_id, attempt_metrics=None, call_details=None, scope=config.get("paths"),
-                     request_hash=request_hash, agent=agent, session=previous.get("session"))
-            agent_cwd = worktree if relative_path == "." else os.path.join(worktree, relative_path)
-            os.makedirs(agent_cwd, exist_ok=True)
-            started = time.monotonic()
-            code, output, timed_out, usage, _saved = execute(
-                agent, augmented, "implement", agent_cwd, DELEGATE_TIMEOUT, profile, task_id,
-                request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=True, phase=phase)
-            agent_duration = time.monotonic() - started
-            if (code, output) == (130, CANCELLED):
+            authors, call = run_developer(agent, prompt, os.path.normpath(os.path.join(worktree, relative_path)), profile,
+                                          task_id, previous, phase, request_id, cancel_event,
+                                          scope=config.get("paths"), request_hash=request_hash)
+            if (call["code"], call["output"]) == (130, CANCELLED):
                 # Nothing ran: no usage, no contributor and no failed attempt to remember.
-                progress(task_id, phase="failed", exit_code=code, authors=previous.get("authors") if previous else [])
+                progress(task_id, phase="failed", exit_code=130, authors=authors)
                 return CANCELLED + " Worktree: " + worktree, False
+            tree = snapshot(run_git, worktree, base, branch)
+            if tree == start_tree:
+                progress(task_id, authors=authors)
 
-        tree = snapshot(run_git, worktree, base, branch)
-        if authors is not None and tree == before:
-            progress(task_id, authors=authors)
-        progress(task_id, phase="checking", tree=tree, context_hash=context_hash,
-                 exit_code=code if not timed_out else 124,
-                 attempt_metrics=dict(usage=usage, duration=agent_duration))
-        files = run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").split("\0")[:-1]
+        code, output = call["code"], call["output"]
+        state = progress(task_id, phase="checking", tree=tree, context_hash=context_hash, timeout=timeout,
+                         exit_code=124 if call["timed_out"] else code,
+                         attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
+        files = changed_files(run_git, worktree, base)
         if not code and not files:
             raise RuntimeError("Empty implementation")
         if config.get("paths") and not all(in_scope(path, config["paths"]) for path in files):
             raise RuntimeError("Scope changed; replan before running checks")
-        diff_hash = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()
-        issue = progress(task_id).get("provider_issue") if code else None
-        if code == 126 and output.startswith("Subscription preflight: "):
-            issue = output.removeprefix("Subscription preflight: ")
-        elif code == 126 and output.startswith(CAPABILITY_REFUSAL):
-            issue = output
-        if code and agent in routing.AGENTS:
-            issue = issue or routing.classify(output)
-        if issue in ("quota", "rate_limit", "unrecognized_limit", "auth", "network", "billing", "model") or (
-                code == 126 and issue):
+        outcome["diff_hash"] = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()
+        issue = provider_refusal(task_id, agent, code, output)
+        if issue:
             if code != 126:
                 record_usage()
-            progress(task_id, phase="quota_wait", diff_hash=diff_hash,
-                     provider_issue=issue)
+            progress(task_id, phase="quota_wait", diff_hash=outcome["diff_hash"], provider_issue=issue)
             return f"Subscription preflight: {issue}. Worktree preserved.", False
-        if code == 0 and not timed_out:
-            if approved_policy(root, acceptance_commands)[1] != policy:
-                raise RuntimeError("Policy changed")
-            environment = environment_key(policy)
-            acceptance_records, passed, acceptance_output = run_acceptance_commands(
-                worktree, acceptance_commands, acceptance_timeout, request_id, cancel_event)
-            acceptance_status = "failed"
-            if checks and passed:
-                passed, details = supplemental_checks(
-                    worktree, tree, start_tree, task_id, checks, validation_report, files, config,
-                    planner and index + 1 < len(config.get("batches", [])), request_id, cancel_event)
-                acceptance_output += "\n" + details
-            if snapshot(run_git, worktree, base, branch) != tree:
-                raise RuntimeError("Validation changed the developer tree")
+        records, report, proof = [], "", None
+        outcome["acceptance_status"] = "skipped"
+        if code == 0 and not call["timed_out"]:
+            outcome["acceptance_status"] = "failed"
+            records, results, report, proof = run_checks(
+                run_git, task_id, state, policy, start_tree, results,
+                planner and index + 1 < len(config.get("batches", [])), request_id, cancel_event)
+            progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
             if clean_head(run_git, root, source_branch) != base:
                 raise RuntimeError("Source repository changed during implementation")
-            if approved_policy(root, acceptance_commands)[1] != policy:
+            if approved_policy(root, commands)[1] != policy:
                 raise RuntimeError("Policy changed")
-            if environment_key(policy) != environment:
-                raise RuntimeError("Environment changed during validation")
-            if passed:
-                acceptance_status = "passed"
-        else:
-            acceptance_status = "skipped"
-        saved = record_usage()
-        failure = fingerprint([tree, code, acceptance_status, [r["exit_code"] for r in acceptance_records]])
+            outcome.update(acceptance=records, acceptance_status="passed" if proof else "failed")
+        status = outcome["acceptance_status"]
+        valid = record_usage() and status == "passed"
+        failure = fingerprint([tree, code, status, [r["exit_code"] for r in records]])
         repeats = previous.get("repeats", 0) + 1 if previous.get("failure") == failure else 1
-        phase = "validated" if acceptance_status == "passed" and saved else "failed"
-        if phase == "failed" and repeats >= 3:
-            phase = "blocked"
-        key, proof = None, {}
-        if phase == "validated":
-            proof = dict(environment=environment, outside=outside_key(worktree, policy))
-            if not checks:
-                key = validation_key(root, worktree, base, tree, policy, task, profile, acceptance_timeout, **proof)
-        progress(task_id, phase=phase, failure=failure, repeats=repeats, diff_hash=diff_hash, key=key,
+        progress(task_id, phase="validated" if valid else "blocked" if repeats >= 3 else "failed",
+                 failure=failure, repeats=repeats, diff_hash=outcome["diff_hash"],
+                 key=validation_key(root, worktree, base, tree, policy, task, profile, timeout, **proof)
+                 if valid and not checks else None,
                  validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
-                                  seconds=r["duration_seconds"]) for r in acceptance_records],
-                 profile=profile, timeout=acceptance_timeout, attempt_metrics=None, **proof)
+                                  seconds=r["duration_seconds"]) for r in records],
+                 profile=profile, attempt_metrics=None, **(proof if valid else {}))
         if planner:
-            return acceptance_output[-1500:], phase == "validated"
+            return report[-1500:], valid
         diff = run_git(worktree, "diff", base, "--no-ext-diff", "--binary", "--full-index", "--")
         if len(diff) > MAX_OUTPUT:
             diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"
         return (f"Agent: {agent}\nExit code: {code}\nWorktree: {worktree}\nBranch: {branch}\n"
                 f"Base commit: {base}\nTree: {tree}\nTask ID: {task_id}\nDiff:\n{diff}\n"
-                f"Acceptance: {acceptance_status} ({len(acceptance_records)} commands)\n"
-                f"{acceptance_output}\nAgent response:\n{output}"), phase == "validated"
+                f"Acceptance: {status} ({len(records)} commands)\n"
+                f"{report}\nAgent response:\n{output}"), valid
     except Exception as exc:
-        if planner and code is None:
-            raise
-        # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
-        if code is not None:
+        if call:
             record_usage()
             progress(task_id, phase="failed", validation_error=True, error=str(exc)[:500])
+        elif planner:
+            raise
+        # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
-                "Agent response:\n{}".format(agent, worktree, branch, base, exc, output if output is not None else "(agent did not start)"), False)
+                "Agent response:\n{}".format(agent, worktree, branch, base, exc, call["output"] if call else "(agent did not start)"), False)
 
 def call_tool(name, args, request_id=None, cancel_event=None):
     if name == "agent_catalog":

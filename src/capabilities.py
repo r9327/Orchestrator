@@ -35,63 +35,48 @@ def _catalog(path, mtime, size, inode, ctime):
 
 
 def inventory(root, agent, requests):
-    home = Path.home()
-    root = Path(root)
-    result = {}
+    home, root = Path.home(), Path(root)
     if not requests:
-        return result
+        return {}
     if agent not in ("codex", "claude"):
         raise ValueError("Unknown provider")
-    if all(key.startswith("tool:") and key[5:] not in ("", ".", "..")
-           and Path(key[5:]).name == key[5:] for key in requests):
-        return {key: "AVAILABLE" if shutil.which(key[5:]) else "MISSING" for key in requests}
-    kinds = {key.partition(":")[0] for key in requests}
-    servers, plugins = {}, {}
-    try:
-        if agent == "codex":
-            config = Path(os.environ.get("CODEX_HOME", home / ".codex"))
-            if kinds & {"mcp", "plugin"}:
-                for path in (config / "config.toml", root / ".codex/config.toml"):
-                    data = read_config(path)
-                    servers.update(data.get("mcp_servers", {}))
-                    plugins.update(data.get("plugins", {}))
-            skills = [home / ".agents/skills", root / ".agents/skills", config / "skills"]
-        elif agent == "claude":
-            config = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
-            if "mcp" in kinds:
-                for path in (home / ".claude.json", root / ".mcp.json"):
-                    servers.update(read_config(path).get("mcpServers", {}))
-            if "plugin" in kinds:
-                for path in (config / "settings.json", root / ".claude/settings.json",
-                             root / ".claude/settings.local.json"):
-                    plugins.update(read_config(path).get("enabledPlugins", {}))
-            skills = [config / "skills", root / ".claude/skills"]
-    except (OSError, ValueError, TypeError):
-        return {key: "UNVERIFIED" for key in requests}
-    for key in requests:
-        kind, _, name = key.partition(":")
+    wanted = {key: key.partition(":")[::2] for key in requests}
+    for kind, name in wanted.values():
         if not name or Path(name).name != name or name in (".", ".."):
             raise ValueError("Invalid capability name")
-        if kind in ("agent", "command", "hook"):
-            state = "UNVERIFIED"
-        elif kind == "tool":
-            state = "AVAILABLE" if shutil.which(name) else "MISSING"
-        elif kind == "skill":
-            state = "INSTALLED" if any((p / name / "SKILL.md").is_file() for p in skills) else "MISSING"
-        elif kind in ("plugin", "mcp"):
-            item = (plugins if kind == "plugin" else servers).get(name)
-            if item is None:
-                state = "MISSING"
-            elif item is False:
-                state = "DISABLED"
-            elif item is True:
-                state = "CONFIGURED"
-            else:
-                state = "UNVERIFIED"
-        else:
+        if kind not in ("agent", "command", "hook", "tool", "skill", "plugin", "mcp"):
             raise ValueError("Unsupported capability type")
-        result[key] = state
-    return result
+    if agent == "codex":
+        config = Path(os.environ.get("CODEX_HOME", home / ".codex"))
+        files = [config / "config.toml", root / ".codex/config.toml"]
+        catalogs = dict(mcp=(files, "mcp_servers"), plugin=(files, "plugins"))
+        skills = [home / ".agents/skills", root / ".agents/skills", config / "skills"]
+    else:
+        config = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
+        catalogs = dict(mcp=([home / ".claude.json", root / ".mcp.json"], "mcpServers"),
+                        plugin=([config / "settings.json", root / ".claude/settings.json",
+                                 root / ".claude/settings.local.json"], "enabledPlugins"))
+        skills = [config / "skills", root / ".claude/skills"]
+    known = {}
+    try:
+        for kind in catalogs.keys() & {kind for kind, _ in wanted.values()}:
+            files, field = catalogs[kind]
+            known[kind] = {name: item for path in files for name, item in read_config(path).get(field, {}).items()}
+    except (OSError, ValueError, TypeError):
+        return {key: "UNVERIFIED" for key in requests}
+
+    def state(kind, name):
+        if kind == "tool":
+            return "AVAILABLE" if shutil.which(name) else "MISSING"
+        if kind == "skill":
+            return "INSTALLED" if any((p / name / "SKILL.md").is_file() for p in skills) else "MISSING"
+        if kind not in known:
+            return "UNVERIFIED"  # An agent, a command or a hook leaves no declaration to read.
+        enabled = known[kind].get(name)
+        if enabled is None:
+            return "MISSING"
+        return ("CONFIGURED" if enabled else "DISABLED") if type(enabled) is bool else "UNVERIFIED"
+    return {key: state(*parts) for key, parts in wanted.items()}
 
 
 def describe(root, agents, policy):

@@ -29,18 +29,14 @@ def storage_scope(agent):
     return agent + ":" + hashlib.sha256(os.fsencode(resolved)).hexdigest()
 
 
-def _exists(db, name):
-    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
-
-
 @contextlib.contextmanager
 def _open():
     os.makedirs(os.path.dirname(bridge.USAGE_DB), exist_ok=True)
     with bridge.open_db() as db:
-        if not _exists(db, "quota_windows"):
+        if not bridge.has_table(db, "quota_windows"):
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                if not _exists(db, "quota_windows"):
+                if not bridge.has_table(db, "quota_windows"):
                     _migrate(db)
         yield db
 
@@ -58,7 +54,7 @@ def _migrate(db):
         observed REAL NOT NULL, source TEXT NOT NULL,
         PRIMARY KEY(agent, account, quota_group, window)
     )""")
-    if _exists(db, "availability"):
+    if bridge.has_table(db, "availability"):
         db.execute("INSERT INTO quota_windows " + _LEGACY_ROWS)
 
 
@@ -158,8 +154,8 @@ def read(agent=None):
     placeholders = ",".join("?" for _ in providers)
     with bridge.open_db() as db:
         db.row_factory = sqlite3.Row
-        if not _exists(db, "quota_windows"):
-            if not _exists(db, "availability"):
+        if not bridge.has_table(db, "quota_windows"):
+            if not bridge.has_table(db, "availability"):
                 return []
             rows = db.execute(f"""SELECT agent, quota_group AS "group", window,
                 NULL AS model, minutes, status, used, reset, observed, source
