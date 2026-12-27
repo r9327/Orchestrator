@@ -17,7 +17,7 @@ $repo = Join-Path $root 'test repo'
 $policy = Join-Path $root 'policy.json'
 git init -q -b work/demo $repo
 git -C $repo -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm seed
-@{ repo=$repo; branch='work/demo'; paths=@('sample.py'); commands=@(,@('python','--version')) } |
+@{ repo=$repo; branch='work/demo'; paths=@('sample.py'); commands=@(,@('python','--version')); ecc='auto' } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $policy -Encoding utf8
 & pwsh -NoProfile -File $launcher -Install -Policy $policy
 if ($LASTEXITCODE -ne 0) { throw 'Profile install failed' }
