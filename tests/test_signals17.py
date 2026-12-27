@@ -139,5 +139,9 @@ class Order(unittest.TestCase):
         rows = quota_sources.events("claude", [limit_event(**info)], 100)
         self.assertEqual({row["window"]: (row["status"], row["used"], row["reset"]) for row in rows}, {
             "seven_day": ("allowed", 3, 9000), "five_hour": ("allowed", 17, 900)})
+        for name, window, blocked in (("five_hour", "five_hour", "rejected"), ("seven_day", "unrecognized", "paused")):
+            counters = dict(info["unifiedWindows"], **{name: dict(utilization=0.5, resetsAt=900, status=blocked)})
+            rows = quota_sources.events("claude", [limit_event(**dict(info, unifiedWindows=counters))], 100)
+            self.assertIn((window, "rejected"), [(row["window"], row["status"]) for row in rows])
         paid = quota_sources.events("claude", [limit_event(**dict(info, isUsingOverage=True))], 100)
         self.assertIn(("billing", "rejected"), [(row["window"], row["status"]) for row in paid])

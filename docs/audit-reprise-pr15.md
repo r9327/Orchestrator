@@ -45,6 +45,9 @@ DONE en local signifie : corrigé et testé avec des fournisseurs simulés. Aucu
 | A10 | DONE en local | `test_signals17.Order` | Sans date dans l'événement, un refus peut bloquer plus longtemps que nécessaire |
 | A15 | PARTIAL | `test_resume17.Diagnostics` | Budget annoncé et causes exactes. La sélection des chemins dans un périmètre plus large n'est pas développée |
 | A17 | DONE en local | `test_signals17.Wording` | Un texte inconnu sans mot de limite reste classé `cli` |
+| B01 | DONE en local | `test_signals17.Order.test_real_claude_event_gives_each_window_counter` | Forme relevée sur Claude Code 2.1.358 uniquement |
+
+B02 à B06 (§7) ne sont pas traités par ces commits.
 
 ## 2. Constats à traiter dans #15
 

@@ -158,11 +158,14 @@ def claude_event(info, observed):
     counters = info.get("unifiedWindows")
     counters = counters if isinstance(counters, dict) else {}
     for name, item in counters.items():
-        if name != window and identifier(name) and isinstance(item, dict) and item.get("status") in STATUSES:
+        if name != window and identifier(name) and isinstance(item, dict):
             yield from claude_event(dict(item, rateLimitType=name), observed)
     minutes, model = CLAUDE_WINDOWS.get(window, (None, None))
     own = counters.get(window)
-    used = number(info.get("utilization", own.get("utilization") if isinstance(own, dict) else None), 0, 1)
+    own = own if isinstance(own, dict) else {}
+    used = number(info.get("utilization", own.get("utilization")), 0, 1)
+    if own.get("status") == "rejected":
+        status = "rejected"
     if status == "allowed" and used == 1:
         status = "unknown"
     reset = epoch(info.get("resetsAt", info.get("resets_at")))
