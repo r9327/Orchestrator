@@ -74,6 +74,9 @@ par le modèle. Voir [configuration](configuration.md#ecc) et [audit](selective-
 - Les budgets sont ceux de config.json. La paire nécessite normalement trois appels
   par lot. Un nouvel essai conserve le budget. Après refus de quota, relancer avec
   le même identifiant à partir de retry_at. Aucun ordonnanceur permanent.
+- Après un refus de Claude, vérifier `/usage` dans Claude Code puis lancer
+  `-ConfirmQuota claude:FENETRE`, avec le nom affiché par le blocage ou le statut.
+  Seule cette fenêtre est levée. Une échéance future ou un signal de facturation reste bloquant.
 - Limiter capabilities aux noms utiles, préfixés par tool:, mcp:, plugin: skill:, agent:, command: ou hook:.
   Seul un exécutable résolu est AVAILABLE. Un plugin configuré ou un skill installé
   reste à vérifier. Une capacité obligatoire non vérifiée bloque le lot.

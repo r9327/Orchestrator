@@ -146,6 +146,24 @@ refreshes are at least five minutes apart. An expired rejection with a known
 reset allows a recheck at intervals of at least 30 seconds. Claude window data
 comes from the structured stream of work already requested. Without a verified
 non-generating read, Claude has no automatic account snapshot after a reset.
+After a Claude refusal whose reset has passed or is unknown, open `/usage` in
+Claude Code. If the window is available again, run
+`--confirm-quota claude:WINDOW` with the name shown by `--status` or the
+blocking message. This lifts only that window. It refuses a reset still ahead
+and any billing signal, and it starts no provider.
+
+If the Codex account cannot be read, the controller cannot tell included usage
+from paid credits. Codex becomes `unverified` and stays unavailable until a
+reading succeeds. Reads are retried at intervals of at least 30 seconds. A
+Claude window reported as allowed with a full counter also blocks calls until
+its reset. Claude billing remains based on the operator assertion and the
+events of earlier calls, because no reading is available before the first one.
+
+With independent review, every provider that changed the lot is excluded from
+its audit, and a second provider cannot continue the work of the first. Lots
+saved before this rule have unknown provenance and need a human review. Each
+audit observation must name an existing file or an executed check. This checks
+the reference, not the truth of the statement.
 
 `--status TASK` shows windows, observation and reset dates, freshness, and the
 saved routing reason. Percentages describe observed quota only. Unknown or

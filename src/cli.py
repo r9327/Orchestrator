@@ -40,7 +40,7 @@ def summary(task):
 def main(args=None):
     start = time.monotonic()
     parser = argparse.ArgumentParser(description="Run an approved local development task")
-    for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash"):
+    for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash", "confirm-quota"):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
@@ -49,6 +49,15 @@ def main(args=None):
     task = opts.status or opts.resume or uuid.uuid4().hex
     try:
         bridge.required_task_id({"task_id": task})
+        if opts.confirm_quota:
+            if os.environ.get("ORCHESTRATOR_CHILD"):
+                raise controller.Blocked("Only the operator can confirm a quota")
+            try:
+                remaining = routing.confirm(opts.confirm_quota)
+            except ValueError as exc:
+                raise controller.Blocked(str(exc)) from exc
+            print(json.dumps(dict(confirmed=opts.confirm_quota, still_unverified=remaining)))
+            return 0
         if opts.status:
             info = summary(task)
             print(json.dumps(dict(task=task, status=info or "NOT_RUN")))

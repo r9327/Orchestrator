@@ -1409,7 +1409,7 @@ def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, prev
         branch, worktree = previous["branch"], previous["worktree"]
     else:
         progress(task_id, phase="creating", identity=identity, base=base, branch=branch,
-                 worktree=worktree, agent=agent,
+                 worktree=worktree, agent=agent, authors=[],
                  root=root, policy_hash=fingerprint(policy))
     if not os.path.exists(worktree) and previous.get("phase", "creating") == "creating":
         run_git(root, "worktree", "add", "-b", branch, worktree, base)
@@ -1484,6 +1484,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     acceptance_records = []
     acceptance_status = "not_run"
     acceptance_output = ""
+    authors = before = None
 
     def record_usage():
         if state["recorded"]:
@@ -1548,6 +1549,12 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             if not planner:
                 reserve_agent_calls(task_id, [agent])
             attempt_id = uuid.uuid4().hex
+            before = current if previous else run_git(root, "rev-parse", "HEAD^{tree}").strip()
+            # Record provenance before launch so a crash cannot hide a contributor.
+            # Tasks saved by older versions have no list and remain unknown.
+            authors = previous.get("authors") if previous else []
+            if authors is not None:
+                progress(task_id, authors=sorted({*authors, agent}))
             progress(task_id, phase="running", audit=None, checks=[], validation_error=False, provider_issue=None,
                      attempt_id=attempt_id, attempt_metrics=None,
                      request_hash=request_hash, agent=agent, session=previous.get("session"))
@@ -1560,6 +1567,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             agent_duration = time.monotonic() - started
 
         tree = snapshot(run_git, worktree, base, branch)
+        if authors is not None and tree == before:
+            progress(task_id, authors=authors)
         progress(task_id, phase="checking", tree=tree, context_hash=context_hash,
                  exit_code=code if not timed_out else 124,
                  attempt_metrics=dict(usage=usage, duration=agent_duration))

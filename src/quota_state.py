@@ -127,11 +127,13 @@ def save(agent, observations, account=None, snapshot_started=None, verified_grou
                 minutes=excluded.minutes, status=excluded.status, used=excluded.used,
                 reset=excluded.reset, observed=excluded.observed, source=excluded.source
             WHERE (excluded.status != 'unknown' OR quota_windows.status = 'unknown'
-                OR (quota_windows.status = 'allowed' AND excluded.used IS NOT NULL))
+                OR (quota_windows.status = 'allowed' AND excluded.used IS NOT NULL)
+                OR (quota_windows.status = 'allowed_warning' AND excluded.used >= 100))
               AND (excluded.observed > quota_windows.observed
                 OR (excluded.observed = quota_windows.observed AND (
                     excluded.status = 'rejected'
                     OR (excluded.status = 'allowed_warning' AND quota_windows.status != 'rejected')
+                    OR (excluded.used >= 100 AND quota_windows.status != 'rejected')
                     OR quota_windows.status = 'unknown')))
               AND (quota_windows.status != 'rejected' OR excluded.status = 'rejected'
                 OR quota_windows.reset IS NULL OR excluded.reset IS NULL
@@ -169,6 +171,20 @@ def read(agent=None):
                 WHERE w.account=COALESCE(a.account, '') AND w.agent IN ({placeholders})
                 ORDER BY w.agent, w.quota_group, w.window, w.model""", tuple(providers))
         return [dict(row, agent=providers[row["agent"]]) for row in rows]
+
+
+def forget(agent, rows):
+    """Delete exactly these observations. A newer signal for the same window is kept."""
+    if not rows:
+        return False
+    scope = storage_scope(agent)
+    with _open() as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT account FROM quota_account WHERE agent=?", (scope,)).fetchone()
+        return sum(db.execute("""DELETE FROM quota_windows WHERE agent=? AND account=?
+                AND quota_group=? AND window=? AND status=? AND observed=?""",
+                (scope, current[0] if current else "", row["group"], row["window"],
+                 row["status"], row["observed"])).rowcount for row in rows) == len(rows)
 
 
 def claim(agent, now, interval):

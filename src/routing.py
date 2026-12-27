@@ -16,7 +16,7 @@ RESET_PROBE_SECONDS = 30
 # Ignore small differences in point-in-time measurements when keeping a session.
 CONTINUITY_MARGIN = 10
 TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit")
-NATIVE_DENIALS = ("native_billing", "native_auth")
+NATIVE_DENIALS = ("native_billing", "native_auth", "native_unverified")
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
@@ -152,16 +152,57 @@ def _windows(agent, model, now, rows):
     if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
         return "billing", None, None, False
     rejected = [row for row in applicable if row["status"] == "rejected"]
+    # An allowed status with a full counter is contradictory. It is not a refusal,
+    # so it stops applying at its reset, but it cannot authorize a call before then.
+    full = [row for row in applicable if _saturated(row, now)]
     retry = None
-    if rejected and agent == "codex" and all(row.get("reset") and row["observed"] <= now
-                                             for row in rejected):
-        retry = max(row["reset"] for row in rejected)
+    if (rejected or full) and (agent == "codex" or not rejected) and all(
+            row.get("reset") and row["observed"] <= now for row in rejected + full):
+        retry = max(row["reset"] for row in rejected + full)
         if retry <= now:
             retry = None
     fresh = [row for row in applicable if _fresh(row, now)]
     used = max((row["used"] for row in fresh if row.get("used") is not None), default=None)
     warning = any(row["status"] == "allowed_warning" for row in fresh)
-    return ("quota" if rejected else "ready"), retry, used, warning
+    return ("quota" if rejected or full else "ready"), retry, used, warning
+
+
+def _saturated(row, now):
+    return (row["status"] != "rejected" and (row.get("used") or 0) >= 100
+            and (row.get("reset") is None or now < row["reset"]))
+
+
+def _needs_confirmation(row, now):
+    """Refusals which no later local signal is guaranteed to lift."""
+    if row["window"].startswith("billing"):
+        return False
+    if row["status"] == "rejected":
+        return row.get("reset") is None or row["reset"] <= now
+    return row.get("reset") is None and _saturated(row, now)
+
+
+def unverified(agent, now=None):
+    """Name Claude windows that need an operator check. Codex has a native reading."""
+    now = time.time() if now is None else now
+    if agent != "claude":
+        return []
+    rows = [row for row in quota_state.read(agent) if _needs_confirmation(row, now)]
+    return sorted(agent + ":" + row["window"] for row in rows)
+
+
+def confirm(target, now=None):
+    """Lift one refusal after the operator checked the account. Never launch a provider."""
+    now = time.time() if now is None else now
+    agent, _, window = target.partition(":")
+    if agent != "claude" or not window:
+        raise ValueError("Expected claude:WINDOW, as listed by --status")
+    rows = [row for row in quota_state.read(agent) if row["window"] == window]
+    ready = [row for row in rows if _needs_confirmation(row, now)]
+    if not ready:
+        raise ValueError("This window is not awaiting confirmation: unknown, billing or reset still ahead")
+    if not quota_state.forget(agent, ready):
+        raise ValueError("Quota evidence changed; check it again")
+    return unverified(agent, now)
 
 
 def _fresh(row, now):
@@ -181,13 +222,17 @@ def _probe(agent, now, refresh):
     if agent == "codex" and refresh:
         elapsed = any(row["status"] == "rejected" and row.get("reset")
                       and row["observed"] <= row["reset"] <= now for row in rows)
-        if quota_state.claim(agent, now, RESET_PROBE_SECONDS if elapsed else FRESH_SECONDS):
+        retry_soon = elapsed or native == "unverified"
+        if quota_state.claim(agent, now, RESET_PROBE_SECONDS if retry_soon else FRESH_SECONDS):
             try:
                 account, observations, verified = quota_sources.read_codex()
             except RuntimeError as error:
                 if getattr(error, "reason", None) in ("auth", "billing"):
                     record(agent, "native_" + error.reason, now=now)
                     return error.reason, []
+                # Without a reading, included usage and paid credits are indistinguishable.
+                record(agent, "native_unverified", now=now)
+                _, native = _failures(agent, now)
             else:
                 quota_state.save(agent, observations, account, snapshot_started=now, verified_groups=verified)
                 rows = quota_state.read(agent)
@@ -226,7 +271,8 @@ def status(now=None):
         detail = {key: row.get(key) for key in fields}
         detail.update(remaining=None if detail["used"] is None else 100 - detail["used"],
                       reset_at=_local_time(row.get("reset")), observed_at=_local_time(row["observed"]),
-                      freshness="FRESH" if fresh else "STALE")
+                      freshness="FRESH" if fresh else "STALE",
+                      needs_confirmation=row["agent"] == "claude" and _needs_confirmation(row, now))
         entry["windows"].append(detail)
         if fresh and detail["status"] != "unknown":
             entry["state"] = "FRESH"
@@ -235,7 +281,7 @@ def status(now=None):
     return report
 
 
-def choose(root, task_id, independent=False, now=None):
+def choose(root, task_id, independent=False, now=None, authors=()):
     """Pick a safe pair or rescue route using shared evidence and approved models."""
     probe_at = time.time() if now is None else now
     with bridge.developer_lock(root):
@@ -250,7 +296,11 @@ def choose(root, task_id, independent=False, now=None):
                                     else (technical, None, None, False))
     workers = [a for a in AGENTS if by_role[a, "implement"][0] == "ready"]
     reviewers = [a for a in AGENTS if by_role[a, "research"][0] == "ready"]
-    pairs = [a for a in workers if any(b != a for b in reviewers)]
+    # Once a provider has written part of an independent lot, only it can continue:
+    # a second author would leave nobody to review the change.
+    def allowed(a, b):
+        return a != b and (not independent or not authors or (a in authors and b not in authors))
+    pairs = [a for a in workers if any(allowed(a, b) for b in reviewers)]
     rescue = [a for a in workers if a in reviewers]
     lead = worker = None
     last_worker = previous.get("worker") or previous.get("last_worker")
@@ -267,7 +317,7 @@ def choose(root, task_id, independent=False, now=None):
                     and used is not None and alternative is not None
                     and used - alternative >= CONTINUITY_MARGIN)):
                 worker, route_reason = other, "quota_headroom"
-        lead = next(a for a in reviewers if a != worker)
+        lead = next(a for a in reviewers if allowed(worker, a))
         mode = "pair"
     elif rescue and not independent:
         lead = worker = rescue[0]
@@ -277,7 +327,7 @@ def choose(root, task_id, independent=False, now=None):
     # A route can only resume after all required roles are eligible. An
     # unknown or ineligible member of a route prevents a reliable deadline.
     routes = [[(a, "implement"), (b, "research")] for a in AGENTS for b in AGENTS
-              if not independent or a != b]
+              if not independent or allowed(a, b)]
     wake = []
     for route in routes:
         pending = [by_role[role] for role in route if by_role[role][0] != "ready"]
