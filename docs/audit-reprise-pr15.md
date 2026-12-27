@@ -433,7 +433,7 @@ Claude Sonnet 5.6 développe, GPT-6.2 Sol Medium relit. Un seul essai par ligne.
 - **Lot 3** : 4 appels et 141,0 s à l'essai 2 de la section 8, 2 appels et 43,9 s ici. La consigne d'audit et le code ont changé entre les deux, et le modèle peut répondre autrement : le gain n'est pas attribuable à une seule cause.
 - **Économie non démontrée** : sur le lot 2, l'Orchestrator prend 4,5 fois plus de temps et 2,3 fois plus de tokens que Claude seul, pour le même résultat aux tests cachés. Il ajoute une relecture indépendante. L'essentiel de l'écart est l'appel de relecture (38,0 s).
 - **Quota** : 0 à 1 point par appel, trop arrondi pour comparer.
-- **Reprise non testée** : le lot 3 s'est terminé avant toute coupure.
+- **Reprise non testée** : le lot 3 a été relancé pour cela, mais il s'est encore terminé sans coupure. Livré en 2 appels et 58,7 s, tests cachés PASS, 92 497 tokens Claude et 69 416 Codex. Le script fait maintenant la coupure lui-même (`--coupure`). Vérifié avec des IA simulées seulement.
 
 ### Protocole réel, à lancer par l'opérateur
 
@@ -445,13 +445,13 @@ python scripts/essai_reel.py --dossier $essai preparer
 python scripts/essai_reel.py --dossier $essai verifier
 python scripts/essai_reel.py --dossier $essai defaut
 python scripts/essai_reel.py --dossier $essai lancer --lot 2 --mode deux
-python scripts/essai_reel.py --dossier $essai lancer --lot 3
+python scripts/essai_reel.py --dossier $essai lancer --lot 3 --coupure
 python scripts/essai_reel.py --dossier $essai bilan
 ```
 
 1. **Défaut volontaire** (`defaut`). Le script écrit lui-même un code qui passe les tests visibles mais oublie un critère. Seul le relecteur est réel : 2 appels si le défaut est vu. Réussite : `DETECTE`, puis livraison de la version corrigée.
 2. **Lot normal** (lot 2). Orchestrator, puis Claude seul avec le même modèle et les mêmes tests cachés. Attendu : 2 appels contre 1.
-3. **Reprise** (lot 3). Appuyer sur Ctrl+C après la ligne `étape`, puis relancer la même commande. Réussite : même tâche, travail conservé, tests cachés réussis.
+3. **Reprise** (lot 3). Le script tue l'Orchestrator pendant la relecture, puis reprend la même tâche. Réussite : `reprise réussie`, 3 appels lancés, code demandé une fois, tests cachés réussis. Si le lot 3 est déjà fait, lancer d'abord `preparer --recommencer 3`.
 4. **Bascule entre IA**. Seulement si une vraie limite se présente. Ne pas vider un quota exprès.
 
 Comparer les appels, la durée, les tokens séparés, les fenêtres avant et après et les tests cachés, échecs compris. Le défaut volontaire est un cas unique et simple : le réussir ne mesure pas la qualité générale de l'audit.

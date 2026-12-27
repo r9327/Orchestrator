@@ -117,6 +117,49 @@ class RealTrial(unittest.TestCase):
                              (strict, True, strict))
             self.assertEqual(seen, [True, False] if strict else [False])
 
+    def test_cut_review_resumes_without_asking_for_the_code_again(self):
+        from src import agent_orchestrator as bridge
+        base, driver = self.home / "u.db", self.home / "driver.py"
+        # The providers are local Python programs. The first review never answers.
+        essai.write(driver, f'''import json, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path[:0] = [{str(essai.SOURCE)!r}, {str(essai.SOURCE / "tests")!r}]
+from test_routing import NO_CREDITS
+from src import agent_orchestrator as b, cli, controller, routing
+b.HOME, b.USAGE_DB = {str(self.home)!r}, {str(base)!r}
+cut = Path({str(self.home / "cut")!r})
+
+
+def provider(agent, prompt, mode, *_):
+    if mode == "implement":
+        code = "from pathlib import Path\\nfor n, t in " + repr({SOLUTIONS!r}) + ".items():\\n    if Path(n).exists(): Path(n).write_text(t, encoding='utf-8')\\n"
+        code += "print(" + repr(json.dumps(dict(type="result", subtype="success", session_id="s", result="ok"))) + ")"
+    elif not cut.exists():
+        code = "import time; from pathlib import Path; Path(" + repr(str(cut)) + ").touch(); time.sleep(30)"
+    else:
+        text = json.dumps(dict(tree=json.loads(prompt.split(chr(10), 1)[1])["tree"], status="PASS", findings="",
+                               evidence={{a: "duree.py checked for " + a for a in controller.AUDIT_AREAS}}))
+        code = "print(" + repr(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=text)))) + ")"
+        code += ";print(" + repr(json.dumps(dict(type="turn.completed"))) + ")"
+    return [sys.executable, "-c", code, "--", prompt]
+
+
+with patch.object(b, "cli_command", side_effect=provider), patch.object(routing, "preflight", return_value="ready"), \\
+        patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())):
+    sys.exit(cli.main(sys.argv[1:]))
+''')
+        with patch.object(essai, "CLI", ("-B", str(driver))), patch.object(essai, "CUT_AFTER", 3), \
+                patch.object(bridge, "USAGE_DB", str(base)), contextlib.redirect_stdout(io.StringIO()) as out:
+            entry = essai.run_orchestrator(self.home, "3", {}, cut=True)
+        log = essai.paths(self.home, "3", "orchestrator")[2].with_suffix(".log").read_text(encoding="utf-8")
+        self.assertTrue((self.home / "cut").exists(), log)
+        self.assertEqual((entry["code"], entry.get("coupure"), entry["review"]), (0, True, "independent"), log)
+        self.assertEqual([call["mode"] for call in entry["calls"]], ["implement", "research"])
+        self.assertEqual(entry["appels_lances"], 3)  # The lost review stays counted.
+        self.assertIn("COUPURE", out.getvalue())
+        self.assertTrue(essai.judge(self.home, "3", "orchestrator")["caches"])
+
     def test_direct_call_uses_the_same_economical_choice(self):
         from src import agent_orchestrator as bridge, routing
         events = [dict(type="system", subtype="init", model="claude-sonnet-5-6", plugins=[], apiKeySource="none"),

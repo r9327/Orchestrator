@@ -11,10 +11,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 SOURCE = Path(__file__).resolve().parents[1]
 MODES = ("orchestrator", "claude")
+CLI = ("-B", "-m", "src.cli")
+CUT_AFTER = 5  # Seconds after the launch of the review. A real one lasts longer than that.
 RULES = "Python standard uniquement. Modifier seulement les fichiers demandés. Ne pas modifier les tests.\n"
 
 LOTS = {
@@ -245,11 +248,22 @@ def confirm_billing():
     return True
 
 
-def run_orchestrator(home, lot, previous):
+def cut_review(proc, bridge, task, reviewer):
+    while proc.poll() is None and not bridge.used_slots(task)[1][reviewer]:
+        time.sleep(.2)
+    try:
+        proc.wait(CUT_AFTER)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def run_orchestrator(home, lot, previous, cut=False):
+    """cut kills Orchestrator once during the review, then resumes the same task."""
     from scripts.native_evidence import evidence
+    from src import agent_orchestrator as bridge
     repo, policy, result = paths(home, lot, "orchestrator")
-    argv = [sys.executable, "-B", "-m", "src.cli", "--policy", str(policy), "--prompt", LOTS[lot]["objectif"]]
-    task = previous.get("task")
+    argv = [sys.executable, *CLI, "--policy", str(policy), "--prompt", LOTS[lot]["objectif"]]
+    task, cutter = previous.get("task"), None
     if task and evidence(task)["status"] == "RECORDED":
         argv += ["--resume", task]
     reason = ""
@@ -270,11 +284,22 @@ def run_orchestrator(home, lot, previous):
                 if "roles" in data:
                     print("  étape " + data["phase"] + ", développeur " + str(data["roles"].get("worker"))
                           + ", relecteur " + str(data["roles"].get("lead")), flush=True)
+                    if cut and data["phase"] == "validated" and cutter is None:
+                        cutter = threading.Thread(target=cut_review, args=(proc, bridge, task, data["roles"]["reviewer"]))
+                        cutter.start()
             code = proc.wait()
         except KeyboardInterrupt:
             code = proc.wait()
+        finally:
+            proc.stdout.close()
+    if cutter:
+        cutter.join()
+    if cutter and code:
+        print("  COUPURE pendant la relecture, puis reprise du même lot", flush=True)
+        return dict(run_orchestrator(home, lot, dict(task=task)), coupure=True)
     info = evidence(task) if task else {}
     return dict(task=task, code=code, reason=reason, calls=info.get("calls", []),
+                appels_lances=bridge.used_slots(task)[0] if task else 0,
                 review=info.get("review"), audit=info.get("audit"))
 
 
@@ -346,7 +371,7 @@ def judge(home, lot, mode):
                 detail=hidden.stderr.strip().splitlines()[-1:] if hidden.returncode else [])
 
 
-def launch(home, lots, modes):
+def launch(home, lots, modes, cut=False):
     if not confirm_billing():
         return 3
     bridge, routing = isolate(home)
@@ -362,7 +387,7 @@ def launch(home, lots, modes):
                 return 3
             print("\nLot " + lot + " (" + LOTS[lot]["titre"] + "), " + mode, flush=True)
             start, resources = time.monotonic(), Resources()
-            entry = (run_orchestrator(home, lot, previous) if mode == "orchestrator"
+            entry = (run_orchestrator(home, lot, previous, cut) if mode == "orchestrator"
                      else run_claude(home, lot, bridge, routing))
             entry["secondes"] = round(previous.get("secondes", 0) + time.monotonic() - start, 1)
             entry["lancements"] = previous.get("lancements", 0) + 1
@@ -380,6 +405,10 @@ def launch(home, lots, modes):
                 return 3
             print("  terminé en " + str(entry["secondes"]) + " s, tests cachés "
                   + ("réussis" if entry["controle"]["caches"] else "RATÉS"))
+            if cut and mode == "orchestrator":
+                written = sum(call["mode"] == "implement" for call in entry["calls"])
+                print("  reprise " + ("réussie : " + str(entry["appels_lances"]) + " appels lancés, code demandé "
+                                      + str(written) + " fois" if entry.get("coupure") else "NON TESTEE, aucune coupure"))
     return summary(home)
 
 
@@ -436,7 +465,7 @@ def summary(home):
             quota = ["{} {} {}".format(c["agent"], q["window"], "inconnu" if q["change"] is None else "%+g" % q["change"])
                      for c in calls for q in c.get("quota") or ()]
             rows.append((lot, mode, "fini" if data["fini"] else "bloqué", "oui" if check["caches"] else "NON",
-                         ", ".join(check["hors_perimetre"]) or "non", str(len(calls)), str(data["secondes"]),
+                         ", ".join(check["hors_perimetre"]) or "non", str(data.get("appels_lances") or len(calls)), str(data["secondes"]),
                          tokens(calls, "claude"), tokens(calls, "codex"), data.get("review") or "-",
                          str(used.get("cpu_s", "-")), str(used.get("ram_mio", "-")),
                          ", ".join("{} {}".format(c.get("observed_model") or c.get("model") or "?", c.get("effort") or "")
@@ -463,6 +492,7 @@ def main(args=None):
     run = actions.add_parser("lancer")
     run.add_argument("--lot", choices=(*LOTS, "tous"), default="1")
     run.add_argument("--mode", choices=(*MODES, "deux"), default="orchestrator")
+    run.add_argument("--coupure", action="store_true", help="coupe Orchestrator pendant la relecture, puis reprend")
     actions.add_parser("defaut", help="vraie relecture d'une erreur volontaire")
     actions.add_parser("quota").add_argument("fenetre", help="par exemple claude:five_hour, après contrôle de /usage")
     actions.add_parser("bilan")
@@ -483,7 +513,7 @@ def main(args=None):
     if opts.action == "bilan":
         return summary(home)
     return launch(home, list(LOTS) if opts.lot == "tous" else [opts.lot],
-                  MODES if opts.mode == "deux" else (opts.mode,))
+                  MODES if opts.mode == "deux" else (opts.mode,), opts.coupure)
 
 
 if __name__ == "__main__":

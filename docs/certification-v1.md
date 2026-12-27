@@ -7,7 +7,7 @@
 | Code et tests locaux, Windows | PASS |
 | CI du dernier commit | Voir la description de la PR #15 |
 | Usage réel | PARTIEL : trois petits lots livrés sur cinq essais, avant les lots S0 à S3 |
-| Usage réel depuis les lots S0 à S3 | PASS sur deux petits lots complets, livrés en 2 appels chacun |
+| Usage réel depuis les lots S0 à S3 | PASS sur trois essais de petits lots, livrés en 2 appels chacun |
 | Refus réel d'un défaut volontaire | PASS sur deux cas simples, dont un livré après correction simulée |
 | Reprise réelle, bascule réelle, PR distante | NOT_RUN |
 | Économie face à Claude seul | Non démontrée : 2 appels et 59 s contre 1 appel et 13 s |
