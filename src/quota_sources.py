@@ -71,9 +71,14 @@ def codex_bucket(group, bucket, observed, source, ordinary=False):
     if reached == "rate_limit_reached" and all(row["status"] != "rejected" for row in rows):
         rows.append(quota_window(group, "restriction", observed, source, "rejected", model=model))
     elif ordinary and "rateLimitReachedType" in bucket and reached is None:
-        rows.append(quota_window(group, "restriction", observed, source, "allowed", model=model))
+        rows.extend(quota_window(group, window, observed, source, "allowed", model=model)
+                    for window in ("restriction", "unrecognized"))
     spend = bucket.get("spendControlReached")
-    if spend is True or (isinstance(reached, str) and reached != "rate_limit_reached"):
+    paid = isinstance(reached, str) and any(word in reached for word in ("credit", "spend", "usage_limit"))
+    if isinstance(reached, str) and reached != "rate_limit_reached" and not paid:
+        # An unknown type is a refusal, but nothing shows that it concerns payment.
+        rows.append(quota_window(group, "unrecognized", observed, source, "rejected", model=model))
+    if spend is True or paid:
         rows.append(quota_window(group, "billing-spend", observed, source, "rejected"))
     elif spend is False:
         rows.append(quota_window(group, "billing-spend", observed, source, "allowed"))
@@ -126,9 +131,12 @@ def codex_snapshot(payload, observed):
 def claude_event(info, observed):
     source = "claude_event"
     status = info.get("status")
-    if status not in STATUSES:
-        status = "unknown"
     window = identifier(info.get("rateLimitType", info.get("rate_limit_type"))) or "restriction"
+    if status not in STATUSES:
+        if isinstance(status, str):
+            window, status = "unrecognized", "rejected"
+        else:
+            status = "unknown"
     billing = info.get("overageEnabled", info.get("overage_enabled"))
     if type(billing) is bool:
         yield quota_window("subscription", "billing", observed, source, "rejected" if billing else "allowed")

@@ -1583,7 +1583,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             issue = output.removeprefix("Subscription preflight: ")
         if code and agent in routing.AGENTS:
             issue = issue or routing.classify(output)
-        if issue in ("quota", "rate_limit", "auth", "network", "billing") or (code == 126 and issue):
+        if issue in ("quota", "rate_limit", "unrecognized_limit", "auth", "network", "billing") or (
+                code == 126 and issue):
             if code != 126:
                 record_usage()
             progress(task_id, phase="quota_wait", diff_hash=diff_hash,

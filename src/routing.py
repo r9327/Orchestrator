@@ -15,12 +15,21 @@ FRESH_SECONDS = 300
 RESET_PROBE_SECONDS = 30
 # Ignore small differences in point-in-time measurements when keeping a session.
 CONTINUITY_MARGIN = 10
-TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit")
+TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit", "unrecognized_limit")
 NATIVE_DENIALS = ("native_billing", "native_auth", "native_unverified")
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
            "CLAUDE_CODE_OAUTH_TOKEN")
+
+
+QUOTA_TEXT = re.compile(
+    r"usage_limit_reached|quota exceeded|out of extra usage"
+    r"|(?:hit|reached|exceeded|exhausted) (?:your|the) (?:(?!rate |spend)[\w'-]+ ){0,4}(?:limit|quota)\b"
+    r"|(?:usage|session|daily|weekly|monthly|hour|opus|sonnet) limit (?:reached|exceeded|hit)")
+BILLING_TEXT = re.compile(r"credits_required|credit balance is too low|(?:out of|insufficient) credits"
+                          r"|spend(?:ing)?[ _]limit")
+LIMIT_TEXT = re.compile(r"\b(?:limits?|quotas?|credits?|allowance)\b")
 
 
 def preflight(agent):
@@ -52,18 +61,37 @@ def preflight(agent):
 
 
 def classify(output):
-    text = output.lower()
+    text = output.lower().replace("\u2019", "'")
     for reason, markers in (
         ("auth", ("token could not be refreshed", "unauthorized", "not logged in",
                   "authentication_error", "sign in again", "invalid api key")),
         ("network", ("connection refused", "connection reset", "network unreachable",
-                     "failed to connect", "dns lookup", "timed out")),
-        ("quota", ("usage_limit_reached", "usage limit reached", "quota exceeded",
-                   "you've hit your limit", "out of extra usage")),
-        ("rate_limit", ("rate_limit_error", "too many requests", "overloaded_error"))):
+                     "failed to connect", "dns lookup", "timed out"))):
         if any(marker in text for marker in markers):
             return reason
-    return "cli"
+    if QUOTA_TEXT.search(text):
+        return "quota"
+    if BILLING_TEXT.search(text):
+        return "billing"
+    if re.search(r"rate_limit_error|too many requests|overloaded_error|rate limit", text):
+        return "rate_limit"
+    # A new wording about a limit blocks briefly under its own name instead of a guessed cause.
+    return "unrecognized_limit" if LIMIT_TEXT.search(text) else "cli"
+
+
+def provider_errors(output, events):
+    """Keep what the CLI says about its own failure, not what the model wrote about the project."""
+    lines = output.splitlines()
+    if output.startswith("...[earlier output truncated]"):
+        lines = lines[2:]
+    found = [line for line in lines if not line.lstrip().startswith("{")]
+    for event in events:
+        kind, error = event.get("type"), event.get("error")
+        if (kind in ("error", "turn.failed") or event.get("is_error") is True or isinstance(error, str)
+                or (kind == "result" and str(event.get("subtype")).startswith("error"))):
+            found.append(json.dumps([error, *(event.get(key) for key in ("message", "result", "errors"))],
+                                    ensure_ascii=False))
+    return "\n".join(found)
 
 
 def record(agent, reason, reset=None, now=None):
@@ -95,8 +123,8 @@ def record(agent, reason, reset=None, now=None):
                 WHERE excluded.observed>provider_health.observed""", (scope, reason, now))
 
 
-def _rejection(observed, reset=None):
-    return dict(group="subscription", window="unscoped", minutes=None, status="rejected",
+def _rejection(observed, reset=None, window="unscoped"):
+    return dict(group="subscription", window=window, minutes=None, status="rejected",
                 used=None, reset=reset, model=None, observed=observed, source="execution")
 
 
@@ -105,13 +133,16 @@ def observe(agent, code, output, events=None, started=None):
     # The CLI buffers its event stream. Without a provider timestamp a long
     # call cannot supersede a snapshot taken after that call started.
     seen = now if started is None else started
-    windows = quota_sources.events(agent, bridge.json_events(output) if events is None else events, seen)
-    reason = classify(output) if code else None
+    events = bridge.json_events(output) if events is None else events
+    windows = quota_sources.events(agent, events, seen)
+    reason = classify(provider_errors(output, events)) if code else None
     if reason == "quota" and not any(w["status"] == "rejected" for w in windows):
-        windows.append(_rejection(seen))
+        # Codex gives no date in text, but its account reading can lift this window.
+        windows.append(_rejection(seen, window="restriction" if agent == "codex" else "unscoped"))
     if windows:
         quota_state.save(agent, windows, snapshot_started=started)
-    if reason in TECHNICAL and not (reason == "cli" and any(w["status"] == "rejected" for w in windows)):
+    if reason in TECHNICAL and not (reason in ("cli", "unrecognized_limit")
+                                    and any(w["status"] == "rejected" for w in windows)):
         record(agent, reason, now=now)
     return "quota" if any(w["status"] == "rejected" for w in windows) else reason
 
@@ -129,7 +160,7 @@ def _failures(agent, now):
         if "availability" in tables:
             failures.extend(db.execute("SELECT reason, observed FROM availability WHERE agent=?", (scope,)))
     recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
-    recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "cli")
+    recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "unrecognized_limit", "cli")
                           if reason in recent), None)
     native = {reason for reason, _ in failures if reason in NATIVE_DENIALS}
     native_reason = next((reason.removeprefix("native_") for reason in NATIVE_DENIALS if reason in native), None)
@@ -164,7 +195,10 @@ def _windows(agent, model, now, rows):
     fresh = [row for row in applicable if _fresh(row, now)]
     used = max((row["used"] for row in fresh if row.get("used") is not None), default=None)
     warning = any(row["status"] == "allowed_warning" for row in fresh)
-    return ("quota" if rejected or full else "ready"), retry, used, warning
+    reason = "quota" if rejected or full else "ready"
+    if rejected and not full and all(row["window"] == "unrecognized" for row in rejected):
+        reason = "unrecognized_limit"
+    return reason, retry, used, warning
 
 
 def _saturated(row, now):
