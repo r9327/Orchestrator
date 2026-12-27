@@ -79,18 +79,20 @@ def freeze(policy):
     if data.get("planning", "auto") not in ("auto", "full"):
         raise ValueError("Expected planning auto or full")
     checks = data.get("checks", [])
-    seen = set()
+    seen = {}
     commands = {tuple(argv) for argv in data.get("commands", [])}
     for check in checks:
         bridge.validate_acceptance([check["argv"]])
         bridge.validate_acceptance_timeout(check.get("timeout"))
         if check.get("cwd", ".") == "." and tuple(check["argv"]) in commands:
             raise ValueError("Duplicate mandatory command in supplemental checks")
+        needs = set(check.get("needs", ()))
         if (check["name"] in seen or check["stage"] not in ("before", "always", "target", "final")
-                or type(check.get("required", True)) is not bool
-                or not set(check.get("needs", ())).issubset(seen)):
-            raise ValueError("Invalid check or dependency order")
-        seen.add(check["name"])
+                or type(check.get("required", True)) is not bool or not needs.issubset(seen)):
+            raise ValueError("Invalid check or dependency order: " + str(check["name"]))
+        if check["stage"] == "before" and any(seen[name] != "before" for name in needs):
+            raise ValueError("A before check cannot need a later one: " + check["name"])
+        seen[check["name"]] = check["stage"]
     if data.get("refresh_graph") and not any(
             c["name"] == "Graphify" and c["stage"] == "before" for c in checks):
         raise ValueError("refresh_graph requires a Graphify before check")
@@ -105,14 +107,17 @@ def selected(checks, files, stage):
         path.endswith((".toml", ".ini", ".yaml", ".yml", ".lock", ".json", ".cfg"))
         or Path(path).name.startswith(("requirements", "setup.", "conftest"))
         or not any(matches(c, path) for c in targets) for path in files)
-    for check in checks:
+    def chosen(check):
         kind = check["stage"]
-        if stage == "before":
-            if kind == "before":
-                yield check
-        elif kind == "always" or (kind == "final" and broad) or (
-                kind == "target" and (broad or any(matches(check, p) for p in files))):
-            yield check
+        if stage == "before" or kind == "before":
+            return stage == kind
+        return kind == "always" or broad or (kind == "target" and any(matches(check, p) for p in files))
+    names = {c["name"] for c in checks if chosen(c)}
+    # Dependencies come first in an approved profile, so one reverse pass closes the selection.
+    for check in reversed(checks):
+        if check["name"] in names:
+            names.update(check.get("needs", ()))
+    return [c for c in checks if c["name"] in names and (c["stage"] == "before") == (stage == "before")]
 
 
 def run(root, checks, files, stage, request=None, cancel=None, prior=()):

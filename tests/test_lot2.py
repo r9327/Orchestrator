@@ -3,12 +3,13 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
 from src import controller as c
-from src import routing
+from src import routing, validation
 import test_controller
 
 b = c.bridge
@@ -100,6 +101,46 @@ class LaunchBudget(Repository):
             db.execute("UPDATE task_agent_budgets SET agents_json='[\"claude\", \"codex\"]', calls_reserved=2")
         b.reserve_agent_calls("ticket", ["codex"])
         self.assertEqual(self.used(), "3/4 calls used; 2/3 distinct peer agents.")
+
+
+class CheckDependencies(unittest.TestCase):
+    """A12: a selected check brings the checks it needs, and nothing else."""
+
+    def check(self, name, stage="target", code=0, **extra):
+        return dict(name=name, stage=stage, argv=[sys.executable, "-c", "raise SystemExit(%d)" % code], **extra)
+
+    def run_batch(self, *checks, file="b.py", prior=()):
+        frozen = validation.freeze(json.dumps(dict(checks=checks)))
+        with tempfile.TemporaryDirectory() as root:
+            return {r["name"]: r["status"] for r in validation.run(root, frozen, [file], "batch", prior=prior)}
+
+    def test_direct_and_transitive_needs_run_in_order(self):
+        a, b_, c_ = (self.check("A", paths=["a.py"]), self.check("B", paths=["b.py"], needs=["A"]),
+                     self.check("C", paths=["c.py"], needs=["B"]))
+        other = self.check("other", paths=["d.py"])
+        suite = self.check("suite", "final")
+        checks = (a, other, b_, c_, suite)
+        self.assertEqual(self.run_batch(*checks), {"A": "PASS", "B": "PASS"})
+        self.assertEqual(list(self.run_batch(*checks, file="c.py")), ["A", "B", "C"])
+        self.assertEqual(list(self.run_batch(*checks, file="d.py")), ["other"])
+
+    def test_failed_optional_need_still_blocks_its_dependent(self):
+        results = self.run_batch(self.check("A", code=1, paths=["a.py"], required=False),
+                                 self.check("B", paths=["b.py"], needs=["A"]))
+        self.assertEqual(results, {"A": "FAIL", "B": "NOT_RUN"})
+
+    def test_before_results_are_reused(self):
+        checks = (self.check("env", "before"), self.check("B", paths=["b.py"], needs=["env"]))
+        self.assertEqual(self.run_batch(*checks, prior=[dict(name="env", status="PASS")]), {"B": "PASS"})
+        self.assertEqual(self.run_batch(*checks), {"B": "NOT_RUN"})
+
+    def test_impossible_profiles_are_refused_before_editing(self):
+        for checks, reason in (
+                ((self.check("A", "always"), self.check("B", "before", needs=["A"])), "cannot need a later one: B"),
+                ((self.check("B", needs=["A"]), self.check("A")), "order: B"),
+                ((self.check("A", needs=["A"]),), "order: A")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                validation.freeze(json.dumps(dict(checks=checks)))
 
 
 if __name__ == "__main__":
