@@ -100,7 +100,7 @@ def main(args=None):
         policy = json.loads(raw)
         root = os.path.realpath(opts.repo or policy["repo"])
         if "perimeter" in policy:
-            policy["paths"] = bridge.scope_paths(policy, "\n".join([opts.prompt or "", *policy.get("batches", [])]))
+            policy["paths"] = bridge.scope_paths(policy, controller.request_text(policy, opts.prompt or ""))
         policy["report_progress"] = True
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy, sort_keys=True)
         os.environ["ORCHESTRATOR_REPO"] = root
@@ -129,23 +129,24 @@ def main(args=None):
                 return os.name != "nt" or binary.lower().endswith(".exe")
             except RuntimeError:
                 return False
+        located = validation.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
         installed = {a: available(a) for a in routing.AGENTS}
         dirty = bool(bridge.git(root, "status", "--porcelain").strip())
         print(json.dumps(dict(task=task, head=head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
                               cli=installed, ecc=ecc,
                               authentication="NOT_RUN", budget=bridge.MAX_SESSION_AGENT_CALLS,
-                              budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy))),
-                              capabilities=found, paths=policy["paths"],
+                              budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
+                              capabilities=found, paths=policy["paths"], located=located,
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
-            controller.check_budget(task, policy)
+            controller.check_budget(task, policy, located)
             return 3 if dirty else 0
         if opts.resume and not summary(task):
             raise controller.Blocked("Unknown task")
         if not opts.prompt:
             parser.error("Supply the original --prompt, also on resume")
-        state = controller.run(root, task, opts.prompt)
+        state = controller.run(root, task, opts.prompt, located)
         print(json.dumps(dict(task=task, status=summary(task), seconds=round(time.monotonic() - start, 3))))
         if state.get("ci") == "FAIL":
             return 1

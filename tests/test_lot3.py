@@ -145,6 +145,50 @@ class NaturalScope(test_lot2.Scope):
         code, out, err = self.cli("Corrige l'arrondi des prix")
         self.assertEqual((code, out[0]["paths"]), (0, ["setup.cfg", "src/"]), err)
 
+    def test_a_precise_request_without_a_path_needs_two_calls(self):
+        """S2.1: the names used by the request locate it. The rights stay those of the perimeter."""
+        self.sources(prices="def total_price(): pass", report="from src.prices import total_price", other="x = 1")
+        self.target = "src/prices.py"
+        for prompt, calls, located in (
+                ("Corrige l'arrondi de total_price", 2, ["src/prices.py", "src/report.py"]),
+                ("Corrige l'arrondi dans le module prices", 2, ["src/prices.py"]),
+                ("Corrige l'arrondi des montants", 3, []),
+                ("Rends le projet meilleur, sans rien casser", 3, [])):
+            with self.subTest(prompt):
+                (Path(self.repo).parent / "db").unlink(missing_ok=True)
+                self.calls.clear()
+                self.asked.clear()
+                code, out, err = self.cli(prompt, criteria=["Amounts are rounded to two decimals"], commit=False)
+                self.assertEqual((code, out[0]["located"], out[0]["budget_needed"]["minimum"]), (0, located, calls), err)
+                self.assertEqual(out[0]["paths"], ["setup.cfg", "src/"])
+                self.assertEqual((len(self.asked), out[-1]["status"]["calls_reserved"]), (1, calls))
+                self.assertEqual(out[-1]["status"]["planning"], "inline" if calls == 2 else "separate")
+                self.assertEqual(out[-1]["status"]["review"], "independent")
+                b.git(self.repo, "reset", "-q", "--hard")
+
+    def test_risk_or_missing_criteria_keep_the_plan(self):
+        self.sources(prices="def total_price(): pass")
+        located = validation.locate(self.repo, ["src/"], "Corrige total_price")
+        self.assertEqual(located, ["src/prices.py"])
+        policy = dict(paths=["src/"], criteria=["done"])
+        self.assertTrue(c.short_plan(policy, located))
+        for change in (dict(complex=True), dict(planning="full"), dict(criteria=None), dict(publish={"url": "x"}),
+                       dict(batches=["a", "b"])):
+            self.assertFalse(c.short_plan(dict(policy, **change), located), change)
+
+    def test_a_widely_used_name_is_not_a_narrow_request(self):
+        self.sources(**{name: "total_price()" for name in ("one", "two", "three", "four")})
+        self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
+        self.assertEqual(validation.locate(self.repo, ["src/one.py"], "Corrige total_price"), [])
+        self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige `x)` et la main"), [])
+
+    def sources(self, **files):
+        Path(self.repo, "src").mkdir(exist_ok=True)
+        for name, text in files.items():
+            Path(self.repo, "src", name + ".py").write_text(text)
+        b.git(self.repo, "add", ".")
+        b.git(self.repo, "commit", "-qm", "sources")
+
     def test_nothing_is_widened(self):
         for target, reason in (("lib.py", "Scope changed"), ("src/.env.local", "Protected"),
                                ("srcs/a.py", "Scope changed")):
@@ -169,6 +213,30 @@ class NaturalScope(test_lot2.Scope):
         text = validation.context(self.repo, policy, "sha")
         self.assertIn("deep rule", text)
         self.assertIn("python rule", text)
+        # S2.2: once the files are known, the other rules are named instead of sent. None disappears.
+        Path(self.repo, "src/a.py").write_text("x")
+        Path(self.repo, "src/deep/b.txt").write_text("x")
+        short = validation.context(self.repo, policy, "sha", ["src/a.py"])
+        self.assertIn("python rule", short)
+        self.assertNotIn("deep rule", short)
+        self.assertIn("src/deep/AGENTS.md", short.split("Mandatory rules")[1])
+        short = validation.context(self.repo, policy, "sha", ["src/deep/b.txt"])
+        self.assertIn("deep rule", short)
+        self.assertIn("python.md (for src/*.py)", short.split("Mandatory rules")[1])
+        self.assertNotIn("Mandatory rules", validation.context(self.repo, json.dumps(dict(paths=["src/a.py"])), "sha"))
+
+    def test_the_reviewer_gets_the_rules_of_the_real_change(self):
+        """The developer may leave the files that the request named: the audit then names the rules of the new ones."""
+        Path(self.repo, "src/deep").mkdir(parents=True)
+        Path(self.repo, "src/deep/AGENTS.md").write_text("deep rule")
+        self.sources(prices="def total_price(): pass")
+        self.target = "src/deep/new.py"
+        code, out, err = self.cli("Corrige total_price", criteria=["done"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Mandatory rules", self.asked[0])
+        self.assertNotIn("deep rule", self.asked[0])
+        audit = json.loads(b.execute.call_args_list[-1].args[1].split("\n", 1)[1])
+        self.assertEqual(audit["rules"], ["AGENTS.md", "src/deep/AGENTS.md"])
 
 
 class Technical(unittest.TestCase):

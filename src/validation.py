@@ -8,17 +8,19 @@ import time
 
 from . import agent_orchestrator as bridge
 
+SHORT_PLAN_FILES = 3
+UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
-def context(root, policy, base):
+
+def rules_for(root, data, paths):
+    """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
     root = Path(root).resolve()
-    data = json.loads(policy)
-    paths = data.get("paths", [])
-    rules = list(data.get("rules", []))
+    rules = [(rule, rule) for rule in data.get("rules", [])]
     for pattern, rule in data.get("scoped_rules", {}).items():
         literal = re.split(r"[*?\[]", pattern)[0]
         if any(fnmatchcase(p.replace("\\", "/"), pattern) or (
                 p.endswith("/") and (literal.startswith(p) or p.startswith(literal))) for p in paths):
-            rules.append(rule)
+            rules.append((rule, "%s (for %s)" % (rule, pattern)))
     parents = set()
     for candidate in ["AGENTS.md", *paths]:
         path = (root / candidate).resolve()
@@ -27,27 +29,70 @@ def context(root, policy, base):
         parent = path if path.is_dir() else path.parent
         while parent.is_relative_to(root) and parent not in parents:
             parents.add(parent)
-            rule = parent / "AGENTS.md"
-            if rule.is_file():
-                rules.append(str(rule.relative_to(root)))
+            if (parent / "AGENTS.md").is_file():
+                name = (parent / "AGENTS.md").relative_to(root).as_posix()
+                rules.append((name, name))
             parent = parent.parent
     folders = [p for p in paths if p.endswith("/")]
     if folders:
-        # The files to change are not known yet, so every rule below these folders applies.
-        rules.extend(name for name in bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+        # Any file below these folders can change, so every rule below them can apply.
+        rules.extend((name, name) for name in bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
                      if Path(name).name == "AGENTS.md")
-    sections = ["Base " + base, "Scope " + json.dumps(paths)]
-    if data.get("criteria"):
-        sections.append("Acceptance criteria " + json.dumps(data["criteria"]))
-    loaded = set()
-    for name in rules:
+    found = {}
+    for name, label in rules:
         path = (root / name).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Rule outside repository")
-        if path not in loaded:
-            loaded.add(path)
-            sections.append(name + "\n" + path.read_bytes().decode("utf-8"))
+        found.setdefault(path, (name, label))
+    return found
+
+
+def context(root, policy, base, located=()):
+    """Give the agent its scope and rules. located names the files that the request is about, when it is known.
+
+    Their rules are then sent in full, and the other ones of an open folder are named: none is ever left out.
+    """
+    data = json.loads(policy)
+    paths = data.get("paths", [])
+    rules = near = rules_for(root, data, paths)
+    sections = ["Base " + base, "Scope " + json.dumps(paths)]
+    if data.get("criteria"):
+        sections.append("Acceptance criteria " + json.dumps(data["criteria"]))
+    if located and any(p.endswith("/") for p in paths):
+        near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))])
+        sections.append("Files that use the names of this request: " + json.dumps(list(located)))
+    sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items())
+    others = [label for path, (_, label) in rules.items() if path not in near]
+    if others:
+        sections.append("Mandatory rules of the rest of the scope. Read a rule before you edit a file that it governs: "
+                        + "; ".join(others))
     return "\n".join(sections)
+
+
+def mentions(root, words, *paths):
+    """Tracked files that contain one of these words, from the Git index."""
+    if not words:
+        return set()
+    code, output, _ = bridge.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
+        part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
+    return set(filter(None, output.split("\0"))) if not code else set()
+
+
+def locate(root, paths, objective):
+    """Find the few files that a request without a path is about, from the names that it uses. No call.
+
+    A file name counts, and so does a word written like code. An ordinary word proves nothing. This never
+    changes what may be written: it only tells whether the request is narrow. Too many files is no answer.
+    """
+    folders = [p for p in paths if p.endswith("/")]
+    if not folders:
+        return []
+    names = set(re.findall(r"[^\W\d]\w{2,}", objective)) - UNSPECIFIC
+    code = {name for name in names if re.search(r"\w_\w|[a-z][A-Z]", name)
+            or re.search(r"`%s`|\b%s\(" % (name, name), objective)}
+    tracked = bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+    found = {name for name in tracked if Path(name).stem in names} | mentions(root, code, *folders)
+    return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 
 
 def related(root, files, graph=False, limit=20):
@@ -65,12 +110,7 @@ def related(root, files, graph=False, limit=20):
             if ends & names:
                 found |= ends
     else:
-        stems = sorted({Path(name).stem for name in files} - {"__init__", "index", "main"})[:20]
-        stems = [stem for stem in stems if len(stem) > 2]
-        if stems:
-            code, output, _ = bridge.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
-                part for stem in stems for part in ("-e", stem))], None, 30, None, None, separate=True)
-            found = set(output.split("\0")) if not code else set()
+        found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
     return sorted(found - names - {"", None})[:limit]
 
 

@@ -1848,7 +1848,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     config = json.loads(policy)
     checks = validation.freeze(policy)
     previous = progress(task_id)
-    index = previous.get("index", 0)
+    index, located = previous.get("index", 0), previous.get("located") or ()
     if "identity" not in previous:
         previous = {}
     if "perimeter" in config and not config.get("paths"):
@@ -1906,7 +1906,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 raise RuntimeError("Preflight changed the checkout")
         context_hash = previous.get("context_hash")
         if not validate_only:
-            context = validation.context(worktree, policy, base)
+            context = validation.context(worktree, policy, base, located)
             request_hash = fingerprint([task, agent, profile, context])
             done = done and previous.get("request_hash") == request_hash
         if done:

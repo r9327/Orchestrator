@@ -18,7 +18,6 @@ class ProviderUnavailable(Blocked):
     pass
 
 
-SHORT_PLAN_FILES = 3
 # A longer diff is left to the reviewer, who reads only the parts it needs.
 MAX_AUDIT_DIFF = 12000
 
@@ -41,11 +40,14 @@ def research(agent, prompt, cwd, task, phase="plan"):
     return text.strip()
 
 
-def short_plan(policy):
-    """A few exact files with explicit criteria need no separate planning call."""
-    paths = policy["paths"]
+def short_plan(policy, located=()):
+    """A request about a few known files, with explicit criteria, needs no separate planning call.
+
+    These files are the authorized ones or, inside an open folder, those that the request names.
+    """
+    files = located if any(path.endswith("/") for path in policy["paths"]) else policy["paths"]
     return (policy.get("planning", "auto") != "full" and not policy.get("complex")
-            and len(paths) <= SHORT_PLAN_FILES and not any(path.endswith("/") for path in paths)
+            and 0 < len(files) <= validation.SHORT_PLAN_FILES
             and len(policy.get("batches", [""])) == 1 and not policy.get("publish")
             and bool(policy.get("criteria")))
 
@@ -68,15 +70,15 @@ def audit_phase(policy):
     return "critical_audit" if policy.get("critical") else "audit"
 
 
-def call_needs(policy):
+def call_needs(policy, located=()):
     """Return the calls needed when all goes well, and with one correction and its new audit."""
-    minimum = 2 if short_plan(policy) else 3 * len(policy.get("batches", [""]))
+    minimum = 2 if short_plan(policy, located) else 3 * len(policy.get("batches", [""]))
     return minimum, minimum + 2
 
 
-def check_budget(task, policy):
+def check_budget(task, policy, located=()):
     """Refuse before the first call a profile that cannot finish."""
-    minimum, advised = call_needs(policy)
+    minimum, advised = call_needs(policy, located)
     if bridge.MAX_SESSION_AGENT_CALLS < minimum and not bridge.progress(task).get("workflow"):
         raise Blocked("This profile needs %d agent calls, or %d with one correction, but the limit is %d. "
                       "Set \"max_task_calls\": %d in %s. No agents were started." % (
@@ -105,7 +107,7 @@ def plan(task, roles, objective):
             manifest = capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
             context += "\nLocal capabilities: " + json.dumps(manifest, sort_keys=True)
         criteria = policy.get("criteria", [])
-        inline = short_plan(policy) and roles["mode"] == "pair"
+        inline = short_plan(policy, state.get("located") or ()) and roles["mode"] == "pair"
         key = bridge.fingerprint([objective, context, state["identity"], evidence, inline, criteria])
         cached = state.get("plan_key") == key
         hold_budget(task, policy, [roles["worker"], roles["lead"]] + [roles["lead"]] * (not (cached or inline)))
@@ -314,6 +316,7 @@ def review(task, roles, objective):
         if policy.get("criteria"):
             evidence["acceptance_criteria"] = policy["criteria"]
         evidence["files"] = files
+        evidence["rules"] = [name for name, _ in validation.rules_for(cwd, policy, files).values()]
         evidence["related"] = validation.related(cwd, files, graph=any(
             check["name"] == "Graphify" and check["status"] == "PASS" for check in state.get("checks", [])))
         diff = bridge.git(cwd, "diff", "--cached", "--no-ext-diff", "HEAD")
@@ -560,7 +563,7 @@ def review_retry(roles, candidates):
                default=None)
 
 
-def open_workflow(root, task, objective):
+def open_workflow(root, task, objective, located):
     """Bind the task to one request and one policy. The launch checks the approval again at its own boundary."""
     if os.environ.get("ORCHESTRATOR_CHILD"):
         raise Blocked("Nested controller refused")
@@ -568,9 +571,11 @@ def open_workflow(root, task, objective):
     if not objective.strip() or not policy.get("paths"):
         raise Blocked("Require objective, candidate paths and full final profile")
     key = bridge.fingerprint([root, policy, objective])
-    if bridge.progress(task).get("workflow", key) != key:
+    state = bridge.progress(task)
+    if state.get("workflow", key) != key:
         raise Blocked("Changed objective or policy; replan explicitly")
-    bridge.progress(task, workflow=key)
+    # A later commit can move the names, so the first answer stays the one of this task.
+    bridge.progress(task, workflow=key, located=state.get("located", located))
     return policy
 
 
@@ -630,8 +635,8 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     return False, report[-1500:]
 
 
-def run_batch(root, task, objective, batch, final, initial_wait=0):
-    policy = open_workflow(root, task, objective)
+def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
+    policy = open_workflow(root, task, objective, located)
     if batch:
         objective += "\nCurrent authorized batch: " + batch
     if not final:
@@ -698,7 +703,7 @@ def advance(root, task, state, index):
             raise Blocked("Moved HEAD or uncommitted changes")
         history = state.get("history", []) + [
             {k: state.get(k) for k in ("sha", "tree", "worktree", "review", "ci")}]
-        next_state = dict(workflow=state["workflow"], history=history, index=index,
+        next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))
         with bridge.open_db() as db, db:
@@ -707,7 +712,11 @@ def advance(root, task, state, index):
                 raise Blocked("Another controller advanced this task")
 
 
-def run(root, task, objective):
+def request_text(policy, objective):
+    return "\n".join([objective, *policy.get("batches", [])])
+
+
+def run(root, task, objective, located=None):
     bridge.required_task_id({"task_id": task})
     root = os.path.realpath(root)
     policy = bridge.trusted_policy()
@@ -720,13 +729,18 @@ def run(root, task, objective):
         raise Blocked("Invalid batch list")
     if len(batches) > 1 and not policy.get("commit"):
         raise Blocked("Multiple batches require authorized local commits")
+    saved = bridge.progress(task)
     if policy.get("paths"):
-        check_budget(task, policy)
-    initial_wait = bridge.progress(task).get("quota_wait_seconds", 0)
+        if saved:
+            located = saved.get("located") or ()
+        elif located is None:
+            located = validation.locate(root, policy["paths"], request_text(policy, objective))
+        check_budget(task, policy, located)
+    initial_wait = saved.get("quota_wait_seconds", 0)
     while True:
         index = bridge.progress(task).get("index", 0)
         final = index == len(batches) - 1
-        state = run_batch(root, task, objective, batches[index], final, initial_wait)
+        state = run_batch(root, task, objective, batches[index], final, initial_wait, located)
         if not final:
             advance(root, task, state, index + 1)
         else:

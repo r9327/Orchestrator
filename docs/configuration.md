@@ -299,7 +299,19 @@ slash, such as `["src/", "setup.cfg"]`. If the objective or the batches name fil
 by path, only those files are authorized, even if they are only mentioned. If they
 name none, the whole perimeter is authorized and never more. Keep it as narrow as
 the work allows. A path outside the perimeter is refused before any call. Commands, checks, criteria and protected files never change with the
-objective. The optional batches list contains ordered
+objective.
+
+An objective can also name its subject without a path. A word that is the name of
+a file (`prices` for src/prices.py), or a word written like code (`total_price`,
+`TotalPrice`, `total()`), is looked up locally in the open folders. If this gives
+one to three files, the request is known to be narrow: see
+[Planning](#planning-and-acceptance-criteria). The rules of these files are sent
+in full and the other rules of the perimeter are named, with the order to read
+one before editing what it governs. If nothing or too much is found, every rule
+is sent, as before. This lookup costs no call and never changes what may be
+written. The dry run shows it as `located`.
+
+ The optional batches list contains ordered
 instructions for one objective. The default is one batch. Set independent=true
 to block if an independent reviewer cannot run. A paired green batch normally
 needs three calls (plan, implementation, review). Configure max_session_calls
@@ -418,13 +430,14 @@ development.
 }
 ```
 
-With one to three exact files, criteria, one batch, no publication and both providers ready,
+With one to three known files, criteria, one batch, no publication and both providers ready,
 auto combines brief planning and development in the worker's call. The other
 provider performs the mandatory audit. Criteria are included in the exact rule
 context and in the audit evidence. Empty or malformed criteria block before
 provider calls.
 
-Without criteria, with a folder, more files, several batches, `complex`, publication
+The files are known when paths lists them, or when the objective locates them inside
+an open folder. Without criteria, with a folder and no located file, with more files, several batches, `complex`, publication
 or rescue, a separate planning call remains. Use planning=full for a complex or high-risk task even if
 few files are involved. The route checks the approved contract and availability,
 not semantic difficulty. No model is called to classify a task. Status exposes
