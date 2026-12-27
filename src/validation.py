@@ -120,22 +120,26 @@ def related(root, files, graph=False, limit=20):
     return sorted(found - names - {"", None})[:limit]
 
 
-def sources(root, names, limit=MAX_SOURCES):
-    """Text of small tracked files, the smallest first, so that a reviewer need not open them one by one.
+def sources(root, names, rules=(), limit=MAX_SOURCES):
+    """Text of small files, the smallest first, so that a reviewer need not open them one by one.
 
-    A name that could hold a secret is never sent, nor a file that is not plain text.
+    Only the approved rules and the regular files of the validated tree are sent: never an untracked file,
+    a link, a name that could hold a secret, nor a file that is not plain text.
     """
     root, sized = Path(root).resolve(), []
-    for name in names:
+    names = [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
+    entries = bridge.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names).split("\0") if names else []
+    tracked = {entry.partition("\t")[2] for entry in entries if entry.startswith("100")}
+    for name in [*rules, *(name for name in names if name in tracked)]:
         path = (root / name).resolve()
-        if path.is_relative_to(root) and path.is_file():
+        if path.is_relative_to(root) and path.is_file() and (name in rules or path == root / name):
             sized.append((path.stat().st_size, name, path))
     found = {}
     for size, name, path in sorted(sized):
         if size > limit:
             break
         try:
-            if Path(name).name != "AGENTS.md":
+            if name not in rules:
                 bridge.check_paths([name], {})
             found[name] = path.read_bytes().decode("utf-8")
         except (RuntimeError, ValueError):

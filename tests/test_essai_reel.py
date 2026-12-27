@@ -236,9 +236,13 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
 
     def test_overhead_needs_the_same_roles_and_two_deliveries(self):
         def data(seconds, effort="medium", **more):
-            return dict(dict(fini=True, secondes=seconds, calls=[dict(agent="codex", phase="audit", model="m", effort=effort)]), **more)
+            return dict(dict(fini=True, review="independent", secondes=seconds, controle=good,
+                             calls=[dict(agent="codex", phase="audit", model="m", effort=effort)]), **more)
+        good = dict(visibles=True, caches=True, hors_perimetre=[])
         self.assertIn("+3.0 s, +0 appel(s)", essai.overhead("3", data(50), data(53)))
-        for other in (data(53, "low"), data(53, fini=False), data(53, lost_calls=1)):
+        for other in (data(53, "low"), data(53, fini=False), data(53, lost_calls=1), data(53, review=None),
+                      data(53, controle=dict(good, caches=False)), data(53, controle=dict(good, visibles=False)),
+                      data(53, controle=dict(good, hors_perimetre=["x"]))):
             self.assertIn("non comparable", essai.overhead("3", data(50), other))
         self.assertEqual(essai.overhead("3", None, data(1)), "")
 

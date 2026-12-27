@@ -60,6 +60,16 @@ class Sources(Audit):
         found = validation.sources(self.repo, ["blob.bin", "credentials.py", "ok.py", "../outside", "missing"])
         self.assertEqual(found, {"ok.py": "answer"})
 
+    def test_untracked_and_linked_files_are_never_sent(self):
+        self.add(real_py="answer")
+        Path(self.repo, "local.py").write_text("answer = 'untracked'")
+        Path(self.repo, ".env").write_text("answer = 'hidden'")
+        # The index says link even where Windows forbids to create one.
+        blob = b.git(self.repo, "hash-object", "-w", ".env").strip()
+        b.git(self.repo, "update-index", "--add", "--cacheinfo", "120000," + blob + ",alias.py")
+        Path(self.repo, "alias.py").write_text("answer = 'hidden'")
+        self.assertEqual(validation.sources(self.repo, ["local.py", "alias.py", ".env", "real.py"]), {"real.py": "answer"})
+
     def test_rules_that_the_cli_does_not_load_are_supplied(self):
         self.policy["rules"] = ["contract.md"]
         self.sync()
@@ -74,6 +84,25 @@ class Sources(Audit):
         self.go()
         evidence = self.reviews()[0][2]
         self.assertEqual((evidence["criteria"], "acceptance_criteria" in evidence), ("write answer", False))
+
+
+class Versions(Audit):
+    def test_the_evidence_names_the_version_that_ran_the_tests(self):
+        self.go()
+        [test] = self.reviews()[0][2]["tests"]
+        self.assertEqual(test["version"], "Python " + sys.version.split()[0])
+
+    def test_an_unknown_tool_is_never_started_to_ask(self):
+        with patch.object(b, "run_local") as run:
+            self.assertEqual(b.tool_version("./run-all-tests", self.repo), "UNKNOWN")
+            run.assert_not_called()
+
+    def test_another_interpreter_is_asked_and_a_failure_stays_unknown(self):
+        with patch.object(b.shutil, "which", return_value="other/python3"):
+            for answer, expected in (((0, "Python 3.11.8\n", ""), "Python 3.11.8"), ((1, "no", ""), "UNKNOWN"),
+                                     (OSError("gone"), "UNKNOWN")):
+                with patch.object(b, "run_local", side_effect=[answer]):
+                    self.assertEqual(b.tool_version("python3", self.repo), expected)
 
 
 class Contract(unittest.TestCase):

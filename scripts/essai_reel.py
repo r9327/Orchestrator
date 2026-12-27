@@ -377,7 +377,8 @@ def run_direct(home, lot, mode, bridge, light=False):
                 tree, changed = git(repo, "write-tree").strip(), bridge.changed_files(bridge.git, str(repo), base)
                 state = dict(worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
                 proof = dict(tree=tree, base=base, criteria=goal, checks=[], checks_before_work=[],
-                             tests=[dict(command=sys.executable, exit_code=0, argv=test_command())])
+                             tests=[dict(command=sys.executable, exit_code=0, argv=test_command(),
+                                        version=bridge.tool_version(sys.executable, str(repo)))])
                 proof.update(controller.change_evidence(str(repo), base, changed, policy, reviewer))
                 if refused:
                     proof["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"])
@@ -532,6 +533,13 @@ def defect(home, light=False):
     return 0 if seen and code == 0 else 3
 
 
+def valid(data, reviewed=True):
+    """A finished run is not yet a good result: the hidden checks and the independence decide."""
+    check = data["controle"]
+    return bool(data["fini"] and check.get("visibles") and check["caches"] and not check["hors_perimetre"]
+                and (not reviewed or data.get("review") == "independent"))
+
+
 def overhead(lot, manual, engine):
     """Orchestrator against the same roles and the same review by hand: the only comparison at equal guarantees."""
     if not manual or not engine:
@@ -541,8 +549,8 @@ def overhead(lot, manual, engine):
     def roles(data):
         return sorted({(c["agent"], c.get("phase"), c.get("model"), c.get("effort")) for c in data["calls"]
                        if c.get("phase") not in ("correction", "escalation")})
-    if not (manual["fini"] and engine["fini"]):
-        return head + "non comparable, une des deux n'a pas livré."
+    if not (valid(manual) and valid(engine)):
+        return head + "non comparable, un résultat n'est pas livré, testé, dans son périmètre et relu par l'autre IA."
     if roles(manual) != roles(engine):
         return head + "non comparable, les rôles, modèles ou efforts diffèrent."
     if manual.get("lost_calls") or engine.get("lost_calls"):
@@ -577,7 +585,7 @@ def summary(home):
             size = check.get("taille") or {}
             quota = ["{} {} {}".format(c["agent"], q["window"], "inconnu" if q["change"] is None else "%+g" % q["change"])
                      for c in calls for q in c.get("quota") or ()]
-            rows.append((lot, mode, "fini" if data["fini"] else "bloqué", "oui" if check["caches"] else "NON",
+            rows.append((lot, mode, "bloqué" if not data["fini"] else "valide" if valid(data, mode not in ("claude", "codex")) else "INVALIDE", "oui" if check["caches"] else "NON",
                          ", ".join(check["hors_perimetre"]) or "non", str(data.get("appels_lances") or len(calls)), str(data["secondes"]),
                          tokens(calls, "claude"), tokens(calls, "codex"), data.get("review") or "-",
                          str(used.get("cpu_s", "-")), str(used.get("ram_mio", "-")),

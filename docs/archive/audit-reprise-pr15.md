@@ -547,6 +547,14 @@ Les écarts de durée sont dans le bruit. La simulation ne montre aucun gain : l
 
 **Défaut volontaire à effort bas : détecté, mais pas livré.** Low a vu que `None` était mal écrit. Il a aussi affirmé à tort que `\r` n'était pas protégé. La relecture Medium de la version corrigée l'a ensuite refusée pour un défaut de CPython 3.11.8, alors que le projet tourne sous 3.15, où la sortie est correcte. Le plafond de 4 appels a arrêté le lot, sans rien livrer. La consigne demande maintenant de juger avec les versions qui ont lancé les tests. Cette correction n'est vérifiée qu'en simulation.
 
+### Contre-audit de `c1c7e2f`
+
+| Constat | Correction | Test, en échec sur `c1c7e2f` |
+|---|---|---|
+| F03 : un fichier non suivi ou un lien pouvait être envoyé au relecteur | Seuls les fichiers ordinaires de l'arbre validé et les règles approuvées sont envoyés | `untracked_and_linked_files_are_never_sent` |
+| F04 : un résultat raté pouvait entrer dans la comparaison | Il faut une livraison, des tests réussis, le périmètre respecté et une relecture par l'autre IA | `overhead_needs_the_same_roles_and_two_deliveries` |
+| F05 : le relecteur devait juger selon une version qu'il ne connaissait pas | La version de l'interpréteur accompagne chaque test. UNKNOWN pour un autre programme, jamais lancé pour le demander | `evidence_names_the_version_that_ran_the_tests` |
+
 ### Reproduire l'essai
 
 ```powershell

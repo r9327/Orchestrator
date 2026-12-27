@@ -1612,6 +1612,19 @@ def python_packages(binary):
     return found
 
 
+def tool_version(name, cwd):
+    """Version of the interpreter that runs a test. An unknown program is not started just to ask."""
+    if not re.fullmatch(r"(python[\d.]*|node)(\.exe)?", Path(name).name.lower()):
+        return "UNKNOWN"
+    if os.path.realpath(shutil.which(name) or name) == os.path.realpath(sys.executable):
+        return "Python " + sys.version.split()[0]
+    try:
+        code, output, _ = run_local([name, "--version"], cwd, 10, None, None)
+    except (OSError, subprocess.TimeoutExpired):
+        return "UNKNOWN"
+    return output.strip()[:80] if not code and output.strip() else "UNKNOWN"
+
+
 def tools_key(commands, packages=None):
     """Fingerprint approved executables, their Python packages and the outside files they name."""
     found = []

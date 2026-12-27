@@ -51,7 +51,7 @@ révision avant la mise à jour, puis réinstaller en précisant `-Policy`.
 `-DryRun -Prompt "Vérifier la pagination"` permet d’inspecter la sélection sans
 écriture ni IA. `-Status ID` expose `ecc_review` après revue. ADVISORY atteste
 la transmission du texte au contrôle de revue, sans prouver son interprétation
-par le modèle. Voir [configuration](configuration.md#ecc) et [audit](selective-audit.md).
+par le modèle. Voir [configuration](configuration.md#ecc) et [audit](archive/selective-audit.md).
 
 ## Invocation explicite
 
