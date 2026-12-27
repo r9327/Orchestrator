@@ -40,20 +40,48 @@ DONE en local signifie : corrigé et testé avec des fournisseurs simulés. Aucu
 | Constat | Statut | Test | Risque restant |
 |---|---|---|---|
 | A05 | DONE en local | `test_resume17.Interrupted` | Remarques limitées à 4 000 caractères |
-| A06 | DONE en local | `test_lot2.LaunchBudget` | Un appel lancé puis annulé reste compté |
+| A06 | DONE en local | `test_lot2.LaunchBudget`, `test_lot3.Cancelled` | Un appel annulé avant le lancement du processus ne coûte rien. Un appel lancé puis annulé reste compté |
 | A07 | DONE en local | `test_resume17.Recheck` | Attente automatique limitée à `quota_wait_seconds` (3 600 s). Claude exige toujours une confirmation après reset |
-| A08 | PARTIAL | `test_lot2.OutsideProof` | Entrées couvertes : exécutables, paquets Python, fichiers et dossiers cités par chemin absolu, fichiers ignorés du worktree. Une dépendance externe non citée n'est pas vue. Au-delà de 5 000 fichiers ou 64 Mio, le contrôleur relance les tests, mais l'intégration directe par le pont MCP ne le fait pas |
+| A08 | DONE en local | `test_lot2.OutsideProof`, `test_lot3.SharedProof` | Même contrôle pour le contrôleur et le pont MCP. Une preuve invérifiable relance les contrôles locaux, sans appel IA. Limites : contenu de `PYTHONPATH` et des paquets de l'utilisateur non relevé, dépendance externe non citée et utilisée par un interpréteur Python reconnu non vue |
 | A09 | DONE en local | `test_signals17.LongOutput` | Une ligne JSON de plus de 2 Mio est ignorée |
 | A10 | DONE en local | `test_signals17.Order` | Sans date dans l'événement, un refus peut bloquer plus longtemps que nécessaire |
 | A11 | DONE en local | `test_lot2.Graph` | Générateurs simulés. Sans `paths` sur Graphify, tout changement d'arbre relance la génération |
 | A12 | DONE en local | `test_lot2.CheckDependencies` | Aucun connu |
 | A13 | DONE en local | `test_lot2.Capabilities` | Seuls les exécutables (`tool:`) peuvent être prouvés. Un plugin, serveur MCP ou skill obligatoire bloque toujours |
 | A14 | DONE en local | `test_lot2.Audit` | Le contrôle prouve que les références existent, pas que le jugement est vrai. Un audit imprécis est refusé et son appel reste dépensé |
-| A15 | DONE en local | `test_resume17.Diagnostics`, `test_lot2.Scope`, `test_lot2.BatchBudget` | Le périmètre exige que l'objectif cite le chemin de chaque fichier. Aucun fichier n'est deviné |
+| A15 | DONE en local | `test_resume17.Diagnostics`, `test_lot2.Scope`, `test_lot2.BatchBudget`, `test_lot3.NaturalScope` | Sans fichier cité, tout le `perimeter` approuvé est ouvert, jamais plus. Un périmètre large donne donc un droit d'écriture large |
 | A17 | DONE en local | `test_signals17.Wording` | Un texte inconnu sans mot de limite reste classé `cli` |
 | B01 | DONE en local | `test_signals17.Order.test_real_claude_event_gives_each_window_counter` | Forme relevée sur Claude Code 2.1.358 uniquement |
 
-Lot 3 non commencé : A16, A18, §4 et B02 à B06 (§7) ne sont pas traités par ces commits.
+### Lot 3 : résultat par objectif
+
+Tests ciblés avec fournisseurs simulés. Aucun appel IA, aucune CI. Lot 4 (A18, B06, certification) non commencé.
+
+| Objectif | Statut | Résultat et test | Reste ou limite |
+|---|---|---|---|
+| A16, B02 | DONE en local | Contrôles de connexion par lot : 6 à 10 avant, 2 après. Un audit mal formé ne relance que l'audit, une fois par lancement, jamais le développement (`test_lot3.Technical`, `AuditRepair`) | La réparation d'un audit coûte un appel |
+| B03, profils minimaux | PARTIAL | Codex : 73 199 → 52 883 caractères de contexte initial dans ce dépôt, et 18 → 7 outils, mesuré sur ce poste avec `codex debug prompt-input`, règles du dépôt conservées. Claude : réglages personnels, plugins, skills, MCP et agents non chargés d'après les options documentées (`test_lot3.Launch`) | Les serveurs MCP écrits directement dans `config.toml` de Codex restent chargés. Pour Claude, l'absence des extensions n'est pas prouvée : seul l'événement `init` d'un vrai appel le montrera. Ses compteurs sont enregistrés |
+| B03, contexte | PARTIAL | Diff jusqu'à 12 000 caractères, fichiers modifiés et fichiers liés (Git ou graphe Graphify frais) fournis au relecteur (`test_lot3.AuditContext`) | Les messages d'Orchestrator grossissent d'environ 215 caractères sur le lot simulé. Le gain attendu, moins de lectures par le relecteur, est NOT_RUN |
+| B04, §4 | DONE en local | Modèle et effort par phase, relus au routage et au lancement. High et plus refusés sans `efforts` dans la politique. Un modèle refusé cède la place à la seule alternative approuvée. Une escalade par constat si `escalate` est accordé, puis arrêt expliqué (`test_lot3.Models`, `Launch`) | Accès réel aux modèles NOT_RUN. Aucune CLI ne confirme l'effort appliqué : il est noté inconnu. Fable n'est jamais choisi seul |
+| B05 | PARTIAL | Compteurs datés avant et après chaque appel, variation inconnue distincte de zéro. Développement refusé si le relecteur a moins de 5 points de marge. Un appel Claude qui signale un usage payant est arrêté et le fournisseur bloqué (`test_lot3.Launch`, `Reserve`) | La réserve vaut pour le contrôleur, pas pour un appel MCP direct. Un compteur Claude ancien ou absent ne prouve pas la marge. L'arrêt intervient après le signal : seul le réglage du compte empêche toute dépense |
+| Route courte (#14) | DONE en local | Plan intégré jusqu'à 3 fichiers exacts avec critères, soit 2 appels au lieu de 3. Dossier, `complex`, plusieurs lots ou publication : plan séparé (`test_planning14`) | Avant ce lot, la limite était d'un fichier |
+| Code mort et doublons (#13, #14) | PARTIAL | Retirés : `load_settings`, `TOOLS`, `ValidationExpired`, paramètre `refresh`, deuxième contrôle de preuve, lectures répétées de la politique et de la liste des commandes | Voir la taille ci-dessous |
+| Réduction nette de complexité (#14) | NON RÉALISÉ | `src` : 4 232 → 4 642 lignes, 1 482 → 1 670 décisions depuis `20fce48` | Les fonctions demandées pèsent plus que les retraits. Fournisseurs historiques et protections conservés |
+| 70–80 % de tokens en moins (#14) | NON RÉALISÉ | Aucune mesure native | À mesurer au lot 4 ou à abandonner |
+
+Mesure des appels techniques : même script et mêmes fausses CLI sur `20fce48` et sur ce lot.
+
+| Lot simulé | Appels IA | Contrôles de connexion | Lectures du compte Codex | Commandes Git |
+|---|---:|---:|---:|---:|
+| Court | 2 → 2 | 6 → 2 | 1 → 1 | 68 → 69 |
+| Standard | 3 → 3 | 7 → 2 | 1 → 1 | 68 → 69 |
+| Avec une correction | 4 → 4 | 10 → 2 | 1 → 1 | 87 → 87 |
+
+Un lot long peut ajouter une lecture du compte Codex après un appel. La décision de routage suivante la réutilise.
+
+### Décision de périmètre V1 (27 décembre 2026)
+
+Cette décision de l'utilisateur prévaut sur les exigences historiques d'extensions de ce document. Le socle V1 est générique, fiable, simple et économique, avec les abonnements existants et sans supplément. ECC, les nouvelles intégrations de skills, plugins et MCP, et les agents spécialisés sont reportés en V2, après certification. ECC est donc désactivé par défaut (`"ecc": "off"`), son intégration reste disponible. Graphify reste facultatif et local. Le lot 4 couvre A18, B06 et la certification.
 
 ## 2. Constats à traiter dans #15
 

@@ -40,7 +40,8 @@ d’installation. Garder le fichier et les deux copies du lanceur hors du dépô
 cible. Le dépôt et sa branche viennent de la politique. Une option explicite
 reste possible pour une autre politique autorisée.
 
-Les trois listes de revue sont livrées dans `src/ecc`. Le relais utilise
+ECC est désactivé par défaut (`"ecc": "off"`) et reporté en V2.
+Les trois listes de revue restent livrées dans `src/ecc`. Le relais utilise
 directement les ressources de la copie source. Pour mettre à jour ou revenir
 en arrière, exécuter `-Install` depuis la révision choisie. La liaison est
 conservée. La nouvelle version ignore l’ancien fichier `ecc.bundle`. Pour

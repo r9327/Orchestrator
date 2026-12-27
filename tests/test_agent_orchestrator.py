@@ -93,7 +93,7 @@ class CommandTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, profiles, default = bridge.load_settings(path)
+            agents, profiles, default = bridge.load_config(path)[:3]
         self.assertEqual(default, "native")
         self.assertEqual(agents["my-agent"]["preferred_models"]["research"], "model-x")
         self.assertIn("native", profiles)
@@ -194,7 +194,7 @@ class UsageTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, _, _ = bridge.load_settings(path)
+            agents, _, _ = bridge.load_config(path)[:3]
         with mock.patch.object(bridge, "AGENTS", agents):
             answer, usage = bridge.extract_usage("my-claude", '{"result":"OK","usage":{"input_tokens":5,"output_tokens":2}}')
         self.assertEqual(answer, "OK")

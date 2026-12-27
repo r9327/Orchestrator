@@ -244,11 +244,6 @@ def check_phases(name, phases, agents):
                 raise ValueError("agent {!r} needs model_args and effort_args for phase {!r}".format(agent, phase))
 
 
-def load_settings(path=CONFIG_PATH):
-    """Возвращает каталог агентов, профили и профиль по умолчанию."""
-    return load_config(path)[:3]
-
-
 AGENTS, PROFILES, DEFAULT_PROFILE, MAX_SESSION_AGENT_CALLS, MAX_SESSION_PEERS = load_config()
 
 # The host that loaded this MCP server is the orchestrator. Excluding it avoids
@@ -510,6 +505,15 @@ def agent_model(agent, profile=None, mode=None):
             or AGENTS[agent].get("preferred_models", {}).get(mode, "")
             or AGENTS[agent].get("preferred_model", ""))
 
+def trusted_policy():
+    """The frozen host policy, or an empty one for a direct research call."""
+    return json.loads(os.environ.get("ORCHESTRATOR_POLICY") or "{}")
+
+
+def approved_commands(policy):
+    return policy.get("commands", []) + [check["argv"] for check in policy.get("checks", [])]
+
+
 def model_options(agent, profile=None, mode=None, phase=None):
     """Approved (model, effort) choices of one phase, best first. The policy must authorize a high effort."""
     phases = PROFILES.get(profile or DEFAULT_PROFILE, {}).get("phases", {})
@@ -517,7 +521,7 @@ def model_options(agent, profile=None, mode=None, phase=None):
     options = phases.get(phase, {}).get(agent)
     if not options:
         return [(agent_model(agent, profile, mode) if profile else agent_model(agent, mode=mode), "")]
-    allowed = json.loads(os.environ.get("ORCHESTRATOR_POLICY") or "{}").get("efforts", FREE_EFFORTS)
+    allowed = trusted_policy().get("efforts", FREE_EFFORTS)
     usable = [(model, effort) for model, effort in options if not effort or effort in allowed]
     if not usable:
         raise ValueError("Phase {} of {} needs effort {}, which \"efforts\" does not authorize. No agents were started.".format(
@@ -576,7 +580,6 @@ def tools_for_host():
             ["agent", "task", "cwd", "mode", "task_id", "session_id"]))
     return tools
 
-TOOLS = tools_for_host()
 
 def rpc_error(msg_id, code, message, data=None):
     err = {"code": code, "message": message}
@@ -1245,7 +1248,7 @@ def drain_reader(reader, pid):
 CAPABILITY_REFUSAL = "Required capability unavailable or unverified: "
 
 
-def launch_refusal(agent, mode, profile, cancel_event, cwd, model=None):
+def launch_refusal(agent, cancel_event, cwd, model):
     """Return the exit code and reason that forbid this launch, before any budget is used."""
     if cancel_event is not None and cancel_event.is_set():
         return 130, CANCELLED
@@ -1255,7 +1258,7 @@ def launch_refusal(agent, mode, profile, cancel_event, cwd, model=None):
         if reason != "ready":
             return 126, "Subscription preflight: " + reason
     from . import capabilities
-    policy = json.loads(os.environ.get("ORCHESTRATOR_POLICY") or "{}")
+    policy = trusted_policy()
     lacking = capabilities.missing(cwd, [agent], policy)
     if lacking:
         return 126, CAPABILITY_REFUSAL + ", ".join(lacking[agent])
@@ -1295,7 +1298,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     options = model_options(agent, profile, mode, phase)
     # The last evidence decides here too, so the model that starts is the one that was checked.
     model, effort = option = routing.usable(agent, options)
-    refusal = None if admitted else launch_refusal(agent, mode, profile, cancel_event, cwd, model)
+    refusal = None if admitted else launch_refusal(agent, cancel_event, cwd, model)
     if refusal:
         return (*refusal, False, {}, False)
     before = routing.snapshot(agent)
@@ -1387,7 +1390,7 @@ def consult(args, request_id=None, cancel_event=None):
     if len(set(agents)) != len(agents) or any(a not in available_agents() for a in agents):
         raise ValueError("agents must be distinct installed peer agents")
     from . import routing
-    refusals = {a: launch_refusal(a, "research", profile, cancel_event, path,
+    refusals = {a: launch_refusal(a, cancel_event, path,
                                   routing.usable(a, model_options(a, profile, "research"))[0]) for a in agents}
     ready = [a for a in agents if not refusals[a]]
     if ready:
@@ -1449,7 +1452,7 @@ def approved_policy(root, commands):
 
 def check_paths(paths, policy):
     protected = {arg.replace("\\", "/").removeprefix("./").casefold()
-                 for argv in policy.get("commands", []) + [c["argv"] for c in policy.get("checks", [])]
+                 for argv in approved_commands(policy)
                  for arg in argv}
     protected.update(os.path.normpath(p).replace("\\", "/").casefold()
                      for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
@@ -1560,7 +1563,7 @@ def snapshot(run_git, worktree, base, branch):
                 or parts[-1].endswith("_test.py")) and "A" not in kind:
             raise RuntimeError("Existing validation changed")
         paths.append(path)
-    check_paths(paths, json.loads(os.environ.get("ORCHESTRATOR_POLICY", "{}")))
+    check_paths(paths, trusted_policy())
     if dirty:
         run_git(worktree, "add", "-A", "--", ".")
     return run_git(worktree, "write-tree").strip()
@@ -1681,7 +1684,7 @@ def outside_key(worktree, policy):
     unknown. The tests must then run again before reuse. The machine is never scanned.
     """
     data = json.loads(policy)
-    commands = data["commands"] + [c["argv"] for c in data.get("checks", [])]
+    commands = approved_commands(data)
     if any(python_packages(shutil.which(argv[0]) or argv[0]) is None for argv in commands):
         return None
     names = [os.path.join(worktree, name) for name in git(
@@ -1726,7 +1729,7 @@ def require_proof(state, policy, checked=False):
 def environment_key(policy):
     data = json.loads(policy)
     return fingerprint([sys.version, sys.executable, os.name, {k: v for k, v in os.environ.items() if k not in ("_", "SHLVL", "OLDPWD")},
-                        tools_key(data["commands"] + [c["argv"] for c in data.get("checks", [])])])
+                        tools_key(approved_commands(data))])
 
 
 def validation_key(root, worktree, base, tree, policy, task, profile, timeout, environment, outside):

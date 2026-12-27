@@ -80,5 +80,8 @@ fournisseur ou moteur n’a été ajouté.
 | Contrats et exploitation | PASS local. Critères facultatifs et planning=full, mêmes commandes, profil et relais. Python, JS et extension inconnue exercés. |
 | Suite, audit et CI | Suite locale et audit indépendant documentés dans la PR. Consulter les checks GitHub du SHA livré pour la campagne finale Windows/Ubuntu. Recette native NOT_RUN. |
 
+Suite dans la PR #15, lot 3 : voir [résultat par objectif](../audit-reprise-pr15.md#lot-3--résultat-par-objectif).
+La réduction nette de complexité n'est pas atteinte.
+
 Les cases composites ci-dessus restent ouvertes lorsqu’elles demandent une
 réduction architecturale globale ou une preuve fournisseur encore absente.

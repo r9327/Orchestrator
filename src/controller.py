@@ -28,7 +28,7 @@ class AuditRefused(Blocked):
 
 
 def research(agent, prompt, cwd, task, phase="plan"):
-    profile = bridge.work_profile(json.loads(os.environ["ORCHESTRATOR_POLICY"]))
+    profile = bridge.work_profile(bridge.trusted_policy())
     try:
         code, text, expired, _, _ = bridge.execute(agent, prompt, "research", cwd, bridge.CONSULT_TIMEOUT, profile,
                                                     task_id=task, reserve=True, phase=phase)
@@ -100,7 +100,7 @@ def capability_reason(lacking):
 def plan(task, roles, objective):
     def prepare(cwd, context, evidence):
         state = bridge.progress(task)
-        policy = json.loads(os.environ["ORCHESTRATOR_POLICY"])
+        policy = bridge.trusted_policy()
         if policy.get("capabilities"):
             manifest = capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
             context += "\nLocal capabilities: " + json.dumps(manifest, sort_keys=True)
@@ -512,7 +512,7 @@ def review_retry(roles, candidates):
 
 def run_batch(root, task, objective, batch, final, initial_wait=0):
     root = os.path.realpath(root)
-    policy = json.loads(os.environ["ORCHESTRATOR_POLICY"])
+    policy = bridge.trusted_policy()
     if not objective.strip() or not policy.get("paths"):
         raise Blocked("Require objective, candidate paths and full final profile")
     validation.freeze(json.dumps(policy))
@@ -613,8 +613,9 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
                     renew_audit(task)
                 continue
             failed = bridge.progress(task)
+            if failed.get("phase") == "quota_wait" or failed.get("exit_code"):
+                bridge.progress(task, **marks)  # A call that did not finish is not a failed correction.
             if failed.get("phase") == "quota_wait":
-                bridge.progress(task, **marks)  # This attempt was not completed.
                 continue
             if failed.get("exit_code") == 130:
                 raise KeyboardInterrupt
@@ -657,7 +658,7 @@ def advance(root, task, state, index):
 def run(root, task, objective):
     bridge.required_task_id({"task_id": task})
     root = os.path.realpath(root)
-    policy = json.loads(os.environ["ORCHESTRATOR_POLICY"])
+    policy = bridge.trusted_policy()
     for key in ("quota_wait_seconds", "ci_wait_seconds"):
         seconds = policy.get(key, 0)
         if type(seconds) is not int or not 0 <= seconds <= 3600:

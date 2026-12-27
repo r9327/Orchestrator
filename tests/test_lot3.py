@@ -292,6 +292,22 @@ class Models(test_lot2.Repository):
             self.go()
         self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "escalation"])
 
+    def test_provider_failure_is_not_a_failed_correction(self):
+        self.sync(escalate=True)
+        self.answers = ["no", "yes"]
+        normal = b.execute.side_effect
+        def crash(agent, prompt, mode, cwd, *args, **kwargs):
+            if kwargs["phase"] == "correction" and not crash.done:
+                crash.done = True
+                test_controller.record_launch(agent, args, kwargs)
+                return 1, "crash", False, {}, True
+            return normal(agent, prompt, mode, cwd, *args, **kwargs)
+        crash.done = False
+        b.execute.side_effect = crash
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9):
+            self.go()
+        self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "correction", "audit"])
+
     def test_no_escalation_without_permission(self):
         self.answers = ["no", "nope", "yes"]
         with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9):
