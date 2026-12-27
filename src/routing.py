@@ -130,15 +130,16 @@ def _rejection(observed, reset=None, window="unscoped"):
 
 def observe(agent, code, output, events=None, started=None):
     now = time.time()
-    # The CLI buffers its event stream. Without a provider timestamp a long
-    # call cannot supersede a snapshot taken after that call started.
+    # Without a date in the event, a permission counts from the start of the call and a
+    # refusal from its end. If another stream overlapped, the refusal therefore wins.
     seen = now if started is None else started
     events = bridge.json_events(output) if events is None else events
-    windows = quota_sources.events(agent, events, seen)
+    windows = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
+               for row in quota_sources.latest(quota_sources.events(agent, events, seen))]
     reason = classify(provider_errors(output, events)) if code else None
     if reason == "quota" and not any(w["status"] == "rejected" for w in windows):
         # Codex gives no date in text, but its account reading can lift this window.
-        windows.append(_rejection(seen, window="restriction" if agent == "codex" else "unscoped"))
+        windows.append(_rejection(now, window="restriction" if agent == "codex" else "unscoped"))
     if windows:
         quota_state.save(agent, windows, snapshot_started=started)
     if reason in TECHNICAL and not (reason in ("cli", "unrecognized_limit")

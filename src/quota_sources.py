@@ -1,4 +1,5 @@
 """Decode the local CLI quota protocols without starting a model turn."""
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -161,6 +162,31 @@ def claude_event(info, observed):
                        used=used * 100 if used is not None else None, reset=reset, minutes=minutes, model=model)
 
 
+def written_at(event, earliest):
+    """Return the time the CLI wrote this event, when it states a plausible one."""
+    try:
+        seen = datetime.fromisoformat(event["written_at"]).timestamp()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return earliest
+    return seen if earliest <= seen <= time.time() else earliest
+
+
+def latest(rows):
+    """Keep the last explicit signal of each window, in the order of one stream.
+
+    A paid usage signal is never lifted by a later event of the same stream.
+    """
+    kept = {}
+    for row in rows:
+        key = row["group"], row["window"]
+        previous = kept.get(key)
+        if previous and (row["status"] == "unknown" and previous["status"] != "unknown" or (
+                row["window"].startswith("billing") and previous["status"] == "rejected")):
+            continue
+        kept[key] = row
+    return list(kept.values())
+
+
 def events(agent, decoded_events, observed):
     rows = []
     for event in decoded_events:
@@ -168,7 +194,7 @@ def events(agent, decoded_events, observed):
         if agent == "claude" and kind == "rate_limit_event":
             info = event.get("rate_limit_info")
             if isinstance(info, dict):
-                rows.extend(claude_event(info, observed))
+                rows.extend(claude_event(info, written_at(event, observed)))
         elif agent == "codex" and event.get("method") == "account/rateLimits/updated":
             params = event.get("params")
             bucket = params.get("rateLimits") if isinstance(params, dict) else None

@@ -92,3 +92,40 @@ class LongOutput(unittest.TestCase):
         events = stream.events()
         self.assertLessEqual(len(events), 64 + 1000 // 40)
         self.assertEqual([event["type"] for event in events[-2:]], ["thread.started", "turn.completed"])
+
+
+class Order(unittest.TestCase):
+    setUp = test_routing.RoutingTests.setUp
+
+    def stream(self, *events, start=100, end=200, agent="claude", code=0):
+        with patch.object(r.time, "time", return_value=end):
+            r.observe(agent, code, "\n".join(map(json.dumps, events)), started=start)
+
+    def state(self, window="five_hour"):
+        return next(row["status"] for row in r.quota_state.read("claude") if row["window"] == window)
+
+    def test_last_explicit_signal_of_a_stream_wins(self):
+        refused, allowed = limit_event("rejected", resetsAt=900), limit_event("allowed", resetsAt=900)
+        self.stream(refused, allowed, limit_event(None))
+        self.assertEqual(self.state(), "allowed")
+        self.stream(allowed, refused, start=210, end=220)
+        self.assertEqual(self.state(), "rejected")
+        self.stream(limit_event("allowed", "seven_day"), start=230, end=240)
+        self.assertEqual(self.state(), "rejected")
+
+    def test_paid_usage_is_not_lifted_within_a_stream(self):
+        self.stream(limit_event(overageEnabled=True), limit_event(overageEnabled=False))
+        self.assertEqual(self.state("billing"), "rejected")
+
+    def test_refusal_wins_between_overlapping_streams(self):
+        for first, second in (("rejected", "allowed"), ("allowed", "rejected")):
+            with self.subTest(first):
+                b.os.path.exists(b.USAGE_DB) and b.os.remove(b.USAGE_DB)
+                self.stream(limit_event(first, resetsAt=900), start=100, end=200)
+                self.stream(limit_event(second, resetsAt=900), start=150, end=250)
+                self.assertEqual(self.state(), "rejected")
+
+    def test_event_date_settles_the_order_when_present(self):
+        self.stream(limit_event("rejected", resetsAt=900), start=100, end=200)
+        self.stream(dict(limit_event("allowed", resetsAt=900), written_at="1970-01-01T00:04:00Z"), start=150, end=250)
+        self.assertEqual(self.state(), "allowed")
