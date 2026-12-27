@@ -204,5 +204,87 @@ class Graph(Repository):
         self.assertEqual((results[0]["status"], key, validation.passed(results)), ("NOT_RUN", None, True))
 
 
+class OutsideProof(Repository):
+    """A08: a changed input outside Git reruns the tests, never a provider."""
+
+    def setUp(self):
+        super().setUp()
+        home = Path(self.repo).parent
+        self.count, self.script, self.folder = home / "count", home / "check.py", home / "data"
+        self.script.write_text("open(%r, 'a').write('x'); assert open('answer').read().strip() == 'yes'" % str(self.count))
+        self.folder.mkdir()
+        (self.folder / "input").write_text("one")
+        self.sync(commands=[[sys.executable, "-B", str(self.script), str(self.folder)]])
+        Path(self.repo, ".gitignore").write_text("cache/\n")
+        b.git(self.repo, "add", ".")
+        b.git(self.repo, "commit", "-m", "ignore")
+
+    def stop(self, where):
+        """Interrupt the run just before the review or just before the integration."""
+        with patch.object(c, where, side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+
+    def runs(self):
+        return len(self.count.read_text())
+
+    def test_unchanged_inputs_reuse_everything(self):
+        self.stop("deliver")
+        calls = list(self.calls)
+        self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual((self.calls, self.runs()), (calls, 1))
+
+    def test_changed_input_reruns_tests_and_keeps_the_audit(self):
+        self.stop("deliver")
+        worktree = Path(b.progress("ticket")["worktree"])
+        def ignored():
+            (worktree / "cache").mkdir()
+            (worktree / "cache/lib").write_text("new")
+        changes = (lambda: self.script.write_text(self.script.read_text() + "\n"),
+                   lambda: (self.folder / "input").write_text("two"), ignored,
+                   lambda: os.environ.update(LOT2_CHANGED="1"))
+        calls = list(self.calls)
+        with patch.dict(os.environ):
+            for number, change in enumerate(changes, 2):
+                change()
+                self.stop("deliver")
+                self.assertEqual((self.calls, self.runs()), (calls, number))
+            self.assertTrue(c.audit_passed(b.progress("ticket")))
+            self.assertEqual(self.go()["audit"]["status"], "PASS")
+        self.assertEqual(self.calls, calls)
+
+    def test_restored_input_is_accepted_again(self):
+        self.stop("deliver")
+        target = self.folder / "input"
+        target.write_text("two")
+        self.assertTrue(b.proof_changed(b.progress("ticket"), os.environ["ORCHESTRATOR_POLICY"]))
+        target.write_text("one")
+        self.go()
+        self.assertEqual(self.runs(), 1)
+
+    def test_broken_dependency_voids_the_audit(self):
+        self.stop("deliver")
+        self.script.write_text("raise SystemExit(1)")
+        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 3), self.assertRaises(c.Blocked):
+            self.go()
+        self.assertFalse(c.audit_passed(b.progress("ticket")))
+        self.assertEqual(b.git(self.repo, "log", "-1", "--format=%s").strip(), "ignore")
+
+    def test_unprovable_volume_is_tested_once_per_run(self):
+        with patch.object(b, "MAX_OUTSIDE_FILES", 0):
+            self.stop("deliver")
+            self.assertIsNone(b.progress("ticket")["outside"])
+            self.go()
+        self.assertEqual(self.runs(), 2)
+
+    def test_installed_package_changes_the_proof(self):
+        packages = Path(self.repo).parent / "venv/Lib/site-packages/tool-1.dist-info"
+        packages.mkdir(parents=True)
+        binary = Path(self.repo).parent / "venv/Scripts/python"
+        (packages / "RECORD").write_text("a")
+        before = b.python_packages(binary)
+        (packages / "RECORD").write_text("ab")
+        self.assertNotEqual(before, b.python_packages(binary))
+
+
 if __name__ == "__main__":
     unittest.main()

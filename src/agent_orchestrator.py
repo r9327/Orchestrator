@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -35,6 +36,8 @@ ACCEPTANCE_TIMEOUT = 900
 MAX_ACCEPTANCE_COMMANDS = 5
 MAX_ACCEPTANCE_ARGV = 32
 MAX_ACCEPTANCE_OUTPUT = 8000
+MAX_OUTSIDE_FILES = 5000
+MAX_OUTSIDE_BYTES = 64 * 1024 * 1024
 OUTCOME_VERDICTS = ("accepted", "rejected", "needs_rework")
 DEFAULT_MAX_SESSION_CALLS = 4
 DEFAULT_MAX_SESSION_PEERS = 3
@@ -1448,17 +1451,66 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def file_digest(path):
+    with open(path, "rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def python_packages(binary):
+    """List the packages installed beside an interpreter, without reading their code."""
+    prefix = Path(binary).parent
+    found = []
+    for folder in (prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
+                   *prefix.parent.glob("lib/python*/site-packages")):
+        for entry in sorted(folder.iterdir()) if folder.is_dir() else ():
+            record = entry / "RECORD" if entry.is_dir() else entry
+            stat = record.stat() if record.is_file() else None
+            found.append([str(entry), stat and [stat.st_size, stat.st_mtime_ns]])
+    return found
+
+
 def tools_key(commands):
-    """Fingerprint the approved executables."""
-    binaries = []
+    """Fingerprint approved executables, their Python packages and the outside files they name."""
+    found = []
     for argv in commands:
         path = shutil.which(argv[0])
         if path:
             stat = os.stat(path)
-            binaries.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns])
+            found.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns, python_packages(path)])
         else:
-            binaries.append(None)
-    return fingerprint(binaries)
+            found.append(None)
+        found.extend([arg, file_digest(arg)] for arg in argv[1:] if os.path.isabs(arg) and os.path.isfile(arg))
+    return fingerprint(found)
+
+
+def outside_key(worktree, policy):
+    """Fingerprint what the tests can read outside the Git tree: ignored files and named folders.
+
+    None means that there is too much to prove. The tests must then run again before reuse.
+    """
+    data = json.loads(policy)
+    names = [os.path.join(worktree, name) for name in git(
+        worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0") if name]
+    for argv in data["commands"] + [c["argv"] for c in data.get("checks", [])]:
+        for arg in argv[1:]:
+            if os.path.isabs(arg) and os.path.isdir(arg):
+                for folder, folders, files in os.walk(arg):
+                    folders[:] = [name for name in folders if name not in (".git", "__pycache__")]
+                    names.extend(os.path.join(folder, name) for name in files)
+                    if len(names) > MAX_OUTSIDE_FILES:
+                        return None
+    names = sorted({name for name in names if "__pycache__" not in Path(name).parts})
+    if len(names) > MAX_OUTSIDE_FILES or not all(os.path.isfile(name) and not os.path.islink(name) for name in names):
+        return None
+    if sum(map(os.path.getsize, names)) > MAX_OUTSIDE_BYTES:
+        return None
+    return fingerprint([[name, file_digest(name)] for name in names])
+
+
+def proof_changed(state, policy):
+    """Tell whether an input of the saved validation changed while its Git tree did not."""
+    return (state["environment"] != environment_key(policy) or "outside" not in state
+            or state["outside"] != outside_key(state["worktree"], policy))
 
 
 def environment_key(policy):
@@ -1494,7 +1546,7 @@ def finish_task(root, task_id, action):
         policy = os.environ.get("ORCHESTRATOR_POLICY", "")
         if fingerprint(policy) != state["policy_hash"]:
             raise ValueError("Changed host policy")
-        if state["environment"] != environment_key(policy):
+        if proof_changed(state, policy):
             raise RuntimeError("Validation environment changed")
         branch = json.loads(policy)["branch"]
         tree, base, worktree = state["tree"], state["base"], state["worktree"]
@@ -1763,7 +1815,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         progress(task_id, phase=phase, failure=failure, repeats=repeats, diff_hash=diff_hash, key=key,
                  validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
                                   seconds=r["duration_seconds"]) for r in acceptance_records],
-                 environment=environment_key(policy), profile=profile, timeout=acceptance_timeout,
+                 environment=environment_key(policy), outside=outside_key(worktree, policy), profile=profile, timeout=acceptance_timeout,
                  attempt_metrics=None)
         if planner:
             return acceptance_output[-1500:], phase == "validated"

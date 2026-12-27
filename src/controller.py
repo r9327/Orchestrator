@@ -186,6 +186,24 @@ def audit_passed(state):
             and receipt.get("status") == "PASS" and bool(receipt.get("reviewer")))
 
 
+def expire_validation(task, state):
+    """Run the tests again without any provider call. A passed audit is set aside, not lost."""
+    kept = dict(audit=state["audit"], checks=check_statuses(state)) if audit_passed(state) else None
+    bridge.progress(task, phase="checking", audit=None, audit_kept=kept)
+
+
+def renew_audit(task):
+    """An audit still holds when the same tree passes the same checks again."""
+    state = bridge.progress(task)
+    kept = state.get("audit_kept")
+    if kept and kept["audit"]["tree"] == state["tree"] and kept["checks"] == check_statuses(state):
+        bridge.progress(task, audit=dict(kept["audit"], proof=audit_key(state)), audit_kept=None)
+
+
+def check_statuses(state):
+    return [[check["name"], check["status"]] for check in state.get("checks", [])]
+
+
 def audit_key(state):
     proof = [state["workflow"], state["base"], state["tree"], state.get("index", 0),
              state["environment"], state["validation"], state.get("checks", [])]
@@ -210,8 +228,8 @@ def review(task, roles, objective):
             raise Blocked("Source branch changed since validation")
         if bridge.snapshot(bridge.git, cwd, state["base"], state["branch"]) != tree:
             raise Blocked("Changed checkout")
-        if state["environment"] != bridge.environment_key(raw_policy):
-            bridge.progress(task, phase="checking", audit=None)
+        if bridge.proof_changed(state, raw_policy):
+            expire_validation(task, state)
             raise ValidationExpired("Validation environment changed")
         if audit_passed(state):
             return ""
@@ -433,10 +451,16 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
     if not final:
         policy.pop("publish", None)
     detail = ""
+    validated_here = False
     wait_seconds = policy.get("quota_wait_seconds", 0)
     # Short waits before a new account reading must not use up the attempts.
     for _ in range(2 * bridge.MAX_SESSION_AGENT_CALLS + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
         state = bridge.progress(task)
+        if state.get("phase") == "validated" and (
+                bridge.proof_changed(state, os.environ["ORCHESTRATOR_POLICY"])
+                or (state["outside"] is None and not validated_here)):
+            expire_validation(task, state)
+            state = bridge.progress(task)
         if state.get("phase") in ("integrated", "integrating") or (
                 state.get("phase") == "validated" and audit_passed(state)):
             return deliver(root, task, policy)
@@ -491,6 +515,9 @@ def run_batch(root, task, objective, batch, final, initial_wait=0):
                 acceptance_commands=commands, planner=plan(task, roles, objective),
                 validate_only=validating)
             if ok:
+                validated_here = True
+                if validating:
+                    renew_audit(task)
                 continue
             failed = bridge.progress(task)
             if failed.get("phase") == "quota_wait":
