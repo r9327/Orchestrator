@@ -352,7 +352,9 @@ findings on objective, compliance, regressions, dead code, duplication,
 complexity and performance. The reviewer receives the changed files, up to 20
 related files and the diff when it is under 12,000 characters. When the changed
 files are small, the diff shows them whole. Small rule and related files are sent as
-text too, 12,000 bytes in all, never a file that could hold a secret. The reviewer
+text too, 12,000 bytes in all: only approved rules and regular tracked files, never
+a link or a name that could hold a secret. Each test comes with the version of its
+Python or Node interpreter, else UNKNOWN. The reviewer
 can still open any other file. A malformed response
 repeats only the audit, once per run, then blocks delivery. A negative
 audit goes back to the same task for correction, validation and a fresh audit.

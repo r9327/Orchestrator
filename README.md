@@ -1,10 +1,10 @@
 # Agent orchestrator
 
-**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/certification-v1.md). The autonomous controller uses Codex and Claude Code only. V1 targets supervised local use on small lots; see its proven scope and limits.
+**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/README.md). The autonomous controller uses Codex and Claude Code only. V1 targets supervised local use on small lots; see its proven scope and limits.
 
 Configure the authorized checkout, file scope and validation commands once.
 The controller uses project rules and optional [path-specific guidance](docs/configuration.md#ecc).
-Three [ECC checklists](docs/selective-audit.md) are bundled as text for relevant reviews.
+Three [ECC checklists](docs/archive/selective-audit.md) are bundled as text for relevant reviews.
 No ECC download, Node runtime, global plugin, Graphify or Doctor is required.
 Keep the approved policy outside the target checkout.
 
@@ -14,8 +14,8 @@ Keep the approved policy outside the target checkout.
 ```
 
 Optional approved [acceptance criteria](docs/configuration.md#planning-and-acceptance-criteria)
-allow two-call bounded lots with an independent audit. See the [core comparison](docs/core14-audit.md)
-and [native certification gates](docs/certification-v1.md) before deployment.
+allow two-call bounded lots with an independent audit. See the [core comparison](docs/archive/core14-audit.md)
+and [native certification gates](docs/README.md) before deployment.
 
 ## Original MCP bridge
 

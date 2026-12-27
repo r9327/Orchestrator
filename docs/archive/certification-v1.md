@@ -215,7 +215,7 @@ le CPU du contrôleur seul, à distinguer du CPU cumulé du premier tableau.
 Les deux charges sont également exécutées sur la référence dans la CI de #12.
 Les données sont simulées, la valeur provider_tokens reste nulle.
 
-Pour chaque exécution native autorisée suivant le [guide Windows](windows.md),
+Pour chaque exécution native autorisée suivant le [guide Windows](../windows.md),
 `python -B scripts/native_evidence.py ID` lit le journal en lecture seule et
 affiche les compteurs rapportés par appel sans sorties brutes. RECORDED indique
 l'existence d'un journal, pas une certification. Les appels sans compteur gardent

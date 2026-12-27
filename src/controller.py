@@ -304,7 +304,7 @@ def change_evidence(cwd, base, files, policy, reviewer, graph=False):
     related = validation.related(cwd, files, graph=graph)
     evidence = dict(files=files, rules=rules, related=related)
     # Codex loads the root rules itself.
-    texts = validation.sources(cwd, [name for name in rules if (name, reviewer) != ("AGENTS.md", "codex")] + related)
+    texts = validation.sources(cwd, related, [name for name in rules if (name, reviewer) != ("AGENTS.md", "codex")])
     if texts:
         evidence["sources"] = texts
     whole = sum(os.path.getsize(path) for path in (os.path.join(cwd, name) for name in files)
@@ -331,7 +331,7 @@ def audit_prompt(evidence):
             "repo or a public interface others can rely on, in realistic use, or adds a concrete security, data loss or delivery risk there. Name what is "
             "broken and report every such defect at once. Hardening that nobody asked for and limits reached "
             "only by unrealistic values are not findings: state them in evidence. "
-            "Judge with the tool versions that ran the tests: a defect seen only on another version is not a "
+            "Judge with the version that ran each test: a defect seen only on another version is not a "
             "finding unless the repo declares support for it. "
             "End with one JSON object and nothing after it. findings is a string: empty on PASS, actionable "
             "on FAIL. Each evidence value is a distinct sentence of 12 to 800 characters naming an existing "
@@ -370,7 +370,7 @@ def review(task, roles, objective):
         early = early_checks(policy)
         # The receipt keeps program names only: a reviewer needs the approved command to judge its result.
         evidence = {"tree": tree, "base": state["base"],
-                    "tests": [dict(result, argv=command) for result, command
+                    "tests": [dict(result, argv=command, version=bridge.tool_version(command[0], cwd)) for result, command
                               in zip(state["validation"], policy["commands"], strict=True)],
                     "checks": [check for check in state.get("checks", []) if check["name"] not in early],
                     "checks_before_work": [check for check in state.get("checks", []) if check["name"] in early],

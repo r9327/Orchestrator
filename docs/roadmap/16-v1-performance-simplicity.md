@@ -6,7 +6,7 @@ Un Orchestrator générique, local, utilisable au quotidien, qui reçoit un prom
 **Prérequis strict :** terminer #15 (F03/F04/F05, simplification documentaire, validation locale/CI et contre-audit). Cette PR est empilée sur sa branche, référence provisoire `c1c7e2f`. Synchroniser avec le SHA final de #15 avant tout développement et fixer cette référence de mesure. Après fusion de #15 seulement, retargeter #16 vers main et vérifier le diff isolé. Pas de modification de main ni de fusion automatique. Ne pas refaire les correctifs de #15.
 
 ## Référence factuelle (27/12/2026, lot 3)
-Source : [audit #15, section 10](../audit-reprise-pr15.md#10-métrologie-et-comparatif), essai réel du moteur `6b45a61`, un passage par stratégie, mêmes tests cachés réussis et aucun fichier hors périmètre. Sonnet 5.6 Medium pour Claude et GPT-6.2 Sol Medium en développement Codex, Sol Low pour l'audit. Modèles demandés ; confirmation effective Codex non exposée.
+Source : [audit #15, section 10](../archive/audit-reprise-pr15.md#10-métrologie-et-comparatif), essai réel du moteur `6b45a61`, un passage par stratégie, mêmes tests cachés réussis et aucun fichier hors périmètre. Sonnet 5.6 Medium pour Claude et GPT-6.2 Sol Medium en développement Codex, Sol Low pour l'audit. Modèles demandés ; confirmation effective Codex non exposée.
 
 | Stratégie | Appels | Dév. Claude | Dév. Codex | Audit Codex | Durée | CPU | RAM pic Mio |
 |---|---:|---:|---:|---:|---:|---:|---:|
