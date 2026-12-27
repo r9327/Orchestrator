@@ -555,6 +555,13 @@ class AuditContext(test_lot2.Repository):
         self.assertEqual({test["exit_code"] for test in evidence["tests"]}, {0})
         self.assertIn("Being unable to run them again is not a defect", prompt)
 
+    def test_theoretical_limits_are_reported_without_blocking(self):
+        self.go()
+        prompt, _ = self.evidence()
+        self.assertIn("FAIL for a criterion, project rule or existing behaviour broken", prompt)
+        self.assertIn("any security, data loss or delivery risk", prompt)
+        self.assertIn("is not a finding: state it in evidence", prompt)
+
     def test_long_change_is_left_to_the_reviewer(self):
         with patch.object(c, "MAX_AUDIT_DIFF", 10):
             self.go()
