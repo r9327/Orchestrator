@@ -35,7 +35,7 @@ class RoutingTests(unittest.TestCase):
             self.choose(102)
         r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
         self.assertEqual(self.choose(103)["worker"], "codex")
-        self.assertFalse(self.choose(104)["cross_review_available"])
+        self.assertNotEqual(self.choose(104)["mode"], "pair")
         self.assertEqual(self.choose(105, True)["mode"], "blocked")
         r.quota_state.save("claude", [window("week", used=25, reset=750, seen=106)])
         self.assertEqual(self.choose(107)["worker"], "codex")
@@ -68,11 +68,10 @@ class RoutingTests(unittest.TestCase):
 
     def test_model_scope_uses_approved_role_models(self):
         r.quota_state.save("claude", [window("seven_day_opus", status="rejected", reset=150, model="opus")])
-        def model(agent, mode):
+        def model(agent, _profile, mode):
             return "sonnet" if mode == "implement" else "claude-opus-4-7"
         with patch.object(r.bridge, "agent_model", side_effect=model):
             roles = self.choose()
-        self.assertEqual(roles["implementation_availability"]["claude"], "ready")
         self.assertEqual(roles["availability"]["claude"], "quota")
         self.assertEqual((roles["worker"], roles["lead"]), ("claude", "codex"))
 

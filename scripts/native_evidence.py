@@ -50,9 +50,10 @@ FACT, GUESS = "démontré", "hypothèse"
 PHASES = dict(plan="Planification", implement="Développement", complex="Développement", correction="Correction",
               escalation="Correction", audit="Audit", light_audit="Audit", critical_audit="Audit")
 LOCAL = dict(validation="Validation", delivery="Livraison")
-TOKENS = ("fresh", "cache_read", "cache_write", "reasoning", "output")
-HEAD = ("Phase", "IA", "Modèle et effort demandés", "Appels", "Durée (s)", "Entrée non cachée", "Cache lu",
-        "Cache écrit", "Raisonnement", "Sortie", "Étapes", "Fichiers lus / relus", "Premier signe (s)")
+# Every counter of a phase, with its title. Reasoning is already part of the output.
+COUNTERS = dict(seconds="Durée (s)", prompt_chars="Texte envoyé (car.)", fresh="Entrée non cachée",
+                cache_read="Cache lu", cache_write="Cache écrit", reasoning="Raisonnement", output="Sortie",
+                steps="Étapes", files_read="Fichiers lus", files_reread="Relus", first_event_s="Premier signe (s)")
 LOCAL_COST = 0.1  # Below this share of the run, a local operation is not worth a recommendation.
 
 
@@ -65,10 +66,20 @@ def tokens(call):
                 reasoning=call.get("reasoning_tokens"), output=call.get("output_tokens"))
 
 
+def spent(call):
+    """All tokens of a call, each counted once. Codex has no counter of cache writes."""
+    row = tokens(call)
+    return None if None in (row["fresh"], row["output"]) else sum(row[key] or 0 for key in row if key != "reasoning")
+
+
 def total(values):
-    """A sum with a missing part is unknown, not smaller."""
-    values = list(values)
-    return None if not values or None in values else round(sum(values), 3)
+    """The sum of the reported values and their number. Nothing reported is unknown, never zero."""
+    known = [value for value in values if value is not None]
+    return round(sum(known), 3) if known else None, len(known)
+
+
+def failed(call):
+    return bool(call.get("exit_code") or call.get("timed_out"))
 
 
 def label(call):
@@ -79,20 +90,21 @@ def phases(info):
     """Cost of each phase. Reading, writing and self-review of one call cannot be told apart, so they stay together."""
     groups = {}
     for call in info["calls"]:
-        groups.setdefault((label(call), call["agent"]), []).append(call)
-    names = [name for name, _ in groups]
+        model = " ".join(filter(None, (call.get("model"), call.get("effort"))))
+        groups.setdefault((label(call), call["agent"], model), []).append(call)
+    names = [name for name, *_ in groups]
     rows = {}
-    for (name, agent), calls in groups.items():
-        seen = [call.get("activity") or {} for call in calls]
-        rows[name if names.count(name) == 1 else name + " (" + agent + ")"] = dict(
-            agent=agent, calls=len(calls), seconds=total(call.get("duration_seconds") for call in calls),
-            models=sorted({" ".join(filter(None, (call.get("model"), call.get("effort")))) for call in calls}),
-            **{key: total(tokens(call)[key] for call in calls) for key in TOKENS},
-            **{key: total(item.get(key) for item in seen) for key in ("steps", "files_read", "files_reread")},
-            first_event=total(call.get("first_event_s") for call in calls))
+    for (name, agent, model), calls in groups.items():
+        sums = {key: total({**call, **(call.get("activity") or {}), **tokens(call), "seconds": call.get(
+            "duration_seconds")}.get(key) for call in calls) for key in COUNTERS}
+        rows[name if names.count(name) == 1 else "%s (%s %s)" % (name, agent, model)] = dict(
+            agent=agent, model=model, observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
+            calls=len(calls), failed=sum(map(failed, calls)), partial={
+                key: known for key, (_, known) in sums.items() if 0 < known < len(calls)},
+            **{key: value for key, (value, _) in sums.items()})
     for span, name in LOCAL.items():
         found = [run["spans"][span]["total"] for run in info.get("runs") or () if span in run["spans"]]
-        rows[name] = dict(agent="local", calls=0, seconds=total(found), models=[])
+        rows[name] = dict(agent="local", calls=0, seconds=total(found)[0])
     return rows
 
 
@@ -136,9 +148,9 @@ def recommendations(info):
                "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
                "Ces appels, si le critère manquant avait été écrit", "Aucun sur la qualité",
                "Lire les constats de l'audit et préciser les critères du prochain lot")
-    failed = [call for call in calls if call.get("exit_code") or call.get("timed_out")]
-    if failed:
-        advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % len(failed),
+    broken = sum(map(failed, calls))
+    if broken:
+        advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % broken,
                "Leur durée et leurs tokens", "Aucun", "Traiter le motif affiché avant de relancer")
     if info.get("lost_calls"):
         advise("lost", "haute", FACT, "Des appels lancés n'ont laissé aucun compteur",
@@ -185,8 +197,10 @@ def recommendations(info):
     return sorted(found, key=lambda row: ("haute", "moyenne", "basse").index(row["priority"]))
 
 
-def shown(value):
-    return "UNKNOWN" if value is None else "%g" % round(value, 1) if isinstance(value, float) else str(value)
+def shown(value, known=0, count=0):
+    """A sum without all its parts is a lower bound."""
+    text = "UNKNOWN" if value is None else "%.1f" % value if isinstance(value, float) else str(value)
+    return ">= %s (%d/%d)" % (text, known, count) if value is not None and known < count else text
 
 
 def table(*rows):
@@ -198,12 +212,14 @@ def render(info):
     """Markdown report: phases, local operations, recommendations and limits."""
     lines = []
     for name, row in phases(info).items():
-        local = row["agent"] == "local"
-        reads = "UNKNOWN" if row.get("files_read") is None else "%d / %d" % (row["files_read"], row["files_reread"])
-        lines.append((name, row["agent"], ", ".join(row["models"]) or "-", row["calls"], shown(row["seconds"]),
-                      *("-" if local else shown(row[key]) for key in (*TOKENS, "steps")), "-" if local else reads,
-                      "-" if local else shown(row["first_event"])))
-    parts = [table(HEAD, *lines)]
+        if row["agent"] == "local":
+            lines.append((name, "local", "-", "-", 0, shown(row["seconds"]), *["-"] * (len(COUNTERS) - 1)))
+            continue
+        count = row["calls"]
+        lines.append((name, row["agent"], row["model"] or "-", ", ".join(row["observed"]) or "-",
+                      "%d dont %d en échec" % (count, row["failed"]) if row["failed"] else count,
+                      *(shown(row[key], row["partial"].get(key, count), count) for key in COUNTERS)))
+    parts = [table(("Phase", "IA", "Modèle et effort demandés", "Modèle observé", "Appels", *COUNTERS.values()), *lines)]
     runs = info.get("runs") or []
     if runs:
         parts.append("Contrôleur : %.1f s de CPU, %s Mio au plus. %d exécution(s), %.1f s." % (
@@ -218,7 +234,8 @@ def render(info):
             [row[key] for key in ("priority", "status", "cause", "proof", "gain", "risk", "action")] for row in advice)))
     parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
                  "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
-                 "Les tokens, surtout ceux du cache, ne mesurent pas le quota.")
+                 "Les tokens, surtout ceux du cache, ne mesurent pas le quota. UNKNOWN : aucun appel ne donne ce "
+                 "compteur. >= n (a/b) : seuls a appels sur b le donnent, le total réel est plus grand.")
     return "\n\n".join(parts)
 
 

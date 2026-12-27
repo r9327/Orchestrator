@@ -14,8 +14,16 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - The usage ledger now stores `session_id`, profile, base commit, diff hash, acceptance status with per-command exit codes and durations, and verdicts alongside token counters. Existing databases gain the columns by migration; prompts, responses, and acceptance output are still not stored.
 - `usage_report` now summarizes acceptance and verdicts per task.
 
+### Changed
+
+- The review and development prompts hold each fact once: no root rules that the CLI already loads, no empty item, no repeated criterion.
+- Git objects already read are not read again during a run: 38 commands instead of 46 on the simulated batch.
+- The cost report has one row per phase, agent, model and effort. It counts failed calls and separates zero, unknown and partial counters.
+- Removed the migration of the `availability` table and of audit receipts without provenance. Development versions wrote them, no numbered version did. An older receipt is audited again.
+
 ### Fixed
 
+- The usage database is private to the user from its first write, also when a quota reading creates it.
 - Reject implementation requests without acceptance commands before launching an agent, and reject accepted verdicts unless implementation and checks both passed.
 - Recognize structured Claude error results even when its exit code is zero.
 

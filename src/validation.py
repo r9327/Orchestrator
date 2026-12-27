@@ -10,6 +10,7 @@ from . import agent_orchestrator as bridge, metrics
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
+CODEX_RULES = 32 * 1024  # Codex cuts the project rules after this size.
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
@@ -49,22 +50,40 @@ def rules_for(root, data, paths):
     return found
 
 
+def preloaded(root, agent):
+    """The root rules, when this CLI already puts them in its own context."""
+    rules, own = Path(root, "AGENTS.md"), Path(root, "CLAUDE.md")
+    if agent == "codex" and rules.is_file() and rules.stat().st_size <= CODEX_RULES or (
+            agent == "claude" and own.is_file() and re.search(
+                r"^@(\./)?AGENTS\.md\s*$", own.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)):
+        return {"AGENTS.md"}
+    return set()
+
+
+def other_criteria(data, objective):
+    """Approved criteria that are not already a line of the objective."""
+    return [item for item in data.get("criteria") or [] if item != objective and item not in objective.splitlines()]
+
+
 @metrics.span("context")
-def context(root, policy, base, located=()):
+def context(root, policy, located=(), agent=None, objective=""):
     """Give the agent its scope and rules. located names the files that the request is about, when it is known.
 
     Their rules are then sent in full, and the other ones of an open folder are named: none is ever left out.
+    What the objective says or the CLI of this agent loads is not repeated.
     """
     data = json.loads(policy)
     paths = data.get("paths", [])
     rules = near = rules_for(root, data, paths)
-    sections = ["Base " + base, "Scope " + json.dumps(paths)]
-    if data.get("criteria"):
-        sections.append("Acceptance criteria " + json.dumps(data["criteria"]))
+    sections = ["Scope " + json.dumps(paths, ensure_ascii=False)]
+    criteria = other_criteria(data, objective)
+    if criteria:
+        sections.append("Acceptance criteria " + json.dumps(criteria, ensure_ascii=False))
     if located and any(p.endswith("/") for p in paths):
         near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))])
         sections.append("Files that use the names of this request: " + json.dumps(list(located)))
-    sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items())
+    known = preloaded(root, agent)
+    sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items() if name not in known)
     others = [label for path, (_, label) in rules.items() if path not in near]
     if others:
         sections.append("Mandatory rules of the rest of the scope. Read a rule before you edit a file that it governs: "

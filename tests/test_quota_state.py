@@ -136,28 +136,20 @@ class QuotaStateTests(unittest.TestCase):
         self.assertEqual([(row["window"], row["status"]) for row in (hourly, billing, generic)],
                          [("5h", "rejected"), ("billing", "rejected"), ("unscoped", "rejected")])
 
-    def test_migration_preserves_rejection_and_independent_technical_records(self):
-        with quota_state.bridge.open_db() as db, db:
-            db.execute("CREATE TABLE availability(agent TEXT PRIMARY KEY, reason TEXT, reset REAL, observed REAL)")
-            db.executemany("INSERT INTO availability VALUES(?,?,?,?)", [
-                ("codex", "quota", 20, 10), ("claude", "network", None, 12),
-            ])
-        rows = quota_state.read()
-        self.assertEqual([(row["agent"], row["status"], row["reset"]) for row in rows],
-                         [("codex", "rejected", 20)])
-        with quota_state.bridge.open_db() as db:
-            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE name='quota_windows'").fetchone())
-        quota_state.save("codex", [observation("5h", 19)], account="known",
-                         snapshot_started=19, verified_groups=("subscription",))
-        self.assertEqual([row["window"] for row in quota_state.read()], ["5h", "legacy"])
-        quota_state.save("codex", [observation("5h", 21)], account="known", snapshot_started=21)
-        self.assertEqual([row["window"] for row in quota_state.read()], ["5h", "legacy"])
-        quota_state.save("codex", [observation("5h", 22)], account="known",
-                         snapshot_started=22, verified_groups=("subscription",))
-        self.assertEqual([row["window"] for row in quota_state.read()], ["5h"])
-        with quota_state.bridge.open_db() as db:
-            self.assertEqual(db.execute("SELECT reason FROM availability WHERE agent='claude'").fetchone(),
-                             ("network",))
+    def test_every_first_write_makes_the_database_private(self):
+        from src import routing
+        database = quota_state.bridge.USAGE_DB
+        for write in (lambda: quota_state.save("codex", [observation("5h", 10)]),
+                      lambda: quota_state.claim("codex", 100, 30), lambda: routing.record("codex", "network", now=100)):
+            with patch.object(quota_state.bridge.os, "chmod") as chmod:
+                write()
+            chmod.assert_called_once_with(database, 0o600)
+            os.remove(database)
+
+    def test_reading_the_last_claim_writes_nothing(self):
+        quota_state.bridge.progress("ticket")
+        self.assertIsNone(quota_state.claimed("codex"))
+        self.assertFalse(os.path.exists(quota_state.bridge.USAGE_DB))
 
     def test_authorized_read_does_not_clear_undated_or_newer_rejection(self):
         quota_state.save("codex", [observation("unscoped", 20, reset=18, status="rejected")])

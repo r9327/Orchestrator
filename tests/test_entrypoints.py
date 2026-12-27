@@ -14,7 +14,7 @@ class EntryTests(unittest.TestCase):
     def test_require_complete_cli_output(self):
         for agent in ("claude", "codex"):
             for payload in ("", "not-json", "{}"):
-                self.assertNotEqual(bridge.agent_exit_status(agent, 0, payload), 0)
+                self.assertNotEqual(bridge.agent_exit_status(agent, 0, bridge.json_events(payload)), 0)
 
     def test_implementation_entrypoints(self):
         with tempfile.TemporaryDirectory() as tmp:

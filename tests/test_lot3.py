@@ -210,20 +210,20 @@ class NaturalScope(test_lot2.Scope):
         Path(self.repo, "python.md").write_text("python rule")
         b.git(self.repo, "add", ".")
         policy = json.dumps(dict(paths=["src/"], scoped_rules={"src/*.py": "python.md", "docs/*": "missing.md"}))
-        text = validation.context(self.repo, policy, "sha")
+        text = validation.context(self.repo, policy)
         self.assertIn("deep rule", text)
         self.assertIn("python rule", text)
         # S2.2: once the files are known, the other rules are named instead of sent. None disappears.
         Path(self.repo, "src/a.py").write_text("x")
         Path(self.repo, "src/deep/b.txt").write_text("x")
-        short = validation.context(self.repo, policy, "sha", ["src/a.py"])
+        short = validation.context(self.repo, policy, ["src/a.py"])
         self.assertIn("python rule", short)
         self.assertNotIn("deep rule", short)
         self.assertIn("src/deep/AGENTS.md", short.split("Mandatory rules")[1])
-        short = validation.context(self.repo, policy, "sha", ["src/deep/b.txt"])
+        short = validation.context(self.repo, policy, ["src/deep/b.txt"])
         self.assertIn("deep rule", short)
         self.assertIn("python.md (for src/*.py)", short.split("Mandatory rules")[1])
-        self.assertNotIn("Mandatory rules", validation.context(self.repo, json.dumps(dict(paths=["src/a.py"])), "sha"))
+        self.assertNotIn("Mandatory rules", validation.context(self.repo, json.dumps(dict(paths=["src/a.py"]))))
 
     def test_the_reviewer_gets_the_rules_of_the_real_change(self):
         """The developer may leave the files that the request named: the audit then names the rules of the new ones."""
@@ -236,7 +236,7 @@ class NaturalScope(test_lot2.Scope):
         self.assertIn("Mandatory rules", self.asked[0])
         self.assertNotIn("deep rule", self.asked[0])
         audit = json.loads(b.execute.call_args_list[-1].args[1].split("\n", 1)[1])
-        self.assertEqual(audit["rules"], ["AGENTS.md", "src/deep/AGENTS.md"])
+        self.assertEqual(audit["rules"], ["src/deep/AGENTS.md"])  # Codex loads the root rules itself.
 
 
 class Technical(unittest.TestCase):
@@ -476,8 +476,7 @@ class Launch(unittest.TestCase):
                     mcp_servers=[], skills=[], plugins=[])
         done = dict(type="result", subtype="success", result="ok")
         _, _, details = self.run_cli("claude", init, done)
-        self.assertEqual((details["observed_model"], details["observed_effort"], details["effort"]),
-                         ("claude-sonnet-5-6", None, "medium"))
+        self.assertEqual((details["observed_model"], details["effort"]), ("claude-sonnet-5-6", "medium"))
         self.assertEqual(details["loaded"], dict(tools=2, mcp_servers=0, skills=0, plugins=0))
         self.assertIsNone(details["substitute"])
         report = b.usage_report({"task_id": "t"})
@@ -674,7 +673,7 @@ class IndependentAudit(test_lot2.Repository):
         self.go()
         evidence = json.loads(b.execute.call_args_list[-1].args[1].split("\n", 1)[1])
         self.assertEqual([check["name"] for check in evidence["checks_before_work"]], ["loads"])
-        self.assertEqual(evidence["checks"], [])
+        self.assertNotIn("checks", evidence)
         state = dict(b.progress("ticket"), worktree=self.repo)
         self.assertNotIn("loads", c.audit_references(state)[0])
 
@@ -693,7 +692,7 @@ class AuditContext(test_lot2.Repository):
         b.git(self.repo, "commit", "-m", "callers")
         self.go()
         prompt, evidence = self.evidence()
-        self.assertEqual((evidence["files"], evidence["related"]), (["answer"], ["caller.py"]))
+        self.assertEqual(evidence["sources"], {"caller.py": "open('answer')"})
         self.assertIn("+yes", evidence["diff"])
         self.assertIn("Inspect the supplied diff", prompt)
 

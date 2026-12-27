@@ -349,11 +349,12 @@ resumes polling an unchanged push. A required failing job ends delivery with
 The controller replaces the old ACCEPT reply with a structured read-only review
 of the validated tree, original goal and local evidence. It requires separate
 findings on objective, compliance, regressions, dead code, duplication,
-complexity and performance. The reviewer receives the changed files, up to 20
-related files and the diff when it is under 12,000 characters. When the changed
-files are small, the diff shows them whole. Small rule and related files are sent as
-text too, 12,000 bytes in all: only approved rules and regular tracked files, never
-a link or a name that could hold a secret. Each test comes with the version of its
+complexity and performance. The reviewer receives the diff when it is under 12,000
+characters, else the names of the changed files. When these files are small, the
+diff shows them whole. Small rule and related files are sent as text too, 12,000
+bytes in all: only approved rules and regular tracked files, never a link or a name
+that could hold a secret. The related files that do not fit, among the first 20, are
+only named. Empty items and root rules that the CLI loads itself are left out. Each test comes with the version of its
 Python or Node interpreter, else UNKNOWN. The reviewer
 can still open any other file. A malformed response
 repeats only the audit, once per run, then blocks delivery. A negative
@@ -408,7 +409,9 @@ Use repository-relative files. Patterns match the authorized paths with
 case-sensitive Python fnmatch semantics and forward slashes. A star can span
 directories. Matching rules join the plan and developer context. All configured
 rule files are protected, including inactive ones. Mandatory rules and applicable
-AGENTS.md files still apply for unknown extensions. Add patterns and approved
+AGENTS.md files still apply for unknown extensions. The root AGENTS.md is not sent
+again to a CLI that loads it: Codex up to 32 KiB, Claude Code when CLAUDE.md
+imports it with an `@AGENTS.md` line. Add patterns and approved
 commands for a new stack without changing Python. Do not put credentials in
 rule files. There is no global dependency on a particular toolchain.
 

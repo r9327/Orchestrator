@@ -108,16 +108,15 @@ def main(args=None):
         os.environ["ORCHESTRATOR_REPO"] = root
         os.environ["GIT_OPTIONAL_LOCKS"] = "0"
         branch, _ = bridge.approved_policy(root, bridge.validate_acceptance(policy["commands"]))
-        if (branch != (opts.branch or policy["branch"]) or bridge.git(root, "symbolic-ref", "--short", "HEAD").strip() != branch
-                or not os.path.samefile(root, bridge.repo_root(root))):
+        if branch != (opts.branch or policy["branch"]) or not os.path.samefile(root, bridge.git(root, "rev-parse", "--show-toplevel").strip()):
             raise controller.Blocked("Checkout or authorized branch mismatch")
+        head, changes = bridge.checkout_status(bridge.git, root, branch)
         if not policy["commands"] or not policy.get("paths"):
             raise controller.Blocked("Missing approved paths or commands")
         validation.freeze(raw)
-        head = bridge.git(root, "rev-parse", "HEAD").strip()
         ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
-            validation.context(root, raw, head)
+            validation.context(root, raw)
             bridge.check_ignored(bridge.git, root, policy["paths"])
             ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
         found = capabilities.describe(root, routing.AGENTS, policy)
@@ -133,7 +132,7 @@ def main(args=None):
                 return False
         located = validation.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
         installed = {a: available(a) for a in routing.AGENTS}
-        dirty = bool(bridge.git(root, "status", "--porcelain").strip())
+        dirty = bool(changes)
         print(json.dumps(dict(task=task, head=head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
                               cli=installed, ecc=ecc,

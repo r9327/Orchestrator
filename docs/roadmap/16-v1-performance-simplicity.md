@@ -66,15 +66,58 @@ Source : [audit #15, section 10](../archive/audit-reprise-pr15.md#10-métrologie
 ## Suivi et critères de clôture
 Mettre à jour ici au fil des travaux, DONE / PARTIAL / NOT_DONE / BLOCKED / NOT_RUN / FAIL avec lien test/mesure, raison et restante. Un test vert ne remplace ni un résultat réel ni une preuve de sobriété. Ne pas cocher un critère composite partiellement rempli.
 
-| Objectif | État initial | Critère final |
+Mesures du 27 décembre 2026, référence `6d09d42`, même machine et mêmes scripts. Aucun appel à une IA.
+
+| Objectif | État | Preuve et reste |
 |---|---|---|
-| Prérequis #15 | BLOCKED | F03–F05 et documentation intégrés, SHA de référence fixé, CI vérifiée |
-| P0 Relecture | NOT_DONE | Écart expliqué ou limites identifiées, contexte réduit, audit intact |
-| P1 Développement | NOT_DONE | Route nominale 2 appels, moins de contexte évitable, reprise et qualité |
-| P2 Local | NOT_DONE | Moins d'opérations redondantes, coûts mesurés et garanties intactes |
-| P3 Simplicité | NOT_DONE | Réduction nette et réelle ou blocage justifié ; rien de superflu |
-| P4 Mesures | NOT_DONE | Données fiables par phase et origine, inconnues explicites |
-| P5 Validation locale/CI | NOT_RUN | Parité des fonctions, preuves avant/après, audit et CI finale exacte |
-| Économie native | NOT_RUN | Résultat mesuré uniquement si essai autorisé ; sinon non démontré |
+| Prérequis #15 | DONE | F03 à F05 et documentation dans `6d09d42`, CI Ubuntu et Windows verte. Contre-audit de #15 : à demander par l'utilisateur |
+| P0 Relecture | DONE | Prompt du lot 3 réel : 4 209 à 3 409 caractères. Contrat des sept axes, indépendance et reçu inchangés. Écart de tokens expliqué ci-dessous |
+| P1 Développement | DONE | Deux appels en route simple, comme avant. Règles déjà chargées par la CLI et critères répétés retirés. Effet sur les tokens : non mesuré |
+| P2 Local | DONE | 46 à 38 commandes Git, 11 à 16 % de temps en moins sur un lot simulé, 32 % au prévol |
+| P3 Simplicité | PARTIAL | Cœur : 22 lignes et 18 décisions en moins, une fonction en plus. Scripts : 13 lignes en plus pour P4. Baisse réelle mais faible |
+| P4 Mesures | DONE | Bilan par phase, IA, modèle et effort ; échecs comptés ; nul, inconnu et partiel distincts ; une seule formule de tokens. `tests/test_bilan.py` |
+| P5 Validation locale | PARTIAL | 371 tests, compilation, lanceur (Windows PowerShell), avant/après. Relecture du diff faite par l'auteur : aucune relecture indépendante |
+| CI finale | Voir la PR | SHA et résultat dans la description de la PR #16 |
+| Économie native | NOT_RUN | Pas d'essai autorisé. Économie réelle NON DÉMONTRÉE |
+
+### Écart de relecture
+Reconstruits, les prompts d'audit du script manuel et du moteur étaient presque égaux : 3 904 et 3 891 caractères. Le journal montre un aller-retour d'outil de plus côté moteur, donc un contexte renvoyé une seconde fois. L'écart de 12 250 tokens vient de ce tour, pas de la taille du prompt. Pourquoi Codex a ouvert ce tour n'est pas observable. Le prompt n'invite plus à relire ; l'effet reste à mesurer en réel.
+
+### Avant et après, lots simulés
+Médiane de trois passages alternés, (min à max). Git, SQLite et tests réels, IA simulées.
+
+| Scénario | Durée avant (ms) | Durée après (ms) | Git | Texte envoyé (car.) | Appels |
+|---|---|---|---|---|---|
+| Simple | 3 281 (3 196 à 3 325) | 2 757 (2 702 à 2 947) | 46 à 38 | 11 245 à 10 328 | 2 |
+| Deux fichiers | 3 322 (3 258 à 3 402) | 2 847 (2 781 à 3 030) | 46 à 38 | 19 608 à 10 599 | 3 |
+| Correction | 4 485 (4 367 à 4 627) | 3 764 (3 701 à 4 072) | 59 à 50 | 19 674 à 10 757 | 4 |
+| Reprise | 3 626 (3 624 à 3 795) | 3 212 (3 018 à 3 311) | 51 à 43 | 19 120 à 10 225 | 3 |
+| Prévol | 404 (389 à 409) | 274 (266 à 291) | 5 à 3 | 0 | 0 |
+
+La forte baisse de texte vient surtout d'une copie de `AGENTS.md`, 8 000 caractères dans ce test, que Codex charge déjà. Elle dépend de la taille des règles du projet. CPU du moteur : dans la dispersion. Mémoire : 36 Mio, inchangée.
+
+### Taille
+
+| Périmètre | Lignes | Fonctions | Décisions | Octets |
+|---|---|---|---|---|
+| `src` avant | 4 946 | 286 | 1 744 | 255 694 |
+| `src` après | 4 924 | 287 | 1 726 | 253 813 |
+| `scripts` avant | 981 | 42 | 305 | 54 700 |
+| `scripts` après | 994 | 44 | 299 | 55 275 |
+
+### Candidats de simplification
+
+| Candidat | Preuve | Décision |
+|---|---|---|
+| Table `availability` et sa migration | Écrite par `main` depuis #11, jamais par une version numérotée, absente de la base de l'utilisateur | Supprimé. Un refus noté là est oublié ; la CLI le redonne |
+| Reçus d'audit sans provenance | Même origine, aucune tâche enregistrée | Supprimé. Un tel reçu ne vaut rien : nouvel audit |
+| Trois façons d'écrire dans SQLite | Seule la première rendait le fichier privé | Mutualisé dans `transaction`, défaut corrigé |
+| Tables de quota créées à trois endroits | Texte SQL en double | Mutualisé |
+| Paramètres `path` et `events`, champs `speed`, `switches`, `cross_review_available` | Fournis ou lus par les seuls tests, ou jamais | Supprimé |
+| Deux calculs de tokens dans les scripts | Même formule en double | Mutualisé |
+| Statuts Git avant et après l'audit, à la reprise du verrou, avant suppression | Frontières de confiance | Conservé |
+| Deux exécuteurs de contrôles | Une commande absente donne `NOT_RUN` d'un côté, un échec de l'autre | Conservé |
+| Mesure CPU et mémoire de `essai_reel.py` | Définition de la référence native | Conservé |
+| Graphify et ECC, environ 260 lignes avec les capacités | Aucun profil de l'utilisateur ne les utilise | Décision de l'utilisateur |
 
 Verdict final distinct : **V1 fiable/localement validée**, **performance améliorée ou non**, **économie d'abonnement prouvée ou non**. Donner les vrais écarts, le SHA, comparatif par phase, lignes/fonctions/décisions, CPU/RAM/durée/appels, choix de simplification, limites et prochaine action. Aucun développement V2 dans cette PR.

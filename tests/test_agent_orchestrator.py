@@ -16,6 +16,10 @@ from test_routing import NO_CREDITS
 from src import agent_orchestrator as bridge
 
 
+def decoded(agent, raw):
+    return bridge.extract_usage(agent, raw, bridge.json_events(raw))
+
+
 class CommandTests(unittest.TestCase):
     def test_codex_uses_separate_models_and_restricted_modes(self):
         agents = dict(bridge.AGENTS)
@@ -115,37 +119,37 @@ class CommandTests(unittest.TestCase):
 
 class UsageTests(unittest.TestCase):
     def test_structured_cli_failure_overrides_zero_exit(self):
-        self.assertEqual(bridge.agent_exit_status("agy", 0, '{"status":"ERROR","error":"permission denied"}'), 1)
-        self.assertEqual(bridge.agent_exit_status("agy", 0, '{"status":"SUCCESS","response":"ok"}'), 0)
-        self.assertEqual(bridge.agent_exit_status("codex", 0, '{"type":"turn.failed"}'), 1)
+        self.assertEqual(bridge.agent_exit_status("agy", 0, bridge.json_events('{"status":"ERROR","error":"permission denied"}')), 1)
+        self.assertEqual(bridge.agent_exit_status("agy", 0, bridge.json_events('{"status":"SUCCESS","response":"ok"}')), 0)
+        self.assertEqual(bridge.agent_exit_status("codex", 0, bridge.json_events('{"type":"turn.failed"}')), 1)
 
     def test_claude_structured_failure_overrides_zero_exit(self):
         for payload in (
                 {"type": "result", "is_error": True},
                 {"type": "result", "subtype": "error_max_turns"}):
             with self.subTest(payload=payload):
-                self.assertEqual(bridge.agent_exit_status("claude", 0, json.dumps(payload)), 1)
-                self.assertEqual(bridge.agent_exit_status("claude", 7, json.dumps(payload)), 7)
-        self.assertEqual(bridge.agent_exit_status("claude", 0, '{"type":"result","subtype":"success","is_error":false}'), 0)
+                self.assertEqual(bridge.agent_exit_status("claude", 0, bridge.json_events(json.dumps(payload))), 1)
+                self.assertEqual(bridge.agent_exit_status("claude", 7, bridge.json_events(json.dumps(payload))), 7)
+        self.assertEqual(bridge.agent_exit_status("claude", 0, bridge.json_events('{"type":"result","subtype":"success","is_error":false}')), 0)
 
     def test_codex_json_stream_reports_usage_and_final_answer(self):
         raw = '\n'.join([
             '{"type":"item.completed","item":{"type":"agent_message","text":"READY"}}',
             '{"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":80,"output_tokens":15}}',
         ])
-        answer, usage = bridge.extract_usage("codex", raw)
+        answer, usage = decoded("codex", raw)
         self.assertEqual(answer, "READY")
         self.assertEqual(usage, {"input_tokens": 120, "output_tokens": 15, "cached_input_tokens": 80})
 
     def test_claude_and_agy_json_usage(self):
-        claude, claude_usage = bridge.extract_usage("claude", '{"result":"Done","usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":7}}')
-        agy, agy_usage = bridge.extract_usage("agy", '{"response":"Done","usage":{"input_tokens":10,"output_tokens":4,"thinking_tokens":2,"total_tokens":14}}')
+        claude, claude_usage = decoded("claude", '{"result":"Done","usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":7}}')
+        agy, agy_usage = decoded("agy", '{"response":"Done","usage":{"input_tokens":10,"output_tokens":4,"thinking_tokens":2,"total_tokens":14}}')
         self.assertEqual((claude, claude_usage["cached_input_tokens"]), ("Done", 7))
         self.assertEqual((agy, agy_usage["reasoning_tokens"], agy_usage["total_tokens"]), ("Done", 2, 14))
 
     def test_opencode_step_usage_and_missing_usage_label(self):
         raw = '{"type":"step_finish","part":{"tokens":{"input":30,"output":8,"reasoning":3,"cache":{"read":20,"write":1}}}}'
-        _, usage = bridge.extract_usage("opencode", raw)
+        _, usage = decoded("opencode", raw)
         self.assertEqual(usage["input_tokens"], 30)
         self.assertEqual(usage["cached_input_tokens"], 20)
         self.assertEqual(usage["reasoning_tokens"], 3)
@@ -153,7 +157,7 @@ class UsageTests(unittest.TestCase):
 
     def test_extract_usage_preserves_truncation_marker(self):
         raw = "...[earlier output truncated]\n" + '{"result":"Done","usage":{"input_tokens":4,"output_tokens":2}}'
-        answer, usage = bridge.extract_usage("claude", raw)
+        answer, usage = decoded("claude", raw)
         self.assertEqual(answer, "...[earlier output truncated]\nDone")
         self.assertEqual(usage, {"input_tokens": 4, "output_tokens": 2})
 
@@ -198,7 +202,7 @@ class UsageTests(unittest.TestCase):
                 json.dump(config, output)
             agents, _, _ = bridge.load_config(path)[:3]
         with mock.patch.object(bridge, "AGENTS", agents):
-            answer, usage = bridge.extract_usage("my-claude", '{"result":"OK","usage":{"input_tokens":5,"output_tokens":2}}')
+            answer, usage = decoded("my-claude", '{"result":"OK","usage":{"input_tokens":5,"output_tokens":2}}')
         self.assertEqual(answer, "OK")
         self.assertEqual(usage, {"input_tokens": 5, "output_tokens": 2})
 
@@ -265,11 +269,12 @@ class BudgetTests(unittest.TestCase):
     def test_budget_counts_parallel_calls_and_rejects_the_fifth(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "usage.sqlite3")
-            bridge.reserve_agent_calls("task-budget", ["agy", "claude"], path)
-            bridge.reserve_agent_calls("task-budget", ["opencode"], path)
-            bridge.reserve_agent_calls("task-budget", ["agy"], path)
+            self.enterContext(mock.patch.object(bridge, "USAGE_DB", path))
+            bridge.reserve_agent_calls("task-budget", ["agy", "claude"])
+            bridge.reserve_agent_calls("task-budget", ["opencode"])
+            bridge.reserve_agent_calls("task-budget", ["agy"])
             with self.assertRaisesRegex(ValueError, "used 4/4"):
-                bridge.reserve_agent_calls("task-budget", ["claude"], path)
+                bridge.reserve_agent_calls("task-budget", ["claude"])
             with contextlib.closing(sqlite3.connect(path)) as database:
                 row = database.execute("SELECT calls_reserved FROM task_agent_budgets WHERE task_id = ?",
                                        ("task-budget",)).fetchone()
@@ -278,13 +283,15 @@ class BudgetTests(unittest.TestCase):
     def test_budget_limits_distinct_peer_agents(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "usage.sqlite3")
-            bridge.reserve_agent_calls("task-peers", ["agy", "claude", "opencode"], path)
+            self.enterContext(mock.patch.object(bridge, "USAGE_DB", path))
+            bridge.reserve_agent_calls("task-peers", ["agy", "claude", "opencode"])
             with self.assertRaisesRegex(ValueError, "limit is 3"):
-                bridge.reserve_agent_calls("task-peers", ["codex"], path)
+                bridge.reserve_agent_calls("task-peers", ["codex"])
 
     def test_task_budgets_isolated_within_same_chat(self):
         with tempfile.TemporaryDirectory() as directory:
             usage_path = os.path.join(directory, "usage.sqlite3")
+            self.enterContext(mock.patch.object(bridge, "USAGE_DB", usage_path))
             args_a = {"task": "research", "cwd": directory, "agent": "agy", "mode": "research",
                       "task_id": "task-a", "session_id": "same-chat"}
             args_b = {"task": "research", "cwd": directory, "agent": "agy", "mode": "research",
@@ -298,8 +305,8 @@ class BudgetTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "used 4/4"):
                     bridge.call_tool("delegate_agent", args_a)
                 bridge.call_tool("delegate_agent", args_b)
-            self.assertIn("4/4 calls used", bridge.session_budget_line("task-a", usage_path))
-            self.assertIn("1/4 calls used", bridge.session_budget_line("task-b", usage_path))
+            self.assertIn("4/4 calls used", bridge.session_budget_line("task-a"))
+            self.assertIn("1/4 calls used", bridge.session_budget_line("task-b"))
 
     def test_tool_call_is_rejected_before_fifth_agent_launch(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -703,7 +710,8 @@ class ImplementAcceptanceTests(unittest.TestCase):
     def test_expired_session_preserves_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "usage.sqlite3")
-            bridge.reserve_agent_calls("ticket", ["codex"], path)
+            self.enterContext(mock.patch.object(bridge, "USAGE_DB", path))
+            bridge.reserve_agent_calls("ticket", ["codex"])
             command = [sys.executable, "-c", "print('session not found');exit(1)"]
             with mock.patch.object(bridge, "USAGE_DB", path), \
                     mock.patch("src.routing.preflight", return_value="ready"), \
@@ -716,9 +724,9 @@ class ImplementAcceptanceTests(unittest.TestCase):
                 self.assertIn("1/4", bridge.session_budget_line("ticket"))
 
     def test_observed_sessions(self):
-        self.assertEqual(bridge.observed_session("codex", '{"type":"thread.started","thread_id":"abc"}'), "abc")
-        self.assertEqual(bridge.observed_session("claude", '{"type":"result","session_id":"def"}'), "def")
-        self.assertIsNone(bridge.observed_session("codex", '{"thread_id":"untrusted"}'))
+        self.assertEqual(bridge.observed_session("codex", bridge.json_events('{"type":"thread.started","thread_id":"abc"}')), "abc")
+        self.assertEqual(bridge.observed_session("claude", bridge.json_events('{"type":"result","session_id":"def"}')), "def")
+        self.assertIsNone(bridge.observed_session("codex", bridge.json_events('{"thread_id":"untrusted"}')))
         self.assertEqual(bridge.session_command("codex", ["codex", "exec", "--ephemeral", "--", "fix"], "abc"),
                          ["codex", "exec", "resume", "abc", "--", "fix"])
         self.assertEqual(bridge.session_command("claude", ["claude", "--", "fix"], "def"),
@@ -794,16 +802,17 @@ class OutcomeMigrationTests(unittest.TestCase):
     def test_reject_accepted_verdict_without_successful_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "usage.sqlite3")
+            self.enterContext(mock.patch.object(bridge, "USAGE_DB", path))
             for i, (exit_code, timed_out, acceptance) in enumerate([
                     (0, False, None), (0, False, "not_run"), (0, False, "failed"),
                     (0, True, "passed"), (1, False, "passed")]):
                 task_id = "bad-{}".format(i)
                 bridge.store_usage(task_id, "claude", "default", "implement", exit_code,
-                                   timed_out, 1.0, {}, path=path, acceptance_status=acceptance)
+                                   timed_out, 1.0, {}, acceptance_status=acceptance)
                 with self.assertRaisesRegex(ValueError, "passed acceptance checks"):
-                    bridge.record_outcome({"task_id": task_id, "verdict": "accepted"}, path=path)
+                    bridge.record_outcome({"task_id": task_id, "verdict": "accepted"})
                 self.assertIn("needs_rework", bridge.record_outcome(
-                    {"task_id": task_id, "verdict": "needs_rework"}, path=path))
+                    {"task_id": task_id, "verdict": "needs_rework"}))
 
     def test_record_outcome_requires_an_implementation_call(self):
         with tempfile.TemporaryDirectory() as directory:

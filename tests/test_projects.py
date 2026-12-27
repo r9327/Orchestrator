@@ -70,7 +70,7 @@ class ProjectTests(unittest.TestCase):
                 Path(cwd, target).write_text(content + "\n", newline="\n")
             elif prompt.startswith("Read-only technical audit"):
                 evidence = json.loads(prompt.split("\n", 1)[1])
-                self.assertEqual([(t["command"], t["exit_code"]) for t in evidence["tests"]], [(command[0], 0)])
+                self.assertEqual([(t["argv"], t["exit_code"]) for t in evidence["tests"]], [(command, 0)])
                 if "authentication" in objective:
                     self.assertIn("SQL injection", evidence["advisory"])
                 else:
@@ -87,7 +87,7 @@ class ProjectTests(unittest.TestCase):
                          ["claude", "codex"] if bounded else ["codex", "claude", "codex"])
         for call in calls.call_args_list[:1 if bounded else 2]:
             prompt = call.args[1]
-            self.assertIn("Mandatory convention", prompt)
+            self.assertEqual("Mandatory convention" in prompt, call.args[0] != "codex")  # Codex loads the root rules.
             self.assertEqual("Python convention" in prompt, target.endswith(".py"))
             self.assertEqual("JavaScript convention" in prompt, target.endswith(".js"))
         if "authentication" in objective:

@@ -260,30 +260,29 @@ def required_session_id(args):
     return resolve_task_id(args["session_id"])
 
 @contextlib.contextmanager
-def open_db(path=None):
+def open_db():
     """Открывает SQLite-соединение с гарантированным закрытием после выхода из контекста."""
-    with metrics.span("sqlite"), contextlib.closing(sqlite3.connect(path or USAGE_DB, timeout=10)) as database:
+    with metrics.span("sqlite"), contextlib.closing(sqlite3.connect(USAGE_DB, timeout=10)) as database:
         yield database
 
 
 @contextlib.contextmanager
-def transaction(path=None):
+def transaction():
     """One atomic write, private to the user. Reading never takes this lock."""
-    path = path or USAGE_DB
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open_db(path) as database, database:
+    os.makedirs(os.path.dirname(USAGE_DB), exist_ok=True)
+    with open_db() as database, database:
         database.execute("BEGIN IMMEDIATE")
         yield database
-    os.chmod(path, 0o600)
+    os.chmod(USAGE_DB, 0o600)
 
 
 def has_table(database, name):
     return database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
-def reserve_agent_calls(task_id, agents, path=None):
+def reserve_agent_calls(task_id, agents):
     """Atomically reserves CLI-call slots per task_id, including parallel consultations."""
-    _agent_budget(task_id, agents, reserve=True, path=path)
+    _agent_budget(task_id, agents, reserve=True)
 
 
 def ensure_agent_budget(task_id, agents):
@@ -307,16 +306,16 @@ def _slots(database, task_id):
     return (row[0], Counter(json.loads(row[1]))) if row else (0, Counter())
 
 
-def used_slots(task_id, path=None):
-    if not os.path.isfile(path or USAGE_DB):
+def used_slots(task_id):
+    if not os.path.isfile(USAGE_DB):
         return 0, Counter()
-    with open_db(path) as database:
+    with open_db() as database:
         return _slots(database, task_id)
 
 
-def _agent_budget(task_id, agents, *, reserve, path=None):
-    with transaction(path) if reserve else contextlib.nullcontext() as database:
-        calls, names = _slots(database, task_id) if reserve else used_slots(task_id, path)
+def _agent_budget(task_id, agents, *, reserve):
+    with transaction() if reserve else contextlib.nullcontext() as database:
+        calls, names = _slots(database, task_id) if reserve else used_slots(task_id)
         if calls + len(agents) > MAX_SESSION_AGENT_CALLS:
             raise ValueError("task {!r} has used {}/{} agent calls; this request needs {} more. No agents were started. "
                              "Raise max_task_calls to {} in {} to continue.".format(
@@ -352,7 +351,7 @@ def ensure_usage_columns(database):
     database.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_calls_attempt ON agent_calls(attempt_id)")
 
 
-def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage, path=None,
+def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage,
                 session_id=None, profile=None, base_commit=None, diff_hash=None,
                 acceptance_status=None, acceptance=None, verdict=None, attempt_id=None, details=None):
     """Сохраняет только метаданные вызова и сообщённые CLI счётчики; текст задачи не сохраняется.
@@ -368,7 +367,7 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
         session_id=session_id, profile=profile, base_commit=base_commit, diff_hash=diff_hash,
         acceptance_status=acceptance_status, acceptance_json=None if acceptance is None else json.dumps(acceptance),
         verdict=verdict, attempt_id=attempt_id, details_json=json.dumps(details) if details else None)
-    with transaction(path) as database:
+    with transaction() as database:
         ensure_usage_columns(database)
         database.execute("""INSERT INTO agent_calls ({}) VALUES (:{})
             ON CONFLICT(attempt_id) DO UPDATE SET diff_hash=excluded.diff_hash,
@@ -383,7 +382,7 @@ def save_run(task_id, costs):
         database.execute("INSERT INTO runs VALUES (?, ?)", (task_id, json.dumps(costs)))
 
 
-def record_outcome(args, path=None):
+def record_outcome(args):
     """Записывает вердикт ведущего по последней реализации задачи.
 
     Вердикт ставит ведущий после проверки diff и интеграции; мост не может
@@ -396,9 +395,9 @@ def record_outcome(args, path=None):
     if verdict not in OUTCOME_VERDICTS:
         raise ValueError("verdict must be one of: {}".format(", ".join(OUTCOME_VERDICTS)))
     session_id = resolve_task_id(args["session_id"]) if args.get("session_id") else None
-    if not os.path.isfile(path or USAGE_DB):
+    if not os.path.isfile(USAGE_DB):
         raise ValueError("No usage records found for task_id {}".format(task_id))
-    with transaction(path) as database:
+    with transaction() as database:
         database.row_factory = sqlite3.Row
         ensure_usage_columns(database)
         row = database.execute("SELECT * FROM agent_calls WHERE task_id = ? AND mode = 'implement' ORDER BY id DESC LIMIT 1",
@@ -462,7 +461,7 @@ def model_options(agent, profile=None, mode=None, phase=None):
     phase = phase or ("plan" if mode == "research" else mode)
     options = phases.get(phase, {}).get(agent)
     if not options:
-        return [(agent_model(agent, profile, mode) if profile else agent_model(agent, mode=mode), "")]
+        return [(agent_model(agent, profile, mode), "")]
     allowed = trusted_policy().get("efforts", FREE_EFFORTS)
     usable = [(model, effort) for model, effort in options if not effort or effort in allowed]
     if not usable:
@@ -742,29 +741,25 @@ def normalized_usage(value):
         "reasoning_tokens": ("reasoning_output_tokens", "thinking_tokens", "reasoning"),
         "total_tokens": ("total_tokens", "total"),
     }
-    normalized = {}
+    nested = dict(cached_input_tokens=("cache", "read"), cache_write_tokens=("cache", "write"),
+                  reasoning_tokens=("output_tokens_details", "thinking_tokens"))
+    found = {}
     for target, names in aliases.items():
-        for name in names:
-            candidate = value.get(name)
-            if isinstance(candidate, (int, float)) and not isinstance(candidate, bool) and candidate >= 0:
-                normalized[target] = int(candidate)
+        group, key = nested.get(target, ("", ""))
+        inner = value.get(group)
+        for count in (inner.get(key) if isinstance(inner, dict) else None, *map(value.get, names)):
+            if type(count) in (int, float) and count >= 0:
+                found[target] = int(count)
                 break
-    for group, key, target in (("cache", "read", "cached_input_tokens"), ("cache", "write", "cache_write_tokens"),
-                               ("output_tokens_details", "thinking_tokens", "reasoning_tokens")):
-        if isinstance(value.get(group), dict):
-            candidate = value[group].get(key)
-            if isinstance(candidate, (int, float)) and not isinstance(candidate, bool) and candidate >= 0:
-                normalized[target] = int(candidate)
-    return normalized or None
+    return found or None
 
 def agent_parser(agent):
     return AGENTS.get(agent, {}).get("parser", agent)
 
 
-def extract_usage(agent, output, events=None):
+def extract_usage(agent, output, events):
     """Возвращает человекочитаемый ответ и только те счётчики, что сообщил CLI."""
     parser = agent_parser(agent)
-    events = json_events(output) if events is None else events
     usage = None
     texts = []
     for event in events:
@@ -804,10 +799,9 @@ def extract_usage(agent, output, events=None):
         output = prefix + "\n".join(text.strip() for text in texts if text.strip())
     return output, usage
 
-def agent_exit_status(agent, return_code, output, events=None):
+def agent_exit_status(agent, return_code, events):
     """Trust structured CLI failure status even when the CLI exits zero."""
     parser = agent_parser(agent)
-    events = json_events(output) if events is None else events
     failed = False
     if parser == "agy":
         last = next((event for event in reversed(events) if {"status", "error", "finished_reason"} & set(event)), {})
@@ -924,9 +918,9 @@ def counter_groups(rows):
         yield "- {} / {}: {} calls, {} with usage reported | {}".format(
             agent, model, len(calls), sum(1 for row in calls if row["usage_reported"]), ", ".join(parts))
 
-def session_budget_line(task_id, path=None):
+def session_budget_line(task_id):
     """Shows consumed reservations for one task_id."""
-    calls, agents = used_slots(task_id, path)
+    calls, agents = used_slots(task_id)
     return "Task agent budget ({}): {}/{} calls used; {}/{} distinct peer agents.".format(
         task_id, calls, MAX_SESSION_AGENT_CALLS, len(agents), MAX_SESSION_PEERS)
 
@@ -1182,9 +1176,7 @@ def call_facts(events, model, effort):
     """What was requested, and what the CLI reports about it. Unknown is never guessed."""
     init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), {})
     observed = init.get("model") if isinstance(init.get("model"), str) else None
-    return dict(model=model or None, effort=effort or None, observed_model=observed, observed_effort=None,
-                speed="standard", observed_speed=init.get("fast_mode_state"),
-                billing=init.get("apiKeySource"),
+    return dict(model=model or None, effort=effort or None, observed_model=observed,
                 loaded={key: len(init[key]) for key in ("tools", "mcp_servers", "skills", "plugins", "agents")
                          if isinstance(init.get(key), list)} or None)
 
@@ -1247,12 +1239,12 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         code, timed_out = 124, True
         output = (exc.output or b"").decode("utf-8", "replace") + "\nTimed out"
     except BaseException:
-        session = checkpoint is not None and observed_session(agent, "", stream.events())
+        session = checkpoint is not None and observed_session(agent, stream.events())
         if session:
             progress(task_id, session=session)
         raise
     events = stream.events() or json_events(output)
-    code = agent_exit_status(agent, code, output, events)
+    code = agent_exit_status(agent, code, events)
     other = substitute(model, stream.models or {name for event in events for name in answering_models(event)}
                        ) if agent == "claude" else None
     if other:
@@ -1268,7 +1260,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
                    prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
-        session = observed_session(agent, output, events) or checkpoint.get("session")
+        session = observed_session(agent, events) or checkpoint.get("session")
         if expired:
             session = None
         progress(task_id, session=session, provider_issue=provider_issue if code else None,
@@ -1292,9 +1284,6 @@ def git(path, *args, request_id=None, cancel_event=None):
     if code or stdout.startswith("...[earlier output truncated]"):
         raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))
     return stdout
-
-def repo_root(path):
-    return git(path, "rev-parse", "--show-toplevel").strip()
 
 def requested_profile(args):
     profile = args.get("profile")
@@ -1455,7 +1444,7 @@ def integrate_tree(root, branch, base, tree):
     """Caller owns developer_lock. Update only a clean authorized working branch."""
     if not branch.startswith(WORK_BRANCHES):
         raise RuntimeError("Protected branch")
-    check_ignored(git, root, git(root, "diff", "--name-only", "-z", base, tree).split("\0"))
+    check_ignored(git, root, changed_files(root, base, tree))
     if clean_head(git, root, branch) != base:
         raise RuntimeError("Integration requires unchanged HEAD")
     print("Applying validated Git tree", file=sys.stderr)
@@ -1469,21 +1458,31 @@ def checkout_status(run_git, root, branch, *options):
     status = run_git(root, "status", "--porcelain=v2", "--branch", "-z",
                      "--no-renames", "--untracked-files=all", *options).split("\0")
     if len(status) < 2 or not status[0].startswith("# branch.oid ") or status[1] != "# branch.head " + branch:
-        raise RuntimeError("Unexpected branch")
-    return status[0].removeprefix("# branch.oid "), [s for s in status[2:] if s and not s.startswith("# ")]
+        raise RuntimeError("Unexpected branch: expected " + branch)
+    head = status[0].removeprefix("# branch.oid ")
+    if head == "(initial)":
+        raise RuntimeError("Expected a checkout with a commit")
+    return head, [s for s in status[2:] if s and not s.startswith("# ")]
+
+
+@functools.lru_cache(maxsize=32)
+def index_tree(root, head, changes):
+    """Tree of a fully staged checkout. Its commit and the object of every changed file decide it, so
+    the same observation has the same tree."""
+    return git(root, "write-tree").strip()
 
 
 def staged_tree(run_git, root, branch, *options):
     """Return HEAD and the staged tree. The tree is None while a file is not staged."""
     head, changes = checkout_status(run_git, root, branch, *options)
     unstaged = any(line[0] in "?!u" or line[3] != "." for line in changes)
-    return head, None if unstaged else run_git(root, "write-tree").strip()
+    return head, None if unstaged else index_tree(root, head, tuple(changes))
 
 
 def clean_head(run_git, root, branch):
     head, changes = checkout_status(run_git, root, branch)
-    if changes or head == "(initial)":
-        raise RuntimeError("Expected a clean checkout with a commit")
+    if changes:
+        raise RuntimeError("Expected a clean checkout")
     return head
 
 
@@ -1507,8 +1506,9 @@ def snapshot(run_git, worktree, base, branch):
             raise RuntimeError("Existing validation changed")
         paths.append(path)
     check_paths(paths, trusted_policy())
-    if dirty:
-        run_git(worktree, "add", "-A", "--", ".")
+    if not dirty:
+        return index_tree(worktree, head, tuple(status))
+    run_git(worktree, "add", "-A", "--", ".")
     return run_git(worktree, "write-tree").strip()
 
 
@@ -1574,8 +1574,8 @@ def session_command(agent, argv, session):
     return argv
 
 
-def observed_session(agent, output, events=None):
-    for event in json_events(output) if events is None else events:
+def observed_session(agent, events):
+    for event in events:
         value = None
         if agent == "codex" and event.get("type") == "thread.started":
             value = event.get("thread_id")
@@ -1784,7 +1784,9 @@ def cleanup_locked(root, state):
 
 @metrics.span("worktree")
 def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous, origin):
-    """Create the worktree of a new task, or find the saved one. The caller checks its branch and content."""
+    """Create the worktree of a new task, or find the saved one. The caller checks its branch and content.
+
+    Also return the tree of the base, which a new worktree holds."""
     if previous:
         branch, worktree = previous["branch"], previous["worktree"]
     else:
@@ -1797,10 +1799,11 @@ def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, prev
     if not os.path.exists(worktree) and previous.get("phase", "creating") == "creating":
         os.makedirs(os.path.dirname(worktree), exist_ok=True)
         run_git(root, "worktree", "add", "-b", branch, worktree, base)
-    top, common = run_git(worktree, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").splitlines()
+    top, common, tree = run_git(worktree, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir",
+                                base + "^{tree}").splitlines()
     if os.path.realpath(top) != worktree or not os.path.samefile(common, common_dir(root)):
         raise RuntimeError("Saved checkout changed")
-    return branch, worktree
+    return branch, worktree, tree
 
 
 def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
@@ -1817,8 +1820,10 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
     return validation.passed(results), json.dumps(results, ensure_ascii=False)
 
 
-def changed_files(run_git, worktree, base):
-    return run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").split("\0")[:-1]
+@functools.lru_cache(maxsize=32)
+def changed_files(root, base, tree):
+    """Files that differ between two Git objects. Objects never change, so one reading is enough."""
+    return git(root, "diff", "--no-renames", "--name-only", "-z", base, tree, "--").split("\0")[:-1]
 
 
 @metrics.span("validation")
@@ -1837,7 +1842,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
         worktree, validate_acceptance(config["commands"]), state["timeout"], request_id, cancel_event)
     if checks and passed:
         passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
-                                              changed_files(run_git, worktree, base), config, intermediate,
+                                              changed_files(worktree, base, tree), config, intermediate,
                                               request_id, cancel_event)
         output += "\n" + details
     if snapshot(run_git, worktree, base, state["branch"]) != tree:
@@ -1894,7 +1899,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         config["paths"] = previous["scope"] if validate_only else scope_paths(config, task)
     check_ignored(run_git, root, config.get("paths", []))
     prompt = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits. "
-                     "The orchestrator runs the approved checks after you: do not insist if a command is refused.")
+                     "The orchestrator runs the approved checks after you" + (
+                         ": do not run them." if agent == "claude" else ": " + json.dumps(commands, ensure_ascii=False)))
     identity = fingerprint([root, relative_path, source_branch, base, policy, session_id])
     if previous:
         if previous["identity"] != identity:
@@ -1907,8 +1913,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     if validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
                           or previous.get("agent") != agent):
         raise RuntimeError("No completed implementation to validate")
-    branch, worktree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous,
-                                        dict(path=relative_path, session=session_id))
+    branch, worktree, base_tree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous,
+                                                   dict(path=relative_path, session=session_id))
     # Журнал пишется после diff и приёмки; при сбое между ними завершённый вызов не должен потеряться.
     call, results = None, []
     outcome = dict(diff_hash=None, acceptance_status="not_run", acceptance=None)
@@ -1926,8 +1932,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             return False
 
     try:
-        tree = start_tree = (snapshot(run_git, worktree, base, branch) if previous
-                             else run_git(root, "rev-parse", base + "^{tree}").strip())
+        tree = start_tree = snapshot(run_git, worktree, base, branch) if previous else base_tree
         done = (previous.get("phase") in ("checking", "validated") and previous.get("exit_code") == 0
                 and previous.get("tree") == tree)
         if validate_only and not done:
@@ -1946,7 +1951,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 raise RuntimeError("Preflight changed the checkout")
         context_hash = previous.get("context_hash")
         if not validate_only:
-            context = validation.context(worktree, policy, base, located)
+            context = validation.context(worktree, policy, located, agent, task)
             request_hash = fingerprint([task, agent, profile, context])
             done = done and previous.get("request_hash") == request_hash
         if done:
@@ -1959,7 +1964,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             evidence = [(r["name"], r["status"]) for r in results]
             prompt += ("" if resumed else "\n" + context) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
             if planner:
-                instructions = planner(worktree, context, evidence)
+                instructions = planner(worktree, evidence)
                 if not resumed or previous.get("plan") != instructions:
                     prompt += "\nPlan: " + instructions
             else:
@@ -1979,7 +1984,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         state = progress(task_id, phase="checking", tree=tree, context_hash=context_hash, timeout=timeout,
                          exit_code=124 if call["timed_out"] else code,
                          attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
-        files = changed_files(run_git, worktree, base)
+        files = changed_files(worktree, base, tree)
         if not code and not files:
             raise RuntimeError("Empty implementation")
         if config.get("paths") and not all(in_scope(path, config["paths"]) for path in files):

@@ -28,14 +28,14 @@ class ContextTests(unittest.TestCase):
                 return is_file(path)
 
             with patch.object(Path, "read_bytes", observed_read), patch.object(Path, "is_file", observed_probe):
-                text = validation.context(repo, policy, "base")
+                text = validation.context(repo, policy)
             self.assertEqual(len(reads), 2)
             self.assertEqual(len(probes), 2)
             self.assertEqual(text.count("mandatory\r\nexact"), 1)
             self.assertIn("local", text)
             (root / "AGENTS.md").write_bytes(b"changed")
-            self.assertIn("changed", validation.context(repo, policy, "base"))
-            self.assertNotIn("mandatory", validation.context(repo, policy, "base"))
+            self.assertIn("changed", validation.context(repo, policy))
+            self.assertNotIn("mandatory", validation.context(repo, policy))
 
     def test_skill_inventory_ignores_unrelated_settings(self):
         with tempfile.TemporaryDirectory() as repo:

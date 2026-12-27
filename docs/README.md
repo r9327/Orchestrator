@@ -12,6 +12,7 @@ Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les au
 | Reprise après une coupure pendant la relecture | Vue une fois en réel | Même section |
 | Coût face à Claude seul | 2,5 fois plus long au lot 3, avec une relecture en plus | [Section 10](archive/audit-reprise-pr15.md#10-métrologie-et-comparatif) |
 | Coût face à deux IA avec la même relecture | 8,4 s et 19 093 tokens de plus, un seul passage | Même section |
+| Surcoût local du moteur | 11 à 16 % de temps en moins sur un lot simulé, 38 commandes Git au lieu de 46 | [Cahier #16](roadmap/16-v1-performance-simplicity.md#suivi-et-critères-de-clôture) |
 | Relecture à effort bas (`light_audit`) | Désactivée : un défaut vu sur un, avec une remarque fausse | Même section |
 | Bascule entre IA, retour après un reset, PR distante, gros projet | Jamais vus en réel | - |
 

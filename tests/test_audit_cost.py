@@ -35,8 +35,7 @@ class Sources(Audit):
         [(_, prompt, evidence)] = self.reviews()
         self.assertEqual(evidence["sources"], {"caller.py": "open('answer')  # caller"})
         self.assertIn("-20\n", evidence["diff"])
-        self.assertTrue(evidence["whole_files"])
-        self.assertIn("do not read those files again", prompt)
+        self.assertIn("do not read them again", prompt)
 
     def test_unchanged_lines_far_from_the_change_are_visible(self):
         self.policy["commands"] = [[sys.executable, "-c", "assert 'yes' in open('answer').read()"]]
@@ -52,7 +51,7 @@ class Sources(Audit):
         self.go()
         evidence = self.reviews()[0][2]
         self.assertEqual(list(evidence["sources"]), ["b.py"])
-        self.assertEqual(evidence["related"], ["a.py", "b.py"])
+        self.assertEqual(evidence["unread"], ["a.py"])
 
     def test_secret_and_binary_files_are_never_sent(self):
         Path(self.repo, "blob.bin").write_bytes(b"\xff\x00answer")
@@ -76,7 +75,7 @@ class Sources(Audit):
         self.add(contract_md="keep it short")
         self.go()
         evidence = self.reviews()[0][2]
-        self.assertEqual(evidence["rules"], ["contract.md", "AGENTS.md"])
+        self.assertEqual(evidence["rules"], ["contract.md"])
         self.assertEqual(evidence["sources"], {"contract.md": "keep it short"})  # Codex loads AGENTS.md itself.
 
     def test_criteria_equal_to_the_objective_are_sent_once(self):

@@ -291,6 +291,15 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
             essai.summary(self.home)
         self.assertIn("| 112 | 0 |", out.getvalue())
 
+    def test_a_missing_counter_makes_the_total_a_lower_bound(self):
+        path = essai.paths(self.home, "1", "claude")[2]
+        call = dict(agent="claude", input_tokens=5, output_tokens=7, cached_input_tokens=100, cache_write_tokens=0)
+        essai.write(path, json.dumps(dict(fini=True, secondes=1, controle=dict(caches=True, hors_perimetre=[]),
+            calls=[call, dict(call, output_tokens=None)])))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            essai.summary(self.home)
+        self.assertIn("| >= 112 (1/2) | 0 |", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

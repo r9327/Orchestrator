@@ -374,11 +374,11 @@ def run_direct(home, lot, mode, bridge, light=False):
                                    encoding="utf-8", errors="replace")
             problem = tests.stderr[-1500:] if tests.returncode else ""
             if not problem:
-                tree, changed = git(repo, "write-tree").strip(), bridge.changed_files(bridge.git, str(repo), base)
-                state = dict(worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
-                proof = dict(tree=tree, base=base, criteria=goal, checks=[], checks_before_work=[],
-                             tests=[dict(command=sys.executable, exit_code=0, argv=test_command(),
-                                        version=bridge.tool_version(sys.executable, str(repo)))])
+                tree = git(repo, "write-tree").strip()
+                changed = bridge.changed_files(str(repo), base, tree)
+                state = dict(tree=tree, worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
+                proof = dict(tree=tree, criteria=goal, tests=[
+                    dict(argv=test_command(), exit_code=0, version=bridge.tool_version(sys.executable, str(repo)))])
                 proof.update(controller.change_evidence(str(repo), base, changed, policy, reviewer))
                 if refused:
                     proof["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"])
@@ -568,12 +568,8 @@ def summary(home):
     rows, details, done = [], [], {}
 
     def tokens(calls, agent):
-        used = [c for c in calls if c.get("agent") == agent]
-        if any(c.get("input_tokens") is None or c.get("output_tokens") is None for c in used):
-            return "inconnu"
-        # Claude reports cached input apart. Codex already includes it in the input.
-        extra = ("cached_input_tokens", "cache_write_tokens") if agent == "claude" else ()
-        return str(sum(c["input_tokens"] + c["output_tokens"] + sum(c.get(k) or 0 for k in extra) for c in used))
+        used = [report.spent(c) for c in calls if c.get("agent") == agent]
+        return report.shown(*report.total(used), len(used)) if used else "0"
     for lot in LOTS:
         for mode in MODES:
             path = paths(home, lot, mode)[2]
