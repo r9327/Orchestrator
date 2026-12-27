@@ -1,0 +1,147 @@
+"""What a run costs locally, and what one agent call really did. Counters only, never any content."""
+from collections import Counter
+import contextlib
+import os
+import threading
+import time
+
+MAX_NAMES = 64  # Distinct tools kept for one call.
+MAX_FILES = 1000
+
+_LOCK = threading.Lock()
+_STACK = threading.local()
+_SPANS = {}
+_STARTED = [0.0, 0.0]
+
+
+def start():
+    """Forget the previous run of this process."""
+    with _LOCK:
+        _SPANS.clear()
+        _STARTED[:] = time.monotonic(), time.process_time()
+
+
+@contextlib.contextmanager
+def span(name):
+    """Time one operation. Its seconds exclude the operations inside it, so all of them add up."""
+    stack = _STACK.__dict__.setdefault("frames", [])
+    frame = [name, 0.0]
+    outer = all(name != other for other, _ in stack)
+    stack.append(frame)
+    began = time.monotonic()
+    try:
+        yield
+    finally:
+        elapsed = time.monotonic() - began
+        stack.pop()
+        if stack:
+            stack[-1][1] += elapsed
+        with _LOCK:
+            row = _row(name)
+            row["count"] += 1
+            row["seconds"] += elapsed - frame[1]
+            row["total"] += elapsed * outer
+
+
+def _row(name):
+    return _SPANS.setdefault(name, dict(count=0, seconds=0.0, total=0.0))
+
+
+def child(cpu, memory):
+    """Charge a finished command, with its descendants, to the operation that started it."""
+    stack = _STACK.__dict__.get("frames")
+    with _LOCK:
+        row = _row(stack[-1][0] if stack else "other")
+        row["child_cpu_s"] = row.get("child_cpu_s", 0.0) + cpu
+        row["child_ram_mib"] = max(row.get("child_ram_mib", 0), memory / 2**20)
+
+
+def peak_kib():
+    """Peak memory of this process, without its children."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD),
+                        ("peak", ctypes.c_size_t), ("rest", ctypes.c_size_t * 7)]
+
+        counters = Counters()
+        counters.cb = ctypes.sizeof(counters)
+        if not ctypes.windll.psapi.GetProcessMemoryInfo(
+                wintypes.HANDLE(-1), ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError()
+        return counters.peak // 1024
+    import resource
+    import sys
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return rss // 1024 if sys.platform == "darwin" else rss
+
+
+def report():
+    """The costs since start. Commands report their own CPU and memory on Windows only."""
+    with _LOCK:
+        spans = {name: {key: round(value, 3) for key, value in row.items()} for name, row in _SPANS.items()}
+    return dict(seconds=round(time.monotonic() - _STARTED[0], 3), cpu_s=round(time.process_time() - _STARTED[1], 3),
+                ram_mib=round(peak_kib() / 1024, 1), spans=spans)
+
+
+class Activity:
+    """Count the steps, tools and reads of one call from its own events. None means not reported by this CLI."""
+
+    def __init__(self):
+        self.tools, self.files, self.reads = Counter(), Counter(), set()
+        self.claude = False
+        self.steps = self.refused = self.read_chars = self.tool_chars = 0
+        self.step = self.first = self.last = None
+
+    def _use(self, name):
+        name = str(name)[:80]
+        self.tools[name if name in self.tools or len(self.tools) < MAX_NAMES else "other"] += 1
+
+    def add(self, event):
+        kind, message, item = event.get("type"), event.get("message"), event.get("item")
+        if kind == "system" and event.get("subtype") == "permission_denied":
+            self.refused += 1
+        elif kind == "item.completed" and isinstance(item, dict):
+            if item.get("type") not in ("agent_message", "reasoning", None):
+                self._use(item["type"])
+                self.tool_chars += len(str(item.get("aggregated_output") or ""))
+        elif kind in ("assistant", "user") and isinstance(message, dict):
+            self.claude = True
+            if kind == "assistant" and message.get("id") != self.step:  # One answer is sent in several events.
+                self.step = message.get("id")
+                self.steps += 1
+                self._context(message.get("usage"))
+            blocks = message.get("content")
+            for block in blocks if isinstance(blocks, list) else ():
+                if isinstance(block, dict):
+                    self._block(block)
+
+    def _context(self, usage):
+        names = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+        if isinstance(usage, dict) and all(isinstance(usage.get(name, 0), int) for name in names):
+            self.last = sum(usage.get(name, 0) for name in names)
+            self.first = self.last if self.first is None else self.first
+
+    def _block(self, block):
+        if block.get("type") == "tool_use":
+            self._use(block.get("name"))
+            data = block.get("input")
+            if block.get("name") == "Read" and isinstance(data, dict) and len(self.reads) < MAX_FILES:
+                self.files[hash(str(data.get("file_path")))] += 1
+                self.reads.add(block.get("id"))
+        elif block.get("type") == "tool_result":
+            content = block.get("content")
+            size = sum(len(str(part.get("text") or "")) for part in content if isinstance(part, dict)) if isinstance(
+                content, list) else len(str(content or ""))
+            self.tool_chars += size
+            if block.get("tool_use_id") in self.reads:
+                self.read_chars += size
+
+    def report(self):
+        # Codex reads files through shell commands: their number cannot be told apart.
+        known = dict(steps=self.steps, refused=self.refused, files_read=len(self.files),
+                     files_reread=sum(count > 1 for count in self.files.values()), read_chars=self.read_chars)
+        return dict(known if self.claude else dict.fromkeys(known), tools=dict(self.tools), tool_chars=self.tool_chars,
+                    context_first=self.first, context_last=self.last)

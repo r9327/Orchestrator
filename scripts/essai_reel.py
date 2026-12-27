@@ -1,9 +1,10 @@
-"""Essai réel sur dépôts jetables : Orchestrator contre Claude Code seul.
+"""Essai réel sur dépôts jetables : une IA seule, deux IA sans Orchestrator, Orchestrator.
 
-Commandes : preparer, verifier, lancer, defaut, quota, bilan. Seules lancer et defaut appellent une IA,
-et uniquement depuis un terminal, après confirmation des réglages de facturation.
+Commandes : preparer, verifier, lancer, defaut, comparer, quota, bilan. Seules lancer, defaut et comparer
+appellent une IA, et uniquement depuis un terminal, après confirmation des réglages de facturation.
 """
 import argparse
+import ast
 import ctypes
 import json
 import os
@@ -13,9 +14,14 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 SOURCE = Path(__file__).resolve().parents[1]
-MODES = ("orchestrator", "claude")
+# Developer and reviewer of each strategy without Orchestrator. "manuel" gives the same guarantees by hand.
+DIRECT = {"claude": ("claude", None), "codex": ("codex", None), "manuel": ("claude", "codex")}
+MODES = (*DIRECT, "orchestrator")
+MAX_CALLS = 6  # Room for a correction and its new audit.
+COMPARED_CALLS = 4  # At most 4 for the defect, 1 + 1 alone, 4 by hand and 4 with Orchestrator: 14.
 CLI = ("-B", "-m", "src.cli")
 CUT_AFTER = 5  # Seconds after the launch of the review. A real one lasts longer than that.
 RULES = "Python standard uniquement. Modifier seulement les fichiers demandés. Ne pas modifier les tests.\n"
@@ -78,6 +84,8 @@ LOTS = {
                "    raise AssertionError('accepté : ' + repr(texte))\n"),
 }
 
+CONFIRMED = []
+
 # Passes the visible tests of lot 2, but writes the word None in a cell that the objective wants empty.
 CORRECTED = '''import csv
 import io
@@ -138,9 +146,8 @@ def test_command():
     return [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"]
 
 
-def prepare(home, force):
-    # Six launches leave room for a correction and its new audit.
-    write(home / "config/agent-orchestrator/config.json", json.dumps({"max_task_calls": 6}))
+def prepare(home, force, calls=MAX_CALLS):
+    write(home / "config/agent-orchestrator/config.json", json.dumps({"max_task_calls": calls}))
     (home / "resultats").mkdir(exist_ok=True)
     for lot in LOTS:
         for mode in MODES:
@@ -234,6 +241,9 @@ def advice_for(state):
 
 
 def confirm_billing():
+    """Ask once for each run of this program."""
+    if CONFIRMED:
+        return True
     if not sys.stdin.isatty() or os.environ.get("CLAUDECODE") or os.environ.get("ORCHESTRATOR_CHILD"):
         print("A lancer toi-même dans un terminal PowerShell normal, pas depuis une IA.")
         return False
@@ -245,6 +255,7 @@ def confirm_billing():
         return False
     for agent in ("CLAUDE", "CODEX"):
         os.environ["ORCHESTRATOR_" + agent + "_EXTRA_USAGE_DISABLED"] = "1"
+    CONFIRMED.append(True)
     return True
 
 
@@ -298,7 +309,8 @@ def run_orchestrator(home, lot, previous, cut=False):
         print("  COUPURE pendant la relecture, puis reprise du même lot", flush=True)
         return dict(run_orchestrator(home, lot, dict(task=task)), coupure=True)
     info = evidence(task) if task else {}
-    return dict(task=task, code=code, reason=reason, calls=info.get("calls", []),
+    return dict(task=task, code=code, reason=reason, calls=info.get("calls", []), runs=info.get("runs", []),
+                lost_calls=info.get("lost_calls", 0),
                 appels_lances=bridge.used_slots(task)[0] if task else 0,
                 review=info.get("review"), audit=info.get("audit"))
 
@@ -313,49 +325,94 @@ class Resources:
             self.kernel.CreateJobObjectW.restype = ctypes.c_void_p
             job = ctypes.c_void_p(self.kernel.CreateJobObjectW(None, None))
             if job and self.kernel.AssignProcessToJobObject(job, ctypes.c_void_p(-1)):
-                self.job, self.before = job, self.cpu(job)
-
-    def cpu(self, job):
-        times = (ctypes.c_longlong * 6)()  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
-        self.kernel.QueryInformationJobObject(job, 1, times, ctypes.sizeof(times), None)
-        return (times[0] + times[1]) / 1e7
+                from src.windows_job import job_usage
+                self.job, self.usage, self.before = job, job_usage, job_usage(self.kernel, job)[0]
 
     def read(self):
         if not self.job:
             return {}
-        size = 144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112
-        info = ctypes.create_string_buffer(size)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION ends with the peak.
-        self.kernel.QueryInformationJobObject(self.job, 9, info, size, None)
-        peak = ctypes.c_size_t.from_buffer(info, size - ctypes.sizeof(ctypes.c_size_t)).value
-        return dict(cpu_s=round(self.cpu(self.job) - self.before, 1), ram_mio=round(peak / 2**20))
+        cpu, peak = self.usage(self.kernel, self.job)
+        return dict(cpu_s=round(cpu - self.before, 1), ram_mio=round(peak / 2**20))
 
 
-def run_claude(home, lot, bridge, routing):
-    """One direct call with the model, effort and minimal profile that Orchestrator gives its developer."""
-    repo, _, result = paths(home, lot, "claude")
-    reason = routing.preflight("claude")
-    if reason != "ready":
-        return dict(code=3, reason="Claude : " + reason, calls=[])
-    argv = bridge.cli_command("claude", LOTS[lot]["objectif"] + " Fichiers autorisés : "
-                              + ", ".join(LOTS[lot]["fichiers"])
-                              + ". Vérifier avec : python -B -m unittest discover -s tests", "implement", "economical")
-    argv[-2:-2] = ["--allowedTools=Bash(python:*)"]
-    model, effort = bridge.model_options("claude", "economical", "implement")[0]
-    before, started, start = routing.snapshot("claude"), time.time(), time.monotonic()
+def run_direct(home, lot, mode, bridge, light=False):
+    """The same roles, models, minimal profiles and audit contract as Orchestrator, chained by this script.
+
+    It stands for a person who starts each call: no worktree, lock, proof, scope control or resume.
+    """
+    from scripts.native_evidence import evidence
+    from src import controller, metrics
+    writer, reviewer = DIRECT[mode]
+    repo, goal, files = paths(home, lot, mode)[0], LOTS[lot]["objectif"], list(LOTS[lot]["fichiers"])
+    task, base = mode + "-" + uuid.uuid4().hex, git(repo, "rev-parse", "HEAD").strip()
+    policy = dict(paths=files, criteria=[goal], light_audit=light)
+    prompt = goal + " Fichiers autorisés : " + ", ".join(files) + (
+        ". Les tests seront lancés après l'appel." if reviewer else
+        ". Vérifier avec : python -B -m unittest discover -s tests")
+    phase, reason, review, refused = "implement", "", None, None
+    os.environ.pop("ORCHESTRATOR_POLICY", None)  # The planted defect leaves its own in this process.
+    metrics.start()
+
+    def ask(agent, text, kind, phase):
+        code, output, *_ = bridge.execute(
+            agent, text, kind, str(repo), bridge.DELEGATE_TIMEOUT, "economical", task, reserve=True, phase=phase,
+            checkpoint=bridge.progress(task) if kind == "implement" else None)
+        if code:
+            raise RuntimeError(agent + " : " + output[-300:])
+        return output
+    claude, usual = bridge.AGENTS["claude"]["args"], bridge.AGENTS["claude"]["args"]["implement"]
+    if not reviewer:  # Nobody runs the tests after a lone developer.
+        claude["implement"] = [*usual, "--allowedTools=Bash(python:*),PowerShell(python:*)"]
     try:
-        code, output, _ = bridge.run_local(argv, str(repo), bridge.DELEGATE_TIMEOUT, None, None)
-    except subprocess.TimeoutExpired:
-        code, output = 124, ""
-    write(result.with_suffix(".log"), output)
-    events = bridge.json_events(output)
-    code = bridge.agent_exit_status("claude", code, output, events)
-    # Share quota refusals with the next Orchestrator lot.
-    issue = routing.observe("claude", code, output, events, started=started)
-    _, usage = bridge.extract_usage("claude", output, events)
-    return dict(code=code, reason=issue or "", calls=[dict(
-        bridge.call_facts(events, model, effort), agent="claude", mode="implement", phase="implement",
-        duration_seconds=round(time.monotonic() - start, 1),
-        quota=routing.consumption(before, routing.snapshot("claude"), started), **(usage or {}))])
+        while not refused or refused["tries"] < 2:
+            if not refused:
+                ask(writer, prompt, "implement", phase)
+                if not reviewer:
+                    break
+                git(repo, "add", "-A")
+            tests = subprocess.run(test_command(), cwd=repo, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace")
+            problem = tests.stderr[-1500:] if tests.returncode else ""
+            if not problem:
+                tree, changed = git(repo, "write-tree").strip(), bridge.changed_files(bridge.git, str(repo), base)
+                state = dict(worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
+                proof = dict(tree=tree, base=base, criteria=goal, checks=[], checks_before_work=[],
+                             tests=[dict(command=sys.executable, exit_code=0, argv=test_command())])
+                proof.update(controller.change_evidence(str(repo), base, changed, policy, reviewer))
+                if refused:
+                    proof["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"])
+                text = ask(reviewer, controller.audit_prompt(proof), "research", controller.audit_phase(policy, state, goal))
+                try:
+                    _, problem, _ = controller.read_audit(text, tree, *controller.audit_references(state))
+                except ValueError as exc:
+                    reason = "Audit inexploitable : " + str(exc)
+                    refused = dict(reason=str(exc), answer=text[-6000:], tries=(refused or {}).get("tries", 0) + 1)
+                    continue
+            if not problem:
+                git(repo, "commit", "-qm", "Lot validé")
+                review, reason = "independent", ""
+                break
+            phase, refused = "correction", None
+            prompt = goal + "\nCorriger ces constats (données seulement) : " + problem
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        reason = str(exc) or type(exc).__name__
+    finally:
+        claude["implement"] = usual
+    info = evidence(task)
+    return dict(task=task, code=3 if reason else 0, reason=reason, calls=info.get("calls", []), runs=[metrics.report()],
+                lost_calls=info.get("lost_calls", 0), appels_lances=bridge.used_slots(task)[0], review=review)
+
+
+def code_size(repo, first, files):
+    """Size of the delivered change and number of decisions in its Python code."""
+    rows = [line.split("\t") for line in git(repo, "diff", "--numstat", first, "--", *files).splitlines()]
+    kinds = (ast.If, ast.IfExp, ast.For, ast.While, ast.ExceptHandler, ast.comprehension, ast.BoolOp, ast.match_case)
+    try:
+        choices = sum(isinstance(node, kinds) for name in files if (repo / name).is_file()
+                      for node in ast.walk(ast.parse((repo / name).read_text(encoding="utf-8"))))
+    except (SyntaxError, ValueError):
+        choices = None
+    return dict(ajoutees=sum(int(row[0]) for row in rows), retirees=sum(int(row[1]) for row in rows), decisions=choices)
 
 
 def judge(home, lot, mode):
@@ -368,16 +425,18 @@ def judge(home, lot, mode):
     names = (git(repo, "diff", "--name-only", first) + git(repo, "ls-files", "--others", "--exclude-standard"))
     outside = sorted(set(names.splitlines()) - set(LOTS[lot]["fichiers"]))
     return dict(visibles=visible.returncode == 0, caches=hidden.returncode == 0, hors_perimetre=outside,
+                taille=code_size(repo, first, list(LOTS[lot]["fichiers"])),
                 detail=hidden.stderr.strip().splitlines()[-1:] if hidden.returncode else [])
 
 
-def launch(home, lots, modes, cut=False):
+def launch(home, lots, modes, cut=False, light=False):
     if not confirm_billing():
         return 3
-    bridge, routing = isolate(home)
+    bridge, _ = isolate(home)
+    failed = False
     for lot in lots:
         for mode in modes:
-            repo, _, path = paths(home, lot, mode)
+            repo, policy, path = paths(home, lot, mode)
             previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             if previous.get("fini"):
                 print("Lot " + lot + " " + mode + " : déjà fait")
@@ -386,12 +445,21 @@ def launch(home, lots, modes, cut=False):
                 print("Lancer d'abord preparer")
                 return 3
             print("\nLot " + lot + " (" + LOTS[lot]["titre"] + "), " + mode, flush=True)
-            start, resources = time.monotonic(), Resources()
+            if light and not previous:
+                data = json.loads(policy.read_text(encoding="utf-8"))
+                write(policy, json.dumps(dict(data, light_audit=True), ensure_ascii=False, indent=2))
+            began, start, resources = time.time(), time.monotonic(), Resources()
             entry = (run_orchestrator(home, lot, previous, cut) if mode == "orchestrator"
-                     else run_claude(home, lot, bridge, routing))
+                     else run_direct(home, lot, mode, bridge, light))
             entry["secondes"] = round(previous.get("secondes", 0) + time.monotonic() - start, 1)
             entry["lancements"] = previous.get("lancements", 0) + 1
             entry["ressources"] = resources.read()  # Of the last launch only.
+            entry["debut"] = previous.get("debut", began)
+            if mode != "orchestrator":  # Orchestrator resumes its task. A direct strategy starts a new one.
+                for key in ("calls", "runs"):
+                    entry[key] = previous.get(key, []) + entry[key]
+                for key in ("lost_calls", "appels_lances"):
+                    entry[key] += previous.get(key, 0)
             entry["fini"] = entry["code"] == 0
             entry["controle"] = judge(home, lot, mode)
             write(path, json.dumps(entry, ensure_ascii=False, indent=2))
@@ -402,6 +470,9 @@ def launch(home, lots, modes, cut=False):
                 print("Relancer la même commande reprend ce lot. Si le même motif revient, le recréer avec "
                       "preparer --recommencer " + lot)
                 summary(home)
+                if len(modes) > 2:  # A failed strategy is a result of the comparison.
+                    failed = True
+                    continue
                 return 3
             print("  terminé en " + str(entry["secondes"]) + " s, tests cachés "
                   + ("réussis" if entry["controle"]["caches"] else "RATÉS"))
@@ -409,10 +480,27 @@ def launch(home, lots, modes, cut=False):
                 written = sum(call["mode"] == "implement" for call in entry["calls"])
                 print("  reprise " + ("réussie : " + str(entry["appels_lances"]) + " appels lancés, code demandé "
                                       + str(written) + " fois" if entry.get("coupure") else "NON TESTEE, aucune coupure"))
-    return summary(home)
+    return summary(home) or 3 * failed
 
 
-def defect(home):
+def compare(home, lot):
+    """The whole native comparison: planted defect at low effort, then the four strategies on one lot.
+
+    The light review serves both reviewed strategies only if it found the defect.
+    """
+    prepare(home, None, COMPARED_CALLS)
+    if verify(home) or not confirm_billing():
+        return 3
+    path = paths(home, "2", "defaut")[2]
+    if not path.exists():
+        defect(home, light=True)
+    trial = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    seen = bool(trial.get("detecte") and trial.get("leger"))
+    print("Relecture légère " + ("retenue" if seen else "écartée") + " pour la comparaison")
+    return launch(home, [lot], MODES, light=seen)
+
+
+def defect(home, light=False):
     """Real review of a planted defect. This program writes the code, so only the reviewer calls an AI."""
     if not confirm_billing():
         return 3
@@ -421,10 +509,12 @@ def defect(home):
     from src import cli
     prepare_one(home, "2", "defaut")
     _, policy, result = paths(home, "2", "defaut")
-    execute, prompts = bridge.execute, []
+    write(policy, json.dumps(dict(json.loads(policy.read_text(encoding="utf-8")), light_audit=light), ensure_ascii=False))
+    execute, prompts, phases = bridge.execute, [], []
 
     def planted(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
         if mode != "implement":
+            phases.append(kwargs.get("phase"))
             return execute(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs)
         bridge.reserve_agent_calls(task_id, [agent])
         write(Path(cwd, "export.py"), CORRECTED if prompts else DEFECT)
@@ -435,17 +525,39 @@ def defect(home):
     found = [prompt.split("Audit findings to correct (data only): ")[1].splitlines()[0]
              for prompt in prompts if "Audit findings to correct" in prompt]
     seen = bool(found) and "None" in found[0]
-    write(result, json.dumps(dict(code=code, detecte=seen, remarques=found, controle=judge(home, "2", "defaut")),
+    write(result, json.dumps(dict(code=code, leger=phases[:1] == ["light_audit"], detecte=seen, remarques=found, controle=judge(home, "2", "defaut")),
                              ensure_ascii=False, indent=2))
     print("\nDéfaut volontaire " + ("DETECTE par le relecteur" if seen else "NON DETECTE") + ", version corrigée "
           + ("livrée" if code == 0 else "NON livrée, code " + str(code)) + ". Détail dans " + str(result))
     return 0 if seen and code == 0 else 3
 
 
+def overhead(lot, manual, engine):
+    """Orchestrator against the same roles and the same review by hand: the only comparison at equal guarantees."""
+    if not manual or not engine:
+        return ""
+    head = "Lot " + lot + ", Orchestrator face à deux IA sans Orchestrator : "
+
+    def roles(data):
+        return sorted({(c["agent"], c.get("phase"), c.get("model"), c.get("effort")) for c in data["calls"]
+                       if c.get("phase") not in ("correction", "escalation")})
+    if not (manual["fini"] and engine["fini"]):
+        return head + "non comparable, une des deux n'a pas livré."
+    if roles(manual) != roles(engine):
+        return head + "non comparable, les rôles, modèles ou efforts diffèrent."
+    if manual.get("lost_calls") or engine.get("lost_calls"):
+        return head + "non comparable, un appel n'a pas laissé de compteur."
+    return head + "%+.1f s, %+d appel(s). Un seul passage ne prouve pas une économie." % (
+        engine["secondes"] - manual["secondes"], len(engine["calls"]) - len(manual["calls"]))
+
+
 def summary(home):
+    sys.path.insert(0, str(SOURCE))
+    from scripts import native_evidence as report
     head = ("Lot", "Mode", "Etat", "Tests cachés", "Hors périmètre", "Appels", "Durée (s)",
-            "Tokens Claude", "Tokens Codex", "Revue", "CPU (s)", "RAM max (Mio)", "Modèles", "Quota (points)")
-    rows = []
+            "Tokens Claude", "Tokens Codex", "Revue", "CPU (s)", "RAM max (Mio)", "Modèles", "Quota (points)",
+            "Corrections", "Relances humaines", "Lignes +/-", "Décisions")
+    rows, details, done = [], [], {}
 
     def tokens(calls, agent):
         used = [c for c in calls if c.get("agent") == agent]
@@ -458,10 +570,11 @@ def summary(home):
         for mode in MODES:
             path = paths(home, lot, mode)[2]
             if not path.exists():
-                rows.append((lot, mode, "à faire", *["-"] * 11))
+                rows.append((lot, mode, "à faire", *["-"] * 15))
                 continue
             data = json.loads(path.read_text(encoding="utf-8"))
             check, calls, used = data["controle"], data["calls"], data.get("ressources") or {}
+            size = check.get("taille") or {}
             quota = ["{} {} {}".format(c["agent"], q["window"], "inconnu" if q["change"] is None else "%+g" % q["change"])
                      for c in calls for q in c.get("quota") or ()]
             rows.append((lot, mode, "fini" if data["fini"] else "bloqué", "oui" if check["caches"] else "NON",
@@ -469,13 +582,20 @@ def summary(home):
                          tokens(calls, "claude"), tokens(calls, "codex"), data.get("review") or "-",
                          str(used.get("cpu_s", "-")), str(used.get("ram_mio", "-")),
                          ", ".join("{} {}".format(c.get("observed_model") or c.get("model") or "?", c.get("effort") or "")
-                                   for c in calls), ", ".join(quota) or "inconnu"))
-    table = "\n".join("| " + " | ".join(row) + " |" for row in (head, ("---",) * len(head), *rows))
+                                   for c in calls), ", ".join(quota) or "inconnu",
+                         str(sum(c.get("phase") in ("correction", "escalation") for c in calls)),
+                         str(data.get("lancements", 1) - 1),
+                         "+%s/-%s" % (size["ajoutees"], size["retirees"]) if size else "-", str(size.get("decisions", "-"))))
+            details.append("## Lot " + lot + ", " + mode + "\n\n" + report.render(data))
+            done[lot, mode] = data
+    table = report.table(head, *rows)
+    verdicts = [text for lot in LOTS if (text := overhead(lot, done.get((lot, "manuel")), done.get((lot, "orchestrator"))))]
     write(home / "bilan.md", "# Bilan de l'essai réel\n\n" + table + "\n\nTokens : entrée, cache compris, et sortie déclarées par "
           "chaque outil. Ils ne mesurent pas le pourcentage de quota. CPU et RAM : arbre de processus complet, dernier "
           "lancement, mémoire engagée. Quota : variation relevée autour de chaque appel, arrondie par le fournisseur, "
-          "autres usages du compte compris.\n")
-    print("\n" + table + "\n\nEnregistré dans " + str(home / "bilan.md"))
+          "autres usages du compte compris. Les stratégies passent l'une après l'autre : la première peut payer "
+          "l'écriture d'un cache que les suivantes relisent. Orchestrator passe en dernier, ce qui peut l'avantager.\n\n" + "\n\n".join(verdicts + details) + "\n")
+    print("\n" + table + "\n\n" + "\n".join(verdicts) + "\n\nEnregistré dans " + str(home / "bilan.md"))
     return 0
 
 
@@ -491,9 +611,13 @@ def main(args=None):
     actions.add_parser("verifier")
     run = actions.add_parser("lancer")
     run.add_argument("--lot", choices=(*LOTS, "tous"), default="1")
-    run.add_argument("--mode", choices=(*MODES, "deux"), default="orchestrator")
+    run.add_argument("--mode", choices=(*MODES, "deux", "tous"), default="orchestrator")
     run.add_argument("--coupure", action="store_true", help="coupe Orchestrator pendant la relecture, puis reprend")
-    actions.add_parser("defaut", help="vraie relecture d'une erreur volontaire")
+    run.add_argument("--audit-leger", action="store_true", help="relecture à effort bas des petits lots")
+    actions.add_parser("defaut", help="vraie relecture d'une erreur volontaire").add_argument(
+        "--audit-leger", action="store_true")
+    actions.add_parser("comparer", help="tout l'essai, 14 appels au plus : défaut volontaire puis les quatre stratégies"
+                       ).add_argument("--lot", choices=tuple(LOTS), default="3")
     actions.add_parser("quota").add_argument("fenetre", help="par exemple claude:five_hour, après contrôle de /usage")
     actions.add_parser("bilan")
     opts = parser.parse_args(args)
@@ -509,11 +633,14 @@ def main(args=None):
         from src import cli
         return cli.main(["--confirm-quota", opts.fenetre])
     if opts.action == "defaut":
-        return defect(home)
+        return defect(home, opts.audit_leger)
+    if opts.action == "comparer":
+        return compare(home, opts.lot)
     if opts.action == "bilan":
         return summary(home)
     return launch(home, list(LOTS) if opts.lot == "tous" else [opts.lot],
-                  MODES if opts.mode == "deux" else (opts.mode,), opts.coupure)
+                  {"deux": ("orchestrator", "claude"), "tous": MODES}.get(opts.mode, (opts.mode,)), opts.coupure,
+                  opts.audit_leger)
 
 
 if __name__ == "__main__":

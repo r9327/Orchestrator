@@ -8,7 +8,7 @@ import time
 import subprocess
 
 from . import agent_orchestrator as bridge
-from . import quota_sources, quota_state
+from . import metrics, quota_sources, quota_state
 
 AGENTS = ("codex", "claude")
 FRESH_SECONDS = 300
@@ -72,7 +72,8 @@ def preflight(agent):
         if files and files == known and time.monotonic() < until:
             _LOGINS[agent] = known, until
             return "ready"
-        code, output, _ = bridge.run_local([binary, *args], None, 10, None, None)
+        with metrics.span("login"):
+            code, output, _ = bridge.run_local([binary, *args], None, 10, None, None)
         if code:
             reason = classify(output)
             return reason if reason != "cli" else "auth"

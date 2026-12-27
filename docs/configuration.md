@@ -45,7 +45,7 @@ A profile can also hold `phases`. Each phase lists, for each agent, its approved
 }}}}
 ```
 
-The phases are `plan`, `implement`, `complex`, `correction`, `escalation`, `audit` and `critical_audit`. The built-in `economical` profile fills them with low and medium efforts. The controller uses it unless the policy sets `profile`, or `config.json` sets a default profile other than `native` or any preferred model. Direct MCP calls keep the default profile.
+The phases are `plan`, `implement`, `complex`, `correction`, `escalation`, `audit`, `light_audit` and `critical_audit`. The built-in `economical` profile fills them with low and medium efforts. The controller uses it unless the policy sets `profile`, or `config.json` sets a default profile other than `native` or any preferred model. Direct MCP calls keep the default profile.
 
 These fields of the trusted policy control the choice. No model classifies the work:
 
@@ -54,6 +54,7 @@ These fields of the trusted policy control the choice. No model classifies the w
 | `profile` | Name of the profile to use |
 | `complex` | `true` uses the `complex` phase and a separate plan |
 | `critical` | `true` uses the `critical_audit` phase |
+| `light_audit` | `true` lets the `light_audit` phase, low effort first, review a small ordinary change. `false` by default: its quality has not been checked with a real provider |
 | `escalate` | `true` allows one stronger attempt when a correction leaves the same failure. The task then stops with an explanation. All refused audits count as one failure |
 | `efforts` | Allowed efforts, `["low", "medium"]` by default. Add `"high"` or more to permit it |
 
@@ -349,14 +350,20 @@ The controller replaces the old ACCEPT reply with a structured read-only review
 of the validated tree, original goal and local evidence. It requires separate
 findings on objective, compliance, regressions, dead code, duplication,
 complexity and performance. The reviewer receives the changed files, up to 20
-related files and the diff when it is under 12,000 characters. A malformed response
+related files and the diff when it is under 12,000 characters. When the changed
+files are small, the diff shows them whole. Small rule and related files are sent as
+text too, 12,000 bytes in all, never a file that could hold a secret. The reviewer
+can still open any other file. A malformed response
 repeats only the audit, once per run, then blocks delivery. A negative
 audit goes back to the same task for correction, validation and a fresh audit.
 Its findings are saved with the verdict, so a resumed task receives them without
 repeating the audit.
 PASS requires each of the seven areas to name a repository file or a check that
 passed, and at least one to name a changed file. An area marked NOT_RUN prevents
-approval. The receipt is bound to the tree, the checks, the reviewer that was
+approval. A light review keeps the same seven areas and the same receipt. It needs
+`light_audit`, at most three text files and 60 changed lines, one batch and no
+publication, and it never judges a complex or critical task, a sensitive subject,
+a correction, or a tree whose first review was unusable. The receipt is bound to the tree, the checks, the reviewer that was
 called and its independence from every author.
 The existing task budget applies. A red audit followed by a successful repair
 normally requires five calls including planning. Set max_task_calls accordingly

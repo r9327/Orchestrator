@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 
-from . import agent_orchestrator as bridge
+from . import agent_orchestrator as bridge, metrics
 
 
 READ_TIMEOUT = 10
@@ -311,6 +311,7 @@ def read_subscription(proc, inbox, request, deadline):
     return account
 
 
+@metrics.span("quota")
 def read_codex():
     """Return the active subscription key, observed windows and verified bucket IDs."""
     observed = time.time()

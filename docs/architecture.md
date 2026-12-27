@@ -14,6 +14,7 @@ MCP bridge also supports configured providers.
 | agent_orchestrator.developer_lock / snapshot / finish_task | One writer per Git repository, worktree/base/scope checks, exact-tree integration |
 | validation.context / freeze / run | Applicable rules, local location of a request, policy checks and deterministic project commands |
 | capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
+| metrics | Own time of each local operation, CPU and memory of the engine and its commands, activity seen in Claude events. Names and numbers only, one row per run in the same database |
 | routing | Subscription preflight, observed availability, role selection between batches |
 | controller | Plan when needed, worker, checks, seven-area audit, corrections and authorized publication |
 | cli / Orchestrator.ps1 | Host configuration, prompt, resume, status and installation relay |

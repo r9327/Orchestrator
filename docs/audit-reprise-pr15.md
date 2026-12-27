@@ -480,7 +480,7 @@ Comparer les appels, la durée, les tokens séparés, les fenêtres avant et apr
 | F01 : une revalidation interrompue bloquait la reprise si l'environnement revenait à l'état initial | Seule une validation encore valide est réutilisée. Sinon les tests locaux sont relancés, sans appel IA de développement | `test_controller` : `interrupted_revalidation_resumes_when_the_environment_is_back` |
 | F02 : le verrou visait l'ancien dépôt après `git worktree repair` | Le chemin n'est plus gardé en mémoire pour un worktree lié | `test_lock` : `lock_follows_a_repaired_worktree` |
 
-Ces deux corrections n'ont pas encore été contre-vérifiées.
+Ces deux corrections ont été validées depuis.
 
 ### Non démontré
 
@@ -490,3 +490,56 @@ Ces deux corrections n'ont pas encore été contre-vérifiées.
 - Gros projet, publication, lots multiples et demandes sans chemin avec de vraies IA.
 - Économie face à Claude seul. Les deux comparaisons réelles sont défavorables.
 - Codex n'indique pas quel modèle a répondu.
+
+## 10. Métrologie et comparatif
+
+Aucun appel à une vraie IA dans ce lot. Les faits réels ci-dessous viennent des journaux du 27 décembre 2026.
+
+### Ce que les anciens essais démontrent
+
+| Fait | Preuve |
+|---|---|
+| La relecture domine la durée | 37,4 s sur 58,0 s au lot 3, contre 15,6 s de développement et environ 5 s de travail local |
+| Chaque étape de Claude renvoie son contexte | 7 étapes, premier contexte de 16 701 tokens |
+| Le comparatif défavorisait Claude seul | 3 refus de permission sur la commande de test, qu'il avait pourtant reçue |
+| Claude donne ses tokens de raisonnement | 431 dans le journal, affichés « inconnu » par un défaut de lecture |
+| Git fait presque tout le travail local | 46 commandes, 2,9 s sur 3,1 s, sur un lot simulé |
+
+Hypothèse : le relecteur Codex a fait environ 6 allers-retours pour lire de très petits fichiers. Codex n'expose pas ses étapes.
+
+### Ce qui change
+
+- **Mesures** : chaque appel garde sa durée, son premier signe, la taille de la demande, les étapes, les outils utilisés et les fichiers lus ou relus. Chaque exécution garde ses opérations locales, son CPU et sa mémoire. Ni contenu, ni chemin. Une valeur absente reste UNKNOWN.
+- **Bilan** : phases, opérations locales et recommandations, calculés sans IA. Chaque recommandation donne cause, preuve, priorité, gain, risque et action.
+- **Relecture** : les petits fichiers sont fournis d'emblée, pour éviter des allers-retours.
+- **`light_audit`** : relecture à effort bas des petits changements ordinaires. Désactivée par défaut.
+- **Comparatif** : quatre stratégies, dont Claude et Codex avec la même relecture mais sans Orchestrator. Claude seul peut maintenant lancer ses tests.
+
+### Avant et après, IA simulées, Windows
+
+| Mesure | `e78c4d0` | Maintenant |
+|---|---:|---:|
+| Durée locale, médiane de 3, lot simple | 3 077 ms | 3 017 ms |
+| Durée locale, médiane de 3, lot complexe | 3 219 ms | 3 006 ms |
+| Commandes Git / appels | 46 / 2 | 46 / 2 |
+| Caractères transmis, lot simple | 10 874 | 11 080 |
+| Mémoire maximale, médiane, lot simple | 35,4 Mio | 36,6 Mio |
+| `src` : lignes / fonctions / décisions | 4 657 / 266 / 1 664 | 4 927 / 285 / 1 732 |
+
+Les écarts de durée sont dans le bruit. Aucun gain n'est démontré : la relecture reçoit un peu plus de texte pour faire moins d'étapes, et seul un essai réel peut dire si le total baisse. Le moteur a grossi de 270 lignes.
+
+### Essai réel à autoriser
+
+```powershell
+python scripts/essai_reel.py --dossier D:\claude\orchestrator-comparatif-v1 comparer
+```
+
+Au plus 14 appels : 4 pour le défaut volontaire, 1 pour chaque IA seule, 4 pour chaque stratégie avec relecture. Environ 8 si rien n'est refusé. Relancer la commande reprend les stratégies non terminées, avec de nouveaux appels.
+
+### Limites du comparatif
+
+- Un seul passage sur un petit lot ne prouve pas une économie.
+- Les stratégies passent dans un ordre fixe, Orchestrator en dernier : il peut profiter du cache des précédentes.
+- Les quotas sont arrondis au point. Les tokens ne mesurent pas le quota.
+- La stratégie sans Orchestrator est enchaînée par le script : elle ne compte pas le temps d'une personne.
+- Codex n'indique ni le modèle qui a répondu, ni ses étapes, ni les fichiers lus.

@@ -25,6 +25,8 @@ if __name__ == "__main__":
     from src.agent_orchestrator import main
     sys.exit(main())
 
+from . import metrics
+
 HOME = os.path.realpath(os.path.expanduser("~"))
 MAX_TASK = 20000
 MAX_OUTPUT = 18000
@@ -75,6 +77,7 @@ ECONOMICAL = {
         "correction": {"codex": [["gpt-6.2-sol", "low"]], "claude": [["sonnet", "low"]]},
         "escalation": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["opus", "medium"]]},
         "audit": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["sonnet", "medium"]]},
+        "light_audit": {"codex": [["gpt-6.2-sol", "low"], ["gpt-6.2-sol", "medium"]], "claude": [["sonnet", "low"], ["sonnet", "medium"]]},
         "critical_audit": {"codex": [["gpt-6.3-astra", "low"], ["gpt-6.2-sol", "high"]], "claude": [["opus", "medium"]]},
     },
 }
@@ -256,9 +259,11 @@ def required_session_id(args):
         raise ValueError("session_id is required; create one identifier for this chat and reuse it for all agent calls")
     return resolve_task_id(args["session_id"])
 
+@contextlib.contextmanager
 def open_db(path=None):
     """Открывает SQLite-соединение с гарантированным закрытием после выхода из контекста."""
-    return contextlib.closing(sqlite3.connect(path or USAGE_DB, timeout=10))
+    with metrics.span("sqlite"), contextlib.closing(sqlite3.connect(path or USAGE_DB, timeout=10)) as database:
+        yield database
 
 
 @contextlib.contextmanager
@@ -369,6 +374,13 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
             ON CONFLICT(attempt_id) DO UPDATE SET diff_hash=excluded.diff_hash,
             acceptance_status=excluded.acceptance_status, acceptance_json=excluded.acceptance_json""".format(
                 ", ".join(record), ", :".join(record)), record)
+
+
+def save_run(task_id, costs):
+    """Keep the local costs of one run. A run that was killed leaves no row."""
+    with transaction() as database:
+        database.execute("CREATE TABLE IF NOT EXISTS runs (task_id TEXT NOT NULL, data TEXT NOT NULL)")
+        database.execute("INSERT INTO runs VALUES (?, ?)", (task_id, json.dumps(costs)))
 
 
 def record_outcome(args, path=None):
@@ -631,6 +643,7 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
     return code, readers[0][2](), readers[1][2]() if separate else ""
 
 
+@metrics.span("tests")
 def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_event=None):
     """Запускает команды приёмки по порядку в workdir до первой неудачи.
 
@@ -736,10 +749,10 @@ def normalized_usage(value):
             if isinstance(candidate, (int, float)) and not isinstance(candidate, bool) and candidate >= 0:
                 normalized[target] = int(candidate)
                 break
-    cache = value.get("cache")
-    if isinstance(cache, dict):
-        for key, target in (("read", "cached_input_tokens"), ("write", "cache_write_tokens")):
-            candidate = cache.get(key)
+    for group, key, target in (("cache", "read", "cached_input_tokens"), ("cache", "write", "cache_write_tokens"),
+                               ("output_tokens_details", "thinking_tokens", "reasoning_tokens")):
+        if isinstance(value.get(group), dict):
+            candidate = value[group].get(key)
             if isinstance(candidate, (int, float)) and not isinstance(candidate, bool) and candidate >= 0:
                 normalized[target] = int(candidate)
     return normalized or None
@@ -820,6 +833,7 @@ def unregister_child(request_id, pid):
         ACTIVE_CHILD_GROUPS.discard(pid)
         job = WINDOWS_JOBS.pop(pid, None)
         if job:
+            metrics.child(*job.usage())
             job.close()
         children = ACTIVE_CHILDREN_BY_REQUEST.get(request_id, set())
         children.discard(pid)
@@ -1027,6 +1041,8 @@ class EventStream:
         self.recent = deque()
         self.kept = {}
         self.models = set()
+        self.activity = metrics.Activity()
+        self.started, self.first_event_s = time.monotonic(), None
 
     def feed(self, chunk):
         with self.lock:
@@ -1053,6 +1069,9 @@ class EventStream:
         except (ValueError, RecursionError):
             return
         self.count += 1
+        if self.first_event_s is None:
+            self.first_event_s = round(time.monotonic() - self.started, 3)
+        self.activity.add(event)
         self.models.update(answering_models(event))
         self.recent.append((self.count, len(raw), event))
         self.size += len(raw)
@@ -1214,7 +1233,8 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     clean = dict(env={k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_EFFORT_LEVEL"}) if (
         effort and "CLAUDE_CODE_EFFORT_LEVEL" in os.environ) else {}
     try:
-        code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe, **clean)
+        with metrics.span("provider"):
+            code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe, **clean)
         if (code, output) == (130, CANCELLED):
             if reserve or admitted:
                 release_agent_call(task_id, agent)
@@ -1245,6 +1265,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
                                          substituted=bool(other))
     details = dict(phase=phase or mode, choice=options.index(option) + 1, substitute=other, **call_facts(events, model, effort),
+                   prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
         session = observed_session(agent, output, events) or checkpoint.get("session")
@@ -1264,6 +1285,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     return code, output[-MAX_OUTPUT:], timed_out, usage, saved
 
 
+@metrics.span("git")
 def git(path, *args, request_id=None, cancel_event=None):
     code, stdout, stderr = run_local(["git", "-C", path, *args], None, 30,
                                      request_id, cancel_event, separate=True)
@@ -1658,6 +1680,7 @@ def environment_key(policy, packages=None):
                         tools_key(approved_commands(json.loads(policy)), packages)])
 
 
+@metrics.span("fingerprints")
 def proof_inputs(worktree, policy):
     """Everything outside the Git tree that a validation depends on, in one observation."""
     packages = functools.cache(python_packages)
@@ -1746,6 +1769,7 @@ def cleanup_locked(root, state):
     git(root, "worktree", "remove", path)
 
 
+@metrics.span("worktree")
 def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous, origin):
     """Create the worktree of a new task, or find the saved one. The caller checks its branch and content."""
     if previous:
@@ -1784,6 +1808,7 @@ def changed_files(run_git, worktree, base):
     return run_git(worktree, "diff", "--no-renames", "--name-only", "-z", base, "--").split("\0")[:-1]
 
 
+@metrics.span("validation")
 def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate, request_id=None, cancel_event=None):
     """Run the approved commands and checks on the saved tree, without any provider call.
 

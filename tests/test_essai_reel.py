@@ -63,8 +63,11 @@ class RealTrial(unittest.TestCase):
                 repo = essai.paths(self.home, lot, "claude")[0]
                 for name in spec["fichiers"]:
                     essai.write(repo / name, SOLUTIONS[name])
-                self.assertEqual(essai.judge(self.home, lot, "claude"),
-                                 dict(visibles=True, caches=True, hors_perimetre=[], detail=[]))
+                after = essai.judge(self.home, lot, "claude")
+                size = after.pop("taille")
+                self.assertEqual(after, dict(visibles=True, caches=True, hors_perimetre=[], detail=[]))
+                self.assertGreater(size["ajoutees"], 0)
+                self.assertIsNotNone(size["decisions"])
                 essai.write(repo / "autre.py", "")
                 self.assertEqual(essai.judge(self.home, lot, "claude")["hors_perimetre"], ["autre.py"])
 
@@ -75,7 +78,7 @@ class RealTrial(unittest.TestCase):
             essai.prepare(self.home, "1")
         self.assertFalse(essai.paths(self.home, "1", "claude")[2].exists())
         self.assertTrue(essai.paths(self.home, "2", "claude")[2].exists())
-        self.assertEqual(len(list((self.home / "archives").iterdir())), 2)
+        self.assertEqual(len(list((self.home / "archives").iterdir())), len(essai.MODES))
 
     def test_launch_needs_a_person_at_a_terminal(self):
         with patch.object(essai, "isolate") as isolate, patch.object(essai.sys, "stdin") as stdin, \
@@ -92,7 +95,7 @@ class RealTrial(unittest.TestCase):
     def test_planted_defect_is_reported_only_when_the_reviewer_finds_it(self):
         from test_routing import NO_CREDITS
         from src import agent_orchestrator as bridge, controller, routing
-        for strict, code in ((True, 0), (False, 3)):
+        for strict, code, light in ((True, 0, True), (False, 3, False)):
             seen = []
 
             def reviewer(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
@@ -111,11 +114,12 @@ class RealTrial(unittest.TestCase):
                     patch.object(routing, "preflight", return_value="ready"), \
                     patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
                     patch.object(bridge, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(essai.defect(self.home), code)
+                self.assertEqual(essai.defect(self.home, light), code)
             result = json.loads(essai.paths(self.home, "2", "defaut")[2].read_text(encoding="utf-8"))
             self.assertEqual((result["detecte"], result["controle"]["visibles"], result["controle"]["caches"]),
                              (strict, True, strict))
             self.assertEqual(seen, [True, False] if strict else [False])
+            self.assertIs(result["leger"], light)  # Observed on the call, not copied from the request.
 
     def test_cut_review_resumes_without_asking_for_the_code_again(self):
         from src import agent_orchestrator as bridge
@@ -160,18 +164,105 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
         self.assertIn("COUPURE", out.getvalue())
         self.assertTrue(essai.judge(self.home, "3", "orchestrator")["caches"])
 
-    def test_direct_call_uses_the_same_economical_choice(self):
+    def direct(self, mode, answers, light=False):
+        """Run one strategy with scripted providers. Return its entry and the launched commands."""
+        from test_routing import NO_CREDITS
         from src import agent_orchestrator as bridge, routing
-        events = [dict(type="system", subtype="init", model="claude-sonnet-5-6", plugins=[], apiKeySource="none"),
-                  dict(type="result", subtype="success", result="ok", usage=dict(input_tokens=3, output_tokens=4))]
+        launched, local = [], bridge.run_local
+
+        def provider(argv, cwd, *args, observe=None, **kwargs):
+            if argv[0] != "cli":
+                return local(argv, cwd, *args, observe=observe, **kwargs)
+            launched.append(argv)
+            output = "\n".join(map(json.dumps, answers.pop(0)(Path(cwd), argv[-1]))) + "\n"
+            observe(output.encode())
+            return 0, output, ""
         with patch.object(bridge, "USAGE_DB", str(self.home / "u.db")), patch.object(bridge, "agent_binary", return_value="cli"), \
-                patch.object(routing, "preflight", return_value="ready"), \
-                patch.object(bridge, "run_local", return_value=(0, "\n".join(map(json.dumps, events)), "")) as run:
-            [call] = essai.run_claude(self.home, "1", bridge, routing)["calls"]
-        argv = run.call_args.args[0]
+                patch.object(routing, "preflight", return_value="ready"), patch.object(bridge, "MAX_SESSION_AGENT_CALLS", 6), \
+                patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
+                patch.object(bridge, "run_local", side_effect=provider), patch.dict(essai.os.environ):
+            return essai.run_direct(self.home, "3", mode, bridge, light), launched
+
+    @staticmethod
+    def writer(**files):
+        def answer(repo, prompt):
+            for name, text in (files or {"duree": SOLUTIONS["duree.py"], "rapport": SOLUTIONS["rapport.py"]}).items():
+                essai.write(repo / (name + ".py"), text)
+            return [dict(type="system", subtype="init", model="claude-sonnet-5-6", session_id="s", plugins=[]),
+                    dict(type="result", subtype="success", session_id="s", result="ok", usage=dict(input_tokens=3, output_tokens=4))]
+        return answer
+
+    @staticmethod
+    def reviewer(issue=""):
+        def answer(repo, prompt):
+            from src import controller
+            tree = json.loads(prompt.split("\n", 1)[1])["tree"]
+            text = json.dumps(dict(tree=tree, status="FAIL" if issue else "PASS", findings=issue,
+                                   evidence={area: "duree.py checked for " + area for area in controller.AUDIT_AREAS}))
+            return [dict(type="item.completed", item=dict(type="agent_message", text=text)),
+                    dict(type="turn.completed", usage=dict(input_tokens=9, cached_input_tokens=5, output_tokens=1))]
+        return answer
+
+    def test_direct_call_uses_the_same_economical_choice(self):
+        entry, [argv] = self.direct("claude", [self.writer()])
         self.assertEqual(argv[argv.index("--model") + 1:][:3], ["sonnet", "--effort", "medium"])
-        self.assertEqual(argv[-3:-1], ["--allowedTools=Bash(python:*)", "--"])
-        self.assertEqual((call["observed_model"], call["loaded"], call["input_tokens"]), ("claude-sonnet-5-6", {"plugins": 0}, 3))
+        self.assertIn("--allowedTools=Bash(python:*),PowerShell(python:*)", argv)
+        [call] = entry["calls"]
+        self.assertEqual((entry["code"], call["observed_model"], call["loaded"], call["input_tokens"]),
+                         (0, "claude-sonnet-5-6", {"plugins": 0}, 3))
+        self.assertIn("provider", entry["runs"][0]["spans"])
+
+    def test_reviewed_strategy_gives_the_same_audit_contract_without_the_engine(self):
+        entry, launched = self.direct("manuel", [self.writer(), self.reviewer()])
+        self.assertEqual((entry["code"], entry["review"], [c["phase"] for c in entry["calls"]]),
+                         (0, "independent", ["implement", "audit"]))
+        self.assertFalse([part for part in launched[0] if part.startswith("--allowedTools=")])
+        self.assertTrue(launched[1][-1].startswith("Read-only technical audit. Inspect the supplied diff"))
+        self.assertTrue(essai.judge(self.home, "3", "manuel")["caches"])
+
+    def test_reviewed_strategy_pays_for_its_corrections(self):
+        wrong = self.writer(duree=SOLUTIONS["duree.py"].replace("> 59", "> 99"), rapport=SOLUTIONS["rapport.py"])
+        entry, launched = self.direct("manuel", [wrong, self.reviewer("duree.py : 1h60 accepté"), self.writer(),
+                                                 self.reviewer()], light=True)
+        self.assertEqual([c["phase"] for c in entry["calls"]], ["implement", "light_audit", "correction", "audit"])
+        self.assertIn("1h60 accepté", launched[2][-1])
+        self.assertIn("--resume", launched[2])
+        self.assertEqual((entry["code"], entry["appels_lances"]), (0, 4))
+
+    def test_reviewed_strategy_stops_at_the_budget(self):
+        entry, launched = self.direct("manuel", [self.writer(duree="x = 1\n") for _ in range(9)])
+        self.assertEqual((entry["code"], len(launched)), (3, 6))
+        self.assertIn("6/6", entry["reason"])
+
+    def test_overhead_needs_the_same_roles_and_two_deliveries(self):
+        def data(seconds, effort="medium", **more):
+            return dict(dict(fini=True, secondes=seconds, calls=[dict(agent="codex", phase="audit", model="m", effort=effort)]), **more)
+        self.assertIn("+3.0 s, +0 appel(s)", essai.overhead("3", data(50), data(53)))
+        for other in (data(53, "low"), data(53, fini=False), data(53, lost_calls=1)):
+            self.assertIn("non comparable", essai.overhead("3", data(50), other))
+        self.assertEqual(essai.overhead("3", None, data(1)), "")
+
+    def test_compare_uses_the_light_review_only_after_it_found_the_defect(self):
+        for seen, used in ((True, True), (True, False), (False, True)):
+            def planted(home, light):
+                self.assertTrue(light)
+                essai.write(essai.paths(home, "2", "defaut")[2], json.dumps(dict(detecte=seen, leger=used)))
+            with patch.object(essai, "verify", return_value=0), patch.object(essai, "confirm_billing", return_value=True), \
+                    patch.object(essai, "defect", side_effect=planted), patch.object(essai, "launch", return_value=0) as launch, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(essai.compare(self.home, "3"), 0)
+            launch.assert_called_once_with(self.home, ["3"], essai.MODES, light=seen and used)
+            essai.paths(self.home, "2", "defaut")[2].unlink()
+        limit = json.loads((self.home / "config/agent-orchestrator/config.json").read_text(encoding="utf-8"))
+        self.assertEqual(limit, {"max_task_calls": 4})
+
+    def test_compare_never_starts_without_a_person(self):
+        with patch.object(essai, "verify", return_value=0), patch.object(essai, "confirm_billing", return_value=False), \
+                patch.object(essai, "defect") as defect, patch.object(essai, "launch") as launch, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(essai.compare(self.home, "3"), 3)
+        defect.assert_not_called()
+        launch.assert_not_called()
 
     @unittest.skipUnless(essai.os.name == "nt", "Windows job objects")
     def test_resources_include_child_processes(self):

@@ -72,7 +72,9 @@ def main(args=None):
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
     from . import agent_orchestrator as bridge
-    from . import capabilities, controller, routing, validation
+    from . import capabilities, controller, metrics, routing, validation
+    metrics.start()
+    started = False
     task = opts.status or opts.resume or uuid.uuid4().hex
     try:
         bridge.required_task_id({"task_id": task})
@@ -146,6 +148,7 @@ def main(args=None):
             raise controller.Blocked("Unknown task")
         if not opts.prompt:
             parser.error("Supply the original --prompt, also on resume")
+        started = True
         state = controller.run(root, task, opts.prompt, located)
         print(json.dumps(dict(task=task, status=summary(task), seconds=round(time.monotonic() - start, 3))))
         if state.get("ci") == "FAIL":
@@ -161,6 +164,12 @@ def main(args=None):
             bridge.subprocess.TimeoutExpired) as exc:
         stopped(task, opts, error=type(exc).__name__, reason=cause(exc))
         return 3
+    finally:
+        if started:
+            try:
+                bridge.save_run(task, metrics.report())
+            except (OSError, sqlite3.Error):
+                print("Unable to save the costs of this run", file=sys.stderr)
 
 
 if __name__ == "__main__":

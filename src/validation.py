@@ -6,12 +6,14 @@ import re
 import subprocess
 import time
 
-from . import agent_orchestrator as bridge
+from . import agent_orchestrator as bridge, metrics
 
 SHORT_PLAN_FILES = 3
+MAX_SOURCES = 12000
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
+@metrics.span("rules")
 def rules_for(root, data, paths):
     """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
     root = Path(root).resolve()
@@ -47,6 +49,7 @@ def rules_for(root, data, paths):
     return found
 
 
+@metrics.span("context")
 def context(root, policy, base, located=()):
     """Give the agent its scope and rules. located names the files that the request is about, when it is known.
 
@@ -69,6 +72,7 @@ def context(root, policy, base, located=()):
     return "\n".join(sections)
 
 
+@metrics.span("git")
 def mentions(root, words, *paths):
     """Tracked files that contain one of these words, from the Git index."""
     if not words:
@@ -78,6 +82,7 @@ def mentions(root, words, *paths):
     return set(filter(None, output.split("\0"))) if not code else set()
 
 
+@metrics.span("context")
 def locate(root, paths, objective):
     """Find the few files that a request without a path is about, from the names that it uses. No call.
 
@@ -95,6 +100,7 @@ def locate(root, paths, objective):
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 
 
+@metrics.span("context")
 def related(root, files, graph=False, limit=20):
     """Name the tracked files that mention the changed ones: from a fresh graph, else from Git.
 
@@ -112,6 +118,30 @@ def related(root, files, graph=False, limit=20):
     else:
         found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
     return sorted(found - names - {"", None})[:limit]
+
+
+def sources(root, names, limit=MAX_SOURCES):
+    """Text of small tracked files, the smallest first, so that a reviewer need not open them one by one.
+
+    A name that could hold a secret is never sent, nor a file that is not plain text.
+    """
+    root, sized = Path(root).resolve(), []
+    for name in names:
+        path = (root / name).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            sized.append((path.stat().st_size, name, path))
+    found = {}
+    for size, name, path in sorted(sized):
+        if size > limit:
+            break
+        try:
+            if Path(name).name != "AGENTS.md":
+                bridge.check_paths([name], {})
+            found[name] = path.read_bytes().decode("utf-8")
+        except (RuntimeError, ValueError):
+            continue
+        limit -= size
+    return found
 
 
 def preflight(root, checks, tree, previous=None, request=None, cancel=None, prior=()):
@@ -152,7 +182,7 @@ def freeze(policy):
         raise ValueError("Expected nonempty acceptance criteria")
     if data.get("planning", "auto") not in ("auto", "full"):
         raise ValueError("Expected planning auto or full")
-    for key in ("complex", "critical", "escalate"):
+    for key in ("complex", "critical", "escalate", "light_audit"):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
     efforts = data.get("efforts", [])
@@ -214,8 +244,9 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 and all(statuses.get(n) == "PASS" for n in check.get("needs", ()))
                 and not (cancel and cancel.is_set())):
             try:
-                code, output, _ = bridge.run_local(check["argv"], str(cwd),
-                    check.get("timeout", 900), request, cancel)
+                with metrics.span("graphify" if name == "Graphify" else "tests"):
+                    code, output, _ = bridge.run_local(check["argv"], str(cwd),
+                        check.get("timeout", 900), request, cancel)
                 status = "FAIL" if code else "PASS"
                 if not code and check.get("json"):
                     status = "FAIL"

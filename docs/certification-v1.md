@@ -1,6 +1,6 @@
 # Certification V1
 
-**V1 terminée dans son périmètre : usage local et supervisé, sur de petits lots.** L'économie et l'usage autonome sur un gros projet ne sont pas démontrés. Le contre-audit indépendant a trouvé deux régressions, F01 et F02, corrigées. Leur contre-vérification reste à faire.
+**V1 terminée dans son périmètre : usage local et supervisé, sur de petits lots.** L'économie et l'usage autonome sur un gros projet ne sont pas démontrés. Le contre-audit indépendant a trouvé deux régressions, F01 et F02, corrigées puis validées.
 
 | Critère | Statut |
 |---|---|
@@ -12,8 +12,10 @@
 | Reprise réelle après une coupure pendant la relecture | PASS sur un essai, code non redemandé |
 | Bascule réelle, retour après un reset, PR distante | NOT_RUN |
 | Économie face à Claude seul | Non démontrée : 2 appels et 59 s contre 1 appel et 13 s |
+| Surcoût face à deux IA avec la même relecture, sans Orchestrator | NOT_RUN : commande `comparer` prête, essai réel non autorisé à ce jour |
+| Relecture à effort bas des petits lots | Désactivée par défaut, qualité non vérifiée en réel |
 
-Mesures, limites et protocole de recette : [rapport, section 9](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats).
+Mesures, limites et protocole de recette : [rapport, section 9](audit-reprise-pr15.md#9-lots-s0-à-s3--résultats). Métrologie et comparatif : [section 10](audit-reprise-pr15.md#10-métrologie-et-comparatif).
 
 Tout ce qui suit est historique et décrit des versions antérieures.
 

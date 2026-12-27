@@ -102,6 +102,13 @@ réglages de facturation. `lancer --lot tous --mode deux` compare avec Claude Co
 Les reçus et réglages de l'essai restent séparés de l'installation normale. Les tests
 cachés jugent les deux résultats de la même façon. `bilan` affiche le tableau.
 
+`comparer` enchaîne tout l'essai dans un dossier neuf, après une seule confirmation : défaut
+volontaire relu à effort bas, puis Claude seul, Codex seul, Claude et Codex sans Orchestrator,
+et Orchestrator sur le même lot. Au plus 14 appels par lancement. L'effort bas ne sert à la
+comparaison que s'il a trouvé le défaut. `bilan.md` donne les coûts par phase, les opérations
+locales et des recommandations calculées sans IA. Pour une tâche normale :
+`python -B scripts/native_evidence.py ID --bilan`.
+
 ## Audit avant livraison
 
 Le statut affiche le reçu technique, le relecteur et l'arbre. Une réponse

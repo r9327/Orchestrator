@@ -4,6 +4,17 @@ import subprocess
 
 CREATE_SUSPENDED = 0x4
 KILL_ON_JOB_CLOSE = 0x2000
+LIMITS_SIZE = 144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112
+
+
+def job_usage(kernel, handle):
+    times = (ctypes.c_longlong * 6)()  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+    kernel.QueryInformationJobObject(handle, 1, times, ctypes.sizeof(times), None)
+    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION ends with the peak.
+    info = ctypes.create_string_buffer(LIMITS_SIZE)
+    kernel.QueryInformationJobObject(handle, 9, info, LIMITS_SIZE, None)
+    peak = ctypes.c_size_t.from_buffer(info, LIMITS_SIZE - ctypes.sizeof(ctypes.c_size_t)).value
+    return (times[0] + times[1]) / 1e7, peak
 
 
 class Job:
@@ -14,7 +25,7 @@ class Job:
         self.kernel.CreateJobObjectW.restype = ctypes.c_void_p
         self.handle = ctypes.c_void_p(self.kernel.CreateJobObjectW(None, None))
         # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, LimitFlags follows two LARGE_INTEGERs.
-        info = ctypes.create_string_buffer(144 if ctypes.sizeof(self.handle) == 8 else 112)
+        info = ctypes.create_string_buffer(LIMITS_SIZE)
         ctypes.c_uint32.from_buffer(info, 16).value = KILL_ON_JOB_CLOSE
         proc = None
         try:
@@ -36,6 +47,10 @@ class Job:
     def _require(done):
         if not done:
             raise ctypes.WinError(ctypes.get_last_error())
+
+    def usage(self):
+        """CPU seconds and peak committed bytes of the command and all it started."""
+        return job_usage(self.kernel, self.handle)
 
     def stop(self):
         self.kernel.TerminateJobObject(self.handle, 1)

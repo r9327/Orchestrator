@@ -3,29 +3,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 import time
 from unittest.mock import patch
 
-
-def peak_kib():
-    if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-
-        class Counters(ctypes.Structure):
-            _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD),
-                        ("peak", ctypes.c_size_t), ("rest", ctypes.c_size_t * 7)]
-
-        counters = Counters()
-        counters.cb = ctypes.sizeof(counters)
-        if not ctypes.windll.psapi.GetProcessMemoryInfo(
-                wintypes.HANDLE(-1), ctypes.byref(counters), counters.cb):
-            raise ctypes.WinError()
-        return counters.peak // 1024
-    import resource
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return rss // 1024 if sys.platform == "darwin" else rss
+# Loaded by path: the measured checkout can be another version, without this module.
+peak_kib = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src/metrics.py"))["peak_kib"]
 
 
 def measure(correction, preflight=False, bounded=False, complex=False, resume=False):

@@ -121,6 +121,12 @@ _CHECKS = {
 }
 
 
+def topics(objective, paths):
+    """Sensitive subjects named by the request or its paths. A lexical hint, not a complete risk assessment."""
+    terms = set(re.findall(r"[^\W_]+", (objective + " " + " ".join(paths)).casefold()))
+    return [name for name, (keywords, _) in _CHECKS.items() if terms.intersection(keywords.split("|"))]
+
+
 def review_checks(policy, objective, agents):
     mode = policy.get("ecc", "off")
     if mode not in ("auto", "required", "off"):
@@ -132,10 +138,8 @@ def review_checks(policy, objective, agents):
     selected = {}
     status = "DISABLED" if mode == "off" else "DENIED" if denied else "NOT_APPLICABLE"
     if status == "NOT_APPLICABLE":
-        terms = set(re.findall(r"[^\W_]+", (objective + " " + " ".join(policy.get("paths", []))).casefold()))
-        for name, (keywords, digest) in _CHECKS.items():
-            if not terms.intersection(keywords.split("|")):
-                continue
+        for name in topics(objective, policy.get("paths", [])):
+            digest = _CHECKS[name][1]
             path = Path(__file__).with_name("ecc") / (name + ".md")
             try:
                 raw = path.read_bytes()
