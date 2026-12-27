@@ -1,5 +1,6 @@
 """Quota signals seen in real streams: wording, long output, order and recheck dates."""
 import json
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -55,3 +56,39 @@ class Wording(unittest.TestCase):
         rows, _ = quota_sources.codex_snapshot(dict(ordinaryUsageAllowed=True, rateLimits=bucket), 110)
         r.quota_state.save("codex", rows)
         self.assertEqual(self.choose(111)["availability"]["codex"], "ready")
+
+
+class LongOutput(unittest.TestCase):
+    setUp = test_routing.RoutingTests.setUp
+
+    def run_cli(self, script, timeout=60):
+        argv = [sys.executable, "-c", "import json, sys, time\ndef out(**e): print(json.dumps(e), flush=True)\n" + script]
+        with patch.object(b, "cli_command", return_value=argv), patch.object(b, "session_command", return_value=argv), \
+                patch.object(r, "check", return_value=("ready", None)):
+            result = b.execute("claude", "x", "implement", self.root, timeout, task_id="long", checkpoint={},
+                               defer_store=True)
+        return result, b.progress("long")
+
+    def test_quota_and_session_survive_a_long_answer(self):
+        script = ("out(type='system', subtype='init', session_id='abc')\n"
+                  "out(type='rate_limit_event', rate_limit_info=dict(status='allowed_warning', "
+                  "rateLimitType='seven_day', utilization=0.95))\n"
+                  "print('{broken')\n"
+                  "for i in range(50): out(type='assistant', text='x' * 65536)\n")
+        (code, _, _, usage, _), state = self.run_cli(
+            script + "out(type='result', subtype='success', result='ok', usage=dict(input_tokens=3))")
+        self.assertEqual((code, usage, state["session"]), (0, {"input_tokens": 3}, "abc"))
+        self.assertEqual(r.quota_state.read("claude")[0]["used"], 95)
+        (code, _, expired, _, _), state = self.run_cli(script.replace("abc", "cut") + "time.sleep(60)", timeout=4)
+        self.assertEqual((code, expired, state["session"]), (124, True, "cut"))
+
+    def test_memory_stays_bounded_and_split_lines_are_joined(self):
+        stream = b.EventStream(max_bytes=1000)
+        for number in range(500):
+            stream.feed(json.dumps(limit_event(window="w%d" % number)).encode() + b"\n")
+        stream.feed(b'{"type":"thread.st')
+        stream.feed(b'arted","thread_id":"t"}\n{"type":"big","x":"' + b"y" * 5000)
+        stream.feed(b'"}\n{"type":"turn.completed"}')
+        events = stream.events()
+        self.assertLessEqual(len(events), 64 + 1000 // 40)
+        self.assertEqual([event["type"] for event in events[-2:]], ["thread.started", "turn.completed"])

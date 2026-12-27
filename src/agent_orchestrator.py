@@ -556,7 +556,7 @@ def validate_acceptance_timeout(value):
     return value
 
 
-def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None):
+def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
     if cancel_event and cancel_event.is_set():
         return 130, "", "Cancelled"
     env = (env or os.environ).copy()
@@ -570,7 +570,7 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
     readers = []
     for stream in (proc.stdout, proc.stderr):
         if stream:
-            collect, result_text = read_bounded_stream(stream)
+            collect, result_text = read_bounded_stream(stream, observe=observe)
             thread = threading.Thread(target=collect, daemon=True)
             thread.start()
             readers.append((thread, stream, result_text))
@@ -978,7 +978,86 @@ def usage_report(args):
     report.append("Pass a task_id to inspect its individual calls. Records are stored locally at {}.".format(USAGE_DB))
     return "\n".join(report)
 
-def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT):
+class EventStream:
+    """Decode a CLI event stream once, as it arrives, in bounded memory.
+
+    The latest events are kept up to max_bytes. Quota, session and final events are kept
+    apart, so a long answer cannot push them out.
+    """
+    KEPT = 64
+
+    def __init__(self, max_bytes=MAX_RAW_OUTPUT):
+        self.max_bytes = max_bytes
+        self.lock = threading.Lock()
+        self.pending = bytearray()
+        self.oversized = False
+        self.count = self.size = 0
+        self.recent = deque()
+        self.kept = {}
+
+    def feed(self, chunk):
+        with self.lock:
+            *lines, rest = chunk.split(b"\n")
+            for line in lines:
+                self._extend(line)
+                self._decode()
+            self._extend(rest)
+
+    def _extend(self, part):
+        if self.oversized or len(self.pending) + len(part) > self.max_bytes:
+            self.oversized = True
+            self.pending.clear()
+        else:
+            self.pending += part
+
+    def _decode(self):
+        raw, self.oversized = bytes(self.pending).strip(), False
+        self.pending.clear()
+        if not raw.startswith(b"{"):
+            return
+        try:
+            event = json.loads(raw.decode("utf-8", errors="replace"))
+        except (ValueError, RecursionError):
+            return
+        self.count += 1
+        self.recent.append((self.count, len(raw), event))
+        self.size += len(raw)
+        while self.size > self.max_bytes:
+            self.size -= self.recent.popleft()[1]
+        key = self._essential(event)
+        if key:
+            self.kept.pop(key, None)
+            self.kept[key] = (self.count, event)
+            if len(self.kept) > self.KEPT:
+                self.kept.pop(next(iter(self.kept)))
+
+    @staticmethod
+    def _essential(event):
+        kind = event.get("type")
+        if kind == "rate_limit_event":
+            info = event.get("rate_limit_info")
+            if isinstance(info, dict):
+                # A refusal and a later permission are both kept: their order matters.
+                return kind, *(str(info.get(name)) for name in (
+                    "status", "rateLimitType", "rate_limit_type", "overageStatus", "overageEnabled", "isUsingOverage"))
+        if event.get("method") == "account/rateLimits/updated":
+            params = event.get("params")
+            bucket = params.get("rateLimits") if isinstance(params, dict) else None
+            return "codex", str(bucket.get("limitId")) if isinstance(bucket, dict) else ""
+        if kind in ("thread.started", "result", "turn.completed", "turn.failed", "error") or (
+                kind == "system" and event.get("subtype") == "init"):
+            return (kind,)
+
+    def events(self):
+        with self.lock:
+            if self.pending:
+                self._decode()
+            found = dict(self.kept.values())
+            found.update((number, event) for number, _, event in self.recent)
+            return [found[number] for number in sorted(found)]
+
+
+def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
     """Читает поток в кольцевой буфер, не позволяя бесконечному выводу исчерпать память."""
     chunks = deque()
     total = 0
@@ -992,6 +1071,8 @@ def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT):
                 chunk = stream.read(65536)
                 if not chunk:
                     break
+                if observe:
+                    observe(chunk)
                 with lock:
                     chunks.append(chunk)
                     total += len(chunk)
@@ -1059,12 +1140,18 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         reserve_agent_calls(task_id, [agent])
     timed_out = False
     observation_started = time.time()
+    stream = EventStream()
     try:
-        code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event)
+        code, output, _ = run_local(argv, cwd, timeout, request_id, cancel_event, observe=stream.feed)
     except subprocess.TimeoutExpired as exc:
         code, timed_out = 124, True
         output = (exc.output or b"").decode("utf-8", "replace") + "\nTimed out"
-    events = json_events(output)
+    except BaseException:
+        session = checkpoint is not None and observed_session(agent, "", stream.events())
+        if session:
+            progress(task_id, session=session)
+        raise
+    events = stream.events() or json_events(output)
     code = agent_exit_status(agent, code, output, events)
     expired = code and any(m in output.lower() for m in (
         "session not found", "no conversation found", "thread not found"))
@@ -1307,7 +1394,8 @@ def observed_session(agent, output, events=None):
         value = None
         if agent == "codex" and event.get("type") == "thread.started":
             value = event.get("thread_id")
-        if agent == "claude" and event.get("type") == "result":
+        if agent == "claude" and (event.get("type") == "result" or (
+                event.get("type") == "system" and event.get("subtype") == "init")):
             value = event.get("session_id")
         if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", value):
             return value
