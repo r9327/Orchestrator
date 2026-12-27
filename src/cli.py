@@ -102,10 +102,10 @@ def main(args=None):
             validation.context(root, raw, head)
             bridge.check_ignored(bridge.git, root, policy["paths"])
             ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
-            found = capabilities.manifest(root, routing.AGENTS, policy)
-        else:
-            found = {a: capabilities.inventory(root, a, policy.get("capabilities", {}).get(a, {}))
-                     for a in routing.AGENTS}
+        found = capabilities.describe(root, routing.AGENTS, policy)
+        lacking = capabilities.missing(root, routing.AGENTS, policy)
+        if lacking and (policy.get("independent") or len(lacking) == len(routing.AGENTS)):
+            raise controller.Blocked(controller.capability_reason(lacking))
 
         def available(name):
             try:

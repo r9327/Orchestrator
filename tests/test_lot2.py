@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from src import controller as c
-from src import routing, validation
+from src import capabilities, routing, validation
 import test_controller
 
 b = c.bridge
@@ -65,6 +65,13 @@ class LaunchBudget(Repository):
             self.consult()
         run.assert_not_called()
         self.assertIn("3/4", self.used())
+
+    def test_required_capability_is_checked_at_every_launch(self):
+        self.sync(capabilities={"codex": {"tool:absent-tool": {"required": True}}})
+        text = b.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))["content"][0]["text"]
+        self.assertIn("tool:absent-tool", text)
+        self.assertIn("claude", self.consult())
+        self.assertEqual(self.used(), "1/4 calls used; 1/3 distinct peer agents.")
 
     def test_cancelled_group_costs_nothing(self):
         event = threading.Event()
@@ -284,6 +291,91 @@ class OutsideProof(Repository):
         before = b.python_packages(binary)
         (packages / "RECORD").write_text("ab")
         self.assertNotEqual(before, b.python_packages(binary))
+
+
+class Capabilities(Repository):
+    """A13: the selected agent must have its required capabilities, not only a configured name."""
+
+    def setUp(self):
+        super().setUp()
+        self.agents = []
+        self.present = {"tool": True}
+        execute = b.execute.side_effect
+        def record(agent, prompt, mode, cwd, *args, **kwargs):
+            self.agents.append((agent, "audit" if "technical audit" in prompt else mode))
+            result = execute(agent, prompt, mode, cwd, *args, **kwargs)
+            self.after(agent, mode)
+            return result
+        self.after = lambda agent, mode: None
+        self.enterContext(patch.object(b, "execute", side_effect=record))
+        which = capabilities.shutil.which
+        self.enterContext(patch.object(capabilities.shutil, "which", side_effect=lambda name, *a, **k: (
+            "/tool" if self.present["tool"] else None) if name == "lot2-tool" else which(name, *a, **k)))
+
+    def need(self, agent, name="tool:lot2-tool", **extra):
+        self.sync(capabilities={agent: {name: {"required": True}}}, **extra)
+
+    def test_agent_without_the_capability_gets_no_role(self):
+        self.present["tool"] = False
+        self.need("codex")
+        self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual({agent for agent, _ in self.agents}, {"claude"})
+
+    def test_configured_name_is_not_enough(self):
+        Path(self.repo, ".mcp.json").write_text('{"mcpServers": {"reader": {"command": "x"}}}')
+        b.git(self.repo, "add", ".")
+        b.git(self.repo, "commit", "-m", "configure")
+        self.need("claude", "mcp:reader", independent=True)
+        with self.assertRaisesRegex(c.Blocked, "claude mcp:reader"):
+            self.go()
+        self.assertEqual(self.agents, [])
+
+    def test_loss_before_the_audit_blocks_an_independent_lot_then_resumes(self):
+        self.need("codex", independent=True)
+        self.after = lambda agent, mode: self.present.update(tool=mode != "implement")
+        with self.assertRaisesRegex(c.Blocked, "Independent review required; .*codex tool:lot2-tool"):
+            self.go()
+        self.assertEqual(self.agents, [("codex", "research"), ("claude", "implement")])
+        self.present["tool"] = True
+        self.assertEqual(self.go()["audit"]["reviewer"], "codex")
+        self.assertEqual(self.agents[2:], [("codex", "audit")])
+
+
+class Audit(Repository):
+    """A14: an approval needs seven concrete areas and the reviewer that was really called."""
+
+    def read(self, status="PASS", findings="", drop=(), text="answer checked for ", references=("answer", "unit")):
+        evidence = {area: ("Nothing to report on " if area in drop else text) + area for area in c.AUDIT_AREAS}
+        answer = dict(tree="t", status=status, findings=findings, evidence=evidence)
+        return c.read_audit(json.dumps(answer), "t", set(references), {"answer"})
+
+    def test_every_area_must_be_concrete(self):
+        self.assertEqual(self.read()[0], "PASS")
+        for arguments, reason in ((dict(drop=["performance"]), "not demonstrated: performance"),
+                                  (dict(text="NOT_RUN answer was not read for "), "only 0 of 7"),
+                                  (dict(text="unit is green for "), "no area names a changed file")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                self.read(**arguments)
+        self.assertEqual(self.read("FAIL", "answer:1 wrong", drop=["performance"])[0], "FAIL")
+
+    def test_only_passed_checks_are_references(self):
+        state = self.go()
+        state.update(worktree=self.repo, checks=[dict(name="unit", status="PASS"), dict(name="lint", status="NOT_RUN")])
+        references, changed = c.audit_references(state)
+        self.assertEqual((references, changed), ({"answer", "AGENTS.md", "unit"}, {"answer"}))
+
+    def test_receipt_is_bound_to_its_reviewer_and_tree(self):
+        state = self.go()
+        self.assertTrue(c.audit_passed(state, dict(independent=True)))
+        for change in (dict(reviewer="claude"), dict(independent=False), dict(tree="other"), dict(status="FAIL"),
+                       dict(evidence=dict(state["audit"]["evidence"], objective="answer looks good enough"))):
+            with self.subTest(change):
+                self.assertFalse(c.audit_passed(dict(state, audit=dict(state["audit"], **change))))
+        state["authors"] = ["claude", "codex"]
+        state["audit"]["proof"] = c.receipt_proof(state, state["audit"])
+        self.assertTrue(c.audit_passed(state))
+        self.assertFalse(c.audit_passed(state, dict(independent=True)))
+        self.assertFalse(c.audit_passed(dict(state, planning="inline")))
 
 
 if __name__ == "__main__":

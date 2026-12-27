@@ -125,18 +125,20 @@ class Provenance(unittest.TestCase):
         good = {area: "a.py checked for " + area for area in c.AUDIT_AREAS}
         def read(**changes):
             return c.read_audit(json.dumps(dict(dict(tree="t", status="PASS", findings="", evidence=good), **changes)),
-                                "t", {"a.py"})
+                                "t", {"a.py"}, {"a.py"})
         for empty in ("", [], None, {}):
             self.assertEqual(read(findings=empty), ("PASS", "", good))
         self.assertEqual(read(status="FAIL", findings=["a.py:1 wrong", {"file": "a.py", "issue": "x"}])[1],
                          "a.py:1 wrong; a.py; x")
         shaped = {area: {"file": "a.py", "note": "checked for " + area} for area in c.AUDIT_AREAS}
         self.assertEqual(read(evidence=shaped)[0], "PASS")
-        self.assertEqual(read(evidence=dict(good, duplication="No duplicated logic found"))[0], "PASS")
+        partial = dict(good, duplication="No duplicated logic found")
+        self.assertEqual(read(evidence=partial, status="FAIL", findings="a.py:1 wrong")[0], "FAIL")
         generic = {area: "Nothing to report on " + area for area in c.AUDIT_AREAS}
         for changes, reason in ((dict(findings=["bug"]), "PASS with findings"), (dict(status="FAIL"), "FAIL without"),
                                 (dict(tree="other"), "tree"), (dict(status="OK"), "neither"),
-                                (dict(evidence={}), "seven areas"), (dict(evidence=generic), "only 0 of 7")):
+                                (dict(evidence={}), "seven areas"), (dict(evidence=generic), "only 0 of 7"),
+                                (dict(evidence=partial), "not demonstrated: duplication")):
             with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
                 read(**changes)
 

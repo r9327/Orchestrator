@@ -382,6 +382,7 @@ class ControllerTests(unittest.TestCase):
         state.pop("ecc", None)
         state.pop("ecc_review", None)
         state.pop("authors")
+        state["audit"].pop("independent")
         state["audit"]["proof"] = b.fingerprint([state["workflow"], state["base"], state["tree"],
             state.get("index", 0), state["environment"], state["validation"], state.get("checks", [])])
         self.assertTrue(c.audit_passed(state))

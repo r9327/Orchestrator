@@ -1141,7 +1141,7 @@ def drain_reader(reader, pid):
             reader.join(timeout=0.5)
 
 
-def launch_refusal(agent, mode, profile, cancel_event):
+def launch_refusal(agent, mode, profile, cancel_event, cwd):
     """Return the exit code and reason that forbid this launch, before any budget is used."""
     if cancel_event is not None and cancel_event.is_set():
         return 130, "Cancelled before agent launch."
@@ -1150,6 +1150,11 @@ def launch_refusal(agent, mode, profile, cancel_event):
         reason, _ = routing.check(agent, agent_model(agent, profile, mode), refresh=False)
         if reason != "ready":
             return 126, "Subscription preflight: " + reason
+    from . import capabilities
+    policy = json.loads(os.environ.get("ORCHESTRATOR_POLICY") or "{}")
+    lacking = capabilities.missing(cwd, [agent], policy)
+    if lacking:
+        return 126, "Required capability unavailable or unverified: " + ", ".join(lacking[agent])
 
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
@@ -1167,13 +1172,18 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     """
     started = time.monotonic()
     task_id = resolve_task_id(task_id)
-    refusal = None if admitted else launch_refusal(agent, mode, profile, cancel_event)
+    refusal = None if admitted else launch_refusal(agent, mode, profile, cancel_event, cwd)
     if refusal:
         return (*refusal, False, {}, False)
     from . import routing
-    argv = cli_command(agent, task, mode, profile)
-    if checkpoint is not None:
-        argv = session_command(agent, argv, checkpoint.get("session"))
+    try:
+        argv = cli_command(agent, task, mode, profile)
+        if checkpoint is not None:
+            argv = session_command(agent, argv, checkpoint.get("session"))
+    except Exception:
+        if admitted:
+            release_agent_call(task_id, agent)
+        raise
     if reserve:
         reserve_agent_calls(task_id, [agent])
     timed_out = False
@@ -1239,7 +1249,7 @@ def consult(args, request_id=None, cancel_event=None):
         raise ValueError("agents must contain two or three distinct names")
     if len(set(agents)) != len(agents) or any(a not in available_agents() for a in agents):
         raise ValueError("agents must be distinct installed peer agents")
-    refusals = {a: launch_refusal(a, "research", profile, cancel_event) for a in agents}
+    refusals = {a: launch_refusal(a, "research", profile, cancel_event, path) for a in agents}
     ready = [a for a in agents if not refusals[a]]
     if ready:
         # One atomic reservation: either every available consultant starts or none does.

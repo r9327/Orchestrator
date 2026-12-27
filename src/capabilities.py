@@ -94,7 +94,7 @@ def inventory(root, agent, requests):
     return result
 
 
-def manifest(root, agents, policy):
+def describe(root, agents, policy):
     specs = policy.get("capabilities", {})
     summary = {}
     for agent in sorted(set(agents)):
@@ -105,10 +105,22 @@ def manifest(root, agents, policy):
                 found[key] = "INCOMPATIBLE"
             elif spec.get("allowed") is False:
                 found[key] = "DENIED"
-            if spec.get("required") and found[key] != "AVAILABLE":
-                raise RuntimeError("Required capability unavailable or unverified: " + agent + " " + key)
         summary[agent] = found
     return summary
+
+
+def missing(root, agents, policy):
+    """Required capabilities that are not proven for each agent. A configured name is not a proof."""
+    specs = policy.get("capabilities", {})
+    result = {agent: [key for key, state in found.items() if specs[agent][key].get("required") and state != "AVAILABLE"]
+              for agent, found in describe(root, agents, policy).items()}
+    return {agent: keys for agent, keys in result.items() if keys}
+
+
+def manifest(root, agents, policy):
+    for agent, keys in missing(root, agents, policy).items():
+        raise RuntimeError("Required capability unavailable or unverified: " + agent + " " + keys[0])
+    return describe(root, agents, policy)
 
 
 # Standalone MIT checklists from affaan-m/ECC 88e768f5966094ce7ee163d205ce61c0a566ae31.

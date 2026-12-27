@@ -328,8 +328,11 @@ def status(now=None):
     return report
 
 
-def choose(root, task_id, independent=False, now=None, authors=()):
-    """Pick a safe pair or rescue route using shared evidence and approved models."""
+def choose(root, task_id, independent=False, now=None, authors=(), unable=()):
+    """Pick a safe pair or rescue route using shared evidence and approved models.
+
+    unable lists the agents that lack a required capability in the current checkout.
+    """
     probe_at = time.time() if now is None else now
     with bridge.developer_lock(root):
         previous = bridge.progress(task_id).get("roles", {})
@@ -337,6 +340,9 @@ def choose(root, task_id, independent=False, now=None, authors=()):
     now = time.time() if now is None else now
     by_role = {}
     for agent, (technical, rows) in health.items():
+        if agent in unable:
+            by_role.update({(agent, mode): ("capability", None, None, False) for mode in ("implement", "research")})
+            continue
         for mode in ("implement", "research"):
             model = bridge.agent_model(agent, mode=mode)
             reason, retry, used, warning = (_windows(agent, model, now, rows) if technical == "ready"
