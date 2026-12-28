@@ -19,34 +19,41 @@ class Provenance(unittest.TestCase):
     setUp = test_controller.ControllerTests.setUp
     go = test_controller.ControllerTests.go
 
-    def independent(self):
-        self.policy["independent"] = True
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
-
     def test_returning_first_author_is_not_independent(self):
         ready = {"availability": {"codex": "ready", "claude": "ready"}}
         both = {"agent": "claude", "authors": ["claude", "codex"]}
-        self.assertIsNone(c.review_provider(both, ready, True))
-        self.assertEqual(c.review_provider(both, ready, False), "codex")
-        self.assertEqual(c.review_provider({"agent": "claude", "authors": ["claude"]}, ready, True), "codex")
+        self.assertIsNone(c.review_provider(both, ready))
+        self.assertEqual(c.review_provider({"agent": "claude", "authors": ["claude"]}, ready), "codex")
         # A lot saved by an older version has no provenance to rely on.
-        self.assertIsNone(c.review_provider({"agent": "claude"}, ready, True))
+        self.assertIsNone(c.review_provider({"agent": "claude"}, ready))
+        # The author of an earlier lot of the same delivery is not independent either.
+        earlier = {"agent": "claude", "authors": ["claude"], "history": [{"authors": ["codex"]}]}
+        self.assertIsNone(c.review_provider(earlier, ready))
+        self.assertIsNone(c.review_provider(dict(earlier, history=[{}]), ready))
 
-    def test_handover_is_recorded_and_reported_as_non_independent(self):
-        self.answers = ["quota", "yes"]
-        def lift(*args, **kwargs):
-            result = choose(*args, **kwargs)
-            if store.progress("ticket").get("phase") == "validated":
-                result["availability"] = {"codex": "ready", "claude": "ready"}
-            return result
-        choose = c.routing.choose
-        with patch.object(c.routing, "choose", side_effect=lift):
-            state = self.go()
-        self.assertEqual(state["authors"], ["claude", "codex"])
-        self.assertIn("no independent", state["review"])
+    def test_no_policy_can_allow_a_self_review(self):
+        self.policy["independent"] = False
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+        with self.assertRaisesRegex(ValueError, "independent"):
+            self.go()
+        self.assertEqual(self.calls, [])
+
+    def test_a_receipt_of_an_author_never_integrates(self):
+        """The direct integration has no policy argument: it must refuse too."""
+        with patch.object(engine, "finish_task", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        state = store.progress("ticket")
+        self.assertTrue(validation.audit_passed(state))
+        for authors in (["claude", "codex"], ["codex"], None):
+            changed = dict(state, authors=authors)
+            changed["audit"] = dict(state["audit"], proof=None)
+            changed["audit"]["proof"] = validation.receipt_proof(changed, changed["audit"])
+            store.progress("ticket", authors=authors, audit=changed["audit"])
+            with self.subTest(authors), self.assertRaisesRegex(RuntimeError, "audit required"):
+                engine.finish_task(self.repo, "ticket", "integrate")
+        self.assertFalse(Path(self.repo, "answer").exists())
 
     def test_independent_lot_never_gets_a_second_author(self):
-        self.independent()
         self.answers = ["no", "yes"]
         execute = engine.execute.side_effect
         workers = []
@@ -63,7 +70,6 @@ class Provenance(unittest.TestCase):
         self.assertEqual((state["authors"], state["audit"]["reviewer"]), (["claude"], "codex"))
 
     def test_unknown_provenance_blocks_before_spending_a_call(self):
-        self.independent()
         with patch.object(process, "run_acceptance_commands", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):
             self.go()
@@ -87,8 +93,9 @@ class Provenance(unittest.TestCase):
                 c.routing.observe(agent, 1, "quota exceeded")
                 return 1, "quota exceeded", False, {}, True
             return execute(agent, prompt, mode, cwd, *args, **kwargs)
-        with patch.object(engine, "execute", side_effect=refused):
-            self.assertEqual(self.go()["authors"], ["codex"])
+        with patch.object(engine, "execute", side_effect=refused), self.assertRaises(c.Blocked):
+            self.go()
+        self.assertEqual(store.progress("ticket")["authors"], [])
 
     def test_generic_receipt_is_refused_and_paths_are_accepted(self):
         execute = engine.execute.side_effect
@@ -217,7 +224,7 @@ class Quotas(unittest.TestCase):
     def test_unreadable_codex_billing_blocks_until_a_reading_succeeds(self):
         self.read.side_effect = r.quota_sources.NativeReadError("timeout")
         roles = self.choose(101)
-        self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("unverified", "claude"))
+        self.assertEqual((roles["availability"]["codex"], roles["mode"]), ("unverified", "blocked"))
         with patch.object(r.time, "time", return_value=102):
             self.assertEqual(r.check("codex"), ("unverified", None))
         self.read.side_effect = None

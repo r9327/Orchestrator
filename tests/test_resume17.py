@@ -42,7 +42,6 @@ class Recheck(unittest.TestCase):
     choose = test_routing.RoutingTests.choose
 
     def test_recent_reading_schedules_the_next_one_after_reset(self):
-        r.quota_state.save("claude", [window("billing", status="rejected")])
         r.quota_state.save("codex", [window("week", status="rejected", reset=110)])
         self.assertEqual(self.choose(105)["retry_at"], 110)
         self.assertEqual(self.choose(111)["retry_at"], 135)
@@ -51,7 +50,6 @@ class Recheck(unittest.TestCase):
         self.assertEqual(self.choose(135)["availability"]["codex"], "ready")
 
     def test_refusal_during_a_failed_reading_is_not_final(self):
-        r.quota_state.save("claude", [window("billing", status="rejected")])
         self.read.side_effect = r.quota_sources.NativeReadError("timeout")
         roles = self.choose(100)
         self.assertEqual((roles["availability"]["codex"], roles["retry_at"]), ("unverified", 130))

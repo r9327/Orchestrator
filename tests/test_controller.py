@@ -70,19 +70,19 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.calls, ["research", "implement", "implement", "research"])
 
     def test_quota(self):
+        """A partial change has one author: only that provider can finish it, or nobody could review it."""
         self.answers = ["quota", "yes"]
-        execute = engine.execute.side_effect
-        def partial(agent, prompt, mode, cwd, *args, **kwargs):
-            if mode == "implement" and agent == "codex":
-                self.assertEqual(Path(cwd, "answer").read_text(), "partial")
-                self.assertEqual(store.progress("ticket").get("repeats", 0), 0)
-            return execute(agent, prompt, mode, cwd, *args, **kwargs)
-        with patch.object(engine, "execute", side_effect=partial):
-            self.assertIn("rescue", self.go()["review"])
+        with self.assertRaisesRegex(c.Blocked, "No eligible provider combination"):
+            self.go()
+        saved = store.progress("ticket")
+        self.assertEqual((saved["authors"], saved.get("repeats", 0)), (["claude"], 0))
+        self.assertEqual(Path(saved["worktree"], "answer").read_text(), "partial")
+        c.routing.quota_state.forget("claude", c.routing.quota_state.read("claude"))
+        final = self.go()
+        self.assertEqual((final["authors"], final["audit"]["reviewer"]), (["claude"], "codex"))
+        self.assertEqual(self.calls, ["research", "implement", "implement", "research"])
 
     def test_only_the_independent_reviewer_must_be_available_after_validation(self):
-        self.policy["independent"] = True
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
         execute = engine.execute.side_effect
         def unavailable(agent, prompt, mode, cwd, *args, **kwargs):
             result = execute(agent, prompt, mode, cwd, *args, **kwargs)
@@ -386,11 +386,11 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("exact test rule", prompts[1])
 
     def test_receipt_without_provenance_authorizes_nothing(self):
-        """A01/A14: a receipt that does not state its independence is audited again."""
+        """A01/A14: a receipt that does not name its reviewer is audited again."""
         with patch.object(engine, "finish_task", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.go()
         state = store.progress("ticket")
-        state["audit"].pop("independent")
+        state["audit"].pop("reviewer")
         state["audit"]["proof"] = validation.audit_key(state)
         self.assertFalse(validation.audit_passed(state))
         store.progress("ticket", audit=state["audit"])

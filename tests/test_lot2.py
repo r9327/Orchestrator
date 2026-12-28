@@ -359,20 +359,21 @@ class Capabilities(Repository):
     def test_agent_without_the_capability_gets_no_role(self):
         self.present["tool"] = False
         self.need("codex")
-        self.assertEqual(self.go()["delivery"], "COMMITTED")
-        self.assertEqual({agent for agent, _ in self.agents}, {"claude"})
+        with self.assertRaisesRegex(c.Blocked, "codex tool:lot2-tool"):
+            self.go()
+        self.assertEqual(self.agents, [])
 
     def test_configured_name_is_not_enough(self):
         Path(self.repo, ".mcp.json").write_text('{"mcpServers": {"reader": {"command": "x"}}}')
         process.git(self.repo, "add", ".")
         process.git(self.repo, "commit", "-m", "configure")
-        self.need("claude", "mcp:reader", independent=True)
+        self.need("claude", "mcp:reader")
         with self.assertRaisesRegex(c.Blocked, "claude mcp:reader"):
             self.go()
         self.assertEqual(self.agents, [])
 
-    def test_loss_before_the_audit_blocks_an_independent_lot_then_resumes(self):
-        self.need("codex", independent=True)
+    def test_loss_before_the_audit_keeps_the_lot_then_resumes(self):
+        self.need("codex")
         self.after = lambda agent, mode: self.present.update(tool=mode != "implement")
         with self.assertRaisesRegex(c.Blocked, "Independent review required; .*codex tool:lot2-tool"):
             self.go()
@@ -407,16 +408,14 @@ class Audit(Repository):
 
     def test_receipt_is_bound_to_its_reviewer_and_tree(self):
         state = self.go()
-        self.assertTrue(validation.audit_passed(state, dict(independent=True)))
-        for change in (dict(reviewer="claude"), dict(independent=False), dict(tree="other"), dict(status="FAIL"),
+        self.assertTrue(validation.audit_passed(state))
+        for change in (dict(reviewer="claude"), dict(tree="other"), dict(status="FAIL"),
                        dict(evidence=dict(state["audit"]["evidence"], objective="answer looks good enough"))):
             with self.subTest(change):
                 self.assertFalse(validation.audit_passed(dict(state, audit=dict(state["audit"], **change))))
         state["authors"] = ["claude", "codex"]
         state["audit"]["proof"] = validation.receipt_proof(state, state["audit"])
-        self.assertTrue(validation.audit_passed(state))
-        self.assertFalse(validation.audit_passed(state, dict(independent=True)))
-        self.assertFalse(validation.audit_passed(dict(state, planning="inline")))
+        self.assertFalse(validation.audit_passed(state))
 
 
 class Scope(Repository):
@@ -496,7 +495,7 @@ class Scope(Repository):
         with patch.object(c, "review_provider", return_value=None):
             code, _, err = self.cli("Fix src/a.py", "--repo", self.repo)
         self.assertEqual((code, err["phase"]), (3, "validated"))
-        self.assertIn("No eligible reviewer", err["reason"])
+        self.assertIn("Independent review required", err["reason"])
         self.assertIn(err["task"], err["resume"])
         self.assertIn("it''s a profile.json", err["resume"])
         self.assertNotIn("src/a.py", err["resume"])

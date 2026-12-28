@@ -120,7 +120,7 @@ def plan(task, roles, objective):
         policy = settings.trusted_policy()
         manifest = policy.get("capabilities") and capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
         next_calls = [roles["worker"], roles["lead"]]
-        if short_plan(policy, state.get("located") or ()) and roles["mode"] == "pair":
+        if short_plan(policy, state.get("located") or ()):
             hold_budget(task, policy, next_calls)
             result = "Before editing, plan briefly against the criteria."
             store.progress(task, plan_key=None, plan=result, planning="inline")
@@ -308,8 +308,7 @@ def review(task, roles, objective):
         if validation.audit_passed(state):
             return ""
         reviewer = roles["reviewer"]
-        independent = reviewer not in validation.contributors(state)
-        if not independent and validation.needs_independence(state, policy):
+        if reviewer in validation.contributors(state):
             raise Blocked("Independent review required; progress preserved")
         files = workspace.changed_files(cwd, state["base"], tree)
         if not files:
@@ -355,13 +354,12 @@ def review(task, roles, objective):
             except Blocked as full:
                 raise Blocked(message + ". " + str(full)) from None
             raise AuditRefused(message) from None
-        verdict = "independent" if independent else "rescue: no independent review"
         # One write: an interruption can lose neither the findings nor the need for a correction.
         outcome = dict(phase="failed", feedback="Technical audit failed", findings=issues[:4000]) if issues else dict(
             findings=None)
-        audit = dict(tree=tree, status=status, reviewer=reviewer, independent=independent, evidence=observations)
+        audit = dict(tree=tree, status=status, reviewer=reviewer, evidence=observations)
         audit["proof"] = validation.receipt_proof(state, audit)
-        store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, review=verdict, **outcome)
+        store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, review="independent", **outcome)
         return issues
 
 
@@ -437,7 +435,7 @@ def recheck(root, task, policy):
 @metrics.span("delivery")
 def deliver(root, task, policy, checked):
     state = store.progress(task)
-    if not validation.audit_passed(state, policy):
+    if not validation.audit_passed(state):
         raise Blocked("Missing approval")
     if state["phase"] in ("integrated", "integrating") and not checked:
         recheck(root, task, policy)
@@ -535,12 +533,10 @@ def wait_for_quota(task, state, retry_at, reason, remaining):
                         + round(time.monotonic() - started, 3))
 
 
-def review_provider(state, roles, independent):
-    authors, last = validation.contributors(state), state["agent"]
-    eligible = [agent for agent, reason in roles["availability"].items()
-                if reason == "ready" and (not independent or agent not in authors)]
-    # Prefer an outsider, then a provider that did not write the latest version.
-    return min(eligible, key=lambda agent: (agent in authors, agent == last), default=None)
+def review_provider(state, roles):
+    authors = validation.contributors(state)
+    return next((agent for agent, reason in roles["availability"].items()
+                 if reason == "ready" and agent not in authors), None)
 
 
 def review_retry(roles, candidates):
@@ -644,8 +640,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
         if state.get("phase") in ("integrated", "integrating") or reviewing and validation.audit_passed(state):
             return deliver(root, task, policy, validated_here)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
-        independent, authors = validation.needs_independence(state, policy), validation.contributors(state)
-        if independent and not validating and set(routing.AGENTS) <= set(authors):
+        authors = validation.contributors(state)
+        if not validating and set(routing.AGENTS) <= set(authors):
             raise Blocked("No independent reviewer remains: every provider contributed or provenance is "
                           "unknown. Worktree preserved for human review")
         roles, reason = state.get("roles", {}), None
@@ -654,15 +650,15 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
             lacking = capabilities.missing(state.get("worktree") or root, routing.AGENTS, policy)
             phases = dict(research=audit_phase(policy, state, objective)) if reviewing else dict(
                 implement=work_phase(state, policy), research="plan")
-            roles = routing.choose(root, task, independent and not reviewing, authors=authors, unable=lacking,
+            roles = routing.choose(root, task, authors=authors, unable=lacking,
                                    profile=settings.work_profile(policy), phases=phases,
                                    audit=None if reviewing else audit_phase(policy))
             retry_at = roles.get("retry_at")
             if reviewing:
-                roles["reviewer"] = review_provider(state, roles, independent)
+                roles["reviewer"] = review_provider(state, roles)
                 if roles["reviewer"] is None:
-                    reason = "Independent review required" if independent else "No eligible reviewer"
-                    retry_at = review_retry(roles, [a for a in routing.AGENTS if not independent or a not in authors])
+                    reason = "Independent review required"
+                    retry_at = review_retry(roles, [a for a in routing.AGENTS if a not in authors])
             elif roles["mode"] == "blocked":
                 reason = "No eligible provider combination"
         if policy.get("report_progress"):
@@ -696,7 +692,7 @@ def advance(root, task, state, index):
                 process.git(root, "status", "--porcelain").strip()):
             raise Blocked("Moved HEAD or uncommitted changes")
         history = state.get("history", []) + [
-            {k: state.get(k) for k in ("sha", "tree", "worktree", "review", "ci")}]
+            {k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "ci")}]
         next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))

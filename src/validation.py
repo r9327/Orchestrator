@@ -351,11 +351,10 @@ AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplicati
 
 
 def contributors(state):
-    """Providers whose work is in the lot. Unknown provenance counts as all of them."""
-    if "agent" not in state:
-        return []
-    authors = state.get("authors")
-    return list(routing.AGENTS) if authors is None else authors
+    """Providers whose work is in the delivery, earlier lots included. Unknown provenance counts as all of them."""
+    lots = [*state.get("history", ()), *([state] if "agent" in state else [])]
+    authors = [lot.get("authors") for lot in lots]
+    return list(routing.AGENTS) if None in authors else sorted({name for names in authors for name in names})
 
 
 def valid_observations(observations):
@@ -365,18 +364,14 @@ def valid_observations(observations):
     return len(facts) == len(AUDIT_AREAS) and all(12 <= len(f) <= 800 for f in facts)
 
 
-def audit_passed(state, policy=None):
+def audit_passed(state):
+    """The one decision that approves a tree. Nobody approves a delivery that they helped to write."""
     receipt = state.get("audit") or {}
-    return ((not needs_independence(state, policy) or receipt.get("reviewer") not in contributors(state))
+    return (receipt.get("reviewer") not in contributors(state)
             and valid_observations(receipt.get("evidence")) and state.get("tree")
             and receipt.get("tree") == state["tree"]
             and receipt.get("proof") == receipt_proof(state, receipt)
             and receipt.get("status") == "PASS" and bool(receipt.get("reviewer")))
-
-
-def needs_independence(state, policy=None):
-    """A lot planned by its own author, or an independent profile, needs an outside reviewer."""
-    return bool((policy or {}).get("independent")) or state.get("planning") == "inline"
 
 
 def receipt_proof(state, receipt):

@@ -26,34 +26,31 @@ class RoutingTests(unittest.TestCase):
         self.auth = r.preflight
         self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
 
-    def choose(self, now=101, independent=False):
-        return r.choose(self.root, "task", independent, now)
+    def choose(self, now=101, authors=()):
+        return r.choose(self.root, "task", now, authors=authors)
 
     def test_batch_boundaries_and_continuity(self):
         self.assertEqual(self.choose()["worker"], "claude")
         with workspace.developer_lock(self.root), self.assertRaises(RuntimeError):
             self.choose(102)
         r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
-        self.assertEqual(self.choose(103)["worker"], "codex")
-        self.assertNotEqual(self.choose(104)["mode"], "pair")
-        self.assertEqual(self.choose(105, True)["mode"], "blocked")
+        self.assertEqual(self.choose(103)["mode"], "blocked")
+        self.assertEqual(self.choose(105, ["codex"])["mode"], "blocked")
         r.quota_state.save("claude", [window("week", used=25, reset=750, seen=106)])
-        self.assertEqual(self.choose(107)["worker"], "codex")
+        self.assertEqual(self.choose(107, ["codex"])["worker"], "codex")
         self.assertEqual(self.choose(108)["reason"], "continuity")
         self.read.assert_called_once()
 
     def test_latest_applicable_reset_and_unverified_expiry(self):
         r.quota_state.save("codex", [window("five_hour", status="rejected", reset=110),
                                     window("week", status="rejected", reset=140)])
-        r.quota_state.save("claude", [window("week", status="rejected", reset=200)])
         self.assertEqual(self.choose(103)["retry_at"], 140)
         r.quota_state.save("codex", [window("five_hour", used=0, reset=500, seen=111)])
         self.assertEqual(self.choose(112)["availability"]["codex"], "quota")
         self.assertEqual(self.choose(141)["mode"], "blocked")
         self.assertEqual(self.choose(142)["retry_at"], 141 + r.RESET_PROBE_SECONDS)
         r.quota_state.save("codex", [window("week", used=0, reset=750, seen=143)])
-        self.assertEqual(self.choose(144)["mode"], "rescue")
-        self.assertEqual(self.choose(145, True)["mode"], "blocked")
+        self.assertEqual(self.choose(144)["mode"], "pair")
 
     def test_warning_changes_preference_but_keeps_independent_reviewer(self):
         with patch.object(r.time, "time", return_value=100):

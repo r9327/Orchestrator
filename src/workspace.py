@@ -54,6 +54,8 @@ def approved_policy(root, commands):
             not os.path.samefile(root, policy["repo"]) or
             settings.validate_acceptance(policy.get("commands")) != commands):
         raise ValueError("Implementation requires matching host-approved commands")
+    if policy.get("independent", True) is not True:
+        raise ValueError("The independent review cannot be turned off: remove \"independent\" from the policy")
     branch = policy.get("branch", "")
     if not branch.startswith(settings.WORK_BRANCHES):
         raise ValueError("Expected an authorized working branch")

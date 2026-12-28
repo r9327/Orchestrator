@@ -136,7 +136,7 @@ def prepare_one(home, lot, mode):
         config.write("[user]\nname = Essai\nemail = essai@example.invalid\n[commit]\ngpgsign = false\n[core]\nautocrlf = false\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Point de départ")
-    data = dict(repo=str(repo), branch="work/essai", paths=list(spec["fichiers"]), independent=True,
+    data = dict(repo=str(repo), branch="work/essai", paths=list(spec["fichiers"]),
                 criteria=[spec["objectif"]], commands=[test_command()], commit=True)
     write(policy, json.dumps(data, ensure_ascii=False, indent=2))
 

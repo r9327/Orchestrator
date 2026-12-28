@@ -421,9 +421,11 @@ def _keeps_reserve(agent, model, now, rows):
     return not tight, max(tight) if tight and all(tight) else None
 
 
-def choose(root, task_id, independent=False, now=None, authors=(), unable=(), profile=None, phases=None, audit=None):
-    """Pick a safe pair or rescue route using shared evidence and approved models.
+def choose(root, task_id, now=None, authors=(), unable=(), profile=None, phases=None, audit=None):
+    """Pick a developer and another provider to review it, using shared evidence and approved models.
 
+    authors already wrote a part of the delivery. Only one of them can continue: a second author
+    would leave nobody to review the change.
     unable lists the agents that lack a required capability in the current checkout.
     phases names the work of each mode. audit names the audit phase that must follow this work:
     its own model must then be usable, with a margin, before anything is written.
@@ -455,12 +457,10 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=(), pr
             by_role[agent, mode] = reason, retry or _next_reading(agent, reason, rows, now), used, warning
     workers = [a for a in AGENTS if by_role[a, "implement"][0] == "ready"]
     reviewers = [a for a in AGENTS if by_role[a, "research"][0] == "ready"]
-    # Once a provider has written part of an independent lot, only it can continue:
-    # a second author would leave nobody to review the change.
+
     def allowed(a, b):
-        return a != b and (not independent or not authors or (a in authors and b not in authors))
+        return a != b and (not authors or a in authors and b not in authors)
     pairs = [a for a in workers if any(allowed(a, b) for b in reviewers)]
-    rescue = [a for a in workers if a in reviewers]
     lead = worker = None
     last_worker = previous.get("worker") or previous.get("last_worker")
     route_reason = "no_eligible_combination"
@@ -478,15 +478,11 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=(), pr
                 worker, route_reason = other, "quota_headroom"
         lead = next(a for a in reviewers if allowed(worker, a))
         mode = "pair"
-    elif rescue and not independent:
-        lead = worker = rescue[0]
-        mode, route_reason = "rescue", "single_eligible_provider"
     else:
         mode = "blocked"
     # A route can only resume after all required roles are eligible. An
     # unknown or ineligible member of a route prevents a reliable deadline.
-    routes = [[(a, "implement"), (b, "research")] for a in AGENTS for b in AGENTS
-              if not independent or allowed(a, b)]
+    routes = [[(a, "implement"), (b, "research")] for a in AGENTS for b in AGENTS if allowed(a, b)]
     wake = []
     for route in routes:
         pending = [by_role[role] for role in route if by_role[role][0] != "ready"]

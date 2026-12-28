@@ -120,7 +120,7 @@ def main(args=None):
             ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
         found = capabilities.describe(root, routing.AGENTS, policy)
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
-        if lacking and (policy.get("independent") or len(lacking) == len(routing.AGENTS)):
+        if lacking:  # One provider develops and the other reviews: both are needed.
             raise controller.Blocked(controller.capability_reason(lacking))
 
         def available(name):

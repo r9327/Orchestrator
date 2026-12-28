@@ -35,10 +35,6 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(state["planning"], "separate")
         self.assertEqual(self.calls, ["research", "implement", "research"])
 
-    def test_rescue_keeps_planning(self):
-        with patch.object(c.routing, "preflight", side_effect=lambda a: "ready" if a == "codex" else "cli"):
-            self.assertEqual(self.go()["planning"], "separate")
-
     def test_multifile_keeps_planning(self):
         self.policy["paths"] += ["other", "third", "fourth"]
         self.sync()
@@ -81,9 +77,7 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(self.calls[3:], ["implement", "research"])
         self.assertTrue(validation.audit_passed(state))
 
-    def test_required_independence_still_blocks(self):
-        self.policy["independent"] = True
-        self.sync()
+    def test_one_available_provider_is_not_enough(self):
         with patch.object(c.routing, "preflight", side_effect=lambda a: "ready" if a == "codex" else "cli"):
             with self.assertRaises(c.Blocked):
                 self.go()
