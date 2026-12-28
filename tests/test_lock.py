@@ -125,6 +125,30 @@ class LockTests(unittest.TestCase):
             workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
             self.assertFalse(Path(repo, "local.cfg").exists())
 
+    def test_an_interrupted_change_of_case_is_completed_or_kept(self):
+        """Where the case is ignored, the old name still finds the new file."""
+        for edited in (False, True):
+            with self.subTest(edited), tempfile.TemporaryDirectory() as folder:
+                repo = seed_repository(folder, "work/demo", {"Foo.py": "old\n", "Dir/a.py": "old\n"})
+                base = process.git(repo, "rev-parse", "HEAD").strip()
+                process.git(repo, "mv", "Foo.py", "foo.py")
+                process.git(repo, "mv", "Dir", "other")
+                process.git(repo, "mv", "other", "dir")
+                for name in ("foo.py", "dir/a.py"):
+                    Path(repo, name).write_text("new\n")
+                process.git(repo, "add", "-A")
+                tree = process.git(repo, "write-tree").strip()
+                process.git(repo, "read-tree", base)
+                if edited:
+                    Path(repo, "foo.py").write_text("mine\n")
+                    with self.assertRaisesRegex(RuntimeError, "(?i)foo.py"):
+                        workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+                    self.assertEqual(Path(repo, "foo.py").read_text(), "mine\n")
+                else:
+                    workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+                    self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
+                    self.assertEqual(Path(repo, "dir/a.py").read_text(), "new\n")
+
     def test_an_edit_hidden_from_git_enters_the_tree(self):
         """The checks run the file of the folder, so the reviewer must see this one."""
         with tempfile.TemporaryDirectory() as folder:

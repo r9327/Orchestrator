@@ -350,24 +350,46 @@ class TwoLots(unittest.TestCase):
         self.assertEqual(state["worktree"], stopped["worktree"])
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y", "write y"])
 
-    def test_a_stopped_lot_waits_when_the_approved_one_cannot_be_delivered_or_reviewed(self):
+    def stopped_after_the_verdict(self):
+        """The first lot is approved and not delivered. The writer of the second one was killed."""
         def killed():
             raise SystemExit
-        for name, calls in (("changed", 6), ("budget", 4)):
+        self.during["write y"] = killed
+        with patch.object(c, "deliver", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.during = {}
+        self.assertEqual(self.names(), ["review x", "write x", "write y"])
+
+    def test_a_stopped_lot_waits_when_the_approved_one_cannot_be_delivered(self):
+        for name in ("worktree", "source"):
             with self.subTest(name):
                 self.doCleanups()
                 self.setUp()
-                self.during["write y"] = killed
-                with patch.object(c, "deliver", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.stopped_after_the_verdict()
+                Path(store.progress("ticket")["worktree"] if name == "worktree" else self.repo, "x.py").write_text("later")
+                with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6), self.assertRaises(RuntimeError):
                     self.go()
-                self.during = {}
-                if name == "changed":
-                    Path(store.progress("ticket")["worktree"], "x.py").write_text("later")
-                with patch.object(settings, "MAX_SESSION_AGENT_CALLS", calls), self.assertRaises(RuntimeError):
-                    self.go()
-                self.assertEqual(self.names(), ["review x", "write x", "write y"])
-                delivered = process.git(self.repo, "rev-list", "--count", self.base + "..HEAD").strip()
-                self.assertEqual(delivered, "0" if name == "changed" else "1")
+                self.assertEqual((len(self.log), store.progress("ticket#1")["phase"]), (3, "running"))
+
+    def test_a_stopped_lot_whose_review_cannot_be_paid_waits_for_the_budget_in_its_worktree(self):
+        self.stopped_after_the_verdict()
+        stopped = store.progress("ticket#1")
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 4), self.assertRaisesRegex(c.Blocked, "Raise max_task_calls to 5"):
+            self.go()
+        self.assertEqual(len(self.log), 3)
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 5):
+            state = self.go()
+        self.delivered(state)
+        self.assertEqual(state["worktree"], stopped["worktree"])
+
+    def test_the_budget_of_a_stopped_lot_counts_the_plan_of_the_published_one(self):
+        self.sync(batches=["change x", "change y", "change z"], batch_paths=[["x.py"], ["y.py"], ["z.py"]],
+                  paths=["x.py", "y.py", "z.py"], publish=dict(url="x", checks=["test"], base_sha=self.base))
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 7):
+            self.stopped_after_the_verdict()
+            with self.assertRaisesRegex(c.Blocked, "Raise max_task_calls to 8"):
+                self.go()
+        self.assertEqual(len(self.log), 3)
 
     def test_only_the_last_lot_is_published(self):
         """The route and the plan must agree on it, or a lot waits for a model that nobody calls."""

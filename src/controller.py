@@ -653,17 +653,20 @@ def lot_request(objective, batch):
 def finish_ahead(root, task, policy, state, meanwhile):
     """An earlier run was stopped after the verdict, maybe while the next lot was written: its writer then continues.
 
-    Not when the approved lot changed, or when no call would remain for the review: the delivery comes first and says why.
+    Not when the approved lot cannot be delivered: the delivery says why, and the stopped lot waits. Delivering without
+    the budget of the next lot would leave its worktree behind.
     """
     following = state.get("index", 0) + 1
     if store.progress(pipeline.lot_id(task, following)).get("phase") != "running":
         return
     try:
         store.ensure_agent_budget(task, [state["agent"]] * lots_calls(policy, first=following))
-    except ValueError:
-        return
+    except ValueError as exc:
+        raise Blocked(str(exc)) from exc
     with workspace.developer_lock(root):
-        if workspace.observe(process.git, state["worktree"], state["branch"]).holds(state["base"], state["tree"]):
+        source = workspace.observe(process.git, root, policy["branch"])
+        if source.head == state["base"] and not source.changes and workspace.observe(
+                process.git, state["worktree"], state["branch"]).holds(state["base"], state["tree"]):
             with meanwhile(state):
                 pass
 
@@ -671,8 +674,7 @@ def finish_ahead(root, task, policy, state, meanwhile):
 def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext):
     policy = open_workflow(root, task, objective, located)
     objective = lot_request(objective, batch)
-    if not final:
-        policy.pop("publish", None)
+    delivery = policy if final else {key: value for key, value in policy.items() if key != "publish"}
     detail, validated_here = "", False
     wait_seconds = policy.get("quota_wait_seconds", 0)
     # Short waits before a new account reading must not use up the attempts.
@@ -682,7 +684,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
         if state.get("phase") in ("integrated", "integrating") or reviewing and validation.audit_passed(state):
             if reviewing:
                 finish_ahead(root, task, policy, state, meanwhile)
-            return deliver(root, task, policy, validated_here)
+            return deliver(root, task, delivery, validated_here)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
         authors = validation.contributors(state)
         if not validating and set(routing.AGENTS) <= set(authors):
@@ -711,7 +713,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
         try:
             if reviewing:
                 if not review(task, roles, objective, meanwhile):
-                    return deliver(root, task, policy, validated_here)
+                    return deliver(root, task, delivery, validated_here)
                 detail = ""
             else:
                 if not validating and policy.get("ecc") == "required":

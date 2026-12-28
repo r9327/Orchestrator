@@ -223,11 +223,18 @@ def unknown_changes(root, old, new, files):
             process.git(root, "add", "-A", "--", ".", env=env)
             return process.git(root, "write-tree", env=env).strip()
     index, unknown = process.git(root, "write-tree").strip(), set()
-    # The new index does not know a file to delete, so Git can ignore it, even edited. Only its absence shows the update.
-    left = {name for name, (_, after) in changed_entries(root, old, new).items()
-            if after is None and (Path(root, name).is_file() or Path(root, name).is_symlink())}
-    for seen_from_old, seen_from_new, present in ((index, index, set()), (folder_tree(old), folder_tree(new), left)):
-        updated = set(files) - set(changed_files(root, new, seen_from_new)) - present
+    # The new index does not know a file to delete, so Git can ignore it, even edited. Only its absence shows the update,
+    # or the updated file that took its place: where the case is ignored, the old name of a renamed file still finds it.
+    entries, left = changed_entries(root, old, new), {}
+    arrived = {name.casefold(): name for name, (_, after) in entries.items() if after}
+    for name, (_, after) in entries.items():
+        path, twin = Path(root, name), Path(root, arrived.get(name.casefold(), name))
+        if not after and (path.is_file() or path.is_symlink()):
+            same = os.path.lexists(twin) and os.path.samestat(path.lstat(), twin.lstat())
+            left[name] = twin.relative_to(root).as_posix() if same else name
+    for seen_from_old, seen_from_new, present in ((index, index, {}), (folder_tree(old), folder_tree(new), left)):
+        waiting = set(changed_files(root, new, seen_from_new))
+        updated = set(files) - waiting - {name for name, found in present.items() if found == name or found in waiting}
         unknown |= set(changed_files(root, old, seen_from_old)) - updated
     return sorted(unknown)
 
