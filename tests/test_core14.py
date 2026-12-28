@@ -22,5 +22,5 @@ class CoreParityTests(unittest.TestCase):
                   dict(type="text", part=dict(text="result")),
                   dict(type="text", part=12)]
         raw = "\n".join(json.dumps(e) for e in events)
-        self.assertEqual(bridge.extract_usage("opencode", raw),
+        self.assertEqual(bridge.extract_usage("opencode", raw, events),
                          ("result", dict(input_tokens=3, output_tokens=5)))

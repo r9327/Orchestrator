@@ -11,9 +11,6 @@ from . import agent_orchestrator as bridge
 _STATUSES = ("unknown", "allowed", "allowed_warning", "rejected")
 _MAX_EPOCH = 253402300799
 PROFILES = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
-_LEGACY_ROWS = """SELECT agent, '' AS account, 'subscription' AS quota_group, 'legacy' AS window,
-    '' AS model, NULL AS minutes, 'rejected' AS status, NULL AS used, reset, observed,
-    'legacy' AS source FROM availability WHERE reason='quota'"""
 
 
 def storage_scope(agent):
@@ -30,32 +27,22 @@ def storage_scope(agent):
 
 
 @contextlib.contextmanager
-def _open():
-    os.makedirs(os.path.dirname(bridge.USAGE_DB), exist_ok=True)
-    with bridge.open_db() as db:
-        if not bridge.has_table(db, "quota_windows"):
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                if not bridge.has_table(db, "quota_windows"):
-                    _migrate(db)
+def transaction():
+    """One atomic change of the evidence. Technical refusals stay apart from the quota windows."""
+    with bridge.transaction() as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS quota_account(
+            agent TEXT PRIMARY KEY, account TEXT NOT NULL DEFAULT '',
+            identity_seen REAL NOT NULL DEFAULT -1, identity_since REAL NOT NULL DEFAULT -1,
+            claimed REAL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS quota_windows(
+            agent TEXT NOT NULL, account TEXT NOT NULL, quota_group TEXT NOT NULL,
+            window TEXT NOT NULL, model TEXT NOT NULL,
+            minutes INTEGER, status TEXT NOT NULL, used REAL, reset REAL,
+            observed REAL NOT NULL, source TEXT NOT NULL,
+            PRIMARY KEY(agent, account, quota_group, window))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS provider_health(
+            agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))""")
         yield db
-
-
-def _migrate(db):
-    db.execute("""CREATE TABLE quota_account(
-        agent TEXT PRIMARY KEY, account TEXT NOT NULL DEFAULT '',
-        identity_seen REAL NOT NULL DEFAULT -1, identity_since REAL NOT NULL DEFAULT -1,
-        claimed REAL
-    )""")
-    db.execute("""CREATE TABLE quota_windows(
-        agent TEXT NOT NULL, account TEXT NOT NULL, quota_group TEXT NOT NULL,
-        window TEXT NOT NULL, model TEXT NOT NULL,
-        minutes INTEGER, status TEXT NOT NULL, used REAL, reset REAL,
-        observed REAL NOT NULL, source TEXT NOT NULL,
-        PRIMARY KEY(agent, account, quota_group, window)
-    )""")
-    if bridge.has_table(db, "availability"):
-        db.execute("INSERT INTO quota_windows " + _LEGACY_ROWS)
 
 
 def _number(value, maximum):
@@ -104,8 +91,7 @@ def save(agent, observations, account=None, snapshot_started=None, verified_grou
         return
     scope = storage_scope(agent)
     started = time.time() if snapshot_started is None else snapshot_started
-    with _open() as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with transaction() as db:
         current = _account(db, scope, account, started)
         if current is None:
             return
@@ -135,13 +121,13 @@ def save(agent, observations, account=None, snapshot_started=None, verified_grou
                 OR quota_windows.reset IS NULL OR excluded.reset IS NULL
                 OR excluded.reset >= quota_windows.reset)
               AND (quota_windows.status != 'rejected' OR excluded.status = 'rejected'
-                OR quota_windows.window NOT IN ('legacy','unscoped','restriction')
+                OR quota_windows.window NOT IN ('unscoped','restriction')
                 OR excluded.source = 'codex_account_read')""",
             (dict(row, agent=scope, account=current) for row in rows))
         if any(row["status"] in ("allowed", "allowed_warning") and row["observed"] >= started for row in rows):
             for group in verified_groups:
                 db.execute("""DELETE FROM quota_windows
-                    WHERE agent=? AND account=? AND quota_group=? AND window IN ('legacy','unscoped')
+                    WHERE agent=? AND account=? AND quota_group=? AND window='unscoped'
                       AND status='rejected' AND reset <= ? AND observed < ?""",
                     (scope, current, group, started, started))
 
@@ -155,17 +141,12 @@ def read(agent=None):
     with bridge.open_db() as db:
         db.row_factory = sqlite3.Row
         if not bridge.has_table(db, "quota_windows"):
-            if not bridge.has_table(db, "availability"):
-                return []
-            rows = db.execute(f"""SELECT agent, quota_group AS "group", window,
-                NULL AS model, minutes, status, used, reset, observed, source
-                FROM ({_LEGACY_ROWS}) WHERE agent IN ({placeholders}) ORDER BY agent""", tuple(providers))
-        else:
-            rows = db.execute(f"""SELECT w.agent, w.quota_group AS "group", w.window,
-                NULLIF(w.model, '') AS model, w.minutes, w.status, w.used, w.reset, w.observed, w.source
-                FROM quota_windows AS w LEFT JOIN quota_account AS a ON a.agent=w.agent
-                WHERE w.account=COALESCE(a.account, '') AND w.agent IN ({placeholders})
-                ORDER BY w.agent, w.quota_group, w.window, w.model""", tuple(providers))
+            return []
+        rows = db.execute(f"""SELECT w.agent, w.quota_group AS "group", w.window,
+            NULLIF(w.model, '') AS model, w.minutes, w.status, w.used, w.reset, w.observed, w.source
+            FROM quota_windows AS w LEFT JOIN quota_account AS a ON a.agent=w.agent
+            WHERE w.account=COALESCE(a.account, '') AND w.agent IN ({placeholders})
+            ORDER BY w.agent, w.quota_group, w.window, w.model""", tuple(providers))
         return [dict(row, agent=providers[row["agent"]]) for row in rows]
 
 
@@ -174,8 +155,7 @@ def forget(agent, rows):
     if not rows:
         return False
     scope = storage_scope(agent)
-    with _open() as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with transaction() as db:
         current = db.execute("SELECT account FROM quota_account WHERE agent=?", (scope,)).fetchone()
         return sum(db.execute("""DELETE FROM quota_windows WHERE agent=? AND account=?
                 AND quota_group=? AND window=? AND status=? AND observed=?""",
@@ -185,27 +165,26 @@ def forget(agent, rows):
 
 def claimed(agent):
     """Return the time of the last reserved refresh."""
-    with _open() as db:
-        row = db.execute("SELECT claimed FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone()
+    if not os.path.isfile(bridge.USAGE_DB):
+        return None
+    with bridge.open_db() as db:
+        row = bridge.has_table(db, "quota_account") and db.execute(
+            "SELECT claimed FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone()
         return row[0] if row else None
 
 
 def claim(agent, now, interval):
     """Reserve one short refresh interval without holding a database lock during I/O."""
-    scope = storage_scope(agent)
-    with _open() as db, db:
-        row = db.execute("SELECT claimed FROM quota_account WHERE agent=?", (scope,)).fetchone()
-        if row and row[0] is not None and abs(now - row[0]) < interval:
-            return False
+    scope, last = storage_scope(agent), claimed(agent)
+    if last is not None and abs(now - last) < interval:
+        return False
+    with transaction() as db:
         # Competing refreshers can all read an expired claim. Only one can replace it.
         # A significant backward clock correction permits a single new claim at the corrected time.
-        result = db.execute("""INSERT INTO quota_account(agent, claimed) VALUES(?,?)
+        won = db.execute("""INSERT INTO quota_account(agent, claimed) VALUES(?,?)
             ON CONFLICT(agent) DO UPDATE SET claimed=excluded.claimed
-            WHERE claimed IS NULL OR ABS(excluded.claimed - claimed) >= ?""",
-            (scope, now, interval))
-        if result.rowcount == 1:
+            WHERE claimed IS NULL OR ABS(excluded.claimed - claimed) >= ?""", (scope, now, interval)).rowcount == 1
+        if won:
             # Until the reading ends, nobody may take its absence for a permission.
-            db.execute("""CREATE TABLE IF NOT EXISTS provider_health(
-                agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))""")
             db.execute("INSERT OR REPLACE INTO provider_health VALUES(?,'native_pending',?)", (scope, now))
-        return result.rowcount == 1
+        return won

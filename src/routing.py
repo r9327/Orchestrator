@@ -142,16 +142,10 @@ def record(agent, reason, reset=None, now=None):
     if reason in TECHNICAL:
         _LOGINS.pop(agent, None)
     scope = quota_state.storage_scope(agent)
-    os.makedirs(os.path.dirname(bridge.USAGE_DB), exist_ok=True)
-    with bridge.open_db() as db, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS provider_health(
-            agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))""")
-        if reason == "ready":
-            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND reason NOT GLOB 'native_*'",
-                       (scope, now))
-        elif reason == "native_ready":
-            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND reason GLOB 'native_*'",
-                       (scope, now))
+    with quota_state.transaction() as db:
+        if reason in ("ready", "native_ready"):
+            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND (reason GLOB 'native_*')=?",
+                       (scope, now, reason == "native_ready"))
         else:
             if reason in NATIVE_DENIALS:
                 db.execute("DELETE FROM provider_health WHERE agent=? AND reason='native_pending'", (scope,))
@@ -198,15 +192,9 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
 def _failures(agent, now):
     if not os.path.isfile(bridge.USAGE_DB):
         return None, None
-    scope = quota_state.storage_scope(agent)
     with bridge.open_db() as db:
-        tables = {row[0] for row in db.execute(
-            "SELECT name FROM sqlite_master WHERE name IN ('provider_health', 'availability')")}
-        failures = []
-        if "provider_health" in tables:
-            failures.extend(db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (scope,)))
-        if "availability" in tables:
-            failures.extend(db.execute("SELECT reason, observed FROM availability WHERE agent=?", (scope,)))
+        failures = db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (
+            quota_state.storage_scope(agent),)).fetchall() if bridge.has_table(db, "provider_health") else []
     recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
     recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "unrecognized_limit", "cli")
                           if reason in recent), None)
@@ -505,12 +493,9 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=(), pr
         pending = [by_role[role] for role in route if by_role[role][0] != "ready"]
         if pending and all(signal[1] for signal in pending):
             wake.append(max(signal[1] for signal in pending))
-    switches = previous.get("switches", 0) + int(bool(last_worker and worker and worker != last_worker))
-    roles = dict(lead=lead, worker=worker, last_worker=worker or last_worker, switches=switches,
-                 mode=mode, reason=route_reason, models=models, phases=phases,
+    roles = dict(lead=lead, worker=worker, last_worker=worker or last_worker, mode=mode, reason=route_reason, models=models, phases=phases,
                  availability={a: by_role[a, "research"][0] for a in AGENTS},
-                 implementation_availability={a: by_role[a, "implement"][0] for a in AGENTS},
-                 cross_review_available=bool(pairs), retry_at=min(wake, default=None) if mode == "blocked" else None,
+                 retry_at=min(wake, default=None) if mode == "blocked" else None,
                  retry_by_agent={a: by_role[a, "research"][1] for a in AGENTS})
     bridge.progress(task_id, roles=roles)
     return roles

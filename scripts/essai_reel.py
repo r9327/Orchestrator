@@ -132,9 +132,8 @@ def prepare_one(home, lot, mode):
     write(repo / "CLAUDE.md", RULES)
     write(repo / ".gitignore", "__pycache__/\n")
     git(repo, "init", "-q", "-b", "work/essai")
-    for key, value in (("user.name", "Essai"), ("user.email", "essai@example.invalid"),
-                       ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
-        git(repo, "config", key, value)
+    with open(repo / ".git/config", "a", encoding="utf-8", newline="\n") as config:
+        config.write("[user]\nname = Essai\nemail = essai@example.invalid\n[commit]\ngpgsign = false\n[core]\nautocrlf = false\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Point de départ")
     data = dict(repo=str(repo), branch="work/essai", paths=list(spec["fichiers"]), independent=True,
@@ -374,12 +373,12 @@ def run_direct(home, lot, mode, bridge, light=False):
                                    encoding="utf-8", errors="replace")
             problem = tests.stderr[-1500:] if tests.returncode else ""
             if not problem:
-                tree, changed = git(repo, "write-tree").strip(), bridge.changed_files(bridge.git, str(repo), base)
-                state = dict(worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
-                proof = dict(tree=tree, base=base, criteria=goal, checks=[], checks_before_work=[],
-                             tests=[dict(command=sys.executable, exit_code=0, argv=test_command(),
-                                        version=bridge.tool_version(sys.executable, str(repo)))])
-                proof.update(controller.change_evidence(str(repo), base, changed, policy, reviewer))
+                tree = git(repo, "write-tree").strip()
+                changed = bridge.changed_files(str(repo), base, tree)
+                state = dict(tree=tree, worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
+                proof = dict(tree=tree, criteria=goal, tests=[
+                    dict(argv=test_command(), exit_code=0, version=bridge.tool_version(sys.executable, str(repo)))])
+                proof.update(controller.change_evidence(str(repo), base, tree, changed, policy, reviewer))
                 if refused:
                     proof["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"])
                 text = ask(reviewer, controller.audit_prompt(proof), "research", controller.audit_phase(policy, state, goal))
@@ -568,12 +567,8 @@ def summary(home):
     rows, details, done = [], [], {}
 
     def tokens(calls, agent):
-        used = [c for c in calls if c.get("agent") == agent]
-        if any(c.get("input_tokens") is None or c.get("output_tokens") is None for c in used):
-            return "inconnu"
-        # Claude reports cached input apart. Codex already includes it in the input.
-        extra = ("cached_input_tokens", "cache_write_tokens") if agent == "claude" else ()
-        return str(sum(c["input_tokens"] + c["output_tokens"] + sum(c.get(k) or 0 for k in extra) for c in used))
+        used = [report.spent(c) for c in calls if c.get("agent") == agent]
+        return report.shown(*report.total(used), len(used)) if used else "0"
     for lot in LOTS:
         for mode in MODES:
             path = paths(home, lot, mode)[2]

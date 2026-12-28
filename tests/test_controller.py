@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fixtures import seed_repository
 from test_routing import NO_CREDITS
 from src import controller as c
 
@@ -24,12 +25,7 @@ class ControllerTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         home = Path(tmp.name).resolve()
         self.repo = str(home / "project")
-        subprocess.run(["git", "init", "-q", "-b", "work/demo", self.repo], check=True)
-        for k, v in (("user.name", "Test"), ("user.email", "test@example.org"), ("commit.gpgsign", "false")):
-            b.git(self.repo, "config", k, v)
-        Path(self.repo, "AGENTS.md").write_text("exact test rule")
-        b.git(self.repo, "add", ".")
-        b.git(self.repo, "commit", "-m", "seed")
+        seed_repository(self.repo, "work/demo", {"AGENTS.md": "exact test rule"})
         self.base = b.git(self.repo, "rev-parse", "HEAD").strip()
         self.enterContext(patch.object(b, "HOME", str(home)))
         self.enterContext(patch.object(b, "USAGE_DB", str(home / "db")))
@@ -46,7 +42,7 @@ class ControllerTests(unittest.TestCase):
             self.calls.append(mode)
             if mode == "research":
                 if prompt.startswith("Plan"):
-                    self.assertIn("exact test rule", prompt)
+                    self.assertEqual("exact test rule" in prompt, agent != "codex")  # Codex loads the root rules itself.
                     text = "write answer"
                 else:
                     issue = self.defects.pop(0) if self.defects else ""
@@ -391,45 +387,17 @@ class ControllerTests(unittest.TestCase):
         self.assertIn("exact test rule", prompts[0])
         self.assertNotIn("exact test rule", prompts[1])
 
-    def test_existing_receipts_survive_upgrade(self):
-        state = self.go()
-        state.pop("ecc", None)
-        state.pop("ecc_review", None)
-        state.pop("authors")
-        state["audit"].pop("independent")
-        state["audit"]["proof"] = b.fingerprint([state["workflow"], state["base"], state["tree"],
-            state.get("index", 0), state["environment"], state["validation"], state.get("checks", [])])
-        self.assertTrue(c.audit_passed(state))
-        state["ecc"] = {"mode": "ADVISORY"}
-        self.assertFalse(c.audit_passed(state))
-
-    def test_old_receipt_without_provenance_never_authorizes_a_new_delivery(self):
-        """A01/A14: only a finished delivery keeps the receipt of an earlier version."""
-        done = self.go()
-        old = dict(done, authors=["codex", "claude"], planning="inline",
-                   audit={k: v for k, v in done["audit"].items() if k != "independent"})
-        def signed(**changes):
-            state = dict(old, **changes)
-            state["audit"] = dict(state["audit"], proof=c.audit_key(state))
-            return state
-        self.assertTrue(c.audit_passed(signed(), dict(independent=True)))
-        self.assertFalse(c.audit_passed(dict(signed(), tree="other")))
-        for phase, delivery in (("validated", None), ("integrating", None), ("integrated", None)):
-            with self.subTest(phase):
-                self.assertFalse(c.audit_passed(signed(phase=phase, delivery=delivery), dict(independent=True)))
-                self.assertFalse(c.audit_passed(signed(phase=phase, delivery=delivery, authors=["claude"])))
-
-    def test_undelivered_old_receipt_is_audited_again(self):
-        finish = b.finish_task
+    def test_receipt_without_provenance_authorizes_nothing(self):
+        """A01/A14: a receipt that does not state its independence is audited again."""
         with patch.object(b, "finish_task", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.go()
         state = b.progress("ticket")
         state["audit"].pop("independent")
-        b.progress("ticket", audit=dict(state["audit"], proof=c.audit_key(state)))
+        state["audit"]["proof"] = c.audit_key(state)
+        self.assertFalse(c.audit_passed(state))
+        b.progress("ticket", audit=state["audit"])
         self.assertEqual(self.go()["delivery"], "COMMITTED")
         self.assertEqual(self.calls, ["research", "implement", "research", "research"])
-        self.assertIn("independent", b.progress("ticket")["audit"])
-        self.assertIs(b.finish_task, finish)
 
     def test_selective_review_after_correction(self):
         self.answers = ["no", "yes"]

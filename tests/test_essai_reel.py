@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -48,12 +49,24 @@ def total(taches):
 
 
 class RealTrial(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        """Prepare the trial once: twelve repositories for each test took most of the time of the suite."""
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.model = Path(temp.name).resolve() / "modèle"
+        with contextlib.redirect_stdout(io.StringIO()):
+            essai.prepare(cls.model, None)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve() / "essai réel"
-        with contextlib.redirect_stdout(io.StringIO()):
-            essai.prepare(self.home, None)
+        shutil.copytree(self.model, self.home)
+        for path in (self.home / "profils").glob("*.json"):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["repo"] = str(self.home / Path(data["repo"]).relative_to(self.model))
+            essai.write(path, json.dumps(data, ensure_ascii=False, indent=2))
 
     def test_each_lot_starts_broken_and_can_be_solved(self):
         for lot, spec in essai.LOTS.items():
@@ -290,6 +303,15 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
         with contextlib.redirect_stdout(io.StringIO()) as out:
             essai.summary(self.home)
         self.assertIn("| 112 | 0 |", out.getvalue())
+
+    def test_a_missing_counter_makes_the_total_a_lower_bound(self):
+        path = essai.paths(self.home, "1", "claude")[2]
+        call = dict(agent="claude", input_tokens=5, output_tokens=7, cached_input_tokens=100, cache_write_tokens=0)
+        essai.write(path, json.dumps(dict(fini=True, secondes=1, controle=dict(caches=True, hors_perimetre=[]),
+            calls=[call, dict(call, output_tokens=None)])))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            essai.summary(self.home)
+        self.assertIn("| >= 112 (1/2) | 0 |", out.getvalue())
 
 
 if __name__ == "__main__":
