@@ -347,6 +347,16 @@ class Models(test_lot2.Repository):
             ("claude", "correction", "sonnet", "low"), ("codex", "audit", "gpt-6.2-sol", "medium")])
         self.assertEqual(state["roles"]["models"]["codex research"], "gpt-6.2-sol medium")
 
+    def test_a_plan_that_no_call_makes_needs_no_model(self):
+        phases = {"plan": {"codex": [["planner", "medium"]]}, "audit": {"codex": [["auditor", "medium"]]}}
+        with patch.dict(settings.PROFILES, mine=dict(phases=phases)):
+            self.sync(criteria=["yes"], profile="mine")
+            now = time.time()
+            routing.quota_state.save("codex", [dict(group="model", window="model:planner", model="planner", status="rejected",
+                                                    used=None, reset=now + 900, observed=now, source="execution")])
+            self.go()
+            self.assertEqual([row[:2] for row in self.launches()], [("claude", "implement"), ("codex", "audit")])
+
     def test_complex_and_critical_are_approved_by_the_policy_only(self):
         self.sync(complex=True, critical=True, criteria=["yes"])
         self.go()

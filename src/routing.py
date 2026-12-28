@@ -353,6 +353,7 @@ def _read_account(now, interval):
     """Read the Codex account without generation, unless a reading younger than interval exists."""
     if not quota_state.claim("codex", now, interval):
         return False
+    started = time.time()  # Not now, which is older than the login that was just checked.
     try:
         account, observations, verified = quota_sources.read_codex()
     except RuntimeError as error:
@@ -360,7 +361,7 @@ def _read_account(now, interval):
         reason = getattr(error, "reason", None)
         record("codex", "native_" + (reason if reason in ("auth", "billing") else "unverified"), now=now)
     else:
-        quota_state.save("codex", observations, account, snapshot_started=now, verified_groups=verified)
+        quota_state.save("codex", observations, account, snapshot_started=started, verified_groups=verified)
         record("codex", "native_ready" if states_credits(observations) else "native_billing_unverified", now=now)
     return True
 

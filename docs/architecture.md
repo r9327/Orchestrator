@@ -46,8 +46,8 @@ the same. Once the first lot is approved and committed, the second is merged on 
 commit by Git, then checked and reviewed as part of the whole tree. A conflict, a path
 outside the lot or a worktree changed meanwhile stops the merge and keeps the work.
 
-A controller reads and writes the state only while its lot is the current one: the store checks it in
-the same transaction. If another one delivered that lot first, it stops without writing. The next lot starts only on the commit that was approved.
+A task has one controller at a time: it holds a small file beside the usage database until it ends, and a
+second one is refused at once. The next lot starts only on the commit that was approved.
 Outside Windows, an agent that outlives a killed controller still holds the repository lock:
 a resume is refused until it ends or is stopped.
 On Windows it ends with its controller.

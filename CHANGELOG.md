@@ -30,7 +30,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 ### Fixed
 
 - The checks of a worktree import its own files, even when the main checkout is installed in editable mode. When it cannot be ensured, the task stops and keeps the work.
-- A controller overtaken by another one, or a delivered commit replaced between two batches, stops the task instead of mixing two batches.
+- A task has one controller at a time: a second one is refused at once, even during a quota wait. A delivered commit replaced between two batches stops the task.
 - A verdict is saved as soon as it arrives, and an integration interrupted while Git writes the files can be completed. Files edited meanwhile are kept.
 - Outside Windows, no run starts while an agent of a killed controller still works.
 - The files imported by a project rule are protected like the rule, and a file that Git ignores is never sent to an agent.

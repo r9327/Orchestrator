@@ -39,9 +39,9 @@ def top_folder(path):
 
 
 @contextlib.contextmanager
-def developer_lock(root):
-    # The file stays in place. Removing it could split contenders across two inodes.
-    with open(checkout_of(root)[1] / "orchestrator.lock", "a+b") as handle:
+def file_lock(path, refusal):
+    """Hold this file until the end of the work, or of the program. It stays in place: removing it could split contenders."""
+    with open(path, "a+b") as handle:
         handle.seek(0)
         try:
             if os.name == "nt":
@@ -51,17 +51,24 @@ def developer_lock(root):
                 import fcntl
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise RuntimeError("Developer lock unavailable for this repository: another run, or an agent that it "
-                               "left behind, still works there. Wait for its end, or stop it, then resume") from exc
-        if os.name == "nt":
-            yield
-            return
-        token = process.LOCK_FILE.set(handle.fileno())
+            raise RuntimeError(refusal) from exc
+        try:
+            yield handle.fileno()
+        finally:
+            if os.name != "nt":
+                fcntl.flock(handle, fcntl.LOCK_UN)  # A child that inherited the file cannot keep it after a normal end.
+
+
+@contextlib.contextmanager
+def developer_lock(root):
+    with file_lock(checkout_of(root)[1] / "orchestrator.lock", "Developer lock unavailable for this repository: another run, "
+                   "or an agent that it left behind, still works there. Wait for its end, or stop it, then resume") as number:
+        # Outside Windows, an agent that outlives this program keeps the lock.
+        token = process.LOCK_FILE.set(None if os.name == "nt" else number)
         try:
             yield
         finally:
             process.LOCK_FILE.reset(token)
-            fcntl.flock(handle, fcntl.LOCK_UN)  # A child that inherited the file cannot keep it after a normal end.
 
 
 def approved_policy(root, commands):
@@ -208,15 +215,18 @@ def unknown_changes(root, old, new, files):
 
     It leaves each file as in old or, for these files, as in new: same mode, same content or both absent.
     """
-    with tempfile.TemporaryDirectory() as folder:
-        # Another index records the folder as Git sees it. It starts from new, which knows the modes that Windows does not keep.
-        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(folder, "index"))
-        process.git(root, "read-tree", new, env=env)
-        process.git(root, "add", "-A", "--", ".", env=env)
-        trees = process.git(root, "write-tree", env=env).strip(), process.git(root, "write-tree").strip()
-    expected = {name: after for name, (_, after) in changed_entries(root, old, new).items() if name in files}
-    return sorted({name for tree in trees for name, (_, after) in changed_entries(root, old, tree).items()
-                   if name not in expected or after != expected[name]})
+    def folder_tree(start):
+        # Another index records the folder. A mode that Windows does not keep is the one of the tree it starts from.
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, GIT_INDEX_FILE=os.path.join(folder, "index"))
+            process.git(root, "read-tree", start, env=env)
+            process.git(root, "add", "-A", "--", ".", env=env)
+            return process.git(root, "write-tree", env=env).strip()
+    index, unknown = process.git(root, "write-tree").strip(), set()
+    for seen_from_old, seen_from_new in ((index, index), (folder_tree(old), folder_tree(new))):
+        updated = set(files) - set(changed_files(root, new, seen_from_new))
+        unknown |= set(changed_files(root, old, seen_from_old)) - updated
+    return sorted(unknown)
 
 
 def integrate_tree(root, branch, base, tree, interrupted=False):
@@ -316,9 +326,9 @@ def interpreter(argv):
 
 
 def modules(folder):
-    """What Python can import by name from this folder."""
+    """What Python can import by name from this folder. A folder needs no __init__.py for that."""
     return {path.stem if path.is_file() else path.name for path in folder.iterdir()
-            if path.suffix == ".py" or (path / "__init__.py").is_file()} if folder.is_dir() else set()
+            if path.suffix == ".py" or path.is_dir()} if folder.is_dir() else set()
 
 
 def editable_folders(folder, commands):
@@ -341,7 +351,7 @@ def editable_folders(folder, commands):
             lost = ({name} if not mine.joinpath(*parts).exists() else set()) if name else modules(origin) - modules(mine)
             if lost and not name:  # Only what the project delivers: a file that Git ignores stays in its checkout.
                 lost = {Path(entry).parts[0].removesuffix(".py") for entry in process.git(
-                    str(origin), "ls-files", "-z").split("\0") if entry} & lost
+                    str(origin), "ls-files", "-z", "--", "*.py").split("\0") if entry} & lost
             if closed or lost or source.parts[len(source.parts) - len(parts):] != parts:
                 raise Unprovable("The editable install of this Python makes the checks read {}{}. Nothing they say proves this "
                                  "work. Install the project without --editable for {}, then resume".format(

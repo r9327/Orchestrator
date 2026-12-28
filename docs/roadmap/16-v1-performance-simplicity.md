@@ -199,7 +199,7 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
 | P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Plus rapide que #15 sur chaque scénario simulé, mais le cœur reste plus gros |
-| P4 tests/contre-audit/CI | PARTIAL | Deux audits Codex : FAIL sur `018f4b0` (11 constats), puis FAIL sur ses corrections `e0d382c` (12 constats). Tous corrigés et testés (listes ci-dessous) | Aucun audit indépendant ne porte sur les dernières corrections : demande une autorisation |
+| P4 tests/contre-audit/CI | PARTIAL | Trois audits Codex : FAIL sur `018f4b0` (11 constats), FAIL sur ses corrections `e0d382c` (12 constats), puis FAIL sur le candidat intégré `61f378d` (13 constats, traités un par un ci-dessous) | Aucun verdict indépendant PASS : les dernières corrections n'ont pas été relues par l'autre IA |
 | P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
 
 ### Premier audit indépendant du 28/12/2026
@@ -209,7 +209,7 @@ Un appel Codex en lecture seule, effort Medium, sur `018f4b0` : 465 710 tokens e
 | Constat | Gravité | Test |
 |---|---|---|
 | Le vrai lanceur refusait tout lot écrit en avance : les tests le remplaçaient | bloquant | `test_pipeline` ne simule plus que le processus du fournisseur |
-| Un contrôleur dépassé pouvait travailler sur le lot suivant | bloquant | `test_a_late_controller_never_works_on_the_next_lot` |
+| Un contrôleur dépassé pouvait travailler sur le lot suivant | bloquant | `test_a_task_has_one_controller_at_a_time` |
 | Commit livré remplacé entre deux lots | important | `test_a_replaced_commit_is_not_the_base_of_the_next_lot` |
 | Verdict ou lot terminé perdu par un arrêt | important | `test_a_verdict_is_saved_before_the_writer_ends`, `test_a_lot_written_just_before_a_crash_is_not_bought_again` |
 | Intégration interrompue impossible à terminer | important | `test_an_interrupted_integration_is_completed_or_kept` |
@@ -226,7 +226,7 @@ Un appel Codex en lecture seule, effort Medium, sur `e0d382c` : 387 120 tokens e
 
 | Constat | Gravité | Correction et test |
 |---|---|---|
-| Un contrôleur dépassé écrivait encore dans l'état du lot suivant | bloquant | Le lot est vérifié dans la transaction de chaque lecture et écriture (`store.only_lot`) ; `test_a_late_controller_never_works_on_the_next_lot`, `test_an_expired_proof_does_not_undo_what_another_controller_delivered` |
+| Un contrôleur dépassé écrivait encore dans l'état du lot suivant | bloquant | Un seul contrôleur par tâche depuis le troisième audit ; `test_a_task_has_one_controller_at_a_time` |
 | Un commit livré puis réécrit avant le lot suivant était accepté | important | `test_a_message_changed_before_the_next_lot_is_not_the_approved_commit` |
 | Droits, liens et suppressions indexées mal comparés à la reprise | important | Entrées Git complètes, dans l'index et dans le dossier ; `test_an_interrupted_integration_compares_whole_entries`, `test_an_interrupted_integration_knows_its_own_links` |
 | Modification après le déplacement de la branche attribuée à l'agent | important | `test_an_edit_after_the_branch_moved_is_not_taken_for_the_work_of_the_agent` |
@@ -239,7 +239,27 @@ Un appel Codex en lecture seule, effort Medium, sur `e0d382c` : 387 120 tokens e
 
 La relecture de ces corrections a aussi montré qu'un fichier `json.py` du projet rendait muette la détection des installations : corrigé et testé.
 
-Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu.
+Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu ; un fichier que Git ignore, ou marqué `assume-unchanged`, peut changer pendant les tests sans être vu.
+
+### Troisième audit, candidat intégré
+
+Un appel Codex en lecture seule, effort Medium, sur `61f378d` : 550 175 tokens en entrée, dont 481 204 en cache, et 8 824 en sortie. Verdict FAIL, 13 constats. Chacun a été relu dans le code. Ceux qui sont retenus ont un test qui échouait avant la correction. **Aucun audit indépendant ne porte sur ces corrections.**
+
+| Constat | Gravité | Décision |
+|---|---|---|
+| 1. Fichier ignoré recréé par l'utilisateur, écrasé à la reprise d'une adoption | bloquant | Corrigé ; `test_an_ignored_file_put_back_during_an_interrupted_adoption_is_kept` |
+| 2. Sous Windows, reprise refusée à tort si le droit d'exécution diffère | important | Corrigé : le dossier est lu depuis chacun des deux index ; `test_an_interrupted_integration_knows_modes_that_the_folder_cannot_show` |
+| 3. Version indexée par l'utilisateur perdue en refusant une adoption | important | Corrigé : comparaison sans écriture ; `test_what_the_user_staged_after_the_branch_moved_is_kept` |
+| 4. Deux contrôleurs sur le même lot | important | Corrigé à la racine : un seul contrôleur par tâche (`workspace.file_lock`). La vérification du lot à chaque écriture est retirée ; `test_a_task_has_one_controller_at_a_time` |
+| 5. Message du commit changé juste après un arrêt, avant l'enregistrement du SHA | important | Non retenu : l'arbre et le parent sont exactement ceux approuvés, seul l'utilisateur a changé son message |
+| 6. Lot écrit en avance, arrêté après le verdict, abandonné puis racheté | important | Corrigé ; `test_a_lot_stopped_while_written_ahead_continues_in_its_worktree` |
+| 7. Fichier ignoré changé pendant les tests ou pendant la préparation de la revue | important | Limite restante |
+| 8. Fichier marqué `assume-unchanged` dans le worktree | important | Limite restante : Git lui-même ne montre plus ces changements |
+| 9. Règle ignorée qui masque la règle partagée, ou qui fait échouer un lot payé | important | Corrigé ; `test_a_private_rule_neither_hides_nor_breaks_a_shared_one` |
+| 10. Paquet Python sans `__init__.py` supprimé, encore lu dans le dossier principal | important | Corrigé ; `test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used`. Le refus d'un paquet déplacé reste : il garde le travail et dit quoi faire |
+| 11. Attente d'un modèle de plan jamais appelé | important | Corrigé ; `test_a_plan_that_no_call_makes_needs_no_model`. Un plan peut encore entamer la réserve de l'audit : la tâche attend alors avant la revue, sans perte |
+| 12. Attentes de quota de deux contrôleurs mal additionnées | important | Impossible depuis la correction 4 |
+| 13. Lecture tardive qui rétablit l'ancien compte Codex | important | Corrigé ; `test_a_late_reading_does_not_bring_back_the_previous_account`. Un échec Claude terminé après un changement de compte peut encore bloquer brièvement le nouveau |
 
 ### Mesures locales face à #15
 
@@ -257,10 +277,10 @@ Une première version de #16 était plus lente que #15 de 0,1 à 0,4 s par lot. 
 
 | Structure | #15 | #16 |
 |---|---|---|
-| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 732 / 337 / 1 961 |
+| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 747 / 341 / 1 962 |
 | Lignes / fonctions / décisions de `scripts` | 981 / 42 / 305 | 1 034 / 46 / 306 |
 | Imports circulaires | oui, autour de `agent_orchestrator` | 0 |
-| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 760 lignes |
+| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 769 lignes |
 
 La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes, de la route B (environ 120 lignes) et des corrections des audits. Retirés : la relecture de secours, deux migrations jamais publiées, la décision de relecture en double (`controller.review_provider`), et la comparaison des fichiers écrite à la main, que Git fait maintenant lui-même.
 

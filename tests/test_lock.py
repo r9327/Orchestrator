@@ -129,6 +129,31 @@ class LockTests(unittest.TestCase):
                     workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
                 self.assertEqual(process.git(repo, "status", "--porcelain=v2"), before)
 
+    def test_an_interrupted_integration_knows_modes_that_the_folder_cannot_show(self):
+        """Windows keeps no executable bit: only the index of each side knows it."""
+        for change in ("deleted", "mode and content"):
+            with self.subTest(change), tempfile.TemporaryDirectory() as folder:
+                repo = seed_repository(folder, "work/demo", {"tool": "old\n", "kept.py": "old\n"})
+                tool = Path(repo, "tool")
+
+                def executable():
+                    tool.chmod(0o755)
+                    process.git(repo, "update-index", "--chmod=+x", "tool")
+                if change == "deleted":
+                    executable()
+                    process.git(repo, "commit", "-qm", "executable")
+                base = process.git(repo, "rev-parse", "HEAD").strip()
+                if change == "deleted":
+                    process.git(repo, "rm", "-q", "tool")
+                else:
+                    tool.write_text("new\n")
+                    process.git(repo, "add", "tool")
+                    executable()
+                tree = process.git(repo, "write-tree").strip()
+                process.git(repo, "reset", "-q", "--hard")
+                workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+                self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
+
     @unittest.skipIf(sys.platform == "win32", "Windows needs a privilege to create a link")
     def test_an_interrupted_integration_knows_its_own_links(self):
         with tempfile.TemporaryDirectory() as folder:

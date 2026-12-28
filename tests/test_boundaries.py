@@ -353,6 +353,16 @@ class Accounts(unittest.TestCase):
             credentials.write_text("a, a third time")
             self.assertEqual(routing.check("codex")[0], "quota")
 
+    def test_a_late_reading_does_not_bring_back_the_previous_account(self):
+        row = dict(group="subscription", window="week", status="allowed", used=1, observed=time.time(), source="codex_account_read")
+        routing.quota_state.save("codex", [row], account="A", snapshot_started=time.time() - 20)
+        started = time.time() - 10
+        routing.quota_state.unbind("codex")
+        routing.quota_state.save("codex", [row], account="A", snapshot_started=started)
+        self.assertEqual(routing.quota_state.account("codex"), "")
+        routing.quota_state.save("codex", [row], account="B", snapshot_started=time.time())
+        self.assertEqual(routing.quota_state.account("codex"), "B")
+
     def test_a_new_login_of_codex_is_read_at_once(self):
         credentials = self.folder / "auth.json"
         credentials.write_text("a")
@@ -375,19 +385,19 @@ class Accounts(unittest.TestCase):
 class CheckedTree(unittest.TestCase):
     """An exit code proves something about the lot only if the command reads the files of the lot."""
 
-    def imported(self, layout, files=("pyproject.toml",), finder=False, flags=(), user=False, change=None):
+    def imported(self, layout, files=("pyproject.toml",), finder=False, flags=(), user=False, change=None, init="__init__.py"):
         """What a check of the worktree imports when the main checkout is installed in editable mode."""
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONUSERBASE=os.path.join(folder, "user")):
             root = Path(folder).resolve()
             venv.create(root / "env", system_site_packages=user)
             python = str(root / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
-            package = (Path(layout) / "pkg/__init__.py").as_posix()
+            package = (Path(layout) / "pkg" / init).as_posix()
             main = seed_repository(root / "main", "main", {package: "where = 'main'", **dict.fromkeys(files, "")})
             process.git(main, "worktree", "add", "-q", "-b", "other", str(root / "worktree"))
             (root / "worktree" / package).write_text("where = 'worktree'")
             if change:
                 change((root / "worktree" / package).parent)
-            (root / "check.py").write_text("import pkg; print('read ' + pkg.where)")
+            (root / "check.py").write_text("import pkg%s as pkg; print('read ' + pkg.where)" % ("" if init == "__init__.py" else "." + init[:-3]))
             packages = Path(subprocess.run([python, "-c", "import site, sysconfig; print(%s)" % (
                 "site.getusersitepackages()" if user else "sysconfig.get_path('purelib')")],
                 check=True, capture_output=True, text=True).stdout.strip())
@@ -416,7 +426,7 @@ class CheckedTree(unittest.TestCase):
                 self.assertEqual(self.imported(layout, **options), "worktree")
 
     def test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used(self):
-        for options in (dict(flags=["-I"]), dict(finder="other"), dict(change=shutil.rmtree),
+        for options in (dict(flags=["-I"]), dict(finder="other"), dict(change=shutil.rmtree), dict(change=shutil.rmtree, init="part.py"),
                         dict(change=lambda folder: folder.rename(folder.with_name("renamed")))):
             with self.subTest(options), self.assertRaisesRegex(workspace.Unprovable, "editable"):
                 self.imported("lib", **options)

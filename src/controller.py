@@ -243,8 +243,7 @@ def read_audit(text, tree, references, changed):
 def expire_validation(task, state):
     """Run the tests again without any provider call. A passed audit is set aside, not lost."""
     kept = dict(audit=state["audit"], checks=check_statuses(state)) if validation.audit_passed(state) else None
-    # Another controller may have moved the task since: its newer state then stays, and is read again.
-    store.swap((task, state, dict(state, phase="checking", audit=None, audit_kept=kept)))
+    store.progress(task, phase="checking", audit=None, audit_kept=kept)
 
 
 def renew_audit(task):
@@ -662,6 +661,9 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
         state = current_state(task, validated_here)
         reviewing = state.get("phase") == "validated"
         if state.get("phase") in ("integrated", "integrating") or reviewing and validation.audit_passed(state):
+            if reviewing:  # An earlier run was stopped after the verdict, maybe while the next lot was written.
+                with workspace.developer_lock(root), meanwhile(state):
+                    pass
             return deliver(root, task, policy, validated_here)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
         authors = validation.contributors(state)
@@ -673,7 +675,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
             # The checkout that the next agent will use decides, not the profile or an earlier call.
             lacking = capabilities.missing(state.get("worktree") or root, routing.AGENTS, policy)
             phases = dict(research=audit_phase(policy, state, objective)) if reviewing else dict(
-                implement=work_phase(state, policy), research="plan")
+                implement=work_phase(state, policy),
+                research=audit_phase(policy) if short_plan(policy, state.get("located") or (), state.get("index", 0)) else "plan")
             roles = routing.choose(roles.get("last_worker"), authors=authors, unable=lacking,
                                    profile=settings.work_profile(policy), phases=phases,
                                    audit=None if reviewing else audit_phase(policy), reviewing=reviewing)
@@ -723,7 +726,14 @@ def request_text(policy, objective):
 
 
 def run(root, task, objective, located=None):
+    """Work on this task until its delivery. A second controller, even one that only waits, would act on an old state."""
     store.required_task_id({"task_id": task})
+    with workspace.file_lock(store.task_file(task), "Task {} already runs in another program. Wait for its end, or stop it, "
+                             "then resume".format(task)):
+        return run_task(root, task, objective, located)
+
+
+def run_task(root, task, objective, located):
     root = os.path.realpath(root)
     policy = settings.trusted_policy()
     for key in ("quota_wait_seconds", "ci_wait_seconds"):
@@ -752,8 +762,7 @@ def run(root, task, objective, located=None):
         # Only a lot that needs no plan starts ahead: this route never adds a call.
         meanwhile = functools.partial(pipeline.ahead, root, task, lot_request(objective, batches[index + 1]), index + 1) if (
             policy.get("pipeline") and not final and short_plan(policy, (), index + 1)) else contextlib.nullcontext
-        with store.only_lot(task, index):
-            state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile)
+        state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile)
         if not final:
             advance(root, task, state, index + 1)
         else:

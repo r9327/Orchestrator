@@ -121,6 +121,19 @@ class ContextTests(unittest.TestCase):
                 exclude.write("\nlocal.md\n")
             self.assertNotIn("local text", validation.context(str(root), {}))
 
+    def test_a_private_rule_neither_hides_nor_breaks_a_shared_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(seed_repository(folder, "work/demo", {
+                ".gitignore": "AGENTS.override.md\nCLAUDE.md", "AGENTS.md": "shared rule", "a.py": "x"}))
+            (root / "AGENTS.override.md").write_text("only for me")
+            (root / "CLAUDE.md").write_bytes(b"\xff\xfe")
+            text = validation.context(str(root), dict(paths=["a.py"]))
+            self.assertIn("shared rule", text)
+            self.assertNotIn("only for me", text)
+            validation.check_rules(root, dict(paths=["a.py"]), ["a.py"])
+            with self.assertRaisesRegex(RuntimeError, "rule"):
+                validation.check_rules(root, dict(paths=["a.py"]), ["AGENTS.md"])
+
     def test_the_files_that_a_rule_imports_are_rules(self):
         """Changed, deleted or created, they would change what the next agent must obey."""
         with tempfile.TemporaryDirectory() as folder:

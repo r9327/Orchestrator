@@ -174,10 +174,13 @@ def claimed(agent):
 
 
 def unbind(agent):
-    """Another account may be connected. Until a reading names it, no evidence of the last one speaks for it."""
+    """Another account may be connected. Until a reading names it, no evidence of the last one speaks for it.
+
+    A reading that started before may still describe the last one: it is then refused.
+    """
     with transaction() as db:
-        db.execute("""UPDATE quota_account SET claimed=NULL, account='', identity_seen=-1, identity_since=-1
-            WHERE agent=?""", (storage_scope(agent),))
+        db.execute("""UPDATE quota_account SET claimed=NULL, account='', identity_seen=-1, identity_since=?
+            WHERE agent=?""", (time.time(), storage_scope(agent)))
 
 
 def account(agent):

@@ -22,12 +22,15 @@ def inside(root, folder, name):
                     and path.is_file() and path.resolve() == path) else None
 
 
-def folder_rules(root, folder):
+def folder_rules(root, folder, private):
     """Rules that this folder gives to either agent. For Codex an override replaces the usual file."""
-    agents = inside(root, folder, "AGENTS.override.md") or inside(root, folder, "AGENTS.md")
+    def shared(name):
+        path = inside(root, folder, name)
+        return path if path and not private(path) else None
+    agents = shared("AGENTS.override.md") or shared("AGENTS.md")
     found = [agents] if agents else []
     for name in ("CLAUDE.md", ".claude/CLAUDE.md"):
-        path = inside(root, folder, name)
+        path = shared(name)
         if path and not (agents and path.read_bytes() == agents.read_bytes()):
             found.append(path)
     return found
@@ -88,7 +91,7 @@ def rules_for(root, data, paths, ignored=()):
         parent = path if path.is_dir() else path.parent
         while parent.is_relative_to(root) and parent not in parents:
             parents.add(parent)
-            queue = [rule for rule in folder_rules(root, parent) if not private(rule)]
+            queue = folder_rules(root, parent, private)
             for rule in queue:  # Imports join the queue. A cycle ends, since each file is expanded once.
                 found.setdefault(rule, (rule.relative_to(root).as_posix(),) * 2)
                 if rule not in expanded and not rule.name.startswith("AGENTS"):
@@ -101,7 +104,7 @@ def rules_for(root, data, paths, ignored=()):
 def check_rules(root, data, files):
     """Refuse a change of a file that the rules of this scope include, even a missing one: it would become a rule."""
     root = Path(root).resolve()
-    rules = rules_for(root, data, data.get("paths", []))
+    rules = rules_for(root, data, data.get("paths", []), workspace.ignored_files(str(root)))
     protected = {*rules, *(target for rule in rules if not rule.name.startswith("AGENTS")
                            for _, target, _ in imports(root, rule) if target)}
     changed = {path.relative_to(root).as_posix().casefold() for path in protected} & {name.casefold() for name in files}
