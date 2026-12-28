@@ -348,41 +348,84 @@ for finder in sys.meta_path:
         known += [(name, str(path)) for name, paths in beside.get("NAMESPACES", {}).items() for path in paths]
     else:
         for settings in (getattr(finder, "__dict__", {}), type(finder).__dict__, beside):
-            others += [str(value) for name, value in settings.items() if name != "__builtins__"]
+            others += [repr(value) for name, value in settings.items() if name != "__builtins__"]
 print(json.dumps([sys.flags.ignore_environment, sys.prefix, sys.path, known, " ".join(others)]))"""
 
 
-def interpreter(argv):
-    """The Python that runs this command, with its own options. None: another program, or a launcher that hides it."""
-    path = Path(shutil.which(argv[0]) or argv[0])
-    if re.match(r"(python[\d.]*|pyw?)(\.exe)?$", path.name.lower()):
-        options, rest = [], iter(argv[1:])
-        for arg in rest:
-            if not arg.startswith("-") or arg == "-":
-                break
-            if arg.startswith("-V:"):  # The Python that the launcher of Windows must run, not "print the version".
-                options.append(arg)
-                continue
-            # Letters can share one dash, and the last one can hold its value: "-Im unittest", "-munittest", "-Xutf8".
-            letters, last, value = re.match(r"-([^-mcXW]*)([mcXW]?)(.*)", arg, re.DOTALL).groups()
-            if re.search("[Vh?]", letters) or arg.startswith(("--version", "--help")):
-                return None  # Such a command imports nothing.
-            if last and last in "mc":  # The program follows.
-                options.extend(["-" + letters] if letters else [])
-                break
-            options.append(arg)
-            if last and not value or arg == "--check-hash-based-pycs":
-                options.extend(itertools.islice(rest, 1))
-        return (argv[0], *options)
-    if path.parent.name.lower() == "scripts":  # Where pip writes the programs of a Python of Windows.
-        return next(((str(python),) for python in (path.parent / "python.exe", path.parent.parent / "python.exe")
+def python_options(args):
+    """The options before the program, and the script. None only when Python surely prints its version or its help.
+
+    An option that is not known here is kept: Python itself then accepts or refuses it.
+    """
+    options, rest = [], iter(args)
+    for arg in rest:
+        if arg == "--" or arg == "-" or not arg.startswith("-"):
+            return options, next(rest, None) if arg == "--" else arg if arg != "-" else None
+        # Letters can share one dash, and the last one can hold its value: "-Im unittest", "-munittest", "-Xutf8".
+        letters, last, value = re.match(r"-([bBdEhiIOPqRsStuvVx?]*)([cmWX]?)(.*)", arg, re.DOTALL).groups()
+        if value and not last:  # A long option, or "-V:3.12" and "-3.12", which choose a Python for the launcher of Windows.
+            if arg in ("--version", "--help", "--help-all", "--help-env", "--help-xoptions"):
+                return None
+            options.extend([arg, *itertools.islice(rest, arg == "--check-hash-based-pycs")])
+        elif set(letters) & set("Vh?"):
+            return None
+        elif last and last in "cm":  # The program follows.
+            return options + (["-" + letters] if letters else []), None
+        else:
+            options.extend([arg, *itertools.islice(rest, bool(last) and not value)])
+    return options, None
+
+
+def interpreter(argv, folder):
+    """The Python that runs this command with its own options, and the first line of its script when it can name another one.
+
+    None: it imports nothing, or it is another program, or one that hides its Python.
+    """
+    # Windows finds a relative program from the folder of the controller, and the others from the one of the command.
+    path = Path("" if os.name == "nt" else folder, shutil.which(argv[0]) or argv[0])
+    if re.match(r"((python|pypy)w?[\d.]*t?(_d)?|pyw?)(\.exe)?$", path.name.lower()):
+        found = python_options(argv[1:])
+        if not found:
+            return None
+        options, script = found
+        first = first_line(Path(folder, script)) if script else b""
+        return (argv[0], *options), first if re.match(b"(\xef\xbb\xbf)?#!", first) else b""
+    if path.is_file() and path.stat().st_size < 1_000_000:  # pip, pipx and uv write small programs.
+        content = path.read_bytes()
+        # Their .exe holds the first line that their script has elsewhere. A long path is given to a shell instead.
+        found = re.search(rb"(?:#!|'''exec' )([^\r\n]*python[^\r\n]*)", content if content.startswith(b"MZ") else
+                          b"\n".join(content.split(b"\n", 2)[:2]) if content.startswith(b"#!") else b"")
+        if found:
+            words = os.fsdecode(found[1]).partition(' "$0"')[0]
+            return tuple(quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', words)), b""
+    if path.parent.name.lower() == "scripts":  # The other programs of a Python of Windows, such as those of conda.
+        return next((((str(python),), b"") for python in (path.parent / "python.exe", path.parent.parent / "python.exe")
                      if python.is_file()), None)
-    if path.is_file():
-        with open(path, "rb") as script:
-            first = script.readline(300)
-        if first.startswith(b"#!") and b"python" in first:
-            return tuple(os.fsdecode(first[2:]).split())
     return None
+
+
+def first_line(path):
+    try:
+        with open(path, "rb") as script:
+            return script.readline(300).rstrip()
+    except OSError:
+        return b""  # The command cannot read it either, and will say why.
+
+
+def imports(python, first, folder):
+    """What this Python answers to IMPORTS. The launcher of Windows obeys the first line of a script, so it gets the same."""
+    with tempfile.TemporaryDirectory() as place:
+        script = os.path.join(place, "imports.py")
+        if first:
+            Path(script).write_bytes(first + b"\n" + IMPORTS.encode())
+        try:
+            code, output, _ = process.run_local([*python, *([script] if first else ["-c", IMPORTS])], folder, 20, None, None,
+                                                separate=True)
+            closed, prefix, paths, packages, others = json.loads(output.splitlines()[-1])
+        except (subprocess.TimeoutExpired, ValueError, IndexError) as exc:
+            raise Unprovable("{} did not say where it imports from, so its checks prove nothing. Correct it, then "
+                             "resume".format(" ".join(python))) from exc
+    return closed, prefix, paths, packages, others
 
 
 def lost_modules(origin, mine):
@@ -420,15 +463,11 @@ def unredirected(source, python, names=()):
 def editable_folders(folder, commands):
     """The folders of this tree to import from, since these commands would read them in another checkout of it."""
     found, (here, shared) = [], checkout_of(folder)
-    for python in dict.fromkeys(filter(None, map(interpreter, commands if shared else ()))):
+    for python, first in dict.fromkeys(filter(None, (interpreter(argv, folder) for argv in commands if shared))):
         try:
-            code, output, _ = process.run_local([*python, "-c", IMPORTS], folder, 20, None, None, separate=True)
-            closed, prefix, paths, packages, others = json.loads(output.splitlines()[-1])
-        except OSError:
+            closed, prefix, paths, packages, others = imports(python, first, folder)
+        except process.NotLaunched:
             continue  # The command cannot start either, and will say why.
-        except (subprocess.TimeoutExpired, ValueError, IndexError) as exc:
-            raise Unprovable("{} did not say where it imports from, so its checks prove nothing. Correct it, then "
-                             "resume".format(" ".join(python))) from exc
         # Such a finder answers before the path, or completes it. Only its settings tell which checkout it reads.
         if shown(shared.parent) + "/" in shown(others).replace(shown(prefix), ""):
             raise unredirected(shared.parent, python)

@@ -32,6 +32,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - The checks of a worktree import its own files, even when the main checkout is installed in editable mode. When it cannot be ensured, the task stops and keeps the work.
 - A task has one controller at a time: a second one is refused at once, even during a quota wait. A delivered commit replaced between two batches stops the task.
 - An edit of a file marked `assume-unchanged` or `skip-worktree` enters the captured tree. Set later, or in the source checkout, the mark stops the task: it could hide an edit until delivery. A sparse checkout is refused for the same reason.
+- The Python of an approved command is recognized in every form: options, `py -V:3.12`, the first line of a script given to `py`, and programs installed by pip, pipx or uv anywhere. An unknown form was taken for a command that imports nothing, so its imports were not checked.
 - A module removed by the work is no longer read in the main checkout through an editable install, a namespace package, the finder of setuptools or another import hook.
 - A stop while the quota is read after a call no longer loses the plan, the development or the review that was just paid.
 - The reviewer gets the names of the ignored files that the tests could read, since they are not delivered.

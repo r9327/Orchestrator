@@ -300,7 +300,8 @@ the work removed or renamed is refused too when Python would still find it there
 `__init__.py` is completed by the one of the main checkout. A Python that does not
 say where it imports from within 20 seconds proves nothing either. The task then stops when
 the checks start, and keeps the work. Install the project without `--editable` for that Python, then
-resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, and a hook that
+resume: a completed development is only checked. The Python of a program that pip, pipx or uv installed is read in that program,
+wherever it is. Launchers that hide their Python, such as `uv run`, a shell script or `make`, and a hook that
 computes its folder without storing it are not recognized: name the right folder in the command itself.
 
 ### Edits hidden from Git

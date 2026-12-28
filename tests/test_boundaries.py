@@ -1,4 +1,5 @@
 """External data is untrusted: a wrong value never crashes a call, hides a failure or grants a success."""
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import io
 import json
@@ -513,17 +514,96 @@ class CheckedTree(unittest.TestCase):
             self.imported("lib", finder="other", flags=["-S"])
 
     def test_the_options_of_python_end_where_its_program_starts(self):
-        for options, kept in (("-m unittest -v", ""), ("-mcompileall -q src", ""), ("-Bmunittest", "-B"), ("-Ic1", "-I"),
-                              ("-X utf8 -Werror -m a", "-X utf8 -Werror"), ("-BXutf8 a.py -m", "-BXutf8"), ("-W error a.py", "-W error"),
-                              ("--check-hash-based-pycs always -m a", "--check-hash-based-pycs always"), ("- -B", "")):
-            with self.subTest(options):
-                self.assertEqual(workspace.interpreter([sys.executable, *options.split()]), (sys.executable, *kept.split()))
-        for options in (["--version"], ["-VV"], ["-B", "-V"], ["--help-all"]):
-            self.assertIsNone(workspace.interpreter([sys.executable, *options]), "Such a command imports nothing")
-        for program, choice in (("py", "-V:3.12"), ("pyw", "-V:Astral/cpython3.12"), ("py", "-3.12-64")):
-            with self.subTest(choice):  # The launcher of Windows takes the version to run from it, and prints nothing.
-                self.assertEqual(workspace.interpreter([program, choice, "-I", "-m", "unittest"]), (program, choice, "-I"))
-                self.assertIsNone(workspace.interpreter([program, choice, "-V"]))
+        for command, kept, script in (
+                ("-m unittest -v", "", None), ("-mcompileall -q src", "", None), ("-Bmunittest", "-B", None), ("-Ic1", "-I", None),
+                ("-X utf8 -Werror -m a", "-X utf8 -Werror", None), ("-BXutf8 a.py -m", "-BXutf8", "a.py"), ("-W error a.py", "-W error", "a.py"),
+                ("-X Vh -m a", "-X Vh", None), ("--check-hash-based-pycs always -m a", "--check-hash-based-pycs always", None),
+                ("- -B", "", None), ("-B -- a.py -V", "-B", "a.py"), ("-B", "-B", None), ("a.py --version", "", "a.py"),
+                # The launcher of Windows takes the version to run from these, and prints nothing.
+                ("-V:3.12 -I -m unittest", "-V:3.12 -I", None), ("-V:Astral/cpython3.12 a.py", "-V:Astral/cpython3.12", "a.py"),
+                ("-3.12-64 a.py", "-3.12-64", "a.py"), ("-3 -m a", "-3", None),
+                # Nobody knows this one here. It stays, so that Python itself accepts or refuses it.
+                ("-J --new -m a", "-J --new", None)):
+            with self.subTest(command):
+                self.assertEqual(workspace.python_options(command.split()), (kept.split(), script))
+        for command in ("--version", "-VV", "-B -V a.py", "-BVm a", "-?", "-V:3.12 -V", "--help", "--help-env", "--help-xoptions", "--help-all"):
+            with self.subTest(command):
+                self.assertIsNone(workspace.python_options(command.split()), "Such a command imports nothing")
+
+    def test_python_itself_agrees_on_what_runs(self):
+        """A form that runs a program but is taken for a printed version would skip the check of the imports."""
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder, "ran.py")
+            script.write_text("print('the program ran')")
+            programs = [sys.executable, *(["py"] if os.name == "nt" and shutil.which("py") else [])]
+            commands = [[program, *options.split(), *rest] for program in programs for options, *rest in (
+                ("", str(script)), ("-bb", str(script)), ("-B --", str(script)), ("-i -mran",), ("-W Vh -X Vh -m ran",),
+                ("-BXutf8 -mran",), ("--check-hash-based-pycs always -m ran",), ("-OOuqsm ran",), ("-P", str(script)), ("-V -m ran",),
+                ("-BV", str(script)), ("-h -m ran",), ("--help-all -m ran",), ("-J -m ran",), ("--unknown -m ran",))]
+
+            def agreed(argv):
+                code, output, _ = process.run_local(argv, folder, 60, None, None, separate=True)
+                known = workspace.interpreter(argv, folder)
+                try:
+                    read = known is not None and bool(workspace.imports(*known, folder))
+                except workspace.Unprovable:
+                    read = False
+                return output.strip().endswith("the program ran"), read
+            with ThreadPoolExecutor(4) as pool:
+                for argv, (ran, read) in zip(commands, pool.map(agreed, commands)):
+                    with self.subTest(argv):
+                        self.assertEqual(ran, read)
+
+    def test_the_python_of_an_installed_program_is_found(self):
+        """pip, pipx and uv write it in the program, which can be far from it."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name, content, python in (
+                    ("a.exe", b"MZ\0 stub \0#!C:\\env\\python.exe\r\nPK\3\4", ("C:\\env\\python.exe",)),
+                    ("b.exe", b'MZ\0#!"C:\\my env\\python.exe" -E\nPK\3\4', ("C:\\my env\\python.exe", "-E")),
+                    ("c", b"#!/env/bin/python3 -sE\nimport a", ("/env/bin/python3", "-sE")),
+                    ("d", b"#!/usr/bin/env python3\n", ("/usr/bin/env", "python3")),
+                    ("e", b"#!/bin/sh\n'''exec' \"/my env/bin/python\" \"$0\" \"$@\"\n' '''\n", ("/my env/bin/python",)),
+                    ("f.exe", b"MZ\0 another program", None), ("g", b"#!/bin/sh\nexec python a.py\n", None), ("h", b"", None)):
+                with self.subTest(name):
+                    Path(folder, name).write_bytes(content)
+                    self.assertEqual(workspace.interpreter([os.path.join(folder, name)], folder), python and (python, b""))
+
+    def test_every_python_is_recognized_by_its_name(self):
+        for name in ("python", "python3", "python3.13t", "python3.13.exe", "pythonw.exe", "pythonw3.14.exe", "python_d.exe", "pypy3", "pypy3.11.exe", "py", "pyw.exe"):
+            with self.subTest(name):
+                self.assertEqual(workspace.interpreter([name, "-B", "-m", "a"], ""), ((name, "-B"), b""))
+        for name in ("node", "pytest", "python-config", "pythonize", "pyright"):
+            with self.subTest(name):
+                self.assertIsNone(workspace.interpreter([name + "-absent"], ""))
+
+    @unittest.skipIf(os.name == "nt", "Windows finds a relative program from the folder of the controller")
+    def test_a_program_of_the_tree_is_read_in_the_tree(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "check").write_text("#!/usr/bin/env python3\n")
+            self.assertEqual(workspace.interpreter(["./check"], folder), (("/usr/bin/env", "python3"), b""))
+
+    def test_the_launcher_is_asked_with_the_first_line_of_the_script(self):
+        """py runs the version that this line names, so the default one would answer for another Python."""
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "main", {"a.py": "#!python3.9\nimport b", "b.py": "import sys"})
+            asked = []
+
+            def run_local(argv, *args, **kwargs):
+                asked.append(Path(argv[-1]).read_text("utf-8").splitlines()[0] if argv[-1].endswith(".py") else argv[-2])
+                return 0, json.dumps([False, "/none", [], [], ""]), ""
+            with patch.object(process, "run_local", side_effect=run_local):
+                workspace.editable_folders(repo, [["py", "a.py"], ["py", "a.py", "-v"], ["py", "b.py"], ["py", "-m", "a"]])
+                Path(repo, "c.py").write_bytes(b"\xef\xbb\xbf#!python3.8\n")
+                workspace.editable_folders(repo, [["py", "c.py"]])
+            self.assertEqual(asked, ["#!python3.9", "-c", "\ufeff#!python3.8"])
+
+    def test_only_a_python_that_cannot_start_is_left_to_its_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo, commands = seed_repository(folder, "main", {"a.py": ""}), [[sys.executable, "a.py"]]
+            with patch.object(process, "run_local", side_effect=process.NotLaunched("absent")):
+                self.assertEqual(workspace.editable_folders(repo, commands), [])
+            with patch.object(tempfile, "TemporaryDirectory", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                workspace.editable_folders(repo, commands)
 
     def test_a_python_that_does_not_say_what_it_imports_proves_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
