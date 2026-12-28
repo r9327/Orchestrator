@@ -603,6 +603,22 @@ class Isolation(unittest.TestCase):
         with patch("builtins.open", side_effect=FileNotFoundError):
             self.assertIsNone(workspace.python_packages(tool))
             self.assertTrue(workspace.tools_key([[str(tool)]], self.repo))
+        # It comes back after one failed reading: either no lasting proof, or one that covers its content.
+        policy, digest = json.dumps(dict(commands=[[str(tool)]])), workspace.file_digest
+        for missed in range(3):
+            proofs = []
+            for content in "one", "two":
+                tool.write_text(content)
+                reads = itertools.count()
+
+                def read(path):
+                    if Path(path) == tool and next(reads) == missed:
+                        raise FileNotFoundError(path)
+                    return digest(path)
+                with patch.object(workspace, "file_digest", read):
+                    proofs.append(workspace.proof_inputs(self.repo, policy))
+            with self.subTest(missed=missed):
+                self.assertTrue(proofs[0]["outside"] is None or proofs[0] != proofs[1])
 
     def test_the_files_that_usually_hold_a_key_are_protected(self):
         for name in (".npmrc", "web/.git-credentials", "id_ed25519", "deploy/id_ecdsa", "a.p12", ".netrc", ".pypirc", ".gitmodules"):

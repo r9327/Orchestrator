@@ -569,14 +569,17 @@ def content_key(path):
 
 
 def python_packages(binary):
-    """List the packages installed beside an interpreter, without reading their code. None: not a known interpreter."""
+    """The content of an interpreter and the packages installed beside it, without reading their code. None: not a known interpreter."""
     prefix = Path(binary).parent
     folders = [folder for folder in (
         prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
         *prefix.parent.glob("lib/python*/*-packages")) if folder.is_dir()]
-    if not folders or not re.match(r"python[\d.]*(\.exe)?$", Path(binary).name.lower()) or not content_key(binary):
+    if not folders or not re.match(r"python[\d.]*(\.exe)?$", Path(binary).name.lower()):
         return None
-    found = []
+    content = content_key(binary)
+    if not content:
+        return None
+    found = [content]  # Read once for both keys of a proof, so that an update between them cannot leave it out.
     for folder in folders:
         for entry in sorted(folder.iterdir()):
             record = entry / "RECORD" if entry.is_dir() else entry
