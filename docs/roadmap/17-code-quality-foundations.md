@@ -26,7 +26,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | L08 | Performances moteur : Git/SQLite, latence par étape, CPU/RAM du process-tree, démarrage, parallélisme A/B et reprise, Windows. | Mesures comparables alternées et dispersion ; régressions expliquées ou corrigées ; B reste inactif si non prouvé. | DONE sur `1111b9c` : Codex PASS, mesures alternées, écart avec #16 expliqué ; B reste inactif. Voir « Lots L03 à L10 » |
 | L09 | Documentation : règles partagées, architecture, configuration, commandes, liens, état et guide utilisateur ; compléter la vérification des documents actifs sans réécrire archives/licences. | Documentation exacte et concise ; une seule source de règles ; aucun objectif non prouvé annoncé terminé. | DONE sur `1111b9c` : Codex PASS, documents actifs exacts, aucun lien mort. Voir « Lots L03 à L10 » |
 | L10 | Facilité de développement : tests ciblés rapides, commandes, diagnostics, reproduction et reprise ; Graphify local au besoin. | Workflow simple et exploitable, gain mesuré ou démontré ; pas d'outil runtime supplémentaire. | DONE sur `1111b9c` : Codex PASS, tests ciblés en une commande. Voir « Lots L03 à L10 » |
-| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | PARTIAL. Audit final du candidat complet : Codex PASS sur `4426adf`. Campagne native et comparatif externe : NOT_RUN. Voir « Lot L11 » |
+| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | PARTIAL. Audit final du candidat complet : Codex PASS sur `4426adf`. Campagne native : lot 3 et défaut volontaire réussis, le reste de la matrice manque. **V1 non certifiée**, confirmé par Codex. Voir « Lot L11 » |
 
 **Méthode :** un lot actif à la fois, dans cet ordre, sans lancer un nouveau chantier avant d'avoir traité le besoin actif. En début de lot, lire les sources et tests concernés et fixer les critères précis ; conserver les mesures de référence existantes et compléter uniquement celles nécessaires au comparatif. À la fin, consigner le diff/commit, les tests, les preuves, les limites et le statut dans ce tableau ou les sections de preuves existantes. Reprendre uniquement les vérifications invalidées. Les contrôles natifs nécessitant une autorisation restent explicitement NOT_RUN tant qu'ils ne sont pas exécutés ; leur attente n'empêche pas les travaux locaux indépendants, mais interdit la certification. Aucun nouveau constat ne doit disparaître : traiter un défaut important dans son lot avant de poursuivre, ou réouvrir le lot concerné si découvert plus tard.
 
@@ -383,7 +383,7 @@ Lancée le 29/12/2026 par une personne, qui a confirmé la facturation : usage s
 
 L'entrée neuve de Claude comprend l'écriture du cache. Quota : 1 point au plus par fenêtre et par mode, trop peu pour comparer.
 
-Ce que cela prouve : la route A livre un travail correct et relu avec de vraies IA, et une erreur volontaire est arrêtée. Le moteur a pris 2,5 s des 33,1 s, le reste est le temps des fournisseurs.
+Ce que cela prouve : la route A livre un travail correct et relu avec de vraies IA, et une erreur volontaire est arrêtée. Sur les 33,1 s, 2,5 s sont hors des appels aux fournisseurs.
 
 Ce que cela ne prouve pas : une économie. Claude a fait 4 étapes avec Orchestrator et 7 sans, ce qui suffit à expliquer l'écart de tokens. Avec un seul passage, l'effet du moteur et le hasard ne se séparent pas. Au passage du 27/12, sur une version de travail de #15, Orchestrator était au contraire plus lent (38,2 s contre 29,8 s) et plus coûteux (159 100 tokens contre 140 007).
 
@@ -393,9 +393,24 @@ Non exécuté avec de vraies IA :
 |---|---|---|
 | Relecture en parallèle (B) | NOT_RUN | Pas dans cette campagne. Reste désactivée par défaut |
 | Codex développeur et Claude relecteur, par Orchestrator | NOT_RUN | Simulé seulement. Codex seul a développé le lot 3 |
-| Lots 1 et 2, passages répétés, arrêt et reprise | NOT_RUN | Hors du plafond de 14 appels. Reprise prouvée en simulation |
+| Lots 1 et 2, arrêt et reprise | NOT_RUN | Hors du plafond de 14 appels. Reprise prouvée en simulation |
 | #15 le même jour, dans les mêmes conditions | NOT_RUN | Seul le passage du 27/12 existe |
 | Moteurs externes de #16 | NOT_RUN | Aucun n'a prouvé qu'il respecte l'abonnement seul : pas d'accès aux comptes réels. Comparaison par fonction dans le cahier #16 |
+
+### Verdict indépendant
+
+Codex, lecture seule, sur `5d06069`, dont le code est celui de `4426adf` : 83 117 tokens en entrée (47 708 en cache), 1 280 en sortie.
+
+- **Clôture de L11 : PASS**, par la non-certification explicite que sa condition permet. Le lot reste PARTIAL.
+- **Certification V1 : NON.**
+
+Preuves qui manquent pour certifier, selon Codex :
+
+1. la matrice native sur les trois types de lots, échecs compris, avec #15 dans les mêmes conditions ;
+2. la preuve que la route A approche la paire directe et améliore au moins une dimension, sans régression cachée ;
+3. les vérifications locales, la CI Windows et le verdict indépendant rattachés au même SHA final.
+
+Le mode B peut rester désactivé, et les moteurs externes NOT_RUN avec leur raison.
 
 ## Notes par axe
 
@@ -406,10 +421,10 @@ Notes de l'auteur du code sur `4426adf`, pas de l'auditeur. Critère de 10 : auc
 | Architecture | 9 | Aucun cycle, un propriétaire par décision et par état. `controller.py` reste le plus gros module |
 | Simplicité | 8 | Aucun code mort ni doublon confirmé, mais 342 lignes de `src` de plus que #16 |
 | Maintenabilité | 8 | Une responsabilité par fonction, code en une langue. Certaines règles restent denses |
-| Fiabilité | 8 | 395 arrêts forcés tous repris, en simulation. Aucune preuve native de #17 |
+| Fiabilité | 8 | 395 arrêts forcés tous repris, en simulation. Livraison et correction prouvées avec de vraies IA, pas la reprise |
 | Sécurité et isolation | 8 | Marques, imports, liens et secrets contrôlés. Un worktree n'est pas un bac à sable, limites documentées |
 | Performances | 7 | Plus rapide que #15, 5 à 15 % plus lent que #16, cause connue |
-| Sobriété IA | 6 | Contexte réduit et aucune réponse payée rachetée. Tokens réels non comparés |
+| Sobriété IA | 6 | Contexte réduit et aucune réponse payée rachetée. Tokens réels mesurés sur un seul passage : économie non démontrée |
 | Couverture des invariants | 9 | Chaque protection testée échoue si on la retire. 9 tests ignorés sur ce PC |
 | Documentation | 8 | Exacte et sans lien mort. Longue pour un nouvel utilisateur |
 | Facilité de développement | 8 | Tests ciblés en une commande. Suite complète : près de quatre minutes |
@@ -422,10 +437,10 @@ Notes de l'auteur du code sur `4426adf`, pas de l'auditeur. Critère de 10 : auc
 | P0 autres invariants #16 | DONE | Décisions ci-dessus, tests de #16 conservés |
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
 | P1 simplification | DONE | Lots L03 et L04 : Codex PASS |
-| P2 métriques | PARTIAL | Windows, SQLite et latence par étape mesurés. Tokens réels : L11 |
+| P2 métriques | PARTIAL | Windows, SQLite et latence par étape mesurés. Tokens réels : lot 3 seulement |
 | P3 tests locaux | DONE | Sur `4426adf` : 563 tests, 9 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
 | P3 audit indépendant | DONE | L01 à L10 : PASS par lot. Candidat complet : PASS sur `4426adf` |
-| P3 CI Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
-| P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Campagne préparée, à lancer par une personne. V1 non certifiée |
+| P3 CI Windows | DONE sur `5c90409` | 563 tests, 6 ignorés, 0 échec. Le test du lien vers un dossier y a tourné. Les commits suivants ne changent que des documents ; leur CI est dans la description de la PR |
+| P3 natif, économie et comparatif externe de #16 | PARTIAL | Lot 3 et défaut volontaire réussis avec de vraies IA. Reste de la matrice, économie et moteurs externes NOT_RUN. V1 non certifiée |
 
 Le rapport final contient l'inventaire intégral, suppressions et corrections justifiées, comparaison avant/après, notes par axe argumentées, tests et CI sur SHA exact, verdict indépendant et liste des travaux restant ouverts. Statuts DONE/PARTIAL/FAIL/NOT_DONE/NOT_RUN/BLOCKED/DEFERRED : mêmes règles de vérité que #16. Mettre à jour ici au fil des travaux. Dev autonome, gros lots selon dépendances, pas de GO intermédiaire, ni micro-commits. Utiliser les rapports existants plutôt que créer une seconde source d'état. Conserver les preuves d'audit au SHA vérifié, jamais les logs bruts, sessions, identifiants ou données privées.
