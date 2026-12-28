@@ -203,7 +203,7 @@ def verify(home):
         if agent == "codex" and state == "ready":
             try:
                 _, rows, _ = routing.quota_sources.read_codex()
-                reason, _, used, _ = routing._windows(agent, None, time.time(), rows)
+                reason, _, used, _ = routing.judge_windows(agent, None, time.time(), rows)
                 if reason == "ready" and not routing.states_credits(rows):
                     reason = "billing_unverified"
                 report("codex quota lisible sans appel IA", reason == "ready", reason)

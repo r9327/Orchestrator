@@ -145,7 +145,7 @@ def agent_spec(name, override, spec):
 
 
 def load_config(path=CONFIG_PATH):
-    """Загружает настройки пользователей, не требуя их для штатного запуска."""
+    """Read the settings of the user. None is needed for an ordinary run."""
     user = {}
     if os.path.isfile(path):
         with open(path, "r", encoding="utf-8") as source:
@@ -221,7 +221,7 @@ def available_agents():
 
 
 def agent_binary(agent):
-    """Находит CLI по переопределению или в текущем PATH."""
+    """Find a CLI from its override, else from the current PATH."""
     spec = AGENTS[agent]
     env_name = spec.get("env", "AGENT_ORCHESTRATOR_BIN_" + agent.upper().replace("-", "_"))
     binary = os.environ.get(env_name) or (spec["command"] if os.path.isfile(spec["command"]) else shutil.which(spec["command"]))
@@ -271,12 +271,10 @@ def work_profile(policy):
 
 
 def validate_acceptance(value):
-    """Проверяет команды приёмки: список argv-массивов, без оболочки.
+    """Check the approved commands: a list of argv arrays, without a shell.
 
-    Команды задаёт ведущий до делегирования, а исполняет мост. argv вместо
-    строки исключает трактовку метасимволов оболочки и одинаково работает
-    на разных платформах; ведущий при этом не может подменить проверку
-    после того, как увидел diff.
+    The host fixes them before it delegates, and the engine runs them: nobody can replace a check after reading the
+    diff. An array leaves no shell metacharacter to interpret, and means the same on every system.
     """
     if value is None:
         return []

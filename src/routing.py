@@ -9,7 +9,7 @@ import subprocess
 import time
 from typing import NamedTuple
 
-from . import cli_events, metrics, process, quota_sources, quota_state, settings, store
+from . import cli_events, metrics, process, quota_sources, quota_state, settings
 
 AGENTS = ("codex", "claude")
 FRESH_SECONDS = 300
@@ -154,20 +154,7 @@ def record(agent, reason, reset=None, now=None, claim=None):
         raise ValueError("Technical failures have no subscription reset")
     if reason in TECHNICAL:
         _LOGINS.pop(agent, None)
-    scope = quota_state.health_scope(agent)
-    with quota_state.transaction() as db:
-        if claim is not None and not db.execute("SELECT 1 FROM quota_account WHERE agent=? AND claimed=?", (
-                quota_state.storage_scope(agent), claim)).fetchone():
-            return
-        if reason in ("ready", "native_ready"):
-            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND (reason GLOB 'native_*')=?",
-                       (scope, now, reason == "native_ready"))
-        else:
-            if reason in NATIVE_DENIALS:
-                db.execute("DELETE FROM provider_health WHERE agent=? AND reason='native_pending'", (scope,))
-            db.execute("""INSERT INTO provider_health VALUES(?,?,?)
-                ON CONFLICT(agent,reason) DO UPDATE SET observed=excluded.observed
-                WHERE excluded.observed>provider_health.observed""", (scope, reason, now))
+    quota_state.save_health(agent, reason, now, claim)
 
 
 def _rejection(observed, reset=None, window="unscoped"):
@@ -206,12 +193,7 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
 
 
 def _failures(agent, now):
-    if not os.path.isfile(store.USAGE_DB):
-        return None, None
-    scope = quota_state.health_scope(agent)
-    with store.open_db() as db:
-        failures = db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (
-            scope,)).fetchall() if store.has_table(db, "provider_health") else []
+    failures = quota_state.health(agent)
     recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
     recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "unrecognized_limit", "cli")
                           if reason in recent), None)
@@ -237,7 +219,7 @@ def usable(agent, options, rows=None, now=None):
         return options[0]
     rows = quota_state.read(agent) if rows is None else rows
     now = time.time() if now is None else now
-    return next((option for option in options if _windows(agent, option[0], now, rows).reason == "ready"), options[0])
+    return next((option for option in options if judge_windows(agent, option[0], now, rows).reason == "ready"), options[0])
 
 
 class Signal(NamedTuple):
@@ -248,7 +230,7 @@ class Signal(NamedTuple):
     warning: bool = False
 
 
-def _windows(agent, model, now, rows):
+def judge_windows(agent, model, now, rows):
     """Read what the windows of this account say about one model."""
     absent = [row["observed"] + MODEL_RECHECK_SECONDS for row in rows if row["group"] == "model" and row["model"] == model]
     if absent and now < max(absent):
@@ -381,7 +363,7 @@ def snapshot(agent):
 
 def measure(agent):
     """Date the counters after a call. The next routing reuses this Codex reading instead of its own."""
-    if agent == "codex" and os.path.isfile(store.USAGE_DB) and quota_state.claimed(agent) is not None:
+    if agent == "codex" and quota_state.claimed(agent) is not None:
         _read_account(time.time(), RESET_PROBE_SECONDS)
     return snapshot(agent)
 
@@ -409,7 +391,7 @@ def check(agent, model=None):
     technical, rows = _probe(agent, time.time())
     if technical != "ready":
         return technical, None
-    return _windows(agent, model, time.time(), rows)[:2]
+    return judge_windows(agent, model, time.time(), rows)[:2]
 
 
 def _local_time(timestamp):
@@ -467,7 +449,7 @@ def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phas
         def ask(mode, phase, label):
             model, effort = usable(agent, settings.model_options(agent, profile, mode, phase), rows, now)
             models[agent + " " + label] = " ".join(filter(None, (model or "CLI default", effort)))
-            return model, _windows(agent, model, now, rows)
+            return model, judge_windows(agent, model, now, rows)
         for mode in ("implement", "research"):
             if agent in unable:
                 signals[agent, mode] = Signal("capability")

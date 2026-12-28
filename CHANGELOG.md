@@ -19,6 +19,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Changed
 
+- The MCP tool descriptions are in English, 29 % shorter in bytes. Their names and fields are the same.
 - The review by the other provider is mandatory for every autonomous delivery, over all its batches. The rescue review by the same provider is removed and `"independent": false` is refused.
 - The engine is split into modules without import cycle. `agent_orchestrator.py` keeps the MCP server only, so code that imported its internal functions must use `engine`, `store`, `process`, `workspace` or `settings`.
 - Agents no longer receive the variables of the host that look like secrets, by a word of their name such as `SECRET_KEY` or by an address with a password.
@@ -29,7 +30,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Fixed
 
-- A capture reads the content of every file, and refuses another Git repository or a link that leads outside the worktree. A repository named by the environment is ignored, and a saved proof covers the program that the worktree really starts.
+- A capture reads the content of every file, and refuses another Git repository or a link that leads outside the worktree, also when Git writes this link as a text file on Windows. A repository named by the environment is ignored, and a saved proof covers the program that the worktree really starts.
 - The checks of a worktree import its own files, even when the main checkout is installed in editable mode. When it cannot be ensured, the task stops and keeps the work.
 - A task has one controller at a time: a second one is refused at once, even during a quota wait. A delivered commit replaced between two batches stops the task.
 - An edit of a file marked `assume-unchanged` or `skip-worktree` enters the captured tree. Set later, or in the source checkout, the mark stops the task: it could hide an edit until delivery. A sparse checkout is refused for the same reason.

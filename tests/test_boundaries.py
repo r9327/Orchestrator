@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 from src import agent_orchestrator as mcp
 from src import cli_events, engine, metrics, process, quota_sources, routing, settings, store, workspace
-from tests.fixtures import seed_repository
+from tests.fixtures import seed_repository, write_link
 
 
 def line(**event):
@@ -463,19 +463,22 @@ class Isolation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "another Git repository.*src/lib"):
             self.captured()
 
-    @unittest.skipIf(os.name == "nt", "Windows needs a privilege to create a link")
     def test_a_link_that_leaves_the_work_is_refused(self):
-        link = Path(self.repo, "src", "far")
+        for name, target in (("up", "../repo"), ("here", "src")):
+            write_link(self.repo, name, target)
+        process.git(self.repo, "add", "-A")
+        process.git(self.repo, "commit", "-qm", "links")
+        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
         for target, refused in (("a.py", False), ("../../outside", True), (self.folder, True), ("../../repo/src/a.py", True),
-                                (os.path.join(self.repo, "src", "a.py"), True), ("far", True)):
+                                (os.path.join(self.repo, "src", "a.py"), True), ("far", True), ("../here/a.py", False),
+                                ("../up/src/a.py", True), ("../src/absent/../../..", True)):
             with self.subTest(target=target):
-                link.symlink_to(target)
+                write_link(self.repo, "src/far", target)
                 if refused:
                     with self.assertRaisesRegex(RuntimeError, "outside.*src/far"):
                         self.captured()
                 else:
                     self.assertTrue(self.captured())
-                link.unlink()
 
     @unittest.skipIf(os.name == "nt", "Windows needs a privilege to create a link")
     def test_a_link_is_followed_as_the_system_does(self):

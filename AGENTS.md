@@ -4,7 +4,7 @@
 - Construire un orchestrateur local-first, fiable, sobre et générique. Préférer la solution la plus simple qui satisfait réellement le besoin.
 - Corriger la cause racine. Responsabilités claires, dépendances acycliques, interfaces explicites et une seule source de vérité par décision. Mutualiser la logique réellement commune.
 - Supprimer le code mort, les doublons et les dépendances inutiles après vérification des usages directs et indirects. Éviter les abstractions, options et fichiers sans bénéfice démontré. Préserver les comportements et contrats utiles.
-- Écrire du code lisible, testable et maintenable ; les commentaires expliquent le pourquoi. Optimiser sur des mesures, jamais au détriment de la fiabilité.
+- Écrire du code lisible, testable et maintenable ; les commentaires expliquent le pourquoi. Code, commentaires et messages en anglais ; cahiers et suivi en français. Optimiser sur des mesures, jamais au détriment de la fiabilité.
 
 ## Contexte et méthode
 - Lire le cahier de la PR concernée dans [docs/roadmap](docs/roadmap/) : périmètre, critères et suivi. [docs/README.md](docs/README.md) indique le chantier actif ; architecture, configuration et archives se consultent uniquement selon le besoin.
@@ -20,5 +20,5 @@
 
 ## Validation et livraison
 - Tester les changements et les invariants sur des dépôts temporaires, sans modèle. Vérifier les cas négatifs, les régressions et les limites de plateforme lorsque concernés.
-- Avant livraison, selon le périmètre : `python -m unittest discover -s tests`, `python -m compileall -q src scripts`, `.\scripts\test-launcher.ps1` (Windows), `git diff --check`. Regrouper la CI finale Windows sur le candidat exact ; Windows est la seule plateforme certifiée. Ne pas lancer de CI Ubuntu.
+- Avant livraison, selon le périmètre : `python scripts/parallel_tests.py` (ou `python -m unittest discover -s tests`, en série), `python -m compileall -q src scripts`, `.\scripts\test-launcher.ps1` (Windows), `git diff --check`. Regrouper la CI finale Windows sur le candidat exact ; Windows est la seule plateforme certifiée. Ne pas lancer de CI Ubuntu.
 - Relire le diff et les preuves avec un regard critique. Actualiser le cahier actif, distinguer fait, partiel, non testé et bloqué. Aucun DONE ni certification sans preuve ; une simulation ne prouve pas une exécution native.

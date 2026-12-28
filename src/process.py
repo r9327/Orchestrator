@@ -102,13 +102,11 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
 
 
 def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_event=None, env=None):
-    """Запускает команды приёмки по порядку в workdir до первой неудачи.
+    """Run the approved commands in order in workdir, until the first failure.
 
-    Возвращает (records, passed, output): records годны для журнала исходов
-    (argv, exit code, длительность — без вывода), output — хвост для ответа
-    ведущему. Пропущенные после сбоя команды помечаются skipped, а не
-    запускаются: дорогой прогон тестов ради уже проваленной приёмки ни к
-    чему, но состав проверки в журнале должен остаться полным.
+    Return (records, passed, output). The records suit the call journal: argv, exit code and duration, without any
+    output. output is the end of what the commands said, for the host. The commands after a failure are recorded as
+    skipped: running them would cost time for a refused work, but the journal must show the whole check.
     """
     records, output, passed = [], "", bool(commands)
     for argv in commands:
@@ -211,7 +209,7 @@ def cancel_request(request_id):
 
 
 def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
-    """Читает поток в кольцевой буфер, не позволяя бесконечному выводу исчерпать память."""
+    """Read a stream into a ring buffer, so that an endless output cannot use up the memory."""
     chunks = deque()
     total, truncated = 0, False
     lock = threading.Lock()
@@ -245,7 +243,7 @@ def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
 
 
 def drain_reader(reader, pid):
-    """Дожидается закрытия stdout и принудительно останавливает потомков, удерживающих канал."""
+    """Wait for the end of the output, and stop the descendants that keep it open."""
     reader.join(timeout=1)
     if reader.is_alive():
         signal_child_group(pid, signal.SIGTERM)
@@ -266,7 +264,7 @@ def git(path, *args, request_id=None, cancel_event=None, env=None):
 
 
 def stop_active_children(grace_seconds=SHUTDOWN_GRACE_SECONDS):
-    """Останавливает активные группы дочерних процессов с эскалацией до SIGKILL."""
+    """Stop the running process groups, first gently, then by force."""
     with MCP_STATE_LOCK:
         for event in MCP_REQUESTS.values():
             event.set()

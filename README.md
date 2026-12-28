@@ -132,7 +132,7 @@ Codex-specific timeout and approval settings go in `~/.codex/config.toml`:
 | `tool_timeout_sec` | `26400` | Covers two hours of implementation, five one-hour checks and Git overhead. |
 | `default_tools_approval_mode` | `"prompt"` | Asks before a model invokes a bridge tool. |
 
-The bridge searches `PATH` for configured executables. Override built-in paths with `AGY_BIN`, `CLAUDE_BIN`, or `OPENCODE_BIN`; custom agent `my-agent` can use `AGENT_ORCHESTRATOR_BIN_MY_AGENT`. The variable must point to an installed executable. Authentication remains in each CLI; the bridge passes a model only when one is set in the selected profile or as the agent's preference for that role.
+The bridge searches `PATH` for configured executables. Override built-in paths with `CODEX_BIN`, `CLAUDE_BIN`, `AGY_BIN`, or `OPENCODE_BIN`; custom agent `my-agent` can use `AGENT_ORCHESTRATOR_BIN_MY_AGENT`. The variable must point to an installed executable. Authentication remains in each CLI; the bridge passes a model only when one is set in the selected profile or as the agent's preference for that role.
 
 | Bridge limit | Default | What it limits |
 | --- | --- | --- |

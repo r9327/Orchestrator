@@ -38,7 +38,7 @@ def required_session_id(args):
 
 @contextlib.contextmanager
 def open_db():
-    """Открывает SQLite-соединение с гарантированным закрытием после выхода из контекста."""
+    """A SQLite connection that is always closed at the end of the block."""
     with metrics.span("sqlite"), contextlib.closing(sqlite3.connect(USAGE_DB, timeout=10)) as database:
         yield database
 
@@ -134,7 +134,7 @@ USAGE_COLUMNS = {
 
 
 def ensure_usage_columns(database):
-    """Создаёт журнал вызовов и добавляет недостающие колонки в базы прежних версий."""
+    """Create the call journal, or add the columns that a database of an earlier version lacks."""
     database.execute("CREATE TABLE IF NOT EXISTS agent_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, {})".format(
         ", ".join(map(" ".join, USAGE_COLUMNS.items()))))
     existing = {row[1] for row in database.execute("PRAGMA table_info(agent_calls)")}
@@ -147,11 +147,10 @@ def ensure_usage_columns(database):
 def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage,
                 session_id=None, profile=None, base_commit=None, diff_hash=None,
                 acceptance_status=None, acceptance=None, verdict=None, attempt_id=None, details=None):
-    """Сохраняет только метаданные вызова и сообщённые CLI счётчики; текст задачи не сохраняется.
+    """Keep the facts of one call and the counters that the CLI reported, never the text of the task.
 
-    Рядом с затратами пишутся исходы: машинная приёмка (команды и их коды, без
-    вывода команд), хэш diff и вердикт ведущего. Без исходов журнал умел
-    оптимизировать только дешёвость и не мог ничего сказать о качестве.
+    The outcome stands beside the cost: the approved checks (commands and codes, without their output), the hash of
+    the diff and the verdict of the host. A cost alone says nothing about quality.
     """
     record = dict(
         task_id=owner(task_id), agent=agent, model=model, mode=mode, created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -175,7 +174,8 @@ def save_run(task_id, costs):
         database.execute("INSERT INTO runs VALUES (?, ?)", (task_id, json.dumps(costs)))
 
 
-def _saved_state(database, task_id):
+def saved_state(database, task_id):
+    """The state of a task inside a transaction that the caller already holds. Elsewhere, use progress."""
     row = has_table(database, "progress") and database.execute(
         "SELECT state FROM progress WHERE task_id=?", (task_id,)).fetchone()
     try:
@@ -196,10 +196,10 @@ def progress(task_id, attempt=None, **changes):
         if not os.path.isfile(USAGE_DB):
             return {}
         with open_db() as db:
-            return _saved_state(db, task_id)
+            return saved_state(db, task_id)
     with transaction() as db:
         db.execute("CREATE TABLE IF NOT EXISTS progress(task_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
-        state = _saved_state(db, task_id)
+        state = saved_state(db, task_id)
         if attempt and state.get("attempt_id") != attempt:
             raise RuntimeError("Task {!r} moved on to another attempt. This late result was not saved".format(task_id))
         state.update(changes)

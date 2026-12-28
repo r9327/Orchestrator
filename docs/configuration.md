@@ -120,7 +120,7 @@ Add an entry under `agents`. The bridge builds a subprocess argument list direct
 
 Required fields are `command`, `label`, `args`, and `task_args`. Both modes are required. `model_args` is optional and is added only when a model is configured, and so is `effort_args` for the effort of a phase, with the placeholder `{effort}`. Optional `parser` (`codex`, `claude`, `agy`, `opencode`, or `plain`) reuses structured output and token-usage parsing from a built-in CLI. Supported placeholders are `{task}`, `{model}`, `{agent}`, and `{mode}`. Each array item becomes one command-line argument, so spaces in a task stay within its argument. To disable a built-in agent without removing its settings, set `"enabled": false`.
 
-For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `AGY_BIN`, `CLAUDE_BIN`, and `OPENCODE_BIN`.
+For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `CODEX_BIN`, `CLAUDE_BIN`, `AGY_BIN`, and `OPENCODE_BIN`.
 
 After changing the file, restart the host application so it reloads the agent list and profile choices in the MCP tool schemas.
 
@@ -314,7 +314,7 @@ A sparse checkout uses the same mark, so it is refused as well. A file monitor i
 ### What cannot be delivered
 
 A capture is refused, and the work kept, when it holds another Git repository or a new link that is absolute or
-leads outside the worktree, or that goes through a Windows junction: the checks would read files that the delivery does not contain. A repository named by the environment, as in
+leads outside the worktree, or that goes through a Windows junction. A link that Git writes as a text file, its usual form on Windows, is followed the same way. The checks would read files that the delivery does not contain. A repository named by the environment, as in
 a Git hook or alias, is ignored: only the checkout of the task is used. Objects replaced by `git replace` are not followed.
 
 The Git configuration of the machine and of the repository is trusted, as are its hooks. A `clean` filter, such as the one of

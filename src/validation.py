@@ -12,6 +12,7 @@ from . import metrics, process, routing, settings, workspace
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
+MAX_RELATED = 20
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
@@ -186,7 +187,7 @@ def locate(root, paths, objective):
 
 
 @metrics.span("context")
-def related(root, files, graph=False, limit=20):
+def related(root, files, graph=False):
     """Name the tracked files that mention the changed ones: from a fresh graph, else from Git.
 
     This is a reading hint, never a proof. It costs no call.
@@ -202,7 +203,7 @@ def related(root, files, graph=False, limit=20):
                 found |= ends
     else:
         found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
-    return sorted(found - names - {"", None})[:limit]
+    return sorted(found - names - {"", None})[:MAX_RELATED]
 
 
 def sources(root, names, rules=(), limit=MAX_SOURCES):

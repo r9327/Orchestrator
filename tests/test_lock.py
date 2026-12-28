@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from src import controller, process, store, workspace
-from tests.fixtures import seed_repository
+from tests.fixtures import seed_repository, write_link
 
 
 class LockTests(unittest.TestCase):
@@ -304,12 +304,11 @@ class LockTests(unittest.TestCase):
                 workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
                 self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
 
-    @unittest.skipIf(sys.platform == "win32", "Windows needs a privilege to create a link")
     def test_an_interrupted_integration_knows_its_own_links(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = seed_repository(folder, "work/demo", {"a.py": "old\n"})
             base = process.git(repo, "rev-parse", "HEAD").strip()
-            Path(repo, "link").symlink_to("a.py")
+            write_link(repo, "link", "a.py")
             Path(repo, "tool").write_text("x")
             Path(repo, "tool").chmod(0o755)
             process.git(repo, "add", "-A")

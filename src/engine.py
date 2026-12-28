@@ -165,12 +165,10 @@ def run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
             reserve=False, admitted=None, phase=None, keep=None):
-    """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
+    """Launch one provider call in its own process group. It never receives the stdin of the MCP server.
 
-    При defer_store строка журнала не пишется здесь: implement дополнит её
-    хэшем diff и приёмкой, которых в момент запуска ещё не существует, и
-    запишет сам. Возвращаемый флаг saved при этом всегда False — вызывающий
-    обязан записать строку сам.
+    With defer_store the caller writes the journal row itself, because it must hold the diff hash and the checks,
+    which do not exist yet. The returned saved flag is then always False.
 
     reserve takes the budget slot after the last refusal and before the launch.
     admitted is the choice with which a group passed the refusals and took its slots.
@@ -712,7 +710,7 @@ def implement_locked(request):
             store.progress(request.task_id, call["attempt_id"], phase="failed", validation_error=True, error=str(exc)[:500])
         elif request.planner:
             raise
-        # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
+        # After a launch, even a Git error must name the worktree that was kept.
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
                 "Agent response:\n{}".format(request.agent, lot.worktree, lot.branch, lot.base, exc,

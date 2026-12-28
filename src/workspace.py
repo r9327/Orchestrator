@@ -314,12 +314,15 @@ def snapshot(run_git, worktree, base, branch):
         paths.append(path)
     check_paths(paths, settings.trusted_policy())
     tree = run_git(worktree, "write-tree").strip()
-    check_kinds(worktree, changed_entries(worktree, base, tree))
+    check_kinds(worktree, tree, changed_entries(worktree, base, tree))
     return tree
 
 
-def leaves(worktree, name):
-    """Whether following this link goes out of the worktree at any step, even to come back: the delivery is elsewhere."""
+def leaves(worktree, name, written=()):
+    """Whether following this link goes out of the worktree at any step, even to come back: the delivery is elsewhere.
+
+    written names the links of Git. Without core.symlinks, as usual on Windows, each one is a file that holds its target.
+    """
     top = place = Path(worktree)
     steps, links = list(reversed(Path(name).parts)), 0
     while steps:
@@ -331,9 +334,12 @@ def leaves(worktree, name):
             continue
         place /= step
         try:
-            target, links = Path(os.readlink(place)), links + 1
+            target = Path(os.readlink(place))
         except (OSError, ValueError):
-            continue  # Not a link, or nothing there.
+            if place.relative_to(top).as_posix() not in written or not place.is_file():
+                continue  # Not a link, or nothing there.
+            target = Path(place.read_text(encoding="utf-8", errors="replace"))
+        links += 1
         if target.anchor or links > 40:  # Absolute, as every junction of Windows, or a loop: Linux gives up after 40 links.
             return True
         place = place.parent
@@ -341,13 +347,16 @@ def leaves(worktree, name):
     return False
 
 
-def check_kinds(worktree, entries):
+def check_kinds(worktree, tree, entries):
     """Refuse what the checks can read here, but that the tree does not deliver."""
     kinds = {name: after[0] for name, (_, after) in entries.items() if after}
     nested = [name for name, mode in kinds.items() if mode == "160000"]
     if nested:
         raise RuntimeError("The work holds another Git repository, whose files would not be delivered: " + ", ".join(nested))
-    away = [name for name, mode in kinds.items() if mode == "120000" and leaves(worktree, name)]
+    links = [name for name, mode in kinds.items() if mode == "120000"]
+    written = {line.partition("\t")[2] for line in process.git(worktree, "ls-tree", "-r", "-z", tree).split("\0")
+               if line.startswith("120000 ")} if links else ()
+    away = [name for name in links if leaves(worktree, name, written)]
     if away:
         raise RuntimeError("A link leads outside the work: " + ", ".join(away))
 

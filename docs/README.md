@@ -52,7 +52,8 @@ Principes communs aux extensions : moteur de base utilisable sans elles, activat
 ## Commandes
 
 ```powershell
-python -m unittest discover -s tests
+python scripts/parallel_tests.py
+python scripts/parallel_tests.py test_routing test_quota_state
 python -m compileall -q src scripts
 .\scripts\test-launcher.ps1
 python -B scripts/benchmark.py --bounded
@@ -60,7 +61,7 @@ python -B scripts/benchmark.py --lots pipeline
 python -B scripts/native_evidence.py ID --bilan
 ```
 
-Les trois dernières mesurent un lot simulé, deux lots simulés et un lot déjà exécuté. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
+La première lance tous les tests sur tous les cœurs, la deuxième seulement les modules nommés. Les trois dernières mesurent un lot simulé, deux lots simulés et un lot déjà exécuté. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
 
 ## Graphify local (développement du dépôt)
 

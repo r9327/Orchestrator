@@ -160,7 +160,7 @@ class RoutingTests(unittest.TestCase):
             info = dict(status="allowed", rateLimitType="five_hour", utilization=1, resetsAt=reset)
             r.quota_state.save("claude", r.quota_sources.claude_event(info, seen))
         full(100, 200)
-        state = lambda now: r._windows("claude", "sonnet", now, r.quota_state.read("claude"))[:2]
+        state = lambda now: r.judge_windows("claude", "sonnet", now, r.quota_state.read("claude"))[:2]
         self.assertEqual([state(150), state(201)], [("quota", 200), ("quota", None)])
         self.assertEqual([r.unverified("claude", now) for now in (150, 201)], [[], ["claude:five_hour"]])
         with self.assertRaises(ValueError):

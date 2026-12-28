@@ -17,7 +17,8 @@ def record_launch(agent, args, kwargs):
         store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
 
 
-class ControllerTests(unittest.TestCase):
+class Workflow(unittest.TestCase):
+    """One approved lot on a real repository, with simulated providers."""
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -62,6 +63,8 @@ class ControllerTests(unittest.TestCase):
     def go(self):
         return c.run(self.repo, "ticket", "write answer")
 
+
+class ControllerTests(Workflow):
     def test_correct_then_resume(self):
         self.answers = ["no", "yes"]
         result = self.go()

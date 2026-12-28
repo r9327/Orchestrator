@@ -9,7 +9,7 @@ from . import metrics, process, settings
 
 
 def json_events(output):
-    """Извлекает завершённые структурированные ответы из потока CLI."""
+    """Read the complete structured events of a CLI stream."""
     events = []
     for line in output.splitlines():
         line = line.strip()
@@ -32,7 +32,7 @@ def json_events(output):
 
 
 def normalized_usage(value):
-    """Приводит известные названия полей разных CLI к общей форме."""
+    """Give one shape to the counters that each CLI names in its own way."""
     if not isinstance(value, dict):
         return None
     aliases = {
@@ -79,7 +79,7 @@ def _answer(parser, event):
 
 
 def extract_usage(agent, output, events):
-    """Возвращает человекочитаемый ответ и только те счётчики, что сообщил CLI."""
+    """Return the readable answer, and only the counters that the CLI reported."""
     parser, usage, texts = agent_parser(agent), None, []
     for event in events:
         text, found = _answer(parser, event)
