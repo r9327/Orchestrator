@@ -24,7 +24,7 @@ Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les au
 - Référence #15 : un développeur, puis une relecture par l'autre IA. #16 rend cette relecture obligatoire, sans option pour l'enlever. L'écriture d'un lot pendant la relecture du précédent (`pipeline`) est disponible mais inactive : le mode séquentiel reste le défaut tant qu'un bénéfice réel n'est pas prouvé.
 - Medium par défaut. High seulement avec `efforts` dans la politique.
 - Aucun appel réel sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
-- ECC, Graphify, plugins, skills, MCP et sous-agents supplémentaires attendent la V2.
+- ECC, Graphify et les autres extensions intégrées au moteur attendent la V2. Graphify est utilisable dès maintenant comme outil local de développement de ce dépôt, sans intégration au moteur.
 
 ## Commandes
 
@@ -38,6 +38,26 @@ python -B scripts/native_evidence.py ID --bilan
 ```
 
 Les trois dernières mesurent un lot simulé, deux lots simulés et un lot déjà exécuté. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
+
+## Graphify local (développement du dépôt)
+
+Outil facultatif, indépendant du runtime, de la CI et des fournisseurs. Version vérifiée : `graphifyy==0.9.72` (paquet officiel, CLI `graphify`). Installation manuelle si absente, avec `uv` :
+
+```powershell
+uv tool install graphifyy==0.9.72 --python 3.13
+graphify --version
+```
+
+Depuis la racine du worktree :
+
+```powershell
+graphify extract . --code-only --max-workers 4
+graphify query "controller" --budget 800
+graphify affected "run_batch()" --depth 2
+graphify god-nodes --top 15
+```
+
+L'extraction AST code-only ne fait aucun appel modèle ; elle est incrémentale. Un rapport local facultatif peut être généré avec `graphify cluster-only . --no-label --no-viz` (aucun nommage IA). Les exclusions complètent `.gitignore` et les résultats restent dans `graphify-out/`, hors Git. Ne pas utiliser les commandes d'installation de skills, le serveur MCP, les hooks, le cloud ou les options sémantiques. Recalculer après modification des sources si une nouvelle analyse est nécessaire. Le graphe oriente les lectures sans remplacer les fichiers sources, les tests ni l'audit indépendant. Les gains de tokens des agents restent à mesurer séparément. Sur Windows avec 0.9.72, la première extraction a indexé 57 fichiers (1 626 nœuds, 3 543 relations) ; les 57 ont été réutilisés au second passage. Le parseur a signalé une extraction partielle de `src/cli_events.py` (ligne 220), malgré `compileall` réussi avec Python 3.13 : lire directement ce fichier si concerné.
 
 ## Guides
 

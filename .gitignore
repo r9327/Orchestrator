@@ -52,3 +52,6 @@ tmp/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Local development graph (never shipped)
+/graphify-out/

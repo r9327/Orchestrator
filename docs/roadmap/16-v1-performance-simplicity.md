@@ -181,7 +181,7 @@ Documentation consultée le 28/12/2026 ; vérifier les options sur les versions 
 | [Cross-Provider Review as a Runtime Contract](https://arxiv.org/abs/2610.10961), [gate du plugin officiel](https://github.com/openai/codex-plugin-cc/blob/main/plugins/codex/prompts/stop-review-gate.md) | Étude pilote limitée et défauts de faux succès reproductibles ; renforcer les tests de contrat, éviter les revues de tours sans édition, ne pas déduire un gain global ni accéder aux logs bruts. |
 | [Anthropic : building effective agents](https://www.anthropic.com/research/building-effective-agents), [harnesses long-running](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents), [Aider repo map](https://aider.chat/docs/repomap.html) | Workflow simple, checkpoints vérifiables, contexte ciblé. Réutiliser Git et état existant, pas importer un graphe ou une nouvelle mémoire. |
 
-ECC, Graphify, Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, autres plugins/skills/MCP et intégrations de projets restent V2. Une idée indépendante d'extension ne peut entrer en V1 que si son besoin est démontré, qu'elle remplace du travail et qu'elle respecte les garanties.
+ECC, Graphify, Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, autres plugins/skills/MCP et intégrations de projets restent V2 pour le moteur. Exception de périmètre : Graphify en CLI locale code-only est un outil de développement du dépôt (voir AGENTS.md et docs/README.md), sans appel modèle, dépendance runtime, hook, intégration aux fournisseurs ni exigence CI. Une idée indépendante d'extension ne peut entrer en V1 que si son besoin est démontré, qu'elle remplace du travail et qu'elle respecte les garanties.
 
 ## Suivi et ordre de travail pour Claude
 
