@@ -2,9 +2,9 @@
 
 Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les autres selon la tâche. `archive/` garde les preuves : ne l'ouvrir que pour vérifier un fait précis.
 
-## Chantier actif : PR #16 (28 décembre 2026)
+## Chantier actif : PR #17 — fondations et qualité du code
 
-[Le cahier V1 unifiée Claude + Codex](roadmap/16-v1-performance-simplicity.md) est le contrat de développement actif sur cette branche. Repartir du moteur #15, reprendre sélectivement les corrections justifiées de [l'ancien candidat](https://github.com/r9327/Orchestrator/tree/archive/pr16-performance-51fe919) et vérifier chaque invariant. Le comparatif P-1 documente les trois candidats externes et les premiers essais Windows : conserver notre moteur, sélectionner seulement les mécanismes supérieurs démontrés, sans empiler les applications. Le moteur unifié est développé et testé avec des fournisseurs simulés. **La V1 n'est pas certifiée** : la campagne réelle et l'audit indépendant final demandent une autorisation. Le [tableau de suivi](roadmap/16-v1-performance-simplicity.md#suivi-et-ordre-de-travail-pour-claude) donne l'état de chaque priorité. Les états ci-dessous décrivent les essais réels de #15.
+[Le cahier #17](roadmap/17-code-quality-foundations.md) reprend le moteur hybride de #16 et toutes ses exigences V1 non prouvées. Priorité aux défauts confirmés de validation, puis à l'audit de chaque fichier, à la simplification, à la sobriété et à la certification. Le [contrat #16](roadmap/16-v1-performance-simplicity.md) conserve les preuves et limites du candidat précédent : ne pas relire les archives sans besoin. **V1 non certifiée** ; aucune fusion ou simulation ne constitue une certification. La campagne native exige toujours une autorisation explicite.
 
 ## État au 27 décembre 2026
 
