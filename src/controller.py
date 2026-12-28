@@ -28,11 +28,22 @@ class AuditRefused(Blocked):
     """The answer has no usable proof. This says nothing about the code, so only the audit runs again."""
 
 
+def paid_answer(agent, prompt, task):
+    """The answer to this very question, when a stop came before its use. The caller clears it once used."""
+    saved = store.progress(task).get("answer") or {}
+    return saved.get("text") if saved.get("asked") == workspace.fingerprint([agent, prompt]) else None
+
+
 def research(agent, prompt, cwd, task, phase="plan"):
+    paid = paid_answer(agent, prompt, task)
+    if paid is not None:
+        return paid
     profile = settings.work_profile(settings.trusted_policy())
+    asked = workspace.fingerprint([agent, prompt])
     try:
-        code, text, expired, _, _ = engine.execute(agent, prompt, "research", cwd, engine.CONSULT_TIMEOUT, profile,
-                                                    task_id=task, reserve=True, phase=phase)
+        code, text, expired, _, _ = engine.execute(
+            agent, prompt, "research", cwd, engine.CONSULT_TIMEOUT, profile, task_id=task, reserve=True, phase=phase,
+            keep=lambda answer: store.progress(task, answer=dict(asked=asked, text=answer.strip())))
     except ValueError as exc:
         raise Blocked(str(exc)) from exc
     if code == 130:
@@ -115,12 +126,12 @@ def check_budget(task, policy, located=()):
                           minimum, advised, settings.MAX_SESSION_AGENT_CALLS, advised, settings.CONFIG_PATH))
 
 
-def hold_budget(task, policy, agents):
-    """Check the next calls and the minimum of the remaining batches before any is spent."""
+def hold_budget(task, policy, agents, paid=False):
+    """Check the next calls and the minimum of the remaining batches before any is spent. paid: the first one already is."""
     following = store.progress(task).get("index", 0) + 1
     remaining = lots_calls(policy, first=following) - pipeline.written(task, following)
     try:
-        store.ensure_agent_budget(task, agents + [agents[-1]] * remaining)
+        store.ensure_agent_budget(task, (agents + [agents[-1]] * remaining)[paid:])
     except ValueError as exc:
         raise Blocked(str(exc)) from exc
 
@@ -148,13 +159,14 @@ def plan(task, roles, objective):
             *(["Check data: " + json.dumps(evidence)] if evidence else [])])
         key = workspace.fingerprint([prompt, state["identity"]])
         cached = state.get("plan_key") == key
-        hold_budget(task, policy, next_calls + [roles["lead"]] * (not cached))
+        hold_budget(task, policy, next_calls + [roles["lead"]] * (not cached and paid_answer(roles["lead"], prompt, task) is None))
         if cached:
             return state["plan"]
         result = research(roles["lead"], prompt, cwd, task)
         if not result or len(result) > 4000:
+            store.progress(task, answer=None)
             raise Blocked("Invalid plan")
-        store.progress(task, plan_key=key, plan=result, planning="separate")
+        store.progress(task, plan_key=key, plan=result, planning="separate", answer=None)
         return result
     return prepare
 
@@ -320,7 +332,9 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
     evidence = dict(tree=state["tree"], criteria=objective, tests=[
         dict(argv=command, exit_code=result["exit_code"], version=workspace.tool_version(command[0], cwd))
         for result, command in zip(state["validation"], policy["commands"], strict=True)])
-    optional = dict(not_delivered=helpers[:30], acceptance_criteria=validation.other_criteria(policy, objective),
+    if len(helpers) > 30:
+        helpers[30:] = ["and %d more" % (len(helpers) - 30)]
+    optional = dict(not_delivered=helpers, acceptance_criteria=validation.other_criteria(policy, objective),
                     checks=[check for check in checks if check["name"] not in early],
                     checks_before_work=[check for check in checks if check["name"] in early])
     evidence.update({name: found for name, found in optional.items() if found})
@@ -363,21 +377,24 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         repair = refused.get("tree") == tree
         if repair:
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
+        prompt = audit_prompt(evidence)
         # Also keeps this lot uncommitted when the following ones could not be finished.
-        hold_budget(task, policy, [reviewer])
+        hold_budget(task, policy, [reviewer], paid=paid_answer(reviewer, prompt, task) is not None)
         message = issues = None
         with meanwhile(state):
-            result = research(reviewer, audit_prompt(evidence), cwd, task, roles["phases"]["research"])
+            result = research(reviewer, prompt, cwd, task, roles["phases"]["research"])
             # Saved before the other work ends: an interruption of that work must not lose a paid verdict.
             after = workspace.observe(process.git, cwd, state["branch"])
             if not after.holds(state["base"], tree):
+                store.progress(task, answer=None)
                 raise Blocked("Audit modified checkout")
             try:
                 status, issues, observations = read_audit(result, tree, *audit_references(state))
             except ValueError as exc:
                 # Keep the refused answer: the provider call is spent and may not be saved elsewhere.
                 tries = refused["tries"] + 1 if repair else 1
-                store.progress(task, audit_refused=dict(tree=tree, tries=tries, reason=str(exc), answer=result[-12000:]))
+                store.progress(task, answer=None, audit_refused=dict(
+                    tree=tree, tries=tries, reason=str(exc), answer=result[-12000:]))
                 message = "Incomplete or inconsistent technical audit: " + str(exc)
             else:
                 # One write: an interruption can lose neither the findings nor the need for a correction.
@@ -385,7 +402,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
                     findings=None)
                 audit = dict(tree=tree, status=status, reviewer=reviewer, evidence=observations)
                 audit["proof"] = validation.receipt_proof(state, audit)
-                store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, review="independent", **outcome)
+                store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, answer=None, review="independent", **outcome)
         if message is None:
             return issues
         if tries % 2 == 0:  # One repair for each run.
@@ -684,7 +701,7 @@ def finish_ahead(root, task, policy, state, meanwhile):
     if store.progress(pipeline.lot_id(task, following)).get("phase") != "running":
         return
     try:
-        store.ensure_agent_budget(task, [state["agent"]] * lots_calls(policy, first=following))
+        store.ensure_agent_budget(task, [state["agent"]] * (lots_calls(policy, first=following) - pipeline.written(task, following)))
     except ValueError as exc:
         raise Blocked(str(exc)) from exc
     with workspace.developer_lock(root):
@@ -709,7 +726,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
             if reviewing:
                 finish_ahead(root, task, policy, state, meanwhile)
             return deliver(root, task, delivery, validated_here)
-        validating = state.get("phase") == "checking" and state.get("exit_code") == 0
+        validating = engine.developed(state)
         authors = validation.contributors(state)
         if not validating and set(routing.AGENTS) <= set(authors):
             raise Blocked("No independent reviewer remains: every provider contributed or provenance is "

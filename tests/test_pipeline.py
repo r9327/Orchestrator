@@ -68,6 +68,8 @@ class TwoLots(unittest.TestCase):
             if text is not None:
                 Path(cwd, lot + ".py").write_text(text)
             return "done"
+        if name.startswith("plan"):
+            return "change one line"
         issue = self.verdicts.pop(0) if self.verdicts else ""
         return json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if issue else "PASS",
                                   findings=issue, evidence={area: "%s.py checked for %s" % (lot, area)
@@ -238,6 +240,36 @@ class TwoLots(unittest.TestCase):
         with patch.object(store, "progress", side_effect=killed):
             self.delivered(self.go())
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+
+    def test_a_stop_while_the_quota_is_read_loses_no_answer(self):
+        """The answer is paid once its process ends. Reading the quota then takes seconds."""
+        measure, progress = routing.measure, store.progress
+        for options, calls in ((dict(pipeline=True), 4), (dict(pipeline=False, planning="full"), 6)):
+            for number in range(1, calls + 1):
+                with self.subTest(number=number, **options):
+                    self.doCleanups()
+                    self.setUp()
+                    self.sync(**options)
+                    # A call that still ran at the stop is really lost. Without one, there is no room for a second one.
+                    self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", calls + options["pipeline"]))
+                    seen = []
+
+                    def killed(agent):
+                        with self.lock:
+                            seen.append(agent)
+                        return measure(agent) if alive() else None
+
+                    def alive():
+                        if len(seen) >= number:  # The whole program stops, whatever its threads do.
+                            raise KeyboardInterrupt
+                        return True
+                    with patch.object(routing, "measure", side_effect=killed), patch.object(threading, "excepthook"), \
+                            patch.object(store, "progress", side_effect=lambda *args, **changes: (
+                                not changes or alive()) and progress(*args, **changes)), self.assertRaises(KeyboardInterrupt):
+                        self.go()
+                    self.delivered(self.go())
+                    answered = [name for name, agent in self.log if agent == seen[number - 1]]
+                    self.assertEqual(len(answered), len(set(answered)), self.log)
 
     def test_an_edit_during_an_interrupted_adoption_is_kept(self):
         original = store.progress

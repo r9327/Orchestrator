@@ -164,7 +164,7 @@ def run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
-            reserve=False, admitted=None, phase=None):
+            reserve=False, admitted=None, phase=None, keep=None):
     """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
 
     При defer_store строка журнала не пишется здесь: implement дополнит её
@@ -174,6 +174,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
 
     reserve takes the budget slot after the last refusal and before the launch.
     admitted is the choice with which a group passed the refusals and took its slots.
+    keep saves a complete answer as soon as it is known: reading the quota after it takes seconds, and can be stopped.
     """
     started = time.monotonic()
     # A lot written ahead has a name that only the pipeline can give. The entry points refuse it.
@@ -224,17 +225,20 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if agent in routing.AGENTS and code != 130 and not expired and (other or not failure):
         provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
                                          substituted=bool(other))
+    output, usage = cli_events.extract_usage(agent, output, events)
+    output = (failure or output)[-MAX_OUTPUT:]
+    finished = code == 0 and not timed_out
+    if keep and finished:
+        keep(output)
+    if checkpoint is not None:
+        session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
+        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
+                 attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
     details = dict(phase=phase or mode, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
                    prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
-        session = cli_events.observed_session(agent, events) or checkpoint.get("session")
-        if expired:
-            session = None
-        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
-                 **(dict(call_details=details) if defer_store else {}))
-    output, usage = cli_events.extract_usage(agent, output, events)
-    output = failure or output
+        store.progress(task_id, checkpoint.get("attempt"), call_details=details)
     saved = False
     if not defer_store:
         try:
@@ -243,7 +247,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             saved = True
         except (sqlite3.Error, OSError):
             print("Unable to save usage metrics", file=sys.stderr)
-    return code, output[-MAX_OUTPUT:], timed_out, usage, saved
+    return code, output, timed_out, usage, saved
 
 
 @dataclass(frozen=True)
@@ -454,6 +458,12 @@ def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request
                          duration=time.monotonic() - started, attempt_id=attempt)
 
 
+def developed(state):
+    """Whether the developer finished, so that only the checks are missing. A stop can come just after its answer."""
+    return state.get("phase") == "checking" and state.get("exit_code") == 0 or (
+        state.get("phase") == "running" and bool(state.get("attempt_metrics")))
+
+
 def provider_refusal(task_id, agent, code, output):
     """Name the limit of the provider that stopped this call. None: the work itself can be judged."""
     if code == 126 and output.startswith("Subscription preflight: "):
@@ -523,8 +533,7 @@ def open_lot(request):
             raise RuntimeError("Task base, checkout, host session or policy changed; preserved worktree")
         if previous["phase"] in ("abandoned", "integrated", "integrating", "blocked"):
             raise RuntimeError("Task is " + previous["phase"])
-    if request.validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
-                                  or previous.get("agent") != request.agent):
+    if request.validate_only and not (developed(previous) and previous.get("agent") == request.agent):
         raise RuntimeError("No completed implementation to validate")
     branch, worktree, base_tree = prepare_checkout(request.git, root, task_id, request.agent, base, policy, identity,
                                                    previous, dict(path=relative_path, session=request.session_id))
@@ -666,8 +675,9 @@ def implement_locked(request):
     try:
         if previous:
             lot.start_tree = lot.tree = lot.snapshot(request)
-        done = (previous.get("phase") in ("checking", "validated") and previous.get("exit_code") == 0
-                and previous.get("tree") == lot.tree)
+        # The tree of a developer that was stopped with its controller is not saved yet: it is the one of the worktree.
+        done = (developed(previous) or previous.get("phase") == "validated" and previous.get("exit_code") == 0) and (
+            previous["phase"] == "running" or previous.get("tree") == lot.tree)
         if request.validate_only and not done:
             raise RuntimeError("Completed developer tree changed")
         # An expired validation is in phase checking: only new tests can restore it.

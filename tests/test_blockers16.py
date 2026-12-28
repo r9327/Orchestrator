@@ -192,11 +192,12 @@ class Quotas(unittest.TestCase):
                 return cli.main(list(args)), out.getvalue(), err.getvalue()
         r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
         with patch.dict(os.environ, ORCHESTRATOR_CHILD="1"):
-            self.assertEqual(run("--confirm-quota", "claude:seven_day")[0], 3)
+            code, _, err = run("--confirm-quota", "claude:seven_day")
+            self.assertEqual((code, json.loads(err)["error"]), (3, "Blocked"))
         code, out, _ = run("--confirm-quota", "claude:seven_day")
         self.assertEqual((code, json.loads(out)["still_unverified"]), (0, []))
         code, _, err = run("--confirm-quota", "claude:seven_day")
-        self.assertEqual(code, 3)
+        self.assertEqual((code, json.loads(err)["error"]), (3, "Blocked"))
         self.assertIn("not awaiting", err)
 
     def event(self, now, status, used, reset=600):

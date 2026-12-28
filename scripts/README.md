@@ -10,5 +10,5 @@
   --correction forces a failed check before recovery, --resume confirms that a
   second invocation adds no provider call. --preflight adds a deterministic check.
   This script does not invoke an AI service or measure provider tokens.
-- essai_reel.py compares Orchestrator with Claude Code alone on disposable repositories.
-  Only its lancer and defaut commands call real models, from a terminal, after confirmation.
+- essai_reel.py compares Orchestrator with one AI alone, and with two without it, on disposable repositories.
+  Only its lancer, defaut and comparer commands call real models, from a terminal, after confirmation.

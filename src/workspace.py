@@ -258,10 +258,10 @@ def unknown_changes(root, old, new, files):
     entries, left = changed_entries(root, old, new), {}
     arrived = {name.casefold(): name for name, (_, after) in entries.items() if after}
     for name, (_, after) in entries.items():
-        path, twin = Path(root, name), Path(root, arrived.get(name.casefold(), name))
+        path, twin = Path(root, name), arrived.get(name.casefold())
         if not after and (path.is_file() or path.is_symlink()):
-            same = os.path.lexists(twin) and os.path.samestat(path.lstat(), twin.lstat())
-            left[name] = twin.relative_to(root).as_posix() if same else name
+            same = twin and os.path.lexists(Path(root, twin)) and os.path.samestat(path.lstat(), Path(root, twin).lstat())
+            left[name] = twin if same else name
     for seen_from_old, seen_from_new, present in ((index, index, {}), (folder_tree(old), folder_tree(new), left)):
         waiting = set(changed_files(root, new, seen_from_new))
         updated = set(files) - waiting - {name for name, found in present.items() if found == name or found in waiting}
@@ -333,20 +333,22 @@ class Unprovable(RuntimeError):
     """The checks would read another checkout. Nothing is wrong with the work, which is kept."""
 
 
-# What an interpreter really imports from: its path, the packages that the finder of setuptools redirects, and the
-# settings of any other finder. The current folder leaves the path first: a json.py of the project would answer
-# instead of the library.
+# What an interpreter really imports from: its path, what the finder of setuptools redirects, and the settings of any
+# other finder, in itself, its class or its module. The current folder leaves the path first: a json.py of the project
+# would answer instead of the library.
 IMPORTS = """import sys
 sys.path = [path for path in sys.path if path]
 import json
-known, others = {}, ""
+known, others = [], []
 for finder in sys.meta_path:
-    mapping = getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", None)
-    if mapping is None:
-        others += str(getattr(finder, "__dict__", ""))
+    beside = getattr(sys.modules.get(getattr(finder, "__module__", "")), "__dict__", {})
+    if "MAPPING" in beside:
+        known += [(name, str(path)) for name, path in beside["MAPPING"].items()]
+        known += [(name, str(path)) for name, paths in beside.get("NAMESPACES", {}).items() for path in paths]
     else:
-        known.update({name: str(path) for name, path in mapping.items()})
-print(json.dumps([sys.flags.ignore_environment, sys.prefix, sys.path, known, others]))"""
+        for settings in (getattr(finder, "__dict__", {}), type(finder).__dict__, beside):
+            others += [str(value) for name, value in settings.items() if name != "__builtins__"]
+print(json.dumps([sys.flags.ignore_environment, sys.prefix, sys.path, known, " ".join(others)]))"""
 
 
 def interpreter(argv):
@@ -354,6 +356,8 @@ def interpreter(argv):
     path = Path(shutil.which(argv[0]) or argv[0])
     if re.match(r"(python[\d.]*|pyw?)(\.exe)?$", path.name.lower()):
         options = []
+        if len(argv) == 2 and argv[1].startswith(("-V", "--version", "-h", "--help")):
+            return None  # Such a command imports nothing.
         for arg in argv[1:]:
             if options and options[-1] in ("-X", "-W"):
                 options.append(arg)
@@ -392,6 +396,11 @@ def lost_modules(origin, mine):
     return found
 
 
+def answers(place):
+    """Whether Python finds something to import there: a folder, or a module named without its suffix, even compiled."""
+    return place.is_dir() or any(file.suffix in (".py", ".pyd", ".so") for file in place.parent.glob(place.name + ".*"))
+
+
 def shown(path):
     """A path as it can be found in a text, whatever the separators and the case."""
     return re.sub(r"[\\/]+", "/", str(path)).casefold()
@@ -410,12 +419,15 @@ def editable_folders(folder, commands):
         try:
             code, output, _ = process.run_local([*python, "-c", IMPORTS], folder, 20, None, None, separate=True)
             closed, prefix, paths, packages, others = json.loads(output.splitlines()[-1])
-        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
-            continue  # The command itself will say why.
+        except OSError:
+            continue  # The command cannot start either, and will say why.
+        except (subprocess.TimeoutExpired, ValueError, IndexError) as exc:
+            raise Unprovable("{} did not say where it imports from, so its checks prove nothing. Correct it, then "
+                             "resume".format(" ".join(python))) from exc
         # Such a finder answers before the path, or completes it. Only its settings tell which checkout it reads.
         if shown(shared.parent) + "/" in shown(others).replace(shown(prefix), ""):
             raise unredirected(shared.parent, python)
-        for name, path in [*((None, path) for path in paths), *packages.items()]:
+        for name, path in [*((None, path) for path in paths), *packages]:
             source = Path(path).resolve()
             top, common = checkout_of(source) if os.path.isabs(path) and not source.is_relative_to(Path(prefix).resolve()) else (None, None)
             if not common or common != shared or top == here:
@@ -423,9 +435,9 @@ def editable_folders(folder, commands):
             parts = tuple(name.split(".")) if name else ()
             moved = source.parts[len(source.parts) - len(parts):] != parts
             # The finder of setuptools completes a redirected package itself, even when it has its own __init__.py.
-            lost = set() if closed or moved else {".".join(filter(None, (name, module))) for module in lost_modules(
-                source, here / source.relative_to(top))}
-            if closed or moved or lost:
+            mine = here / source.relative_to(top)
+            lost = set() if closed or moved else {".".join(filter(None, (name, module))) for module in lost_modules(source, mine)}
+            if closed or moved or lost or answers(source) and not answers(mine):
                 raise unredirected(source, python, lost)
             found.append(str(here / Path(*source.parts[:len(source.parts) - len(parts)]).relative_to(top)))
     return list(dict.fromkeys(found))

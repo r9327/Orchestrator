@@ -147,7 +147,9 @@ Reuse the same task_id, session_id, repository and policy when asking for a
 correction. The bridge retains the isolated checkout and resumes a native CLI
 session only when its structured response supplied an identifier. A missing
 session error clears that identifier for the next attempt. An agent switch
-starts a fresh conversation in the same checkout. Three consecutive failures
+starts a fresh conversation in the same checkout. The answer of a provider is saved as soon as its process ends,
+before its quota is read, and a resume uses it without a new call. Only a stop while the provider
+still runs, or in the instant before that save, loses an answer. Three consecutive failures
 with the same tree and exit codes block further attempts. The original task
 budget applies across restarts. Changed base commits require manual review.
 
@@ -293,12 +295,13 @@ the same folders in the worktree. When the root holds a pyproject.toml or a setu
 root if there is no `src` folder, then your own `PYTHONPATH`.
 
 Some installs cannot be moved this way: a package installed under another name than its folder,
-a command with `-E` or `-I`, or another tool whose import hook names the main checkout. A module that
+the strict mode of setuptools, a command with `-E` or `-I`, or another tool whose import hook names the main checkout. A module that
 the work removed or renamed is refused too when Python would still find it there: a folder without
-`__init__.py` is completed by the one of the main checkout. The task then stops when
+`__init__.py` is completed by the one of the main checkout. A Python that does not
+say where it imports from within 20 seconds proves nothing either. The task then stops when
 the checks start, and keeps the work. Install the project without `--editable` for that Python, then
-resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, are not
-recognized: name the right folder in the command itself.
+resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, and a hook that
+computes its folder without storing it are not recognized: name the right folder in the command itself.
 
 ### Edits hidden from Git
 
@@ -319,7 +322,7 @@ than Python are not known either. In both cases the checks run again before reus
 for the controller and for the MCP bridge. Name every other external input by an absolute path:
 nothing else on the machine is inspected.
 
-Files that Git ignores can help a test and are never delivered: the reviewer gets their names, except caches.
+Files that Git ignores can help a test and are never delivered: the reviewer gets the first 30 names and the number of the others, except caches.
 One that another program changes while a test runs is not noticed, since the normal caches of the tests change too.
 
 ### Required capabilities

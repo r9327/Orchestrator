@@ -397,6 +397,40 @@ class Accounts(unittest.TestCase):
             self.assertEqual(read.call_count, 2)
 
 
+# What setuptools writes for a package, a single module or a namespace that no folder of the path gives.
+SETUPTOOLS = '''import sys
+from importlib.machinery import ModuleSpec, PathFinder
+from importlib.util import spec_from_file_location
+from pathlib import Path
+MAPPING: dict[str, str] = %r
+NAMESPACES: dict[str, list[str]] = %r
+class _EditableFinder:
+    @classmethod
+    def find_spec(cls, name, *args):
+        if name in NAMESPACES:
+            spec = ModuleSpec(name, None, is_package=True)
+            spec.submodule_search_locations = NAMESPACES[name]
+            return spec
+        if name in MAPPING:
+            place = Path(MAPPING[name])
+            return next((spec_from_file_location(name, file) for file in (
+                place / "__init__.py", place.with_suffix(".py")) if file.exists()), None)
+        parent = name.rpartition(".")[0]
+        return PathFinder.find_spec(name, [MAPPING[parent]]) if parent in MAPPING else None
+sys.meta_path.append(_EditableFinder)
+'''
+# Another build tool, which keeps its folders in its class or beside it.
+HOOK = '''import sys
+from importlib.util import spec_from_file_location
+known = %s
+class Finder:
+    known = known
+    @classmethod
+    def find_spec(cls, name, *args): return spec_from_file_location(name, known[name]) if name in known else None
+sys.meta_path.insert(0, Finder)
+'''
+
+
 class CheckedTree(unittest.TestCase):
     """An exit code proves something about the lot only if the command reads the files of the lot."""
 
@@ -406,24 +440,28 @@ class CheckedTree(unittest.TestCase):
             root = Path(folder).resolve()
             venv.create(root / "env", system_site_packages=user)
             python = str(root / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
-            package = (Path(layout) / "pkg" / init).as_posix()
+            package = (Path(layout) / ("pkg/" + init if init else "pkg.py")).as_posix()
             main = seed_repository(root / "main", "main", {package: "where = 'main'", **dict.fromkeys(files, "")})
             process.git(main, "worktree", "add", "-q", "-b", "other", str(root / "worktree"))
             (root / "worktree" / package).write_text("where = 'worktree'")
             if change:
                 change((root / "worktree" / package).parent)
-            (root / "check.py").write_text("import pkg%s as pkg; print('read ' + pkg.where)" % ("" if init == "__init__.py" else "." + init[:-3]))
+            (root / "check.py").write_text("import pkg%s as pkg; print('read ' + pkg.where)" % ("" if init in (None, "__init__.py") else "." + init[:-3]))
             packages = Path(subprocess.run([python, "-c", "import site, sysconfig; print(%s)" % (
                 "site.getusersitepackages()" if user else "sysconfig.get_path('purelib')")],
                 check=True, capture_output=True, text=True).stdout.strip())
             packages.mkdir(parents=True, exist_ok=True)
             source = os.path.normpath(root / "main" / layout)
-            if finder == "hook":  # Another build tool, whose finder answers before the path.
-                (packages / "redirect.py").write_text(
-                    "import sys\nfrom importlib.util import spec_from_file_location\nclass Finder:\n    known = %r\n    @classmethod\n"
-                    "    def find_spec(cls, name, *args): return spec_from_file_location(name, cls.known[name]) if name in cls.known else None\n"
-                    "sys.meta_path.insert(0, Finder)\n" % {"pkg": os.path.join(source, "pkg", "__init__.py")})
+            hook = HOOK % repr({"pkg": os.path.join(source, "pkg", "__init__.py")})
+            written = {"hook": hook, "globals": hook.replace("    known = known\n", ""),
+                       "mapping": SETUPTOOLS % ({"pkg": os.path.join(source, "pkg")}, {}),
+                       "namespace": SETUPTOOLS % ({}, {"pkg": [os.path.join(source, "pkg")]})}.get(finder)
+            if written:
+                (packages / "redirect.py").write_text(written)
                 (packages / "editable.pth").write_text("import redirect")
+            elif finder == "strict":  # Links or copies in a folder of the main checkout that Git ignores.
+                shutil.copytree(source, root / "main/build/links")
+                (packages / "editable.pth").write_text(str(root / "main/build/links"))
             elif finder:  # What setuptools writes when the packages have no common folder.
                 (packages / "__editable___pkg_finder.py").write_text(
                     "import sys\nfrom importlib.machinery import PathFinder\nMAPPING: dict[str, str] = %r\n"
@@ -444,12 +482,13 @@ class CheckedTree(unittest.TestCase):
     def test_an_editable_install_does_not_answer_for_the_worktree(self):
         for layout, options in (("src", {}), (".", {}), ("lib", {}), ("python/core", dict(finder="pkg")), ("lib", dict(files=())),
                                 ("lib", dict(files=("json.py",))),
-                                ("lib", dict(user=True)), ("lib", dict(flags=["-X", "utf8", "-B"]))):
+                                ("lib", dict(finder="mapping")), ("lib", dict(finder="mapping", init=None)),
+                                ("lib", dict(finder="namespace", init="part.py")), ("lib", dict(user=True)), ("lib", dict(flags=["-X", "utf8", "-B"]))):
             with self.subTest(layout, **options):
                 self.assertEqual(self.imported(layout, **options), "worktree")
 
     def test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used(self):
-        for options in (dict(flags=["-I"]), dict(finder="other"), dict(finder="hook"), dict(change=shutil.rmtree), dict(change=shutil.rmtree, init="part.py"),
+        for options in (dict(flags=["-I"]), dict(finder="other"), dict(finder="hook"), dict(finder="globals"), dict(finder="strict"), dict(change=shutil.rmtree), dict(change=shutil.rmtree, init="part.py"),
                         dict(change=lambda folder: folder.rename(folder.with_name("renamed")))):
             with self.subTest(options), self.assertRaisesRegex(workspace.Unprovable, "editable"):
                 self.imported("lib", **options)
@@ -460,7 +499,9 @@ class CheckedTree(unittest.TestCase):
             return change
         # The rest of the package stays, so Python completes it, or replaces it, with the one of the main checkout.
         shared = "lib/pkg/other.py", "lib/pkg/__init__.py"
-        for options in (dict(files=shared[:1], change=gone("part.py"), init="part.py"),
+        for options in (dict(change=lambda folder: (folder / "pkg.py").unlink(), init=None, finder="mapping"),
+                        dict(files=shared[:1], change=gone("part.py"), init="part.py", finder="namespace"),
+                        dict(files=shared[:1], change=gone("part.py"), init="part.py"),
                         dict(files=shared[:1], change=gone("__init__.py")),
                         dict(files=shared, change=gone("part.py"), init="part.py", finder="pkg")):
             with self.subTest(options), self.assertRaisesRegex(workspace.Unprovable, "editable"):
@@ -470,6 +511,14 @@ class CheckedTree(unittest.TestCase):
             self.imported("lib", files=shared, change=gone("part.py"), init="part.py")
         with self.assertRaisesRegex(AssertionError, "No module named"):  # Python itself never loads it.
             self.imported("lib", finder="other", flags=["-S"])
+
+    def test_a_python_that_does_not_say_what_it_imports_proves_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "main", {"a.py": ""})
+            for answer in (dict(return_value=(0, "not what was asked", "")), dict(side_effect=subprocess.TimeoutExpired("python", 20))):
+                with self.subTest(answer), patch.object(process, "run_local", **answer), \
+                        self.assertRaisesRegex(workspace.Unprovable, "did not say"):
+                    workspace.editable_folders(repo, [[sys.executable, "-m", "unittest"]])
 
     def test_the_path_of_the_user_is_kept_after_the_tree(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONPATH="mine"):

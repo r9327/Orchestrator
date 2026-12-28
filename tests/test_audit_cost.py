@@ -80,6 +80,14 @@ class Sources(Audit):
         self.assertEqual(evidence["not_delivered"], ["local.cfg"])
         self.assertIn("not_delivered", prompt.split("\n", 1)[0])
 
+    def test_a_cut_list_says_how_many_files_are_missing(self):
+        self.add(**{".gitignore": "*.cfg\n"})
+        self.policy["commands"] = [[sys.executable, "-c", "for i in range(33): open('%02d.cfg' % i, 'w').close()"]]
+        self.sync()
+        self.go()
+        names = self.reviews()[0][2]["not_delivered"]
+        self.assertEqual((len(names), names[-1]), (31, "and 3 more"))
+
     def test_rules_that_the_cli_does_not_load_are_supplied(self):
         self.policy["rules"] = ["contract.md"]
         self.sync()

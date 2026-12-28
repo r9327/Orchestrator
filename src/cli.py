@@ -65,10 +65,13 @@ def summary(task):
 
 
 def confirm_quota(target):
-    from . import routing
+    from . import controller, routing
     if os.environ.get("ORCHESTRATOR_CHILD"):
-        raise RuntimeError("Only the operator can confirm a quota")
-    print(json.dumps(dict(confirmed=target, still_unverified=routing.confirm(target))))
+        raise controller.Blocked("Only the operator can confirm a quota")
+    try:
+        print(json.dumps(dict(confirmed=target, still_unverified=routing.confirm(target))))
+    except ValueError as exc:
+        raise controller.Blocked(str(exc)) from exc
 
 
 def read_policy(opts):
@@ -77,7 +80,8 @@ def read_policy(opts):
         return os.environ.get("ORCHESTRATOR_POLICY", "")
     data = Path(opts.policy).read_bytes()
     if opts.policy_hash and hashlib.sha256(data).hexdigest() != opts.policy_hash.lower():
-        raise RuntimeError("Approved policy changed. Reinstall after review.")
+        from . import controller
+        raise controller.Blocked("Approved policy changed. Reinstall after review.")
     return data.decode("utf-8-sig")
 
 

@@ -33,6 +33,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - A task has one controller at a time: a second one is refused at once, even during a quota wait. A delivered commit replaced between two batches stops the task.
 - An edit of a file marked `assume-unchanged` or `skip-worktree` enters the captured tree. Set later, or in the source checkout, the mark stops the task: it could hide an edit until delivery. A sparse checkout is refused for the same reason.
 - A module removed by the work is no longer read in the main checkout through an editable install, a namespace package, the finder of setuptools or another import hook.
+- A stop while the quota is read after a call no longer loses the plan, the development or the review that was just paid.
 - The reviewer gets the names of the ignored files that the tests could read, since they are not delivered.
 - A reading of the previous Codex account never authorizes a call for the new one.
 - A verdict is saved as soon as it arrives, and an integration interrupted while Git writes the files can be completed. Files edited meanwhile are kept.

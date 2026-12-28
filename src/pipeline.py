@@ -27,7 +27,8 @@ def ready(lot):
 
 def written(task, index):
     """Whether the development of this lot is already paid."""
-    return ready(store.progress(lot_id(task, index)))
+    lot = store.progress(lot_id(task, index))
+    return ready(lot) or engine.developed(lot)
 
 
 @contextlib.contextmanager
