@@ -12,7 +12,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 
 | Lot | Besoin et périmètre | Condition de clôture | État initial |
 |---|---|---|---|
-| L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | PARTIAL : développé et testé, dernières corrections non relues. Voir [les preuves](#lot-l01--fiabilité) |
+| L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | PARTIAL : développé et testé, dernière correction (une ligne) non relue. Voir [les preuves](#lot-l01--fiabilité) |
 | L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | PARTIAL |
 | L03 | Architecture : responsabilités et interfaces, notamment controller, engine, workspace, routing et store ; cycles, couplages, propriétaire des décisions et des états. | Architecture simple et vérifiée ; corriger seulement les problèmes concrets ; aucun cycle ni source de vérité concurrente. | PARTIAL |
 | L04 | Simplicité : code mort, doublons, branches, options, dépendances et abstractions ; vérifier les usages indirects avant retrait. | Aucun doublon/code mort confirmé restant ; chaque complexité conservée a une raison. Le nombre de lignes ou la taille d'un fichier ne constituent pas un défaut en soi. | PARTIAL |
@@ -155,11 +155,11 @@ Mesuré sur `8ce1982`. #17 n'accélère pas #16 : 1 à 5 % de plus par lot et 47
 
 | Volume | #15 | #16 | #17 |
 |---|---|---|---|
-| Lignes de `src` | 4 946 | 5 784 | 5 992 |
+| Lignes de `src` | 4 946 | 5 784 | 5 993 |
 | Fonctions | 286 | 342 | 365 |
 | Décisions | 1 744 | 1 979 | 2 038 |
 | Lignes de `scripts` | 981 | 1 034 | 1 032 |
-| Tests | - | 488 | 515 |
+| Tests | - | 488 | 516 |
 
 Les lignes ajoutées portent le refus des marques Git, la recherche des modules perdus et l'information du relecteur. Le découpage de `deliver`, `execute` et `main` ajoute des en-têtes de fonction. La sonde d'import et la sauvegarde des réponses payées viennent des constats d'audit. Le volume total n'a pas baissé.
 
@@ -206,7 +206,7 @@ Critère : une commande de test qui lance Python ne peut ni sauter le contrôle 
 | Preuve | Résultat |
 |---|---|
 | 752 formes comparées aux vrais `python`, `py` et `pyw` (3.15.3 et 3.13.17), sur `0a84398` | Aucun contrôle sauté, aucun refus injustifié |
-| 27 combinaisons de première ligne et d'écriture du script, comparées au vrai lanceur | Même Python à chaque fois |
+| 39 combinaisons de première ligne et d'écriture du script, comparées au vrai lanceur | Même Python à chaque fois |
 | Mutation des nouvelles règles | 33 détectées sur 34 ; la dernière ne peut tourner que sous Linux |
 | Arrêts réels du programme avant chacun de ses effets, 4 scénarios simulés | 371 arrêts, 371 reprises livrées |
 
@@ -216,10 +216,13 @@ Un appel n'est payé deux fois que si l'arrêt tombe entre sa fin et sa premièr
 |---|---|---|
 | Audit de `0a84398`. Un premier envoi, coupé avant tout verdict, n'a pas donné de compteur | FAIL : `py -V:3.12` fermé, 3 importants | 90 814 / 68 160 / 2 053 |
 | Contre-audit de `8751b23` | FAIL : PyPy fermé, 1 mineur, 1 important | 49 604 / 29 716 / 1 724 |
+| Second contre-audit, autorisé à part, de `f622113` | FAIL : les deux fermés, 1 nouvel important | 45 161 / 36 900 / 1 290 |
 
-Les deux derniers constats sont traités dans `31c87d8`, non relu. Mineur : un programme absent du worktree était lu dans le dossier du contrôleur. Important : première ligne relative, sans guillemets, dans un dossier avec espace. Ce cas exact marchait déjà avec le vrai lanceur ; il est maintenant écrit entre guillemets et testé.
+Les constats du premier contre-audit, corrigés dans `31c87d8`, sont fermés : un programme absent du worktree était lu dans le dossier du contrôleur ; une première ligne relative sans guillemets dans un dossier avec espace est maintenant écrite entre guillemets.
 
-Restent ouverts : la relecture de `31c87d8`, et pour L02, `tools_key`, qui cherche encore le programme depuis le dossier du contrôleur sous Linux quand le `PATH` est relatif.
+Le dernier constat est traité dans `4133b8e` : sous Linux, `lien/../programme` était simplifié avant de suivre le lien, donc la sonde pouvait lire un autre programme. Introduit par `31c87d8`. La correction est celle que Codex propose ; test vu en échec avant, et cas réel exécuté dans la CI Ubuntu. Codex ne l'a pas relue.
+
+Restent ouverts : la relecture de `4133b8e`, et pour L02, `tools_key`, qui cherche encore le programme depuis le dossier du contrôleur sous Linux quand le `PATH` est relatif.
 
 ## Notes par axe
 
@@ -228,7 +231,7 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 | Axe | Note | Raison |
 |---|---|---|
 | Architecture | 8 | Aucun cycle, un propriétaire par décision. `controller.py` reste le plus gros module |
-| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 208 lignes de `src` de plus que #16 |
+| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 209 lignes de `src` de plus que #16 |
 | Maintenabilité | 8 | Fonctions découpées par responsabilité. Docstrings en trois langues |
 | Fiabilité | 7 | P0 corrigé et arrêts simulés après chaque réponse. Deux corrections ont chacune introduit un défaut, trouvé par la relecture suivante |
 | Sécurité et isolation | 8 | Marques Git et imports étrangers refusés. Un worktree n'est pas un bac à sable, limites documentées |
@@ -242,13 +245,13 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 
 | Porte | État | Preuve / reste |
 |---|---|---|
-| P0 arbre, preuve et import exact | PARTIAL | Trois défauts corrigés et testés, constats P0 fermés par Codex. Le choix du Python interrogé est repris dans le lot L01, dernières corrections non relues |
+| P0 arbre, preuve et import exact | PARTIAL | Trois défauts corrigés et testés, constats P0 fermés par Codex. Le choix du Python interrogé est repris dans le lot L01, dernière correction non relue |
 | P0 autres invariants #16 | DONE | Décisions ci-dessus, tests de #16 conservés |
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
 | P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées ; L03/L04 doivent confirmer responsabilités et absence de complexité injustifiée, indépendamment du volume. |
 | P2 métriques | PARTIAL | Windows mesuré. Ubuntu, SQLite, latence par étape et tokens réels non mesurés |
-| P3 tests locaux | DONE | 515 tests, 7 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
-| P3 audit indépendant | FAIL | Cinq relectures, sans verdict PASS. Dernières corrections de L01 non relues |
+| P3 tests locaux | DONE | 516 tests, 7 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
+| P3 audit indépendant | FAIL | Six relectures, sans verdict PASS. Dernière correction de L01 non relue |
 | P3 CI Ubuntu et Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
 | P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
 
