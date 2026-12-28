@@ -133,6 +133,7 @@ class CodexSandbox(unittest.TestCase):
     def test_an_unusable_sandbox_blocks_before_the_call(self):
         with patch.object(engine.os, "name", "nt"), patch.object(routing, "check", return_value=("ready", None)), \
                 patch.object(settings, "trusted_policy", return_value={}), \
+                patch.object(engine.capabilities, "missing", return_value={}), \
                 patch.object(engine, "sandbox_starts", return_value=False), self.assertRaisesRegex(RuntimeError, "sandbox"):
             engine.launch_refusal("codex", None, "folder", "m", "research")
 

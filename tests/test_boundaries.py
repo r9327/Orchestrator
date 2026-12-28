@@ -256,9 +256,10 @@ class ConcurrentTime(unittest.TestCase):
         for thread in threads:
             thread.join()
         row = metrics.report()["spans"]["provider"]
-        self.assertGreaterEqual(row["total"], .38)
+        # Twice 0.2 s, less one tick of 16 ms for each reading: the clock of Python 3.12 on Windows.
+        self.assertGreaterEqual(row["total"], .36)
         self.assertLess(row["wall"], row["total"] * .75)
-        self.assertGreaterEqual(row["wall"], .19)
+        self.assertGreaterEqual(row["wall"], .18)
 
     def test_an_unavailable_counter_is_unknown_not_zero(self):
         metrics.start()
