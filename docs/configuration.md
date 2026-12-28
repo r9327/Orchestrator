@@ -64,6 +64,10 @@ A choice is skipped only when its model is refused or out of quota. If no approv
 
 Delegated Codex and Claude calls do not load optional extensions. Repository rules and the tools that read, edit and test remain. Your personal settings are never changed. Codex receives `-c` settings that turn off plugins, apps, skills, hooks, memories and sub-agents. Claude receives `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands` and `--disallowedTools Agent`. To load something again, set the complete `args` lists of that agent in `config.json`.
 
+A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. For both, the same action that fails six times without any file change stops the call. A stop is named, keeps the session and the worktree, and never restarts a call by itself.
+
+An agent does not receive the variables of the host that hold a billing setting or whose name ends with TOKEN, SECRET, PASSWORD, CREDENTIALS, API_KEY or PRIVATE_KEY. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
+
 MCP servers written in your personal Codex `config.toml` are turned off by name for each call. Those of a repository's own `.codex/config.toml` are still loaded.
 
 A Claude call is stopped when a model other than the approved one answers. Codex does not report which model answered, so a substitution cannot be detected there.
@@ -157,7 +161,11 @@ Host functions progress(task_id), finish_task(root, task_id, "abandon") and
 cleanup_task(root, task_id) inspect, preserve or remove temporary checkouts.
 Cleanup requires a clean worktree and a matching committed source tree.
 An interrupted integration can be retried with finish_task(root, task_id,
-"integrate") under the original policy. It stages the validated tree only.
+"integrate") under the original policy. It stages the validated tree only. If Git was
+killed while it wrote the files, the retry completes them, unless one of them holds
+something else than its old or its new content: it then names the file and changes nothing.
+A killed Git can also leave `.git/index.lock`. Orchestrator never removes it, since another
+Git could own it. Check that no Git runs, delete it, then retry.
 
 ## Subscription routing
 
@@ -202,8 +210,9 @@ Claude window reported as allowed with a full counter also blocks calls until
 its reset. Claude billing remains based on the operator assertion and the
 events of earlier calls, because no reading is available before the first one.
 
-With independent review, every provider that changed the lot is excluded from
-its audit, and a second provider cannot continue the work of the first. Lots
+Every provider that changed any batch of the delivery is excluded from
+its audit, and a second provider cannot continue the work of the first. The policy
+cannot turn this off: `"independent": false` is refused. Lots
 saved before this rule have unknown provenance and need a human review. Each
 audit observation must name an existing file or an executed check. This checks
 the reference, not the truth of the statement.
@@ -220,11 +229,12 @@ when fresh margins differ by less than ten percentage points. The comparison
 uses the tightest applicable window, without adding quotas or estimating task
 consumption. A rejected applicable window remains blocking until newer
 evidence for the same scope or a verified account change. Signing in again
-alone cannot clear an unknown quota rejection.
+with the same account cannot clear an unknown quota rejection.
 
 The subscription state is local and can lag consumption from outside
-Orchestrator. Where a CLI does not reliably supply an account ID, switching
-accounts cannot safely be inferred from its login status. Resume with the
+Orchestrator. The evidence of each account is kept apart, under a fingerprint and
+never its address. A new Codex login makes the account be read again at once. If the login status
+of Claude names no account, its last refusal stays valid after a switch. Resume with the
 original `--resume TASK --prompt ...` command to check current availability.
 An unverifiable refusal remains paused and the saved worktree is retained.
 
@@ -257,8 +267,12 @@ produce NOT_RUN. A required non-PASS prevents acceptance.
 ### Windows example
 
 Set paths to the exact candidate files, rules to extra mandatory UTF-8 files,
-and checks to the approved native commands of the project. Root and nested
-AGENTS.md files are included automatically. Use a before check named Graphify
+and checks to the approved native commands of the project. The rules that apply to
+the paths are included automatically: AGENTS.md, or AGENTS.override.md beside it,
+CLAUDE.md and .claude/CLAUDE.md, at the root and in each folder. The `@file` imports of a
+CLAUDE.md are followed inside the project. A missing, linked, ignored or outside import is named
+to the agent, never read. No agent can change these files, their imports, `.claude` or `.codex`.
+A rule of `rules` that is a link or that Git ignores is refused. Use a before check named Graphify
 with an approved code-only argv. A valid graphify-out/graph.json with nodes
 is required for PASS. Set refresh_graph=true for structural changes.
 The generator must write the graph during its run. If it leaves an older graph
@@ -269,6 +283,20 @@ No graph tool is installed automatically. For a Python project use
 ["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
 after verifying the project's interpreter and entry points. Project-specific
 requirements, including Doctor where mandatory, remain in the host policy.
+
+### Python packages installed in editable mode
+
+An editable install points to the main checkout, so the tests of a worktree could
+import the old code. Before the checks, the Python of each approved command says, with its own
+options, which folders it imports from. The commands then receive a `PYTHONPATH` that starts with
+the same folders in the worktree. When the root holds a pyproject.toml or a setup.py, `src` follows, or the
+root if there is no `src` folder, then your own `PYTHONPATH`.
+
+Some installs cannot be moved this way: a package installed under another name than its folder,
+a package that the work removed or renamed, or a command with `-E` or `-I`. The task then stops when
+the checks start, and keeps the work. Install the project without `--editable` for that Python, then
+resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, and other tools
+with their own import hook are not recognized: name the right folder in the command itself.
 
 ### Inputs outside Git
 
@@ -313,9 +341,9 @@ is sent, as before. This lookup costs no call and never changes what may be
 written. The dry run shows it as `located`.
 
  The optional batches list contains ordered
-instructions for one objective. The default is one batch. Set independent=true
-to block if an independent reviewer cannot run. A paired green batch normally
-needs three calls (plan, implementation, review). Configure max_session_calls
+instructions for one objective. The default is one batch. A paired green batch
+needs two calls (development with a short plan, review), or three with a separate plan:
+see [Planning](#planning-and-acceptance-criteria). Configure max_session_calls
 for the whole task in advance. Correction and retry consume that same budget.
 A fresh run, or its dry run, is refused when the limit is below the calls needed
 without any correction. The message gives that number, the number with one
@@ -328,6 +356,24 @@ atomic call reservations enforce the configured limit at launch. Corrective
 iterations can require additional approved capacity.
 The controller stores compact plans, findings and phase transitions locally.
 Keep secrets out of objectives, commands, plans and diagnostics.
+
+`batch_paths` gives each batch its own part of the paths, one list per batch. A batch
+of one to three files then needs no separate plan.
+
+```json
+{
+  "batches": ["Fix the rounding", "Fix the export"],
+  "batch_paths": [["src/price.py"], ["src/export.py"]],
+  "commit": true,
+  "pipeline": true
+}
+```
+
+`pipeline` states that these batches do not depend on each other. The developer then
+writes the next batch while the other provider reviews the current one. The calls are the
+same, only the waiting is shorter. The paths must not overlap and commits must be
+allowed, otherwise the policy is refused. It is off by default: the gain is
+measured on simulated calls only. When in doubt about a dependency, leave it off.
 
 The default outcome is STAGED. commit=true permits local commits and is required
 for multiple batches. The optional publish object requires url (exact origin
@@ -349,11 +395,12 @@ resumes polling an unchanged push. A required failing job ends delivery with
 The controller replaces the old ACCEPT reply with a structured read-only review
 of the validated tree, original goal and local evidence. It requires separate
 findings on objective, compliance, regressions, dead code, duplication,
-complexity and performance. The reviewer receives the changed files, up to 20
-related files and the diff when it is under 12,000 characters. When the changed
-files are small, the diff shows them whole. Small rule and related files are sent as
-text too, 12,000 bytes in all: only approved rules and regular tracked files, never
-a link or a name that could hold a secret. Each test comes with the version of its
+complexity and performance. The reviewer receives the diff when it is under 12,000
+characters, else the names of the changed files. When these files are small, the
+diff shows them whole. Small rule and related files are sent as text too, 12,000
+bytes in all: only approved rules and regular tracked files, never a link or a name
+that could hold a secret. The related files that do not fit, among the first 20, are
+only named. Empty items and root rules that the CLI loads itself are left out. Each test comes with the version of its
 Python or Node interpreter, else UNKNOWN. The reviewer
 can still open any other file. A malformed response
 repeats only the audit, once per run, then blocks delivery. A negative
@@ -371,9 +418,8 @@ The existing task budget applies. A red audit followed by a successful repair
 normally requires five calls including planning. Set max_task_calls accordingly
 before starting. No budget is automatically raised.
 
-The second provider audits whenever available. In rescue mode the sole provider
-must still audit in a separate read-only call. Set independent=true to disallow
-self-review. Only an unchanged validation receipt and tree can be reused.
+The provider that did not write the change audits it. If it is unavailable, the
+validated work waits: nobody approves their own change. Only an unchanged validation receipt and tree can be reused.
 SQLite retains observations. A receipt proves which evidence the reviewer
 reported, not the truth of a claim or performance of an unexecuted test.
 
@@ -408,7 +454,10 @@ Use repository-relative files. Patterns match the authorized paths with
 case-sensitive Python fnmatch semantics and forward slashes. A star can span
 directories. Matching rules join the plan and developer context. All configured
 rule files are protected, including inactive ones. Mandatory rules and applicable
-AGENTS.md files still apply for unknown extensions. Add patterns and approved
+AGENTS.md files still apply for unknown extensions. The root AGENTS.md is not sent
+again to Codex, which loads it itself with a limit raised to 1 MiB. It is sent when an
+AGENTS.override.md replaces it, or when your own Codex "args" do not set
+`project_doc_max_bytes=1048576`. Claude always receives it. Add patterns and approved
 commands for a new stack without changing Python. Do not put credentials in
 rule files. There is no global dependency on a particular toolchain.
 
@@ -446,8 +495,8 @@ context and in the audit evidence. Empty or malformed criteria block before
 provider calls.
 
 The files are known when paths lists them, or when the objective locates them inside
-an open folder. Without criteria, with a folder and no located file, with more files, several batches, `complex`, publication
-or rescue, a separate planning call remains. Use planning=full for a complex or high-risk task even if
+an open folder. Without criteria, with a folder and no located file, with more files, several batches without `batch_paths`, `complex`
+or publication, a separate planning call remains. Use planning=full for a complex or high-risk task even if
 few files are involved. The route checks the approved contract and availability,
 not semantic difficulty. No model is called to classify a task. Status exposes
 planning as inline or separate. Corrections reuse the observed session when the
@@ -458,8 +507,6 @@ If the second provider becomes unavailable after an inline worker succeeds,
 the validated worktree is preserved and delivery waits for independent review.
 The original developer can stay unavailable during this review. A provider call
 that already started consumes its reserved slot.
-The full route retains the existing permitted rescue review unless the policy
-requires independence.
 
 Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
 of automatic waiting across a run (0 by default, maximum 3600). A route must

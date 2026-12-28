@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import agent_orchestrator as b, metrics
+from src import cli_events, engine, metrics, process, store
 import test_lot2
 
 
@@ -63,7 +63,7 @@ class Spans(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows job objects")
     def test_child_cpu_and_memory_belong_to_their_operation(self):
         with metrics.span("tests"):
-            b.run_local([sys.executable, "-c", "x = bytearray(80 * 2**20)\nfor i in range(3 * 10**6): pass"],
+            process.run_local([sys.executable, "-c", "x = bytearray(80 * 2**20)\nfor i in range(3 * 10**6): pass"],
                         None, 30, None, None)
         row = metrics.report()["spans"]["tests"]
         self.assertGreater(row["child_cpu_s"], 0)
@@ -111,17 +111,17 @@ class Activity(unittest.TestCase):
 class Recorded(test_lot2.Repository):
     def test_claude_reasoning_tokens_are_read(self):
         usage = dict(input_tokens=14, output_tokens=2008, output_tokens_details=dict(thinking_tokens=431))
-        self.assertEqual(b.normalized_usage(usage)["reasoning_tokens"], 431)
+        self.assertEqual(cli_events.normalized_usage(usage)["reasoning_tokens"], 431)
 
     def test_each_call_keeps_what_it_did_without_its_content(self):
         events = [dict(type="system", subtype="init", model="claude-sonnet-5-6"),
                   claude([tool("Read", "t", file_path="private.py")]), answer("t", "text"),
                   dict(type="result", subtype="success", result="ok", usage=dict(input_tokens=1, output_tokens=2))]
         script = "import json\nfor event in json.loads(%r): print(json.dumps(event), flush=True)" % json.dumps(events)
-        with patch.object(b, "cli_command", return_value=[sys.executable, "-c", script]), \
-                patch.object(b, "launch_refusal", return_value=None):
+        with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", script]), \
+                patch.object(engine, "launch_refusal", return_value=None):
             test_lot2.REAL_EXECUTE("claude", "x" * 50, "research", self.repo, 30, "economical", task_id="t1", phase="audit")
-        with b.open_db() as db:
+        with store.open_db() as db:
             raw = db.execute("SELECT details_json FROM agent_calls").fetchone()[0]
         details = json.loads(raw)
         self.assertEqual((details["prompt_chars"], details["activity"]["files_read"]), (50, 1))
@@ -131,8 +131,8 @@ class Recorded(test_lot2.Repository):
     def test_a_run_saves_its_local_costs_once(self):
         metrics.start()
         self.go()
-        b.save_run("ticket", metrics.report())
-        with b.open_db() as db:
+        store.save_run("ticket", metrics.report())
+        with store.open_db() as db:
             [(data,)] = db.execute("SELECT data FROM runs WHERE task_id='ticket'").fetchall()
         spans = json.loads(data)["spans"]
         for name in ("git", "tests", "context", "rules", "fingerprints", "sqlite", "validation", "delivery"):

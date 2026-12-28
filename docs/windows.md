@@ -7,7 +7,7 @@ supplémentaires de Claude et la recharge automatique de Codex. Vérifier
 l’absence de crédits utilisables en débordement avant de définir
 `$env:ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED='1'` et
 `$env:ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED='1'`. Ces déclarations sont manuelles.
-Une CLI absente autorise le secours, sauf si une revue indépendante est imposée.
+Les deux CLI sont nécessaires : si l'une manque, le travail validé attend sa relecture.
 
 Dans un dépôt propre sur une branche de travail autorisée, préparer un fichier
 JSON de confiance hors dépôt. Remplacer les chemins et les contrôles par ceux du projet.
@@ -74,8 +74,8 @@ par le modèle. Voir [configuration](configuration.md#ecc) et [audit](archive/se
 - Par défaut, les modifications validées restent indexées. Activer explicitement les
   commits et la livraison selon [configuration](configuration.md). Le statut STAGED
   n'atteste aucune CI distante. Aucun push vers main.
-- Les budgets sont ceux de config.json. La paire nécessite normalement trois appels
-  par lot. Un nouvel essai conserve le budget. Après refus de quota, relancer avec
+- Les budgets sont ceux de config.json. Un lot demande deux appels, trois si le plan
+  est séparé. Un nouvel essai conserve le budget. Après refus de quota, relancer avec
   le même identifiant à partir de retry_at. Aucun ordonnanceur permanent.
 - Pour enchaîner plusieurs tâches sans intervention, lister les étapes dans `batches`,
   avec `commit: true`, `quota_wait_seconds` (3600 au maximum) et un `max_task_calls`
@@ -106,15 +106,15 @@ cachés jugent les deux résultats de la même façon. `bilan` affiche le tablea
 volontaire relu à effort bas, puis Claude seul, Codex seul, Claude et Codex sans Orchestrator,
 et Orchestrator sur le même lot. Au plus 14 appels par lancement. L'effort bas ne sert à la
 comparaison que s'il a trouvé le défaut. `bilan.md` donne les coûts par phase, les opérations
-locales et des recommandations calculées sans IA. Pour une tâche normale :
+locales et des recommandations calculées sans IA. `UNKNOWN` : aucun appel ne donne ce compteur.
+`>= n (a/b)` : seuls a appels sur b le donnent. Pour une tâche normale :
 `python -B scripts/native_evidence.py ID --bilan`.
 
 ## Audit avant livraison
 
 Le statut affiche le reçu technique, le relecteur et l'arbre. Une réponse
-ACCEPT seule est refusée. En secours, un troisième appel distinct effectue
-l'audit sans prétendre à une revue indépendante. Une correction après audit
-rouge nécessite normalement cinq appels au total. Le plafond configuré reste
+ACCEPT seule est refusée. L'IA qui a écrit une partie de la livraison ne peut pas
+l'approuver. Une correction après audit rouge ajoute deux appels. Le plafond configuré reste
 impératif. Une reprise avec reçu intact ne consomme aucun appel de plus.
 Le prévol à blanc vérifie les chemins configurés et les capacités obligatoires
 sans contacter les fournisseurs. Un code zéro de prévol n'atteste aucune session.

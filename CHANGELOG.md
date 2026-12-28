@@ -6,6 +6,9 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Added
 
+- Added `batch_paths` and `pipeline`: an independent batch can be written while the other provider reviews the previous one, with the same calls. Off by default.
+- Agents receive the rules of CLAUDE.md, AGENTS.override.md and their imports inside the project. No agent can change them, nor `.claude` and `.codex`.
+- Each stop has a name: turn limit, repeated failures without progress, Codex sandbox that cannot start, empty change with the refused actions.
 - Added local cost records per run and activity per call, a cost report with recommendations computed without AI (`native_evidence.py ID --bilan`), an opt-in `light_audit` phase, and a four-strategy comparison in `essai_reel.py comparer`.
 - Added a bilingual (English/Russian) GitHub Pages landing in `site/`, deployed to GitHub Pages by `.github/workflows/pages.yml`, with the quick start, mechanism, limits, and links into the repository documentation.
 - Added an evidence section to the Pages landing summarizing the published research behind bridge-run acceptance, the one-implementer default, consultation scope, correlated second opinions, and the per-task call budget.
@@ -14,8 +17,32 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - The usage ledger now stores `session_id`, profile, base commit, diff hash, acceptance status with per-command exit codes and durations, and verdicts alongside token counters. Existing databases gain the columns by migration; prompts, responses, and acceptance output are still not stored.
 - `usage_report` now summarizes acceptance and verdicts per task.
 
+### Changed
+
+- The review by the other provider is mandatory for every autonomous delivery, over all its batches. The rescue review by the same provider is removed and `"independent": false` is refused.
+- The engine is split into modules without import cycle. `agent_orchestrator.py` keeps the MCP server only, so code that imported its internal functions must use `engine`, `store`, `process`, `workspace` or `settings`.
+- Agents no longer receive the variables of the host that look like secrets.
+- The review and development prompts hold each fact once: no root rules that the CLI already loads, no empty item, no repeated criterion.
+- The state of a checkout is asked from Git once per step: 31 Git commands on the simulated batch instead of 46, and less time than before on every simulated scenario.
+- The cost report has one row per phase, agent, model and effort. It counts failed calls and separates zero, unknown and partial counters.
+- Removed the migration of the `availability` table and of audit receipts without provenance. Development versions wrote them, no numbered version did. An older receipt is audited again.
+
 ### Fixed
 
+- The checks of a worktree import its own files, even when the main checkout is installed in editable mode. When it cannot be ensured, the task stops and keeps the work.
+- A task has one controller at a time: a second one is refused at once, even during a quota wait. A delivered commit replaced between two batches stops the task.
+- An edit of a file marked as unchanged in Git reaches the reviewer.
+- A reading of the previous Codex account never authorizes a call for the new one.
+- A verdict is saved as soon as it arrives, and an integration interrupted while Git writes the files can be completed. Files edited meanwhile are kept.
+- Outside Windows, no run starts while an agent of a killed controller still works.
+- The files imported by a project rule are protected like the rule, and a file that Git ignores is never sent to an agent.
+- The login, account and sandbox questions no longer receive the keys that can pay.
+- A quota refusal belongs to its account: another account used from the same folder is not blocked by it.
+- A review prompt cut in transit cannot give a verdict: the tree to copy is its last field.
+- Invalid counters, malformed native events and malformed MCP requests no longer lose a result, a record or the server. A damaged state is refused and kept.
+- A late result cannot overwrite the next attempt.
+- The review reads the diff of the validated tree, not of the live index.
+- The usage database is private to the user from its first write, also when a quota reading creates it.
 - Reject implementation requests without acceptance commands before launching an agent, and reject accepted verdicts unless implementation and checks both passed.
 - Recognize structured Claude error results even when its exit code is zero.
 

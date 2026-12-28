@@ -10,13 +10,12 @@ import unittest
 from unittest.mock import patch
 
 from test_routing import NO_CREDITS
-from src import controller as c
-from src import routing, validation
+from src import (
+    agent_orchestrator as bridge, cli_events, controller as c, engine, process, routing, settings, store, validation, workspace)
 import test_controller
 import test_lot2
 import test_routing
 
-b = c.bridge
 
 
 def only_own_tests(case):
@@ -34,42 +33,42 @@ class Cancelled(test_lot2.LaunchBudget):
     def setUp(self):
         super().setUp()
         self.event = threading.Event()
-        reserve = b.reserve_agent_calls
+        reserve = store.reserve_agent_calls
         def late(*args, **kwargs):
             reserve(*args, **kwargs)
             self.event.set()
-        self.enterContext(patch.object(b, "reserve_agent_calls", side_effect=late))
+        self.enterContext(patch.object(store, "reserve_agent_calls", side_effect=late))
 
     def records(self):
-        with b.open_db() as db:
+        with store.open_db() as db:
             return db.execute("SELECT name FROM sqlite_master WHERE name='agent_calls'").fetchall()
 
     def test_single_call_and_group(self):
         args = dict(self.args, agent="codex", mode="research")
-        self.assertIn("Cancelled", b.call_tool("delegate_agent", args, cancel_event=self.event)["content"][0]["text"])
+        self.assertIn("Cancelled", bridge.call_tool("delegate_agent", args, cancel_event=self.event)["content"][0]["text"])
         self.event.clear()
         self.assertIn("Cancelled", self.consult(cancel_event=self.event))
         self.assertEqual((self.used(), self.records()), ("0/4 calls used; 0/3 distinct peer agents.", []))
 
     def test_implementation_resumes_as_if_never_asked(self):
         def implement():
-            return b.implement("codex", "write", self.repo, None, "ticket", "chat",
+            return engine.implement("codex", "write", self.repo, None, "ticket", "chat",
                                acceptance_commands=self.policy["commands"], cancel_event=self.event)
         for _ in range(4):  # Three identical failures would block the task.
             text, ok = implement()
             self.assertEqual((ok, "Cancelled before agent launch" in text), (False, True))
             self.event.clear()
-        state = b.progress("ticket")
+        state = store.progress("ticket")
         self.assertEqual((state["phase"], state["authors"], self.records()), ("failed", [], []))
         self.assertIn("0/4", self.used())
 
     def test_a_started_process_stays_counted(self):
         def reserve(task, agents):
-            b._agent_budget(task, agents, reserve=True)
-        with patch.object(b, "cli_command", return_value=[sys.executable, "-c", "import time; time.sleep(30)"]), \
-                patch.object(b, "reserve_agent_calls", reserve):
+            store._agent_budget(task, agents, reserve=True)
+        with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", "import time; time.sleep(30)"]), \
+                patch.object(store, "reserve_agent_calls", reserve):
             threading.Timer(2, self.event.set).start()
-            b.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"), cancel_event=self.event)
+            bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"), cancel_event=self.event)
         self.assertIn("1/4", self.used())
 
 
@@ -85,7 +84,7 @@ class SharedProof(test_lot2.Repository):
         self.sync(commands=[[sys.executable, "-c", self.code, str(self.data)]])
 
     def implement(self):
-        return b.implement("codex", "write answer", self.repo, None, "ticket", "chat",
+        return engine.implement("codex", "write answer", self.repo, None, "ticket", "chat",
                            acceptance_commands=self.policy["commands"])
 
     def runs(self):
@@ -94,14 +93,14 @@ class SharedProof(test_lot2.Repository):
     def test_bridge_checks_again_before_integration(self):
         self.assertTrue(self.implement()[1])
         self.data.write_text("two")
-        self.assertEqual(b.finish_task(self.repo, "ticket", "integrate")["phase"], "integrated")
+        self.assertEqual(engine.finish_task(self.repo, "ticket", "integrate")["phase"], "integrated")
         self.assertEqual((self.calls, self.runs()), (["implement"], 2))
 
     def test_unprovable_tool_is_checked_again_once(self):
-        with patch.object(b, "python_packages", return_value=None):
+        with patch.object(workspace, "python_packages", return_value=None):
             self.assertTrue(self.implement()[1])
-            self.assertIsNone(b.progress("ticket")["outside"])
-            b.finish_task(self.repo, "ticket", "integrate")
+            self.assertIsNone(store.progress("ticket")["outside"])
+            engine.finish_task(self.repo, "ticket", "integrate")
         self.assertEqual((self.calls, self.runs()), (["implement"], 2))
 
     def test_same_request_with_a_changed_input_does_not_call_the_agent(self):
@@ -112,29 +111,29 @@ class SharedProof(test_lot2.Repository):
 
     def test_broken_input_blocks_integration(self):
         self.implement()
-        with patch.object(b, "run_acceptance_commands", return_value=([dict(
+        with patch.object(process, "run_acceptance_commands", return_value=([dict(
                 argv=["x"], exit_code=1, duration_seconds=0)], False, "red")), patch.dict(os.environ, LOT3="1"):
             with self.assertRaisesRegex(RuntimeError, "no longer pass"):
-                b.finish_task(self.repo, "ticket", "integrate")
-        self.assertEqual(b.progress("ticket")["phase"], "failed")
+                engine.finish_task(self.repo, "ticket", "integrate")
+        self.assertEqual(store.progress("ticket")["phase"], "failed")
         self.assertFalse(Path(self.repo, "answer").exists())
 
     def test_change_during_the_audit_is_checked_before_delivery(self):
-        execute = b.execute.side_effect
+        execute = engine.execute.side_effect
         def change(agent, prompt, mode, *args, **kwargs):
             if "technical audit" in prompt:
                 self.data.write_text("two")
             return execute(agent, prompt, mode, *args, **kwargs)
-        with patch.object(b, "execute", side_effect=change):
+        with patch.object(engine, "execute", side_effect=change):
             self.assertEqual(self.go()["delivery"], "COMMITTED")
         self.assertEqual((self.calls, self.runs()), (["research", "implement", "research"], 2))
 
     def test_relative_and_option_paths_are_inputs(self):
         self.sync(commands=[[sys.executable, "tool", "--data=../data.txt"]])
         policy = os.environ["ORCHESTRATOR_POLICY"]
-        before = b.outside_key(self.repo, policy)
+        before = workspace.outside_key(self.repo, policy)
         self.data.write_text("two")
-        self.assertNotEqual(before, b.outside_key(self.repo, policy))
+        self.assertNotEqual(before, workspace.outside_key(self.repo, policy))
 
 
 @only_own_tests
@@ -164,7 +163,7 @@ class NaturalScope(test_lot2.Scope):
                 self.assertEqual((len(self.asked), out[-1]["status"]["calls_reserved"]), (1, calls))
                 self.assertEqual(out[-1]["status"]["planning"], "inline" if calls == 2 else "separate")
                 self.assertEqual(out[-1]["status"]["review"], "independent")
-                b.git(self.repo, "reset", "-q", "--hard")
+                process.git(self.repo, "reset", "-q", "--hard")
 
     def test_risk_or_missing_criteria_keep_the_plan(self):
         self.sources(prices="def total_price(): pass")
@@ -186,8 +185,8 @@ class NaturalScope(test_lot2.Scope):
         Path(self.repo, "src").mkdir(exist_ok=True)
         for name, text in files.items():
             Path(self.repo, "src", name + ".py").write_text(text)
-        b.git(self.repo, "add", ".")
-        b.git(self.repo, "commit", "-qm", "sources")
+        process.git(self.repo, "add", ".")
+        process.git(self.repo, "commit", "-qm", "sources")
 
     def test_nothing_is_widened(self):
         for target, reason in (("lib.py", "Scope changed"), ("src/.env.local", "Protected"),
@@ -195,11 +194,11 @@ class NaturalScope(test_lot2.Scope):
             with self.subTest(target):
                 self.target = target
                 (Path(self.repo).parent / "db").unlink(missing_ok=True)
-                original = b.execute.side_effect
+                original = engine.execute.side_effect
                 def fake(agent, prompt, mode, cwd, *args, **kwargs):
                     Path(cwd, "srcs").mkdir(exist_ok=True)
                     return original(agent, prompt, mode, cwd, *args, **kwargs)
-                with patch.object(b, "execute", side_effect=fake):
+                with patch.object(engine, "execute", side_effect=fake):
                     code, _, err = self.cli("Corrige l'arrondi des prix")
                 self.assertEqual(code, 3)
                 self.assertIn(reason, err["reason"])
@@ -208,22 +207,22 @@ class NaturalScope(test_lot2.Scope):
         Path(self.repo, "src/deep").mkdir(parents=True)
         Path(self.repo, "src/deep/AGENTS.md").write_text("deep rule")
         Path(self.repo, "python.md").write_text("python rule")
-        b.git(self.repo, "add", ".")
+        process.git(self.repo, "add", ".")
         policy = json.dumps(dict(paths=["src/"], scoped_rules={"src/*.py": "python.md", "docs/*": "missing.md"}))
-        text = validation.context(self.repo, policy, "sha")
+        text = validation.context(self.repo, json.loads(policy))
         self.assertIn("deep rule", text)
         self.assertIn("python rule", text)
         # S2.2: once the files are known, the other rules are named instead of sent. None disappears.
         Path(self.repo, "src/a.py").write_text("x")
         Path(self.repo, "src/deep/b.txt").write_text("x")
-        short = validation.context(self.repo, policy, "sha", ["src/a.py"])
+        short = validation.context(self.repo, json.loads(policy), ["src/a.py"])
         self.assertIn("python rule", short)
         self.assertNotIn("deep rule", short)
         self.assertIn("src/deep/AGENTS.md", short.split("Mandatory rules")[1])
-        short = validation.context(self.repo, policy, "sha", ["src/deep/b.txt"])
+        short = validation.context(self.repo, json.loads(policy), ["src/deep/b.txt"])
         self.assertIn("deep rule", short)
         self.assertIn("python.md (for src/*.py)", short.split("Mandatory rules")[1])
-        self.assertNotIn("Mandatory rules", validation.context(self.repo, json.dumps(dict(paths=["src/a.py"])), "sha"))
+        self.assertNotIn("Mandatory rules", validation.context(self.repo, dict(paths=["src/a.py"])))
 
     def test_the_reviewer_gets_the_rules_of_the_real_change(self):
         """The developer may leave the files that the request named: the audit then names the rules of the new ones."""
@@ -235,8 +234,8 @@ class NaturalScope(test_lot2.Scope):
         self.assertEqual(code, 0, err)
         self.assertIn("Mandatory rules", self.asked[0])
         self.assertNotIn("deep rule", self.asked[0])
-        audit = json.loads(b.execute.call_args_list[-1].args[1].split("\n", 1)[1])
-        self.assertEqual(audit["rules"], ["AGENTS.md", "src/deep/AGENTS.md"])
+        audit = json.loads(engine.execute.call_args_list[-1].args[1].split("\n", 1)[1])
+        self.assertEqual(audit["rules"], ["src/deep/AGENTS.md"])  # Codex loads the root rules itself.
 
 
 class Technical(unittest.TestCase):
@@ -251,11 +250,11 @@ class Technical(unittest.TestCase):
             path.write_text("one")
         self.enterContext(patch.dict(routing._LOGINS, clear=True))
         self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home), ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
-        for name in routing.BILLING:
+        for name in settings.BILLING:
             os.environ.pop(name, None)
-        self.enterContext(patch.object(b, "USAGE_DB", str(self.home / "db")))
-        self.enterContext(patch.object(b, "agent_binary", return_value=str(self.binary)))
-        self.run_local = self.enterContext(patch.object(b, "run_local", return_value=(0, "Logged in using ChatGPT", "")))
+        self.enterContext(patch.object(store, "USAGE_DB", str(self.home / "db")))
+        self.enterContext(patch.object(settings, "agent_binary", return_value=str(self.binary)))
+        self.run_local = self.enterContext(patch.object(process, "run_local", return_value=(0, "Logged in using ChatGPT", "")))
 
     def ready(self, calls, expected="ready"):
         self.assertEqual((routing.preflight("codex"), self.run_local.call_count), (expected, calls))
@@ -288,7 +287,7 @@ class AuditRepair(test_lot2.Repository):
     """B02: an answer without a usable proof never sends the validated work back to a developer."""
 
     def spoil(self, *answers):
-        execute, self.prompts, answers = b.execute.side_effect, [], list(answers)
+        execute, self.prompts, answers = engine.execute.side_effect, [], list(answers)
         def fake(agent, prompt, mode, *args, **kwargs):
             result = execute(agent, prompt, mode, *args, **kwargs)
             if "technical audit" in prompt:
@@ -296,7 +295,7 @@ class AuditRepair(test_lot2.Repository):
                 if answers:
                     return 0, answers.pop(0), *result[2:]
             return result
-        return patch.object(b, "execute", side_effect=fake)
+        return patch.object(engine, "execute", side_effect=fake)
 
     def test_only_the_audit_runs_again(self):
         with self.spoil("Everything looks fine."):
@@ -308,16 +307,16 @@ class AuditRepair(test_lot2.Repository):
         self.assertEqual(repeated, dict(reason="no JSON object at the end of the answer", answer="Everything looks fine."))
 
     def test_second_refusal_stops_then_a_resume_only_audits(self):
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 6):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6):
             with self.spoil("bad", "worse"), self.assertRaisesRegex(c.Blocked, "Incomplete or inconsistent"):
                 self.go()
             self.assertEqual((self.calls.count("implement"), len(self.prompts)), (1, 2))
-            self.assertEqual(b.progress("ticket")["phase"], "validated")
+            self.assertEqual(store.progress("ticket")["phase"], "validated")
             self.assertEqual(self.go()["delivery"], "COMMITTED")
         self.assertEqual(self.calls.count("implement"), 1)
 
     def test_no_budget_for_the_repair_names_both_causes(self):
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 3), self.spoil("bad"):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 3), self.spoil("bad"):
             with self.assertRaisesRegex(c.Blocked, "technical audit: no JSON.*Raise max_task_calls to 4"):
                 self.go()
         self.assertEqual(self.calls, ["research", "implement", "research"])
@@ -334,10 +333,10 @@ class Models(test_lot2.Repository):
     def launches(self):
         """Phase of every call, with the choice that the real gate would make."""
         found = []
-        for call in b.execute.call_args_list:
+        for call in engine.execute.call_args_list:
             agent, _, mode, _, _, profile, *_ = call.args
             phase = call.kwargs["phase"]
-            found.append((agent, phase, *b.model_options(agent, profile, mode, phase)[0]))
+            found.append((agent, phase, *settings.model_options(agent, profile, mode, phase)[0]))
         return found
 
     def test_each_phase_of_a_corrected_lot(self):
@@ -348,6 +347,16 @@ class Models(test_lot2.Repository):
             ("claude", "correction", "sonnet", "low"), ("codex", "audit", "gpt-6.2-sol", "medium")])
         self.assertEqual(state["roles"]["models"]["codex research"], "gpt-6.2-sol medium")
 
+    def test_a_plan_that_no_call_makes_needs_no_model(self):
+        phases = {"plan": {"codex": [["planner", "medium"]]}, "audit": {"codex": [["auditor", "medium"]]}}
+        with patch.dict(settings.PROFILES, mine=dict(phases=phases)):
+            self.sync(criteria=["yes"], profile="mine")
+            now = time.time()
+            routing.quota_state.save("codex", [dict(group="model", window="model:planner", model="planner", status="rejected",
+                                                    used=None, reset=now + 900, observed=now, source="execution")])
+            self.go()
+            self.assertEqual([row[:2] for row in self.launches()], [("claude", "implement"), ("codex", "audit")])
+
     def test_complex_and_critical_are_approved_by_the_policy_only(self):
         self.sync(complex=True, critical=True, criteria=["yes"])
         self.go()
@@ -357,14 +366,14 @@ class Models(test_lot2.Repository):
     def test_one_escalation_for_each_finding_then_an_explained_stop(self):
         self.sync(escalate=True)
         self.answers = ["no", "nope", "never", "yes"]
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9), self.assertRaisesRegex(c.Blocked, "stronger attempt"):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 9), self.assertRaisesRegex(c.Blocked, "stronger attempt"):
             self.go()
         self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "escalation"])
 
     def test_provider_failure_is_not_a_failed_correction(self):
         self.sync(escalate=True)
         self.answers = ["no", "yes"]
-        normal = b.execute.side_effect
+        normal = engine.execute.side_effect
         def crash(agent, prompt, mode, cwd, *args, **kwargs):
             if kwargs["phase"] == "correction" and not crash.done:
                 crash.done = True
@@ -372,48 +381,48 @@ class Models(test_lot2.Repository):
                 return 1, "crash", False, {}, True
             return normal(agent, prompt, mode, cwd, *args, **kwargs)
         crash.done = False
-        b.execute.side_effect = crash
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9):
+        engine.execute.side_effect = crash
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 9):
             self.go()
         self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "correction", "audit"])
 
     def test_no_escalation_without_permission(self):
         self.answers = ["no", "nope", "yes"]
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 9):
             self.go()
         self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "correction", "audit"])
 
     def test_solved_escalation_is_still_audited(self):
         self.sync(escalate=True)
         self.answers = ["no", "nope", "yes"]
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 9):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 9):
             self.assertEqual(self.go()["delivery"], "COMMITTED")
 
     def test_high_effort_needs_the_policy(self):
         phases = {"audit": {"codex": [["gpt-6.2-sol", "high"]]}}
-        with patch.dict(b.PROFILES, mine=dict(phases=phases)):
+        with patch.dict(settings.PROFILES, mine=dict(phases=phases)):
             with self.assertRaisesRegex(ValueError, "needs effort high"):
-                b.model_options("codex", "mine", "research", "audit")
+                settings.model_options("codex", "mine", "research", "audit")
             self.sync(efforts=["low", "medium", "high"])
-            self.assertEqual(b.model_options("codex", "mine", "research", "audit"), [("gpt-6.2-sol", "high")])
-        self.assertEqual(len(b.model_options("codex", "economical", "research", "critical_audit")), 2)
+            self.assertEqual(settings.model_options("codex", "mine", "research", "audit"), [("gpt-6.2-sol", "high")])
+        self.assertEqual(len(settings.model_options("codex", "economical", "research", "critical_audit")), 2)
         for key, value in (("efforts", ["huge"]), ("complex", "yes"), ("profile", "absent")):
             with self.subTest(key), self.assertRaises(ValueError):
                 validation.freeze(json.dumps({key: value}))
 
     def test_operator_preferences_replace_the_built_in_profile(self):
-        self.assertEqual(b.work_profile({}), "economical")
-        self.assertEqual(b.work_profile(dict(profile="native")), "native")
-        agents = dict(b.AGENTS, claude=dict(b.AGENTS["claude"], preferred_models={"implement": "opus"}))
-        with patch.object(b, "AGENTS", agents):
-            self.assertEqual(b.work_profile({}), "native")
-            self.assertEqual(b.model_options("claude", "native", "implement"), [("opus", "")])
+        self.assertEqual(settings.work_profile({}), "economical")
+        self.assertEqual(settings.work_profile(dict(profile="native")), "native")
+        agents = dict(settings.AGENTS, claude=dict(settings.AGENTS["claude"], preferred_models={"implement": "opus"}))
+        with patch.object(settings, "AGENTS", agents):
+            self.assertEqual(settings.work_profile({}), "native")
+            self.assertEqual(settings.model_options("claude", "native", "implement"), [("opus", "")])
 
     def test_invalid_profiles_are_refused(self):
         for phases in ({"dream": {}}, {"plan": []}, {"plan": {"codex": [["x", "turbo"]]}}, {"plan": {"nobody": [["x", ""]]}},
                        {"plan": {"agy": [["x", "low"]]}}):
             with self.subTest(phases), self.assertRaises(ValueError):
-                b.check_phases("mine", phases, b.AGENTS)
+                settings.check_phases("mine", phases, settings.AGENTS)
 
 
 class Launch(unittest.TestCase):
@@ -423,7 +432,7 @@ class Launch(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = folder.name
-        self.enterContext(patch.object(b, "USAGE_DB", os.path.join(self.root, "usage.db")))
+        self.enterContext(patch.object(store, "USAGE_DB", os.path.join(self.root, "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
         self.read = self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         self.options = []
@@ -434,16 +443,16 @@ class Launch(unittest.TestCase):
         def command(agent, task, mode, profile, option=None):
             self.options.append(option)
             return [sys.executable, "-c", script]
-        with patch.object(b, "cli_command", side_effect=command):
-            result = b.execute(agent, "x", "research", self.root, 60, "economical", "t", phase=phase)
-        with b.open_db() as db:
+        with patch.object(engine, "cli_command", side_effect=command):
+            result = engine.execute(agent, "x", "research", self.root, 60, "economical", "t", phase=phase)
+        with store.open_db() as db:
             rows = db.execute("SELECT model, details_json FROM agent_calls ORDER BY id").fetchall()
         return result, rows[-1][0], json.loads(rows[-1][1])
 
     def test_command_carries_the_choice_and_a_minimal_profile(self):
-        with patch.object(b, "agent_binary", return_value="cli"):
-            codex = b.cli_command("codex", "x", "research", "economical")
-            claude = b.cli_command("claude", "x", "implement", "economical")
+        with patch.object(settings, "agent_binary", return_value="cli"):
+            codex = engine.cli_command("codex", "x", "research", "economical")
+            claude = engine.cli_command("claude", "x", "implement", "economical")
         self.assertEqual(codex[-6:], ["--model", "gpt-6.2-sol", "-c", 'model_reasoning_effort="medium"', "--", "x"])
         self.assertEqual(claude[-6:], ["--model", "sonnet", "--effort", "medium", "--", "x"])
         self.assertIn("features.plugins=false", codex)
@@ -455,7 +464,7 @@ class Launch(unittest.TestCase):
     def test_refused_model_gives_way_to_the_approved_alternative_only(self):
         error = dict(type="result", subtype="error", is_error=True, result="There's an issue with the selected model (opus).")
         choices = {"audit": {"claude": [["opus", "medium"], ["sonnet", "medium"]]}}
-        with patch.dict(b.PROFILES, economical=dict(phases=choices)):
+        with patch.dict(settings.PROFILES, economical=dict(phases=choices)):
             self.run_cli("claude", error, code=1, phase="audit")
             self.assertEqual(routing.check("claude", "opus")[0], "model")
             self.assertEqual(routing.check("claude", "sonnet"), ("ready", None))
@@ -463,7 +472,7 @@ class Launch(unittest.TestCase):
             self.assertEqual((model, details["choice"], self.options), ("sonnet", 2, [("opus", "medium"), ("sonnet", "medium")]))
             routing.record("claude", "ready")
             with patch.dict(choices["audit"], claude=[["opus", "medium"]]):
-                result = b.execute("claude", "x", "research", self.root, 9, "economical", "t", phase="audit")
+                result = engine.execute("claude", "x", "research", self.root, 9, "economical", "t", phase="audit")
         self.assertEqual(result[:2], (126, "Subscription preflight: model"))
 
     def test_quota_of_one_model_leaves_the_other_usable(self):
@@ -476,19 +485,18 @@ class Launch(unittest.TestCase):
                     mcp_servers=[], skills=[], plugins=[])
         done = dict(type="result", subtype="success", result="ok")
         _, _, details = self.run_cli("claude", init, done)
-        self.assertEqual((details["observed_model"], details["observed_effort"], details["effort"]),
-                         ("claude-sonnet-5-6", None, "medium"))
+        self.assertEqual((details["observed_model"], details["effort"]), ("claude-sonnet-5-6", "medium"))
         self.assertEqual(details["loaded"], dict(tools=2, mcp_servers=0, skills=0, plugins=0))
         self.assertIsNone(details["substitute"])
-        report = b.usage_report({"task_id": "t"})
+        report = bridge.usage_report({"task_id": "t"})
         self.assertIn("effort medium requested, applied unknown", report)
         self.assertIn("loaded 2 tools, 0 mcp_servers", report)
 
     def test_forced_effort_variable_does_not_reach_the_cli(self):
         with patch.dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL="max"), \
-                patch.object(b, "agent_binary", return_value="cli"), \
-                patch.object(b, "run_local", return_value=(0, "", "")) as run:
-            b.execute("claude", "x", "research", self.root, 9, "economical", "t")
+                patch.object(settings, "agent_binary", return_value="cli"), \
+                patch.object(process, "run_local", return_value=(0, "", "")) as run:
+            engine.execute("claude", "x", "research", self.root, 9, "economical", "t")
         self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", run.call_args.kwargs["env"])
 
     def test_unapproved_model_stops_the_call(self):
@@ -497,7 +505,7 @@ class Launch(unittest.TestCase):
         done = dict(type="result", subtype="success", result="ok")
         for number, (events, pause) in enumerate((
                 ([dict(init, model="claude-opus-5-6")], 40), ([init, later], 40), ([init, later, done], 0))):
-            with self.subTest(number), patch.object(b, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
+            with self.subTest(number), patch.object(store, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
                 started = time.monotonic()
                 result, _, details = self.run_cli("claude", *events, pause=pause)
                 self.assertLess(time.monotonic() - started, 20)
@@ -510,16 +518,16 @@ class Launch(unittest.TestCase):
     def test_same_model_under_another_name_is_accepted(self):
         for asked, seen in (("sonnet", "claude-sonnet-5-6"), ("sonnet", "claude-sonnet-5-6[1m]"), ("claude-opus-5-6", "claude-opus-5-6"),
                             ("claude-opus-5-6[1m]", "claude-opus-5-6-20261101"), ("best", "claude-opus-5-6"), ("", "claude-haiku-5-5")):
-            self.assertIsNone(b.substitute(asked, {seen}), (asked, seen))
+            self.assertIsNone(cli_events.substitute(asked, {seen}), (asked, seen))
         for asked, seen in (("claude-opus-5", "claude-opus-5-6"), ("sonnet", "claude-haiku-5-5"), ("opus", "gpt-6")):
-            self.assertEqual(b.substitute(asked, {seen}), seen)
+            self.assertEqual(cli_events.substitute(asked, {seen}), seen)
 
     def test_personal_codex_servers_are_off_for_the_call_only(self):
         config = Path(self.root, "config.toml")
         config.write_text('[mcp_servers.alpha]\ncommand = "a"\n[mcp_servers.beta]\ncommand = "b"\n')
         before = config.read_bytes()
-        with patch.object(b, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
-            command = b.cli_command("codex", "x", "research")
+        with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
+            command = engine.cli_command("codex", "x", "research")
         self.assertIn("mcp_servers.alpha.enabled=false", command)
         self.assertIn("mcp_servers.beta.enabled=false", command)
         self.assertNotIn("{personal_mcp_off}", command)
@@ -528,7 +536,7 @@ class Launch(unittest.TestCase):
     def test_paid_usage_stops_the_running_call(self):
         for number, event in enumerate((limit_event(1, isUsingOverage=True),
                                         dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY"))):
-            with self.subTest(event["type"]), patch.object(b, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
+            with self.subTest(event["type"]), patch.object(store, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
                 started = time.monotonic()
                 result, _, _ = self.run_cli("claude", event, pause=40)
                 self.assertLess(time.monotonic() - started, 20)
@@ -553,7 +561,7 @@ class Launch(unittest.TestCase):
         with patch.object(routing, "FRESH_SECONDS", 0):
             _, _, old = self.run_cli("claude", limit_event(0.2, **reset), done)
         self.assertIsNone(old["quota"][0]["change"])
-        self.assertIn("quota seven_day 10% -> 12.5% (+2.5 points)", b.usage_report({"task_id": "t"}))
+        self.assertIn("quota seven_day 10% -> 12.5% (+2.5 points)", bridge.usage_report({"task_id": "t"}))
 
     def test_one_codex_reading_serves_the_end_of_a_call_and_the_next_routing(self):
         clock = [time.time()]
@@ -575,11 +583,11 @@ class Reserve(unittest.TestCase):
     def test_margin_before_development_only(self):
         window = test_routing.window
         routing.quota_state.save("codex", [window("week", used=96, reset=900)])
-        roles = routing.choose(self.root, "task", True, 101, audit="audit")
+        roles = routing.choose(None, 101, audit="audit")
         self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("audit_reserve", "codex"))
-        self.assertEqual(routing.choose(self.root, "task", False, 102)["availability"]["codex"], "ready")
+        self.assertEqual(routing.choose(None, 102)["availability"]["codex"], "ready")
         routing.quota_state.save("claude", [window("week", used=97, reset=800)])
-        roles = routing.choose(self.root, "task", False, 103, audit="audit")
+        roles = routing.choose(None, 103, audit="audit")
         self.assertEqual((roles["mode"], roles["retry_at"]), ("blocked", 800))
 
 
@@ -590,10 +598,10 @@ class Reserve(unittest.TestCase):
         for number, (row, reason) in enumerate(((window("seven_day_opus", used=97, reset=900, model="opus"), "audit_reserve"),
                               (window("seven_day_opus", status="rejected", reset=900, model="opus"), "quota"),
                               (window("seven_day_sonnet", used=97, reset=900, model="sonnet"), "ready"))):
-            with self.subTest(reason), patch.dict(b.PROFILES, mine=dict(phases=phases)), \
-                    patch.object(b, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
+            with self.subTest(reason), patch.dict(settings.PROFILES, mine=dict(phases=phases)), \
+                    patch.object(store, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
                 routing.quota_state.save("claude", [row])
-                roles = routing.choose(self.root, "task", False, 101, profile="mine", audit="audit")
+                roles = routing.choose(None, 101, profile="mine", audit="audit")
                 self.assertEqual(roles["availability"]["claude"], reason)
                 self.assertEqual(roles["models"]["claude audit"], "opus medium")
 
@@ -621,7 +629,7 @@ class IndependentAudit(test_lot2.Repository):
     def test_model_without_effort_keeps_its_phase(self):
         profile = {"phases": {"plan": {"codex": [["planner", ""]]}, "critical_audit": {"codex": [["auditor", ""]]}}}
         execute = test_lot2.REAL_EXECUTE
-        with patch.dict(b.PROFILES, mixed=profile), patch.object(b, "cli_command", side_effect=ValueError("stop")) as command, \
+        with patch.dict(settings.PROFILES, mixed=profile), patch.object(engine, "cli_command", side_effect=ValueError("stop")) as command, \
                 self.assertRaisesRegex(ValueError, "stop"):
             execute("codex", "x", "research", self.repo, 5, "mixed", "t", phase="critical_audit")
         self.assertEqual(tuple(command.call_args.args[-1]), ("auditor", ""))
@@ -633,7 +641,7 @@ class IndependentAudit(test_lot2.Repository):
         hook.chmod(0o755)
         with self.assertRaisesRegex(c.Blocked, "Git hook changed the approved content"):
             self.go()
-        self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+        self.assertEqual(process.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
         self.assertEqual(Path(self.repo, "answer").read_text().strip(), "other")
 
     def interrupted(self, phase):
@@ -643,15 +651,15 @@ class IndependentAudit(test_lot2.Repository):
         self.data.write_text("good")
         code = "import sys; open(%r, 'a').write('x'); assert open(sys.argv[1]).read() != 'bad'" % str(self.count)
         self.sync(commands=[[sys.executable, "-c", code, str(self.data)]])
-        finish = b.finish_task
+        finish = engine.finish_task
 
         def stop(*args):
             finish(*args)
-            b.progress("ticket", phase=phase)
+            store.progress("ticket", phase=phase)
             raise KeyboardInterrupt
-        with patch.object(b, "finish_task", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+        with patch.object(engine, "finish_task", side_effect=stop), self.assertRaises(KeyboardInterrupt):
             self.go()
-        self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+        self.assertEqual(process.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
         return list(self.calls)
 
     def test_changed_input_is_tested_before_a_resumed_commit(self):
@@ -661,7 +669,7 @@ class IndependentAudit(test_lot2.Repository):
                 self.data.write_text("bad")
                 with self.assertRaisesRegex(c.Blocked, "no longer pass"):
                     self.go()
-                self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+                self.assertEqual(process.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
                 self.data.write_text("new")
                 with patch.dict(os.environ, ANOTHER_TERMINAL="1"):
                     self.assertEqual(self.go()["delivery"], "COMMITTED")
@@ -672,10 +680,10 @@ class IndependentAudit(test_lot2.Repository):
     def test_check_made_before_the_work_is_not_a_proof(self):
         self.sync(checks=[dict(name="loads", stage="before", argv=[sys.executable, "-c", "pass"])])
         self.go()
-        evidence = json.loads(b.execute.call_args_list[-1].args[1].split("\n", 1)[1])
+        evidence = json.loads(engine.execute.call_args_list[-1].args[1].split("\n", 1)[1])
         self.assertEqual([check["name"] for check in evidence["checks_before_work"]], ["loads"])
-        self.assertEqual(evidence["checks"], [])
-        state = dict(b.progress("ticket"), worktree=self.repo)
+        self.assertNotIn("checks", evidence)
+        state = dict(store.progress("ticket"), worktree=self.repo)
         self.assertNotIn("loads", c.audit_references(state)[0])
 
 
@@ -683,17 +691,17 @@ class AuditContext(test_lot2.Repository):
     """B03: the reviewer receives the change and a short reading list instead of searching for them."""
 
     def evidence(self):
-        prompt = b.execute.call_args_list[-1].args[1]
+        prompt = engine.execute.call_args_list[-1].args[1]
         return prompt, json.loads(prompt.split("\n", 1)[1])
 
     def test_small_change_is_supplied(self):
         Path(self.repo, "caller.py").write_text("open('answer')")
         Path(self.repo, "other.py").write_text("nothing")
-        b.git(self.repo, "add", ".")
-        b.git(self.repo, "commit", "-m", "callers")
+        process.git(self.repo, "add", ".")
+        process.git(self.repo, "commit", "-m", "callers")
         self.go()
         prompt, evidence = self.evidence()
-        self.assertEqual((evidence["files"], evidence["related"]), (["answer"], ["caller.py"]))
+        self.assertEqual(evidence["sources"], {"caller.py": "open('answer')"})
         self.assertIn("+yes", evidence["diff"])
         self.assertIn("Inspect the supplied diff", prompt)
 
@@ -718,7 +726,7 @@ class AuditContext(test_lot2.Repository):
             self.go()
         prompt, evidence = self.evidence()
         self.assertNotIn("diff", evidence)
-        self.assertIn("Inspect git diff --cached HEAD", prompt)
+        self.assertRegex(prompt, "Inspect git diff HEAD TREE, where TREE is the last field below,")
 
     def test_fresh_graph_replaces_the_text_search(self):
         Path(self.repo, "graphify-out").mkdir()

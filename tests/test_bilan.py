@@ -29,17 +29,32 @@ class Phases(unittest.TestCase):
         self.assertEqual((rows["Développement"]["fresh"], rows["Développement"]["cache_write"]), (12, 6215))
         self.assertEqual((rows["Validation"]["seconds"], rows["Livraison"]["seconds"]), (.4, 1.3))
 
-    def test_unknown_is_never_zero(self):
-        rows = n.phases(dict(calls=[CLAUDE, dict(CLAUDE, output_tokens=None)]))
-        self.assertIsNone(rows["Développement"]["output"])
-        self.assertIsNone(rows["Développement"]["reasoning"])
-        self.assertIsNone(rows["Validation"]["seconds"])
-        self.assertIn("UNKNOWN", n.render(dict(calls=[CLAUDE])))
+    def test_a_codex_total_does_not_need_the_cache_detail(self):
+        self.assertEqual(n.spent(CODEX), 82175)
+        self.assertEqual(n.spent(dict(CODEX, cached_input_tokens=None)), 82175)
+        self.assertIsNone(n.spent(dict(CODEX, input_tokens=None)))
 
-    def test_two_providers_in_one_phase_stay_apart(self):
-        rows = n.phases(dict(calls=[CLAUDE, dict(CODEX, phase="implement")]))
-        self.assertEqual({"Développement (claude)", "Développement (codex)"} & set(rows),
-                         {"Développement (claude)", "Développement (codex)"})
+    def test_zero_unknown_and_partial_stay_apart(self):
+        info = dict(calls=[dict(CLAUDE, cache_write_tokens=0), dict(CLAUDE, cache_write_tokens=0, output_tokens=None)])
+        row = n.phases(info)["Développement"]
+        self.assertEqual((row["cache_write"], row["output"], row["reasoning"]), (0, 1913, None))
+        self.assertEqual(row["partial"], {"output": 1})
+        self.assertIsNone(n.phases(info)["Validation"]["seconds"])
+        text = n.render(info)
+        self.assertIn("| 0 | UNKNOWN | >= 1913 (1/2) |", text)
+
+    def test_two_providers_or_models_in_one_phase_stay_apart(self):
+        rows = n.phases(dict(calls=[CLAUDE, dict(CLAUDE, model="opus", effort="high"), dict(CODEX, phase="implement")]))
+        self.assertEqual([(row["agent"], row["model"], row["calls"]) for row in rows.values() if row["agent"] != "local"],
+                         [("claude", "sonnet medium", 1), ("claude", "opus high", 1), ("codex", "gpt-6.2-sol medium", 1)])
+
+    def test_an_interrupted_call_is_counted_and_named(self):
+        info = dict(calls=[CLAUDE, dict(CLAUDE, exit_code=124, timed_out=1)])
+        self.assertEqual((n.phases(info)["Développement"]["calls"], n.phases(info)["Développement"]["failed"]), (2, 1))
+        self.assertIn("| 2 dont 1 en échec |", n.render(info))
+
+    def test_the_text_sent_is_separate_from_the_tokens(self):
+        self.assertEqual(n.phases(dict(calls=[dict(CODEX, prompt_chars=3500)]))["Audit"]["prompt_chars"], 3500)
 
     def test_local_operations_and_the_rest_add_up_to_the_run(self):
         rows = n.operations(dict(runs=[RUN, RUN]))
@@ -76,7 +91,7 @@ class Recommendations(unittest.TestCase):
 
     def test_result_of_an_earlier_version_is_still_readable(self):
         text = n.render(dict(calls=[CLAUDE, CODEX], secondes=58.0))
-        self.assertIn("| Audit | codex | gpt-6.2-sol medium |", text)
+        self.assertIn("| Audit | codex | gpt-6.2-sol medium | - | 1 |", text)
         with contextlib.redirect_stdout(io.StringIO()):
             json.dumps(n.phases(dict(calls=[CLAUDE, CODEX])))
 

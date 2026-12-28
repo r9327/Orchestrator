@@ -10,12 +10,12 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import agent_orchestrator as bridge
-from src.controller import audit_passed
+from src import store
+from src.validation import audit_passed
 
 
 def evidence(task):
-    path = Path(bridge.USAGE_DB).resolve()
+    path = Path(store.USAGE_DB).resolve()
     if not path.is_file():
         return {"status": "NOT_RUN"}
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
@@ -30,7 +30,7 @@ def evidence(task):
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_calls'").fetchone():
             for record in db.execute("SELECT * FROM agent_calls WHERE task_id=? ORDER BY id", (task,)):
                 fields = ("agent", "mode", "duration_seconds", "exit_code", "timed_out",
-                          "acceptance_status", *bridge.USAGE_FIELDS)
+                          "acceptance_status", *store.USAGE_FIELDS)
                 call = {k: record[k] for k in ("model", *fields) if k in record.keys()}
                 call.update(json.loads(record["details_json"] or "{}") if "details_json" in record.keys() else {},
                             model=call.get("model"))
@@ -38,7 +38,7 @@ def evidence(task):
         runs = [json.loads(data) for data, in db.execute("SELECT data FROM runs WHERE task_id=?", (task,))] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone() else []
         return dict(status="RECORDED", calls=calls, runs=runs,
-                    lost_calls=max(0, bridge.used_slots(task)[0] - len(calls)), sha=state.get("sha"),
+                    lost_calls=max(0, store.used_slots(task)[0] - len(calls)), sha=state.get("sha"),
                     delivery=state.get("delivery", "NOT_RUN"), ci=state.get("ci", "NOT_RUN"),
                     audit=bool(state.get("workflow") and audit_passed(state)),
                     review=state.get("review", "NOT_RUN"),
@@ -50,9 +50,10 @@ FACT, GUESS = "démontré", "hypothèse"
 PHASES = dict(plan="Planification", implement="Développement", complex="Développement", correction="Correction",
               escalation="Correction", audit="Audit", light_audit="Audit", critical_audit="Audit")
 LOCAL = dict(validation="Validation", delivery="Livraison")
-TOKENS = ("fresh", "cache_read", "cache_write", "reasoning", "output")
-HEAD = ("Phase", "IA", "Modèle et effort demandés", "Appels", "Durée (s)", "Entrée non cachée", "Cache lu",
-        "Cache écrit", "Raisonnement", "Sortie", "Étapes", "Fichiers lus / relus", "Premier signe (s)")
+# Every counter of a phase, with its title. Reasoning is already part of the output.
+COUNTERS = dict(seconds="Durée (s)", prompt_chars="Texte envoyé (car.)", fresh="Entrée non cachée",
+                cache_read="Cache lu", cache_write="Cache écrit", reasoning="Raisonnement", output="Sortie",
+                steps="Étapes", files_read="Fichiers lus", files_reread="Relus", first_event_s="Premier signe (s)")
 LOCAL_COST = 0.1  # Below this share of the run, a local operation is not worth a recommendation.
 
 
@@ -65,10 +66,22 @@ def tokens(call):
                 reasoning=call.get("reasoning_tokens"), output=call.get("output_tokens"))
 
 
+def spent(call):
+    """All tokens of a call, each counted once. Codex has no counter of cache writes."""
+    row = tokens(call)
+    if call.get("agent") == "codex":  # Its input is a total, even without the detail of the cache.
+        row = dict(fresh=call.get("input_tokens"), output=row["output"])
+    return None if None in (row["fresh"], row["output"]) else sum(row[key] or 0 for key in row if key != "reasoning")
+
+
 def total(values):
-    """A sum with a missing part is unknown, not smaller."""
-    values = list(values)
-    return None if not values or None in values else round(sum(values), 3)
+    """The sum of the reported values and their number. Nothing reported is unknown, never zero."""
+    known = [value for value in values if value is not None]
+    return round(sum(known), 3) if known else None, len(known)
+
+
+def failed(call):
+    return bool(call.get("exit_code") or call.get("timed_out"))
 
 
 def label(call):
@@ -79,20 +92,21 @@ def phases(info):
     """Cost of each phase. Reading, writing and self-review of one call cannot be told apart, so they stay together."""
     groups = {}
     for call in info["calls"]:
-        groups.setdefault((label(call), call["agent"]), []).append(call)
-    names = [name for name, _ in groups]
+        model = " ".join(filter(None, (call.get("model"), call.get("effort"))))
+        groups.setdefault((label(call), call["agent"], model), []).append(call)
+    names = [name for name, *_ in groups]
     rows = {}
-    for (name, agent), calls in groups.items():
-        seen = [call.get("activity") or {} for call in calls]
-        rows[name if names.count(name) == 1 else name + " (" + agent + ")"] = dict(
-            agent=agent, calls=len(calls), seconds=total(call.get("duration_seconds") for call in calls),
-            models=sorted({" ".join(filter(None, (call.get("model"), call.get("effort")))) for call in calls}),
-            **{key: total(tokens(call)[key] for call in calls) for key in TOKENS},
-            **{key: total(item.get(key) for item in seen) for key in ("steps", "files_read", "files_reread")},
-            first_event=total(call.get("first_event_s") for call in calls))
+    for (name, agent, model), calls in groups.items():
+        sums = {key: total({**call, **(call.get("activity") or {}), **tokens(call), "seconds": call.get(
+            "duration_seconds")}.get(key) for call in calls) for key in COUNTERS}
+        rows[name if names.count(name) == 1 else "%s (%s %s)" % (name, agent, model)] = dict(
+            agent=agent, model=model, observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
+            calls=len(calls), failed=sum(map(failed, calls)), partial={
+                key: known for key, (_, known) in sums.items() if 0 < known < len(calls)},
+            **{key: value for key, (value, _) in sums.items()})
     for span, name in LOCAL.items():
         found = [run["spans"][span]["total"] for run in info.get("runs") or () if span in run["spans"]]
-        rows[name] = dict(agent="local", calls=0, seconds=total(found), models=[])
+        rows[name] = dict(agent="local", calls=0, seconds=total(found)[0])
     return rows
 
 
@@ -103,9 +117,9 @@ def operations(info):
         left = run["seconds"] - sum(row["seconds"] for row in run["spans"].values())
         for name, row in [*run["spans"].items(), ("moteur", dict(count=1, seconds=left))]:
             into = rows.setdefault(name, dict(count=0, seconds=0.0, child_cpu_s=0.0, child_ram_mib=0))
-            for key in ("count", "seconds", "child_cpu_s"):
-                into[key] += row.get(key, 0)
-            into["child_ram_mib"] = max(into["child_ram_mib"], row.get("child_ram_mib", 0))
+            for key, join in (("count", sum), ("seconds", sum), ("child_cpu_s", sum), ("child_ram_mib", max)):
+                both = into[key], row.get(key, 0)
+                into[key] = None if None in both else join(both)
     return rows
 
 
@@ -136,9 +150,9 @@ def recommendations(info):
                "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
                "Ces appels, si le critère manquant avait été écrit", "Aucun sur la qualité",
                "Lire les constats de l'audit et préciser les critères du prochain lot")
-    failed = [call for call in calls if call.get("exit_code") or call.get("timed_out")]
-    if failed:
-        advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % len(failed),
+    broken = sum(map(failed, calls))
+    if broken:
+        advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % broken,
                "Leur durée et leurs tokens", "Aucun", "Traiter le motif affiché avant de relancer")
     if info.get("lost_calls"):
         advise("lost", "haute", FACT, "Des appels lancés n'ont laissé aucun compteur",
@@ -185,8 +199,10 @@ def recommendations(info):
     return sorted(found, key=lambda row: ("haute", "moyenne", "basse").index(row["priority"]))
 
 
-def shown(value):
-    return "UNKNOWN" if value is None else "%g" % round(value, 1) if isinstance(value, float) else str(value)
+def shown(value, known=0, count=0):
+    """A sum without all its parts is a lower bound."""
+    text = "UNKNOWN" if value is None else "%.1f" % value if isinstance(value, float) else str(value)
+    return ">= %s (%d/%d)" % (text, known, count) if value is not None and known < count else text
 
 
 def table(*rows):
@@ -198,19 +214,23 @@ def render(info):
     """Markdown report: phases, local operations, recommendations and limits."""
     lines = []
     for name, row in phases(info).items():
-        local = row["agent"] == "local"
-        reads = "UNKNOWN" if row.get("files_read") is None else "%d / %d" % (row["files_read"], row["files_reread"])
-        lines.append((name, row["agent"], ", ".join(row["models"]) or "-", row["calls"], shown(row["seconds"]),
-                      *("-" if local else shown(row[key]) for key in (*TOKENS, "steps")), "-" if local else reads,
-                      "-" if local else shown(row["first_event"])))
-    parts = [table(HEAD, *lines)]
+        if row["agent"] == "local":
+            lines.append((name, "local", "-", "-", 0, shown(row["seconds"]), *["-"] * (len(COUNTERS) - 1)))
+            continue
+        count = row["calls"]
+        lines.append((name, row["agent"], row["model"] or "-", ", ".join(row["observed"]) or "-",
+                      "%d dont %d en échec" % (count, row["failed"]) if row["failed"] else count,
+                      *(shown(row[key], row["partial"].get(key, count), count) for key in COUNTERS)))
+    parts = [table(("Phase", "IA", "Modèle et effort demandés", "Modèle observé", "Appels", *COUNTERS.values()), *lines)]
     runs = info.get("runs") or []
     if runs:
         parts.append("Contrôleur : %.1f s de CPU, %s Mio au plus. %d exécution(s), %.1f s." % (
             sum(run["cpu_s"] for run in runs), max(run["ram_mib"] for run in runs), len(runs),
             sum(run["seconds"] for run in runs)))
         parts.append(table(("Opération locale", "Nombre", "Durée propre (s)", "CPU des commandes (s)", "RAM max (Mio)"), *(
-            (name, row["count"], "%.2f" % row["seconds"], "%.1f" % row["child_cpu_s"], "%.0f" % row["child_ram_mib"])
+            (name, row["count"], "%.2f" % row["seconds"], *(
+                "UNKNOWN" if row[key] is None else form % row[key]
+                for key, form in (("child_cpu_s", "%.1f"), ("child_ram_mib", "%.0f"))))
             for name, row in sorted(operations(info).items(), key=lambda pair: -pair[1]["seconds"]))))
     advice = recommendations(info)
     if advice:
@@ -218,7 +238,8 @@ def render(info):
             [row[key] for key in ("priority", "status", "cause", "proof", "gain", "risk", "action")] for row in advice)))
     parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
                  "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
-                 "Les tokens, surtout ceux du cache, ne mesurent pas le quota.")
+                 "Les tokens, surtout ceux du cache, ne mesurent pas le quota. UNKNOWN : aucun appel ne donne ce "
+                 "compteur. >= n (a/b) : seuls a appels sur b le donnent, le total réel est plus grand.")
     return "\n\n".join(parts)
 
 

@@ -1,11 +1,11 @@
 """Quota signals seen in real streams: wording, long output, order and recheck dates."""
+import os
 import json
 import sys
 import unittest
 from unittest.mock import patch
 
-from src import agent_orchestrator as b
-from src import quota_sources, routing as r
+from src import cli_events, engine, quota_sources, routing as r, store
 import test_routing
 
 
@@ -64,11 +64,11 @@ class LongOutput(unittest.TestCase):
 
     def run_cli(self, script, timeout=60):
         argv = [sys.executable, "-c", "import json, sys, time\ndef out(**e): print(json.dumps(e), flush=True)\n" + script]
-        with patch.object(b, "cli_command", return_value=argv), patch.object(b, "session_command", return_value=argv), \
+        with patch.object(engine, "cli_command", return_value=argv), patch.object(engine, "session_command", return_value=argv), \
                 patch.object(r, "check", return_value=("ready", None)):
-            result = b.execute("claude", "x", "implement", self.root, timeout, task_id="long", checkpoint={},
+            result = engine.execute("claude", "x", "implement", self.root, timeout, task_id="long", checkpoint={},
                                defer_store=True)
-        return result, b.progress("long")
+        return result, store.progress("long")
 
     def test_quota_and_session_survive_a_long_answer(self):
         script = ("out(type='system', subtype='init', session_id='abc')\n"
@@ -84,7 +84,7 @@ class LongOutput(unittest.TestCase):
         self.assertEqual((code, expired, state["session"]), (124, True, "cut"))
 
     def test_memory_stays_bounded_and_split_lines_are_joined(self):
-        stream = b.EventStream(max_bytes=1000)
+        stream = cli_events.EventStream(max_bytes=1000)
         for number in range(500):
             stream.feed(json.dumps(limit_event(window="w%d" % number)).encode() + b"\n")
         stream.feed(b'{"type":"thread.st')
@@ -121,7 +121,7 @@ class Order(unittest.TestCase):
     def test_refusal_wins_between_overlapping_streams(self):
         for first, second in (("rejected", "allowed"), ("allowed", "rejected")):
             with self.subTest(first):
-                b.os.path.exists(b.USAGE_DB) and b.os.remove(b.USAGE_DB)
+                os.path.exists(store.USAGE_DB) and os.remove(store.USAGE_DB)
                 self.stream(limit_event(first, resetsAt=900), start=100, end=200)
                 self.stream(limit_event(second, resetsAt=900), start=150, end=250)
                 self.assertEqual(self.state(), "rejected")

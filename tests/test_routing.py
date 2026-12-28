@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src import routing as r
+from src import process, routing as r, settings, store
 
 
 def window(name, *, status="allowed", used=None, reset=None, seen=100, model=None):
@@ -20,40 +20,47 @@ class RoutingTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = tmp.name
-        r.bridge.git(self.root, "init", "-q")
-        self.enterContext(patch.object(r.bridge, "USAGE_DB", os.path.join(self.root, "usage.db")))
+        process.git(self.root, "init", "-q")
+        self.enterContext(patch.object(store, "USAGE_DB", os.path.join(self.root, "usage.db")))
         self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         self.auth = r.preflight
         self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
 
-    def choose(self, now=101, independent=False):
-        return r.choose(self.root, "task", independent, now)
+    def choose(self, now=101, authors=()):
+        self.roles = r.choose(getattr(self, "roles", {}).get("last_worker"), now, authors=authors)
+        return self.roles
 
     def test_batch_boundaries_and_continuity(self):
         self.assertEqual(self.choose()["worker"], "claude")
-        with r.bridge.developer_lock(self.root), self.assertRaises(RuntimeError):
-            self.choose(102)
         r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
-        self.assertEqual(self.choose(103)["worker"], "codex")
-        self.assertFalse(self.choose(104)["cross_review_available"])
-        self.assertEqual(self.choose(105, True)["mode"], "blocked")
+        self.assertEqual(self.choose(103)["mode"], "blocked")
+        self.assertEqual(self.choose(105, ["codex"])["mode"], "blocked")
         r.quota_state.save("claude", [window("week", used=25, reset=750, seen=106)])
-        self.assertEqual(self.choose(107)["worker"], "codex")
+        self.assertEqual(self.choose(107, ["codex"])["worker"], "codex")
         self.assertEqual(self.choose(108)["reason"], "continuity")
         self.read.assert_called_once()
+
+    def test_a_review_needs_only_a_ready_provider_that_wrote_nothing(self):
+        def review(*authors):
+            roles = r.choose("claude", 101, authors=authors, reviewing=True)
+            return roles["lead"], roles["mode"], roles["retry_at"]
+        r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
+        self.assertEqual(review("claude"), ("codex", "pair", None))  # The author itself is not asked again.
+        self.assertEqual(review("codex"), (None, "blocked", None))
+        self.assertEqual(review("claude", "codex"), (None, "blocked", None))
+        r.quota_state.save("codex", [window("week", status="rejected", reset=140)])
+        self.assertEqual(review("claude"), (None, "blocked", 140))
 
     def test_latest_applicable_reset_and_unverified_expiry(self):
         r.quota_state.save("codex", [window("five_hour", status="rejected", reset=110),
                                     window("week", status="rejected", reset=140)])
-        r.quota_state.save("claude", [window("week", status="rejected", reset=200)])
         self.assertEqual(self.choose(103)["retry_at"], 140)
         r.quota_state.save("codex", [window("five_hour", used=0, reset=500, seen=111)])
         self.assertEqual(self.choose(112)["availability"]["codex"], "quota")
         self.assertEqual(self.choose(141)["mode"], "blocked")
         self.assertEqual(self.choose(142)["retry_at"], 141 + r.RESET_PROBE_SECONDS)
         r.quota_state.save("codex", [window("week", used=0, reset=750, seen=143)])
-        self.assertEqual(self.choose(144)["mode"], "rescue")
-        self.assertEqual(self.choose(145, True)["mode"], "blocked")
+        self.assertEqual(self.choose(144)["mode"], "pair")
 
     def test_warning_changes_preference_but_keeps_independent_reviewer(self):
         with patch.object(r.time, "time", return_value=100):
@@ -68,11 +75,10 @@ class RoutingTests(unittest.TestCase):
 
     def test_model_scope_uses_approved_role_models(self):
         r.quota_state.save("claude", [window("seven_day_opus", status="rejected", reset=150, model="opus")])
-        def model(agent, mode):
+        def model(agent, _profile, mode):
             return "sonnet" if mode == "implement" else "claude-opus-4-7"
-        with patch.object(r.bridge, "agent_model", side_effect=model):
+        with patch.object(settings, "agent_model", side_effect=model):
             roles = self.choose()
-        self.assertEqual(roles["implementation_availability"]["claude"], "ready")
         self.assertEqual(roles["availability"]["claude"], "quota")
         self.assertEqual((roles["worker"], roles["lead"]), ("claude", "codex"))
 
@@ -117,8 +123,8 @@ class RoutingTests(unittest.TestCase):
         for message, reason in (("token could not be refreshed", "auth"), ("connection reset", "network"),
                                 ("quota exceeded", "quota"), ("rate_limit_error", "rate_limit")):
             self.assertEqual(r.classify(message), reason)
-        with patch.dict(os.environ, {}, clear=True), patch.object(r.bridge, "agent_binary", return_value="cli"), \
-                patch.object(r.bridge, "run_local") as run:
+        with patch.dict(os.environ, {}, clear=True), patch.object(settings, "agent_binary", return_value="cli"), \
+                patch.object(process, "run_local") as run:
             self.assertEqual(self.auth("codex"), "billing")
             os.environ["ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED"] = "1"
             run.return_value = (0, "Logged in using ChatGPT", "")

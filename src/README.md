@@ -1,8 +1,5 @@
 # Source
 
-The bridge lives in `agent_orchestrator.py` so an MCP host can start it directly without installing a package. It uses only the Python standard library.
+Python standard library only. `agent_orchestrator.py` is the MCP server: a host starts it directly, without installing a package. `cli.py` is the autonomous command line. Both use the same engine.
 
-The controller coordinates the existing bridge. The routing module selects
-subscribed providers at batch boundaries. Validation runs approved local
-commands. The capabilities module reads only requested local catalog entries.
-The Windows helper keeps child processes in a private job.
+Path of a request: `cli` reads the policy, `controller` runs the lots, `routing` gives the roles, `engine` calls the developer in a worktree and runs the checks, `controller` asks the other provider for the review, then `workspace` integrates the approved tree. The [architecture](../docs/architecture.md) names the owner of each rule and the import order.

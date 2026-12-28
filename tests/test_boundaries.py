@@ -1,0 +1,456 @@
+"""External data is untrusted: a wrong value never crashes a call, hides a failure or grants a success."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import venv
+from unittest.mock import patch
+
+from src import agent_orchestrator as mcp
+from src import cli_events, engine, metrics, process, quota_sources, routing, settings, store, workspace
+from tests.fixtures import seed_repository
+
+
+def line(**event):
+    return json.dumps(event).encode() + b"\n"
+
+
+class Counters(unittest.TestCase):
+    def test_only_a_storable_whole_number_is_a_counter(self):
+        for wrong in (float("inf"), float("nan"), 1.8, 2**70, -1, True, "12", None, [3]):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(cli_events.normalized_usage(dict(input_tokens=wrong, output_tokens=4)), dict(output_tokens=4))
+        self.assertEqual(cli_events.normalized_usage(dict(input_tokens=0, output_tokens=3.0)),
+                         dict(input_tokens=0, output_tokens=3))
+        self.assertIsNone(cli_events.normalized_usage(dict(input_tokens=float("inf"))))
+
+    def test_sums_and_the_text_total_stay_storable(self):
+        steps = [dict(type="step_finish", part=dict(tokens=dict(input=2**62))) for _ in range(4)]
+        self.assertIsNone(cli_events.extract_usage("opencode", "", steps)[1])
+        self.assertIsNone(cli_events.extract_usage("codex", "tokens used 9" + "0" * 40, [])[1])
+
+    def test_a_wrong_counter_loses_neither_the_answer_nor_its_record(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(store, "USAGE_DB", str(Path(folder, "u.db"))):
+            events = [dict(type="result", subtype="success", result="done", usage=dict(input_tokens=2**70, output_tokens=5))]
+            output, usage = cli_events.extract_usage("claude", "", events)
+            store.store_usage("t", "claude", "m", "research", 0, False, 1, usage)
+            with store.open_db() as db:
+                self.assertEqual(db.execute("SELECT input_tokens, output_tokens FROM agent_calls").fetchall(), [(None, 5)])
+            self.assertEqual(output, "done")
+
+
+class Stream(unittest.TestCase):
+    HOSTILE = (
+        dict(type="assistant", message=dict(id=[1], content=[dict(type="tool_use", id=[], name={}, input=dict(file_path=[]))])),
+        dict(type="assistant", message=dict(id="a", content=[dict(type="tool_use", id=["x"], name="Read", input=dict(file_path="a"))])),
+        dict(type="user", message=dict(content=[dict(type="tool_result", tool_use_id=[], content=[dict(text=3)])])),
+        dict(type=["result"]), dict(type={}), dict(type="item.completed", item=dict(type=["x"], aggregated_output=[1])),
+        dict(type="assistant", message=dict(usage=dict(input_tokens=-1))),
+        dict(type="rate_limit_event", rate_limit_info=[]), dict(method=[], params=3))
+
+    def test_an_unexpected_type_costs_only_its_own_telemetry(self):
+        stream = cli_events.EventStream()
+        for event in self.HOSTILE:
+            stream.feed(line(**event))
+        stream.feed(line(type="result", subtype="success", result="ok"))
+        events = stream.events()
+        self.assertEqual(events[-1]["result"], "ok")
+        self.assertEqual(cli_events.agent_exit_status("claude", 0, events), 0)
+        self.assertEqual(cli_events.agent_exit_status("codex", 0, events), 1)
+        json.dumps(stream.activity.report())
+
+    def test_any_split_gives_the_same_events(self):
+        raw = line(type="x", text="é") + b"noise\n{broken\n" + line(type="result", subtype="success")
+        for size in (1, 2, 7, len(raw)):
+            stream = cli_events.EventStream()
+            for start in range(0, len(raw), size):
+                stream.feed(raw[start:start + size])
+            self.assertEqual([event["type"] for event in stream.events()], ["x", "result"])
+
+    def test_essential_events_have_a_total_limit_and_a_loss_is_known(self):
+        stream = cli_events.EventStream(max_bytes=1000)
+        for number in range(30):
+            stream.feed(line(type="rate_limit_event", rate_limit_info=dict(status=str(number), pad="x" * 200)))
+        self.assertLessEqual(sum(len(json.dumps(event)) for event in stream.essentials()), 1000)
+        self.assertTrue(stream.lost)
+
+    def run_script(self, script, observe):
+        return process.run_local([sys.executable, "-c", script], None, 30, None, None, observe=observe)
+
+    def test_a_failing_observer_neither_blocks_the_child_nor_passes(self):
+        def broken(chunk):
+            raise TypeError("unexpected value")
+        started = time.monotonic()
+        with self.assertRaises(process.UnreadOutput):  # The child writes more than a pipe holds.
+            self.run_script("print('x' * 3000000)", broken)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertFalse(process.ACTIVE_CHILD_GROUPS)
+
+
+class CallOutcome(unittest.TestCase):
+    """What a provider process did, whatever its text claims."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.enterContext(patch.object(store, "USAGE_DB", str(Path(folder.name, "u.db"))))
+        self.enterContext(patch.object(engine, "launch_refusal", return_value=None))
+        self.enterContext(patch.object(routing, "measure", return_value=[]))
+
+    def call(self, script, agent="claude", cancel=None, **options):
+        with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", script]):
+            return engine.execute(agent, "work", "research", self.folder, 30, task_id="t", cancel_event=cancel, **options)
+
+    def test_a_success_text_never_hides_a_failure(self):
+        passed = json.dumps(dict(type="result", subtype="success", result="PASS"))
+        for name, script in dict(
+                exit_code="print(%r); raise SystemExit(3)" % passed,
+                empty="pass",
+                malformed="print(%r)" % passed[:-1],
+                other_event="print('{\"type\": \"assistant\"}')").items():
+            with self.subTest(name):
+                self.assertNotEqual(self.call(script)[0], 0)
+        self.assertEqual(self.call("print(%r)" % passed)[:2], (0, "PASS"))
+
+    def test_a_cancellation_at_the_end_is_not_a_success(self):
+        event = threading.Event()
+        passed = json.dumps(dict(type="result", subtype="success", result="PASS"))
+        threading.Timer(1.5, event.set).start()
+        code, *_ = self.call("import time; print(%r, flush=True); time.sleep(3)" % passed, cancel=event)
+        self.assertEqual(code, 130)
+
+    def test_unreadable_output_is_recorded_as_a_failed_call(self):
+        with patch.object(cli_events.EventStream, "feed", side_effect=TypeError("bad")):
+            code, text, *_ = self.call("print('{}')")
+        self.assertEqual(code, 1)
+        self.assertIn("could not be read", text)
+        with store.open_db() as db:
+            self.assertEqual(db.execute("SELECT exit_code FROM agent_calls").fetchall(), [(1,)])
+
+    def test_no_agent_receives_a_secret_or_a_key_that_can_pay(self):
+        script = ("import json, os; print(json.dumps(dict(type='result', subtype='success', "
+                  "result=' '.join(sorted(os.environ)))))")
+        with patch.dict(os.environ, OPENAI_API_KEY="x", ANTHROPIC_BASE_URL="x", GITHUB_TOKEN="x",
+                        Db_Password="x", PLAIN="x"):
+            names = self.call(script)[1].split()
+        self.assertFalse({*settings.BILLING, "GITHUB_TOKEN", "DB_PASSWORD"} & {name.upper() for name in names})
+        self.assertIn("PLAIN", names)
+        if os.name == "nt":
+            self.assertIn("SYSTEMROOT", names)
+
+    def test_lost_final_events_are_a_failure(self):
+        script = "import json; print(json.dumps(dict(type='result', subtype='success', result='PASS')))"
+        with patch.object(cli_events.EventStream, "KEPT", 0):
+            code, text, *_ = self.call(script)
+        self.assertEqual((code, "cannot be trusted" in text), (1, True))
+
+
+class Environment(unittest.TestCase):
+    def test_an_empty_environment_is_not_a_missing_one(self):
+        with patch.dict(os.environ, LEAK="secret"):
+            _, names, _ = process.run_local([sys.executable, "-c", "import os; print(*os.environ)"], None, 30, None, None, env={})
+        self.assertNotIn("LEAK", names)
+
+
+class Protocol(unittest.TestCase):
+    def exchange(self, *lines):
+        """Run the real server loop on raw lines and return its replies."""
+        raw = b"\n".join(text if isinstance(text, bytes) else text.encode() for text in lines) + b"\n"
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), contextlib.redirect_stdout(out), \
+                patch.object(mcp.signal, "signal"), patch.object(mcp, "call_tool", side_effect=AssertionError("agent")):
+            mcp.main()
+        return [json.loads(reply) for reply in out.buffer.getvalue().decode().splitlines()]
+
+    def test_a_malformed_request_gets_an_error_and_the_next_one_works(self):
+        wrong = ({"method": 7, "id": 1}, {"method": ["ping"], "id": 1}, {"id": 1}, {"method": None, "id": 1}, [], 3, None,
+                 {"method": "ping", "id": {}}, {"method": "ping", "id": True}, {"method": "ping", "id": 1.5},
+                 {"method": "ping", "id": 1, "params": []}, {"method": "tools/call", "id": 1, "params": {"name": []}},
+                 {"method": "tools/call", "id": 1, "params": {"name": "delegate_agent", "arguments": 3}})
+        for request in wrong:
+            with self.subTest(request=request):
+                replies = self.exchange(json.dumps(request), json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 9}))
+                self.assertEqual([reply["id"] for reply in replies][-1], 9)
+                self.assertEqual(len(replies), 2)
+                self.assertIn("error", replies[0])
+
+    def test_unreadable_lines_do_not_stop_the_server(self):
+        replies = self.exchange("{", "[" * 200000, b"\xff\xfe{", json.dumps({"method": "ping", "id": 9}))
+        self.assertEqual([reply.get("error", {}).get("code") for reply in replies], [-32700] * 3 + [None])
+
+    def test_an_internal_error_is_an_error_without_a_secret(self):
+        with patch.object(mcp, "tools_for_host", side_effect=RuntimeError("https://me:pass@host sk-abcdefghijkl")):
+            [reply] = self.exchange(json.dumps({"method": "tools/list", "id": 4}))
+        self.assertEqual(reply["error"]["code"], -32603)
+        self.assertNotIn("pass@", json.dumps(reply))
+        self.assertNotIn("sk-abc", json.dumps(reply))
+
+
+class Database(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name, "new", "u.db")
+        self.enterContext(patch.object(store, "USAGE_DB", str(self.path)))
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_the_file_is_private_before_sqlite_opens_it(self):
+        seen, connect = [], sqlite3.connect
+
+        def observed(path, **options):
+            seen.append(stat.S_IMODE(os.stat(path).st_mode))
+            return connect(path, **options)
+        with patch.object(store.sqlite3, "connect", side_effect=observed):
+            store.progress("t", phase="x")
+        self.assertEqual(seen, [0o600])
+
+    def test_a_damaged_state_is_refused_and_kept(self):
+        store.progress("t", phase="x")
+        for damaged in ("{", "[]", "3"):
+            with store.transaction() as db:
+                db.execute("UPDATE progress SET state=?", (damaged,))
+            with self.subTest(damaged):
+                for change in ({}, dict(phase="y")):
+                    with self.assertRaisesRegex(RuntimeError, "damaged"):
+                        store.progress("t", **change)
+                with store.open_db() as db:
+                    self.assertEqual(db.execute("SELECT state FROM progress").fetchone()[0], damaged)
+
+    def test_a_file_that_is_not_a_database_is_kept(self):
+        self.path.parent.mkdir()
+        self.path.write_bytes(b"not a database" * 100)
+        with self.assertRaises(sqlite3.DatabaseError):
+            store.reserve_agent_calls("t", ["codex"])
+        self.assertTrue(self.path.read_bytes().startswith(b"not a database"))
+
+    def test_a_late_result_cannot_overwrite_the_next_attempt(self):
+        store.progress("t", attempt_id="first")
+        store.progress("t", attempt="first", session="a")
+        store.progress("t", attempt_id="second")
+        with self.assertRaisesRegex(RuntimeError, "another attempt"):
+            store.progress("t", attempt="first", session="late")
+        self.assertEqual(store.progress("t"), dict(attempt_id="second", session="a"))
+
+
+class ConcurrentTime(unittest.TestCase):
+    def test_wall_time_is_not_the_sum_of_parallel_work(self):
+        metrics.start()
+        barrier = threading.Barrier(2)
+
+        def work():
+            with metrics.span("provider"):
+                barrier.wait()
+                time.sleep(.2)
+        threads = [threading.Thread(target=work) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        row = metrics.report()["spans"]["provider"]
+        # Twice 0.2 s, less one tick of 16 ms for each reading: the clock of Python 3.12 on Windows.
+        self.assertGreaterEqual(row["total"], .36)
+        self.assertLess(row["wall"], row["total"] * .75)
+        self.assertGreaterEqual(row["wall"], .18)
+
+    def test_an_unavailable_counter_is_unknown_not_zero(self):
+        metrics.start()
+        with metrics.span("git"):
+            metrics.child(None, None)
+        row = metrics.report()["spans"]["git"]
+        self.assertEqual((row["child_cpu_s"], row["child_ram_mib"]), (None, None))
+
+
+
+class Probes(unittest.TestCase):
+    def test_no_question_to_a_provider_carries_a_key_that_can_pay(self):
+        """Login, account and sandbox are asked without any model, but by the same programs."""
+        seen, launch = [], process.launch
+
+        def record(argv, cwd, env, *args, **kwargs):
+            seen.append({name.upper() for name in env})
+            return launch([sys.executable, "-c", ""], cwd, env, *args, **kwargs)
+        engine.sandbox_starts.cache_clear()
+        self.addCleanup(engine.sandbox_starts.cache_clear)
+        with patch.dict(os.environ, {name: "x" for name in settings.BILLING if name.startswith("ANTHROPIC")},
+                        GITHUB_TOKEN="x", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"), \
+                patch.object(settings, "agent_binary", return_value=sys.executable), \
+                patch.dict(routing._LOGINS, clear=True), patch.object(process, "launch", side_effect=record):
+            routing.preflight("codex")
+            with self.assertRaises(RuntimeError):
+                quota_sources.read_codex()
+            engine.sandbox_starts("research", os.getcwd(), ("git", "--version"))
+        self.assertEqual(len(seen), 3)
+        for names in seen:
+            self.assertFalse({*settings.BILLING, "GITHUB_TOKEN"} & names)
+
+
+class Accounts(unittest.TestCase):
+    """What one account was refused says nothing about another one used from the same folder."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(store, "USAGE_DB", str(self.folder / "u.db")))
+        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.folder), CODEX_HOME=str(self.folder),
+                                     ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED="1", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
+        for name in settings.BILLING:
+            os.environ.pop(name, None)
+        self.enterContext(patch.object(settings, "agent_binary", return_value=sys.executable))
+        self.enterContext(patch.dict(routing._LOGINS, clear=True))
+
+    def login(self, email):
+        (self.folder / ".credentials.json").write_text(email * 2)
+        answer = dict(loggedIn=True, authMethod="claude.ai", subscriptionType="max", email=email, orgId="org")
+        return patch.object(process, "run_local", return_value=(0, json.dumps(answer), ""))
+
+    def test_a_refusal_of_claude_belongs_to_its_account(self):
+        with self.login("a"):
+            self.assertEqual(routing.check("claude")[0], "ready")
+            routing.record("claude", "quota", time.time() + 3600)
+            self.assertEqual(routing.check("claude")[0], "quota")
+        with self.login("other"):
+            self.assertEqual(routing.check("claude")[0], "ready")
+        with self.login("a"):  # The first one is still refused.
+            self.assertEqual(routing.check("claude")[0], "quota")
+        self.assertNotIn(b"other", Path(store.USAGE_DB).read_bytes())
+
+    def test_a_recent_refusal_of_claude_does_not_block_another_account(self):
+        with self.login("a"):
+            routing.check("claude")
+            routing.record("claude", "billing")
+            self.assertEqual(routing.check("claude")[0], "billing")
+        with self.login("other"):
+            self.assertEqual(routing.check("claude")[0], "ready")
+        with self.login("a"):
+            self.assertEqual(routing.check("claude")[0], "billing")
+
+    def test_an_unnamed_codex_account_neither_uses_nor_changes_the_previous_one(self):
+        credentials = self.folder / "auth.json"
+        credentials.write_text("a")
+        os.utime(credentials, (time.time() - 60,) * 2)
+
+        def reading(key, status):
+            row = dict(group="subscription", minutes=None, reset=None, model=None, source="codex_account_read")
+            return lambda: (key, [dict(row, window="billing-credits", status="allowed", used=None, observed=time.time()),
+                                  dict(row, window="week", status=status, used=10, observed=time.time())], ())
+        with patch.object(process, "run_local", return_value=(0, "Logged in using ChatGPT", "")), \
+                patch.object(quota_sources, "read_codex", side_effect=reading("A", "rejected")) as read:
+            self.assertEqual(routing.check("codex")[0], "quota")
+            credentials.write_text("another")
+            read.side_effect = reading(None, "allowed")
+            self.assertEqual(routing.check("codex")[0], "ready")
+            read.side_effect = reading("A", "rejected")
+            credentials.write_text("a, a third time")
+            self.assertEqual(routing.check("codex")[0], "quota")
+
+    def test_a_late_reading_does_not_bring_back_the_previous_account(self):
+        row = dict(group="subscription", window="week", status="allowed", used=1, observed=time.time(), source="codex_account_read")
+        routing.quota_state.save("codex", [row], account="A", snapshot_started=time.time() - 20)
+        started = time.time() - 10
+        routing.quota_state.unbind("codex")
+        routing.quota_state.save("codex", [row], account="A", snapshot_started=started)
+        self.assertEqual(routing.quota_state.account("codex"), "")
+        routing.quota_state.save("codex", [row], account="B", snapshot_started=time.time())
+        self.assertEqual(routing.quota_state.account("codex"), "B")
+
+    def test_a_reading_of_the_previous_account_does_not_end_the_wait_for_the_new_one(self):
+        """The new account must be read first: its credits are unknown."""
+        row = dict(group="subscription", window="billing-credits", status="allowed", observed=time.time(), source="codex_account_read")
+        for failure, another in ((None, True), (None, False), (RuntimeError("late"), True), (RuntimeError("late"), False)):
+            def reading():
+                routing.quota_state.unbind("codex")
+                if another:  # Another program already reads the new one.
+                    self.assertTrue(routing.quota_state.claim("codex", time.time(), 30))
+                if failure:
+                    raise failure
+                return "A", [row], ()
+            with self.subTest(failure=failure, another=another), patch.object(quota_sources, "read_codex", side_effect=reading):
+                routing.quota_state.unbind("codex")
+                routing._read_account(time.time() - 1, 30)
+                self.assertEqual(routing._failures("codex", time.time())[1], "pending")
+
+    def test_a_new_login_of_codex_is_read_at_once(self):
+        credentials = self.folder / "auth.json"
+        credentials.write_text("a")
+        allowed = dict(group="subscription", window="billing-credits", status="allowed", used=None, reset=None,
+                       observed=time.time(), model=None, source="codex_account_read")
+        with patch.object(process, "run_local", return_value=(0, "Logged in using ChatGPT", "")), \
+                patch.object(quota_sources, "read_codex", side_effect=lambda: ("key", [allowed], ())) as read:
+            os.utime(credentials, (time.time() - 60,) * 2)
+            routing.check("codex")
+            routing.check("codex")
+            self.assertEqual(read.call_count, 1)
+            os.utime(credentials, (time.time() + 1,) * 2)
+            time.sleep(1.1)
+            routing.check("codex")
+            self.assertEqual(read.call_count, 2)
+            routing.check("codex")
+            self.assertEqual(read.call_count, 2)
+
+
+class CheckedTree(unittest.TestCase):
+    """An exit code proves something about the lot only if the command reads the files of the lot."""
+
+    def imported(self, layout, files=("pyproject.toml",), finder=False, flags=(), user=False, change=None, init="__init__.py"):
+        """What a check of the worktree imports when the main checkout is installed in editable mode."""
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONUSERBASE=os.path.join(folder, "user")):
+            root = Path(folder).resolve()
+            venv.create(root / "env", system_site_packages=user)
+            python = str(root / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+            package = (Path(layout) / "pkg" / init).as_posix()
+            main = seed_repository(root / "main", "main", {package: "where = 'main'", **dict.fromkeys(files, "")})
+            process.git(main, "worktree", "add", "-q", "-b", "other", str(root / "worktree"))
+            (root / "worktree" / package).write_text("where = 'worktree'")
+            if change:
+                change((root / "worktree" / package).parent)
+            (root / "check.py").write_text("import pkg%s as pkg; print('read ' + pkg.where)" % ("" if init == "__init__.py" else "." + init[:-3]))
+            packages = Path(subprocess.run([python, "-c", "import site, sysconfig; print(%s)" % (
+                "site.getusersitepackages()" if user else "sysconfig.get_path('purelib')")],
+                check=True, capture_output=True, text=True).stdout.strip())
+            packages.mkdir(parents=True, exist_ok=True)
+            source = os.path.normpath(root / "main" / layout)
+            if finder:  # What setuptools writes when the packages have no common folder.
+                (packages / "__editable___pkg_finder.py").write_text(
+                    "import sys\nMAPPING: dict[str, str] = %r\nclass _EditableFinder:\n    @classmethod\n"
+                    "    def find_spec(cls, *args): return None\ndef install():\n    sys.meta_path.append(_EditableFinder)\n"
+                    "    sys.path.append(%r)\n" % ({"pkg": os.path.join(source, finder)}, source))
+                (packages / "editable.pth").write_text("import __editable___pkg_finder; __editable___pkg_finder.install()")
+            else:
+                (packages / "editable.pth").write_text(source)
+            commands = [[python, *flags, str(root / "check.py")]]
+            tree = str(root / "worktree")
+            code, passed, output = process.run_acceptance_commands(
+                tree, commands, 60, env=workspace.tree_environment(tree, commands))
+            self.assertTrue(passed, output)
+            return output.rsplit("read ", 1)[1].strip()
+
+    def test_an_editable_install_does_not_answer_for_the_worktree(self):
+        for layout, options in (("src", {}), (".", {}), ("lib", {}), ("python/core", dict(finder="pkg")), ("lib", dict(files=())),
+                                ("lib", dict(files=("json.py",))),
+                                ("lib", dict(user=True)), ("lib", dict(flags=["-X", "utf8", "-B"]))):
+            with self.subTest(layout, **options):
+                self.assertEqual(self.imported(layout, **options), "worktree")
+
+    def test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used(self):
+        for options in (dict(flags=["-I"]), dict(finder="other"), dict(change=shutil.rmtree), dict(change=shutil.rmtree, init="part.py"),
+                        dict(change=lambda folder: folder.rename(folder.with_name("renamed")))):
+            with self.subTest(options), self.assertRaisesRegex(workspace.Unprovable, "editable"):
+                self.imported("lib", **options)
+        with self.assertRaisesRegex(AssertionError, "No module named"):  # Python itself never loads it.
+            self.imported("lib", finder="other", flags=["-S"])
+
+    def test_the_path_of_the_user_is_kept_after_the_tree(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONPATH="mine"):
+            self.assertIsNone(workspace.tree_environment(folder, []))  # Not a Python project: nothing changes.
+            Path(folder, "pyproject.toml").touch()
+            self.assertEqual(workspace.tree_environment(folder, [])["PYTHONPATH"], folder + os.pathsep + "mine")

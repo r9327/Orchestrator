@@ -3,11 +3,15 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import shutil
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from scripts import essai_reel as essai
+from src import engine, process, routing, settings, store, validation, workspace
 
 SOLUTIONS = {
     "calcul.py": '''from decimal import Decimal, ROUND_HALF_UP
@@ -48,12 +52,24 @@ def total(taches):
 
 
 class RealTrial(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        """Prepare the trial once: twelve repositories for each test took most of the time of the suite."""
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.model = Path(temp.name).resolve() / "modèle"
+        with contextlib.redirect_stdout(io.StringIO()):
+            essai.prepare(cls.model, None)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve() / "essai réel"
-        with contextlib.redirect_stdout(io.StringIO()):
-            essai.prepare(self.home, None)
+        shutil.copytree(self.model, self.home)
+        for path in (self.home / "profils").glob("*.json"):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["repo"] = str(self.home / Path(data["repo"]).relative_to(self.model))
+            essai.write(path, json.dumps(data, ensure_ascii=False, indent=2))
 
     def test_each_lot_starts_broken_and_can_be_solved(self):
         for lot, spec in essai.LOTS.items():
@@ -94,26 +110,25 @@ class RealTrial(unittest.TestCase):
 
     def test_planted_defect_is_reported_only_when_the_reviewer_finds_it(self):
         from test_routing import NO_CREDITS
-        from src import agent_orchestrator as bridge, controller, routing
         for strict, code, light in ((True, 0, True), (False, 3, False)):
             seen = []
 
             def reviewer(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
                 self.assertEqual(mode, "research")  # The planted developer never reaches a provider.
-                bridge.reserve_agent_calls(task_id, [agent])
+                store.reserve_agent_calls(task_id, [agent])
                 refused = strict and "str(v)" in Path(cwd, "export.py").read_text(encoding="utf-8")
                 seen.append(refused)
                 answer = dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if refused else "PASS",
                               findings="export.py : None est écrit au lieu d'une cellule vide" if refused else "",
-                              evidence={area: "export.py checked for " + area for area in controller.AUDIT_AREAS})
+                              evidence={area: "export.py checked for " + area for area in validation.AUDIT_AREAS})
                 return 0, json.dumps(answer), False, {}, True
             with self.subTest(strict=strict), patch.object(essai, "confirm_billing", return_value=True), \
-                    patch.object(essai, "isolate", return_value=(bridge, routing)), patch.dict(essai.os.environ), \
-                    patch.object(bridge, "HOME", str(self.home)), \
-                    patch.object(bridge, "USAGE_DB", str(self.home / (str(code) + ".db"))), \
+                    patch.object(essai, "isolate"), patch.dict(essai.os.environ), \
+                    patch.object(settings, "HOME", str(self.home)), \
+                    patch.object(store, "USAGE_DB", str(self.home / (str(code) + ".db"))), \
                     patch.object(routing, "preflight", return_value="ready"), \
                     patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
-                    patch.object(bridge, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
+                    patch.object(engine, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.defect(self.home, light), code)
             result = json.loads(essai.paths(self.home, "2", "defaut")[2].read_text(encoding="utf-8"))
             self.assertEqual((result["detecte"], result["controle"]["visibles"], result["controle"]["caches"]),
@@ -122,7 +137,6 @@ class RealTrial(unittest.TestCase):
             self.assertIs(result["leger"], light)  # Observed on the call, not copied from the request.
 
     def test_cut_review_resumes_without_asking_for_the_code_again(self):
-        from src import agent_orchestrator as bridge
         base, driver = self.home / "u.db", self.home / "driver.py"
         # The providers are local Python programs. The first review never answers.
         essai.write(driver, f'''import json, sys
@@ -130,8 +144,8 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path[:0] = [{str(essai.SOURCE)!r}, {str(essai.SOURCE / "tests")!r}]
 from test_routing import NO_CREDITS
-from src import agent_orchestrator as b, cli, controller, routing
-b.HOME, b.USAGE_DB = {str(self.home)!r}, {str(base)!r}
+from src import cli, engine, routing, settings, store, validation
+settings.HOME, store.USAGE_DB = {str(self.home)!r}, {str(base)!r}
 cut = Path({str(self.home / "cut")!r})
 
 
@@ -140,21 +154,21 @@ def provider(agent, prompt, mode, *_):
         code = "from pathlib import Path\\nfor n, t in " + repr({SOLUTIONS!r}) + ".items():\\n    if Path(n).exists(): Path(n).write_text(t, encoding='utf-8')\\n"
         code += "print(" + repr(json.dumps(dict(type="result", subtype="success", session_id="s", result="ok"))) + ")"
     elif not cut.exists():
-        code = "import time; from pathlib import Path; Path(" + repr(str(cut)) + ").touch(); time.sleep(30)"
+        code = "import time; from pathlib import Path; Path(" + repr(str(cut)) + ").touch(); time.sleep(10)"
     else:
         text = json.dumps(dict(tree=json.loads(prompt.split(chr(10), 1)[1])["tree"], status="PASS", findings="",
-                               evidence={{a: "duree.py checked for " + a for a in controller.AUDIT_AREAS}}))
+                               evidence={{a: "duree.py checked for " + a for a in validation.AUDIT_AREAS}}))
         code = "print(" + repr(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=text)))) + ")"
         code += ";print(" + repr(json.dumps(dict(type="turn.completed"))) + ")"
     return [sys.executable, "-c", code, "--", prompt]
 
 
-with patch.object(b, "cli_command", side_effect=provider), patch.object(routing, "preflight", return_value="ready"), \\
+with patch.object(engine, "cli_command", side_effect=provider), patch.object(routing, "preflight", return_value="ready"), \\
         patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())):
     sys.exit(cli.main(sys.argv[1:]))
 ''')
         with patch.object(essai, "CLI", ("-B", str(driver))), patch.object(essai, "CUT_AFTER", 3), \
-                patch.object(bridge, "USAGE_DB", str(base)), contextlib.redirect_stdout(io.StringIO()) as out:
+                patch.object(store, "USAGE_DB", str(base)), contextlib.redirect_stdout(io.StringIO()) as out:
             entry = essai.run_orchestrator(self.home, "3", {}, cut=True)
         log = essai.paths(self.home, "3", "orchestrator")[2].with_suffix(".log").read_text(encoding="utf-8")
         self.assertTrue((self.home / "cut").exists(), log)
@@ -164,11 +178,27 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
         self.assertIn("COUPURE", out.getvalue())
         self.assertTrue(essai.judge(self.home, "3", "orchestrator")["caches"])
 
+    def test_the_resume_waits_for_the_agent_that_a_cut_left(self):
+        with tempfile.TemporaryDirectory() as repo:
+            process.git(repo, "init", "-q")
+            released, holding = threading.Event(), threading.Event()
+
+            def agent():
+                with workspace.developer_lock(repo):
+                    holding.set()
+                    time.sleep(1)
+                    released.set()
+            worker = threading.Thread(target=agent)
+            worker.start()
+            holding.wait()
+            essai.wait_for_agent(repo)
+            self.assertTrue(released.is_set())
+            worker.join()
+
     def direct(self, mode, answers, light=False):
         """Run one strategy with scripted providers. Return its entry and the launched commands."""
         from test_routing import NO_CREDITS
-        from src import agent_orchestrator as bridge, routing
-        launched, local = [], bridge.run_local
+        launched, local = [], process.run_local
 
         def provider(argv, cwd, *args, observe=None, **kwargs):
             if argv[0] != "cli":
@@ -177,11 +207,12 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
             output = "\n".join(map(json.dumps, answers.pop(0)(Path(cwd), argv[-1]))) + "\n"
             observe(output.encode())
             return 0, output, ""
-        with patch.object(bridge, "USAGE_DB", str(self.home / "u.db")), patch.object(bridge, "agent_binary", return_value="cli"), \
-                patch.object(routing, "preflight", return_value="ready"), patch.object(bridge, "MAX_SESSION_AGENT_CALLS", 6), \
+        with patch.object(store, "USAGE_DB", str(self.home / "u.db")), patch.object(settings, "agent_binary", return_value="cli"), \
+                patch.object(engine, "sandbox_starts", return_value=None), \
+                patch.object(routing, "preflight", return_value="ready"), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6), \
                 patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
-                patch.object(bridge, "run_local", side_effect=provider), patch.dict(essai.os.environ):
-            return essai.run_direct(self.home, "3", mode, bridge, light), launched
+                patch.object(process, "run_local", side_effect=provider), patch.dict(essai.os.environ):
+            return essai.run_direct(self.home, "3", mode, light), launched
 
     @staticmethod
     def writer(**files):
@@ -195,10 +226,9 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
     @staticmethod
     def reviewer(issue=""):
         def answer(repo, prompt):
-            from src import controller
             tree = json.loads(prompt.split("\n", 1)[1])["tree"]
             text = json.dumps(dict(tree=tree, status="FAIL" if issue else "PASS", findings=issue,
-                                   evidence={area: "duree.py checked for " + area for area in controller.AUDIT_AREAS}))
+                                   evidence={area: "duree.py checked for " + area for area in validation.AUDIT_AREAS}))
             return [dict(type="item.completed", item=dict(type="agent_message", text=text)),
                     dict(type="turn.completed", usage=dict(input_tokens=9, cached_input_tokens=5, output_tokens=1))]
         return answer
@@ -290,6 +320,15 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
         with contextlib.redirect_stdout(io.StringIO()) as out:
             essai.summary(self.home)
         self.assertIn("| 112 | 0 |", out.getvalue())
+
+    def test_a_missing_counter_makes_the_total_a_lower_bound(self):
+        path = essai.paths(self.home, "1", "claude")[2]
+        call = dict(agent="claude", input_tokens=5, output_tokens=7, cached_input_tokens=100, cache_write_tokens=0)
+        essai.write(path, json.dumps(dict(fini=True, secondes=1, controle=dict(caches=True, hors_perimetre=[]),
+            calls=[call, dict(call, output_tokens=None)])))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            essai.summary(self.home)
+        self.assertIn("| >= 112 (1/2) | 0 |", out.getvalue())
 
 
 if __name__ == "__main__":

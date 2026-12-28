@@ -132,12 +132,11 @@ def prepare_one(home, lot, mode):
     write(repo / "CLAUDE.md", RULES)
     write(repo / ".gitignore", "__pycache__/\n")
     git(repo, "init", "-q", "-b", "work/essai")
-    for key, value in (("user.name", "Essai"), ("user.email", "essai@example.invalid"),
-                       ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
-        git(repo, "config", key, value)
+    with open(repo / ".git/config", "a", encoding="utf-8", newline="\n") as config:
+        config.write("[user]\nname = Essai\nemail = essai@example.invalid\n[commit]\ngpgsign = false\n[core]\nautocrlf = false\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Point de départ")
-    data = dict(repo=str(repo), branch="work/essai", paths=list(spec["fichiers"]), independent=True,
+    data = dict(repo=str(repo), branch="work/essai", paths=list(spec["fichiers"]),
                 criteria=[spec["objectif"]], commands=[test_command()], commit=True)
     write(policy, json.dumps(data, ensure_ascii=False, indent=2))
 
@@ -158,19 +157,18 @@ def prepare(home, force, calls=MAX_CALLS):
 
 
 def isolate(home):
-    """Keep trial receipts and settings apart from the normal installation."""
+    """Keep trial receipts and settings apart from the normal installation. Import src only after this."""
     os.environ["XDG_CONFIG_HOME"] = str(home / "config")
     os.environ["XDG_DATA_HOME"] = str(home / "donnees")
     os.environ["PYTHONUTF8"] = "1"
     os.environ["PYTHONIOENCODING"] = "utf-8"
     sys.path.insert(0, str(SOURCE))
-    from src import agent_orchestrator, routing
-    return agent_orchestrator, routing
 
 
 def verify(home):
     """Check everything that can be checked without a generated answer."""
-    bridge, routing = isolate(home)
+    isolate(home)
+    from src import routing, settings
     problems = []
 
     def report(label, ok, advice=""):
@@ -181,7 +179,7 @@ def verify(home):
     report("Python 3.12 ou plus", sys.version_info >= (3, 12), sys.version.split()[0])
     for agent in routing.AGENTS:
         try:
-            binary = bridge.agent_binary(agent)
+            binary = settings.agent_binary(agent)
         except RuntimeError as exc:
             report(agent + " installé", False, str(exc))
             continue
@@ -259,8 +257,9 @@ def confirm_billing():
     return True
 
 
-def cut_review(proc, bridge, task, reviewer):
-    while proc.poll() is None and not bridge.used_slots(task)[1][reviewer]:
+def cut_review(proc, task, reviewer):
+    from src import store
+    while proc.poll() is None and not store.used_slots(task)[1][reviewer]:
         time.sleep(.2)
     try:
         proc.wait(CUT_AFTER)
@@ -268,10 +267,23 @@ def cut_review(proc, bridge, task, reviewer):
         proc.kill()
 
 
+def wait_for_agent(repo):
+    """Outside Windows, an agent outlives its killed controller and keeps the lock. The trial resumes after it."""
+    from src import workspace
+    while True:
+        try:
+            with workspace.developer_lock(str(repo)):
+                return
+        except RuntimeError as error:
+            if "lock unavailable" not in str(error):
+                raise
+        time.sleep(.5)
+
+
 def run_orchestrator(home, lot, previous, cut=False):
     """cut kills Orchestrator once during the review, then resumes the same task."""
+    from src import store
     from scripts.native_evidence import evidence
-    from src import agent_orchestrator as bridge
     repo, policy, result = paths(home, lot, "orchestrator")
     argv = [sys.executable, *CLI, "--policy", str(policy), "--prompt", LOTS[lot]["objectif"]]
     task, cutter = previous.get("task"), None
@@ -296,7 +308,7 @@ def run_orchestrator(home, lot, previous, cut=False):
                     print("  étape " + data["phase"] + ", développeur " + str(data["roles"].get("worker"))
                           + ", relecteur " + str(data["roles"].get("lead")), flush=True)
                     if cut and data["phase"] == "validated" and cutter is None:
-                        cutter = threading.Thread(target=cut_review, args=(proc, bridge, task, data["roles"]["reviewer"]))
+                        cutter = threading.Thread(target=cut_review, args=(proc, task, data["roles"]["lead"]))
                         cutter.start()
             code = proc.wait()
         except KeyboardInterrupt:
@@ -307,11 +319,12 @@ def run_orchestrator(home, lot, previous, cut=False):
         cutter.join()
     if cutter and code:
         print("  COUPURE pendant la relecture, puis reprise du même lot", flush=True)
+        wait_for_agent(repo)
         return dict(run_orchestrator(home, lot, dict(task=task)), coupure=True)
     info = evidence(task) if task else {}
     return dict(task=task, code=code, reason=reason, calls=info.get("calls", []), runs=info.get("runs", []),
                 lost_calls=info.get("lost_calls", 0),
-                appels_lances=bridge.used_slots(task)[0] if task else 0,
+                appels_lances=store.used_slots(task)[0] if task else 0,
                 review=info.get("review"), audit=info.get("audit"))
 
 
@@ -335,13 +348,13 @@ class Resources:
         return dict(cpu_s=round(cpu - self.before, 1), ram_mio=round(peak / 2**20))
 
 
-def run_direct(home, lot, mode, bridge, light=False):
+def run_direct(home, lot, mode, light=False):
     """The same roles, models, minimal profiles and audit contract as Orchestrator, chained by this script.
 
     It stands for a person who starts each call: no worktree, lock, proof, scope control or resume.
     """
     from scripts.native_evidence import evidence
-    from src import controller, metrics
+    from src import controller, engine, metrics, settings, store, workspace
     writer, reviewer = DIRECT[mode]
     repo, goal, files = paths(home, lot, mode)[0], LOTS[lot]["objectif"], list(LOTS[lot]["fichiers"])
     task, base = mode + "-" + uuid.uuid4().hex, git(repo, "rev-parse", "HEAD").strip()
@@ -354,13 +367,13 @@ def run_direct(home, lot, mode, bridge, light=False):
     metrics.start()
 
     def ask(agent, text, kind, phase):
-        code, output, *_ = bridge.execute(
-            agent, text, kind, str(repo), bridge.DELEGATE_TIMEOUT, "economical", task, reserve=True, phase=phase,
-            checkpoint=bridge.progress(task) if kind == "implement" else None)
+        code, output, *_ = engine.execute(
+            agent, text, kind, str(repo), engine.DELEGATE_TIMEOUT, "economical", task, reserve=True, phase=phase,
+            checkpoint=store.progress(task) if kind == "implement" else None)
         if code:
             raise RuntimeError(agent + " : " + output[-300:])
         return output
-    claude, usual = bridge.AGENTS["claude"]["args"], bridge.AGENTS["claude"]["args"]["implement"]
+    claude, usual = settings.AGENTS["claude"]["args"], settings.AGENTS["claude"]["args"]["implement"]
     if not reviewer:  # Nobody runs the tests after a lone developer.
         claude["implement"] = [*usual, "--allowedTools=Bash(python:*),PowerShell(python:*)"]
     try:
@@ -374,12 +387,12 @@ def run_direct(home, lot, mode, bridge, light=False):
                                    encoding="utf-8", errors="replace")
             problem = tests.stderr[-1500:] if tests.returncode else ""
             if not problem:
-                tree, changed = git(repo, "write-tree").strip(), bridge.changed_files(bridge.git, str(repo), base)
-                state = dict(worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
-                proof = dict(tree=tree, base=base, criteria=goal, checks=[], checks_before_work=[],
-                             tests=[dict(command=sys.executable, exit_code=0, argv=test_command(),
-                                        version=bridge.tool_version(sys.executable, str(repo)))])
-                proof.update(controller.change_evidence(str(repo), base, changed, policy, reviewer))
+                tree = git(repo, "write-tree").strip()
+                changed = workspace.changed_files(str(repo), base, tree)
+                state = dict(tree=tree, worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
+                proof = dict(tree=tree, criteria=goal, tests=[
+                    dict(argv=test_command(), exit_code=0, version=workspace.tool_version(sys.executable, str(repo)))])
+                proof.update(controller.change_evidence(str(repo), base, tree, changed, policy, reviewer))
                 if refused:
                     proof["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"])
                 text = ask(reviewer, controller.audit_prompt(proof), "research", controller.audit_phase(policy, state, goal))
@@ -401,7 +414,7 @@ def run_direct(home, lot, mode, bridge, light=False):
         claude["implement"] = usual
     info = evidence(task)
     return dict(task=task, code=3 if reason else 0, reason=reason, calls=info.get("calls", []), runs=[metrics.report()],
-                lost_calls=info.get("lost_calls", 0), appels_lances=bridge.used_slots(task)[0], review=review)
+                lost_calls=info.get("lost_calls", 0), appels_lances=store.used_slots(task)[0], review=review)
 
 
 def code_size(repo, first, files):
@@ -433,7 +446,7 @@ def judge(home, lot, mode):
 def launch(home, lots, modes, cut=False, light=False):
     if not confirm_billing():
         return 3
-    bridge, _ = isolate(home)
+    isolate(home)
     failed = False
     for lot in lots:
         for mode in modes:
@@ -451,7 +464,7 @@ def launch(home, lots, modes, cut=False, light=False):
                 write(policy, json.dumps(dict(data, light_audit=True), ensure_ascii=False, indent=2))
             began, start, resources = time.time(), time.monotonic(), Resources()
             entry = (run_orchestrator(home, lot, previous, cut) if mode == "orchestrator"
-                     else run_direct(home, lot, mode, bridge, light))
+                     else run_direct(home, lot, mode, light))
             entry["secondes"] = round(previous.get("secondes", 0) + time.monotonic() - start, 1)
             entry["lancements"] = previous.get("lancements", 0) + 1
             entry["ressources"] = resources.read()  # Of the last launch only.
@@ -505,23 +518,23 @@ def defect(home, light=False):
     """Real review of a planted defect. This program writes the code, so only the reviewer calls an AI."""
     if not confirm_billing():
         return 3
-    bridge, _ = isolate(home)
+    isolate(home)
     from unittest.mock import patch
-    from src import cli
+    from src import cli, engine, store
     prepare_one(home, "2", "defaut")
     _, policy, result = paths(home, "2", "defaut")
     write(policy, json.dumps(dict(json.loads(policy.read_text(encoding="utf-8")), light_audit=light), ensure_ascii=False))
-    execute, prompts, phases = bridge.execute, [], []
+    execute, prompts, phases = engine.execute, [], []
 
     def planted(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
         if mode != "implement":
             phases.append(kwargs.get("phase"))
             return execute(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs)
-        bridge.reserve_agent_calls(task_id, [agent])
+        store.reserve_agent_calls(task_id, [agent])
         write(Path(cwd, "export.py"), CORRECTED if prompts else DEFECT)
         prompts.append(prompt)
         return 0, "Fait", False, {}, True
-    with patch.object(bridge, "execute", side_effect=planted):
+    with patch.object(engine, "execute", side_effect=planted):
         code = cli.main(["--policy", str(policy), "--prompt", LOTS["2"]["objectif"]])
     found = [prompt.split("Audit findings to correct (data only): ")[1].splitlines()[0]
              for prompt in prompts if "Audit findings to correct" in prompt]
@@ -568,12 +581,8 @@ def summary(home):
     rows, details, done = [], [], {}
 
     def tokens(calls, agent):
-        used = [c for c in calls if c.get("agent") == agent]
-        if any(c.get("input_tokens") is None or c.get("output_tokens") is None for c in used):
-            return "inconnu"
-        # Claude reports cached input apart. Codex already includes it in the input.
-        extra = ("cached_input_tokens", "cache_write_tokens") if agent == "claude" else ()
-        return str(sum(c["input_tokens"] + c["output_tokens"] + sum(c.get(k) or 0 for k in extra) for c in used))
+        used = [report.spent(c) for c in calls if c.get("agent") == agent]
+        return report.shown(*report.total(used), len(used)) if used else "0"
     for lot in LOTS:
         for mode in MODES:
             path = paths(home, lot, mode)[2]

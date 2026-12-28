@@ -8,16 +8,27 @@ MCP bridge also supports configured providers.
 
 | Owner | Shared responsibility |
 |---|---|
-| agent_orchestrator.load_config / cli_command / execute | Provider configuration, native command, one JSON decode, reported usage, session receipt |
-| agent_orchestrator.run_local | Bounded stdout/stderr, cancellation and process cleanup, used for providers, Git and tests. On Windows, windows_job ties each command to a job object that dies with the engine |
-| agent_orchestrator.reserve_agent_calls / progress | Atomic budget, task state and resume in the existing SQLite database |
-| agent_orchestrator.developer_lock / snapshot / finish_task | One writer per Git repository, worktree/base/scope checks, exact-tree integration |
+| settings | Provider configuration, native arguments, limits and the trusted policy |
+| process | Bounded stdout/stderr, cancellation and process cleanup, used for providers, Git and tests. On Windows, windows_job ties each command to a job object that dies with the engine |
+| store | Atomic budget, task state, call journal and resume in one private SQLite database |
+| cli_events | One decode of the native events: answer, usage, session, limits |
+| workspace | One writer per Git repository, worktree/base/scope checks, saved proof, exact-tree integration |
+| engine | One provider call, then one development with its local checks: open the lot, call the developer, judge the call, run the checks |
+| pipeline | Optional: write the next independent lot during the review of the current one |
 | validation.context / freeze / run | Applicable rules, local location of a request, policy checks and deterministic project commands |
 | capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
 | metrics | Own time of each local operation, CPU and memory of the engine and its commands, activity seen in Claude events. Names and numbers only, one row per run in the same database |
-| routing | Subscription preflight, observed availability, role selection between batches |
+| quota_sources / quota_state | Reading of the subscription windows, and what they still allow |
+| routing | Subscription preflight, observed availability, one choice of the writer and the reviewer |
 | controller | Plan when needed, worker, checks, seven-area audit, corrections and authorized publication |
 | cli / Orchestrator.ps1 | Host configuration, prompt, resume, status and installation relay |
+| agent_orchestrator | The stdio MCP server: tools, reports and protocol errors |
+
+Each module imports only those that come before it in this order: settings, process,
+store / cli_events / workspace, quota_*, routing, validation, engine, pipeline, controller,
+cli / agent_orchestrator. There is no import cycle. A decision has one owner:
+`validation.audit_passed` for an approval, `routing.choose` for the roles,
+`store.reserve_agent_calls` for the budget, `workspace.require_proof` for a saved validation.
 
 For each lot the controller fixes scope, criteria and checks before the worker.
 A task on at most three known files with explicit criteria, a pair of available
@@ -25,8 +36,21 @@ providers, a single batch and no publication can combine planning and
 implementation. The files are named exactly or located by Git from the request. Other tasks keep
 a separate plan. The reviewer must inspect the exact validated tree. The same
 budget covers retries and review. A failed or unsupported audit cannot authorize
-integration. Required independence blocks rescue self-review. An inline lot also requires
-an independent reviewer if the pair becomes unavailable after development.
+integration. A provider that wrote any part of the delivery, in this batch or an earlier
+one, can never approve it, and no option lifts this rule. When the other provider is
+unavailable the validated work waits.
+
+With `pipeline`, the developer of the first lot writes the second one in its own
+worktree and its own state while the other provider reviews the first. The number of calls is
+the same. Once the first lot is approved and committed, the second is merged on that
+commit by Git, then checked and reviewed as part of the whole tree. A conflict, a path
+outside the lot or a worktree changed meanwhile stops the merge and keeps the work.
+
+A task has one controller at a time: it holds a small file beside the usage database until it ends, and a
+second one is refused at once. The next lot starts only on the commit that was approved.
+Outside Windows, an agent that outlives a killed controller still holds the repository lock:
+a resume is refused until it ends or is stopped.
+On Windows it ends with its controller.
 
 The MCP tools call the same execution, budget and worktree functions. They return
 results to their host, which owns the review. The autonomous controller enforces
@@ -40,9 +64,7 @@ context cache needs invalidation. Within one preparation, ancestor directories a
 resolved rule files are visited once.
 
 The process registry, cancellation events and engine configuration remain module
-state. Runtime imports between the bridge and routing/validation remain a coupling.
-The main file still owns multiple responsibilities. Splitting it alone would not
-remove that coupling. No complete architectural separation is claimed for #14.
+state, behind locks where two calls can run together.
 
 A worktree separates ordinary edits and is not an OS sandbox. The configured
 executables, hooks and validation commands must be trusted. The engine starts no

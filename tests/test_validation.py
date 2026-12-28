@@ -50,6 +50,7 @@ class ValidationTests(unittest.TestCase):
     def test_preflight_order_and_cache(self):
         with tempfile.TemporaryDirectory() as repo:
             path = v.Path(repo)
+            v.process.git(repo, "init", "-q")
             (path / "AGENTS.md").write_bytes(b"exact\r\nrule")
             build = ("import pathlib; p=pathlib.Path('graphify-out'); p.mkdir(exist_ok=True);"
                      " (p/'graph.json').write_text('{           \"nodes\":[1]}')")
@@ -57,7 +58,7 @@ class ValidationTests(unittest.TestCase):
                       dict(name="Graphify", stage="before", needs=["env"], argv=[sys.executable, "-c", build])]
             results, key = v.preflight(repo, checks, "sha")
             self.assertTrue(v.passed(results), results)
-            self.assertIn("exact\r\nrule", v.context(repo, "{}", "sha"))
+            self.assertIn("exact\r\nrule", v.context(repo, {}))
             results, _ = v.preflight(repo, checks, "sha", key)
             self.assertTrue(results[-1]["reused"])
             checks[0]["argv"] = ["missing-in-test"]

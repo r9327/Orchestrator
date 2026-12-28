@@ -10,12 +10,11 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import controller as c
-from src import capabilities, cli, routing, validation
+from src import (
+    agent_orchestrator as bridge, capabilities, cli, controller as c, engine, process, routing, settings, store, validation, workspace)
 import test_controller
 
-b = c.bridge
-REAL_EXECUTE = b.execute
+REAL_EXECUTE = engine.execute
 
 
 class Repository(unittest.TestCase):
@@ -27,7 +26,7 @@ class Repository(unittest.TestCase):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
 
     def used(self, task="ticket"):
-        return b.session_budget_line(task).split(": ")[1]
+        return bridge.session_budget_line(task).split(": ")[1]
 
 
 class LaunchBudget(Repository):
@@ -36,20 +35,20 @@ class LaunchBudget(Repository):
     def setUp(self):
         super().setUp()
         self.gate = {"codex": "ready", "claude": "ready"}
-        for name, value in (("cli_command", lambda agent, *a: [sys.executable, "-c", "print('ok')", "--", agent]),
-                            ("available_agents", lambda: b.AGENTS)):
-            self.enterContext(patch.object(b, name, side_effect=value))
+        self.enterContext(patch.object(engine, "cli_command", side_effect=lambda agent, *a: [
+            sys.executable, "-c", "print('ok')", "--", agent]))
+        self.enterContext(patch.object(settings, "available_agents", side_effect=lambda: settings.AGENTS))
         self.enterContext(patch.object(routing, "check", side_effect=lambda agent, *a, **k: (self.gate[agent], None)))
-        self.enterContext(patch.object(b, "execute", REAL_EXECUTE))
+        self.enterContext(patch.object(engine, "execute", REAL_EXECUTE))
         self.args = dict(task="look", cwd=self.repo, task_id="ticket", session_id="chat")
 
     def consult(self, **extra):
-        return b.consult(dict(self.args, agents=["codex", "claude"]), **extra)["content"][0]["text"]
+        return bridge.consult(dict(self.args, agents=["codex", "claude"]), **extra)["content"][0]["text"]
 
     def test_consultation_starts_the_model_that_was_admitted(self):
         offers = iter([("first", "")] * 2 + [("other", "")] * 2)
         with patch.object(routing, "usable", side_effect=lambda *a: next(offers)), \
-                patch.object(b, "cli_command", side_effect=lambda agent, *a: [sys.executable, "-c", "print()"]) as command:
+                patch.object(engine, "cli_command", side_effect=lambda agent, *a: [sys.executable, "-c", "print()"]) as command:
             self.consult()
         self.assertEqual([call.args[4] for call in command.call_args_list], [("first", "")] * 2)
         self.assertIn("2/4", self.used())
@@ -61,15 +60,15 @@ class LaunchBudget(Repository):
             if mode == "implement":
                 args["acceptance_commands"] = self.policy["commands"]
             for _ in range(5):
-                text = b.call_tool("delegate_agent", args)["content"][0]["text"]
+                text = bridge.call_tool("delegate_agent", args)["content"][0]["text"]
                 self.assertIn("quota", text)
         self.gate["codex"] = "ready"
         self.sync(capabilities={"codex": {"tool:absent-tool": {"required": True}}})
-        text = b.call_tool("delegate_agent", dict(args, task_id="other"))["content"][0]["text"]
-        with b.open_db() as db:
+        text = bridge.call_tool("delegate_agent", dict(args, task_id="other"))["content"][0]["text"]
+        with store.open_db() as db:
             self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name='agent_calls'").fetchall(), [])
         self.assertIn("tool:absent-tool", text)
-        self.assertEqual(b.progress("other")["phase"], "quota_wait")
+        self.assertEqual(store.progress("other")["phase"], "quota_wait")
         self.assertIn("0/4", self.used())
 
     def test_group_reserves_only_ready_agents_and_stays_atomic(self):
@@ -77,15 +76,15 @@ class LaunchBudget(Repository):
         self.assertIn("codex — not started", self.consult())
         self.assertEqual(self.used(), "1/4 calls used; 1/3 distinct peer agents.")
         self.gate["codex"] = "ready"
-        b.reserve_agent_calls("ticket", ["claude", "claude"])
-        with patch.object(b, "run_local") as run, self.assertRaisesRegex(ValueError, "used 3/4"):
+        store.reserve_agent_calls("ticket", ["claude", "claude"])
+        with patch.object(process, "run_local") as run, self.assertRaisesRegex(ValueError, "used 3/4"):
             self.consult()
         run.assert_not_called()
         self.assertIn("3/4", self.used())
 
     def test_required_capability_is_checked_at_every_launch(self):
         self.sync(capabilities={"codex": {"tool:absent-tool": {"required": True}}})
-        text = b.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))["content"][0]["text"]
+        text = bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))["content"][0]["text"]
         self.assertIn("tool:absent-tool", text)
         self.assertIn("claude", self.consult())
         self.assertEqual(self.used(), "1/4 calls used; 1/3 distinct peer agents.")
@@ -97,20 +96,20 @@ class LaunchBudget(Repository):
         self.assertIn("0/4", self.used())
 
     def test_failed_start_is_returned_but_a_started_call_is_not(self):
-        with patch.object(b, "launch", side_effect=FileNotFoundError("codex")):
+        with patch.object(process, "launch", side_effect=FileNotFoundError("codex")):
             with self.assertRaises(OSError):
-                b.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
+                bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
             self.consult()
         self.assertEqual(self.used(), "0/4 calls used; 0/3 distinct peer agents.")
-        with patch.object(b, "cli_command", return_value=[sys.executable, "-c", "raise SystemExit(1)"]):
-            b.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
+        with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", "raise SystemExit(1)"]):
+            bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
         self.assertIn("1/4", self.used())
 
     def test_concurrent_calls_never_exceed_the_limit(self):
         refused = []
         def call():
             try:
-                b.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
+                bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
             except ValueError:
                 refused.append(1)
         threads = [threading.Thread(target=call) for _ in range(7)]
@@ -120,10 +119,10 @@ class LaunchBudget(Repository):
         self.assertEqual((len(refused), self.used()[:3]), (3, "4/4"))
 
     def test_budget_of_an_older_record_is_kept(self):
-        b.reserve_agent_calls("ticket", ["codex"])
-        with b.open_db() as db, db:
+        store.reserve_agent_calls("ticket", ["codex"])
+        with store.open_db() as db, db:
             db.execute("UPDATE task_agent_budgets SET agents_json='[\"claude\", \"codex\"]', calls_reserved=2")
-        b.reserve_agent_calls("ticket", ["codex"])
+        store.reserve_agent_calls("ticket", ["codex"])
         self.assertEqual(self.used(), "3/4 calls used; 2/3 distinct peer agents.")
 
 
@@ -179,8 +178,8 @@ class Graph(Repository):
 
     def commit(self, name, text):
         Path(self.repo, name).write_text(text)
-        b.git(self.repo, "add", name)
-        self.tree = b.git(self.repo, "write-tree").strip()
+        process.git(self.repo, "add", name)
+        self.tree = process.git(self.repo, "write-tree").strip()
 
     def check(self, write="True", **extra):
         code = ("import json, pathlib; open(%r, 'a').write('x'); g = pathlib.Path('graphify-out/graph.json')\n"
@@ -225,12 +224,12 @@ class Graph(Repository):
     def test_refresh_after_an_edit_skips_unrelated_changes(self):
         check = self.check(paths=["src/*"])
         _, key, _ = self.build(check)
-        b.progress("ticket", graph_key=key)
+        store.progress("ticket", graph_key=key)
         for name, runs in (("notes.txt", 1), ("src/a.py", 2)):
             start = self.tree
             self.commit(name, "edited")
             report = []
-            passed, _ = b.supplemental_checks(self.repo, self.tree, start, "ticket", [check], report, [name],
+            passed, _ = engine.supplemental_checks(self.repo, self.tree, start, "ticket", [check], report, [name],
                                               dict(refresh_graph=True), False, None, None)
             self.assertEqual((passed, len(self.log.read_text())), (True, runs))
 
@@ -252,8 +251,8 @@ class OutsideProof(Repository):
         (self.folder / "input").write_text("one")
         self.sync(commands=[[sys.executable, "-B", str(self.script), str(self.folder)]])
         Path(self.repo, ".gitignore").write_text("cache/\n")
-        b.git(self.repo, "add", ".")
-        b.git(self.repo, "commit", "-m", "ignore")
+        process.git(self.repo, "add", ".")
+        process.git(self.repo, "commit", "-m", "ignore")
 
     def stop(self, where):
         """Interrupt the run just before the review or just before the integration."""
@@ -271,7 +270,7 @@ class OutsideProof(Repository):
 
     def test_changed_input_reruns_tests_and_keeps_the_audit(self):
         self.stop("deliver")
-        worktree = Path(b.progress("ticket")["worktree"])
+        worktree = Path(store.progress("ticket")["worktree"])
         def ignored():
             (worktree / "cache").mkdir()
             (worktree / "cache/lib").write_text("new")
@@ -284,28 +283,28 @@ class OutsideProof(Repository):
                 change()
                 self.stop("deliver")
                 self.assertEqual((self.calls, self.runs()), (calls, number))
-            self.assertTrue(c.audit_passed(b.progress("ticket")))
+            self.assertTrue(validation.audit_passed(store.progress("ticket")))
             self.assertEqual(self.go()["audit"]["status"], "PASS")
         self.assertEqual(self.calls, calls)
 
     def test_reusable_receipt_depends_on_outside_folders(self):
         def key():
             policy = os.environ["ORCHESTRATOR_POLICY"]
-            return b.validation_key(self.repo, self.repo, self.base, "tree", policy, "x", None, 1,
-                                    b.environment_key(policy), b.outside_key(self.repo, policy))
+            return workspace.validation_key(self.repo, self.repo, self.base, "tree", policy, "x", None, 1,
+                                    workspace.environment_key(policy), workspace.outside_key(self.repo, policy))
         before = key()
         self.assertEqual(before, key())
         (self.folder / "input").write_text("two")
         self.assertNotEqual(before, key())
-        with patch.object(b, "MAX_OUTSIDE_FILES", 0):
+        with patch.object(workspace, "MAX_OUTSIDE_FILES", 0):
             self.assertIsNone(key())
 
     def test_restored_input_is_accepted_again(self):
         self.stop("deliver")
         target = self.folder / "input"
         target.write_text("two")
-        with self.assertRaises(b.StaleProof):
-            b.require_proof(b.progress("ticket"), os.environ["ORCHESTRATOR_POLICY"])
+        with self.assertRaises(workspace.StaleProof):
+            workspace.require_proof(store.progress("ticket"), os.environ["ORCHESTRATOR_POLICY"])
         target.write_text("one")
         self.go()
         self.assertEqual(self.runs(), 1)
@@ -313,15 +312,15 @@ class OutsideProof(Repository):
     def test_broken_dependency_voids_the_audit(self):
         self.stop("deliver")
         self.script.write_text("raise SystemExit(1)")
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 3), self.assertRaises(c.Blocked):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 3), self.assertRaises(c.Blocked):
             self.go()
-        self.assertFalse(c.audit_passed(b.progress("ticket")))
-        self.assertEqual(b.git(self.repo, "log", "-1", "--format=%s").strip(), "ignore")
+        self.assertFalse(validation.audit_passed(store.progress("ticket")))
+        self.assertEqual(process.git(self.repo, "log", "-1", "--format=%s").strip(), "ignore")
 
     def test_unprovable_volume_is_tested_once_per_run(self):
-        with patch.object(b, "MAX_OUTSIDE_FILES", 0):
+        with patch.object(workspace, "MAX_OUTSIDE_FILES", 0):
             self.stop("deliver")
-            self.assertIsNone(b.progress("ticket")["outside"])
+            self.assertIsNone(store.progress("ticket")["outside"])
             self.go()
         self.assertEqual(self.runs(), 2)
 
@@ -330,9 +329,9 @@ class OutsideProof(Repository):
         packages.mkdir(parents=True)
         binary = Path(self.repo).parent / "venv/Scripts/python"
         (packages / "RECORD").write_text("a")
-        before = b.python_packages(binary)
+        before = workspace.python_packages(binary)
         (packages / "RECORD").write_text("ab")
-        self.assertNotEqual(before, b.python_packages(binary))
+        self.assertNotEqual(before, workspace.python_packages(binary))
 
 
 class Capabilities(Repository):
@@ -342,14 +341,14 @@ class Capabilities(Repository):
         super().setUp()
         self.agents = []
         self.present = {"tool": True}
-        execute = b.execute.side_effect
+        execute = engine.execute.side_effect
         def record(agent, prompt, mode, cwd, *args, **kwargs):
             self.agents.append((agent, "audit" if "technical audit" in prompt else mode))
             result = execute(agent, prompt, mode, cwd, *args, **kwargs)
             self.after(agent, mode)
             return result
         self.after = lambda agent, mode: None
-        self.enterContext(patch.object(b, "execute", side_effect=record))
+        self.enterContext(patch.object(engine, "execute", side_effect=record))
         which = capabilities.shutil.which
         self.enterContext(patch.object(capabilities.shutil, "which", side_effect=lambda name, *a, **k: (
             "/tool" if self.present["tool"] else None) if name == "lot2-tool" else which(name, *a, **k)))
@@ -360,20 +359,21 @@ class Capabilities(Repository):
     def test_agent_without_the_capability_gets_no_role(self):
         self.present["tool"] = False
         self.need("codex")
-        self.assertEqual(self.go()["delivery"], "COMMITTED")
-        self.assertEqual({agent for agent, _ in self.agents}, {"claude"})
+        with self.assertRaisesRegex(c.Blocked, "codex tool:lot2-tool"):
+            self.go()
+        self.assertEqual(self.agents, [])
 
     def test_configured_name_is_not_enough(self):
         Path(self.repo, ".mcp.json").write_text('{"mcpServers": {"reader": {"command": "x"}}}')
-        b.git(self.repo, "add", ".")
-        b.git(self.repo, "commit", "-m", "configure")
-        self.need("claude", "mcp:reader", independent=True)
+        process.git(self.repo, "add", ".")
+        process.git(self.repo, "commit", "-m", "configure")
+        self.need("claude", "mcp:reader")
         with self.assertRaisesRegex(c.Blocked, "claude mcp:reader"):
             self.go()
         self.assertEqual(self.agents, [])
 
-    def test_loss_before_the_audit_blocks_an_independent_lot_then_resumes(self):
-        self.need("codex", independent=True)
+    def test_loss_before_the_audit_keeps_the_lot_then_resumes(self):
+        self.need("codex")
         self.after = lambda agent, mode: self.present.update(tool=mode != "implement")
         with self.assertRaisesRegex(c.Blocked, "Independent review required; .*codex tool:lot2-tool"):
             self.go()
@@ -387,7 +387,7 @@ class Audit(Repository):
     """A14: an approval needs seven concrete areas and the reviewer that was really called."""
 
     def read(self, status="PASS", findings="", drop=(), text="answer checked for ", references=("answer", "unit")):
-        evidence = {area: ("Nothing to report on " if area in drop else text) + area for area in c.AUDIT_AREAS}
+        evidence = {area: ("Nothing to report on " if area in drop else text) + area for area in validation.AUDIT_AREAS}
         answer = dict(tree="t", status=status, findings=findings, evidence=evidence)
         return c.read_audit(json.dumps(answer), "t", set(references), {"answer"})
 
@@ -408,16 +408,14 @@ class Audit(Repository):
 
     def test_receipt_is_bound_to_its_reviewer_and_tree(self):
         state = self.go()
-        self.assertTrue(c.audit_passed(state, dict(independent=True)))
-        for change in (dict(reviewer="claude"), dict(independent=False), dict(tree="other"), dict(status="FAIL"),
+        self.assertTrue(validation.audit_passed(state))
+        for change in (dict(reviewer="claude"), dict(tree="other"), dict(status="FAIL"),
                        dict(evidence=dict(state["audit"]["evidence"], objective="answer looks good enough"))):
             with self.subTest(change):
-                self.assertFalse(c.audit_passed(dict(state, audit=dict(state["audit"], **change))))
+                self.assertFalse(validation.audit_passed(dict(state, audit=dict(state["audit"], **change))))
         state["authors"] = ["claude", "codex"]
-        state["audit"]["proof"] = c.receipt_proof(state, state["audit"])
-        self.assertTrue(c.audit_passed(state))
-        self.assertFalse(c.audit_passed(state, dict(independent=True)))
-        self.assertFalse(c.audit_passed(dict(state, planning="inline")))
+        state["audit"]["proof"] = validation.receipt_proof(state, state["audit"])
+        self.assertFalse(validation.audit_passed(state))
 
 
 class Scope(Repository):
@@ -428,7 +426,7 @@ class Scope(Repository):
         self.profile = Path(self.repo).parent / "it's a profile.json"
         self.target = "src/a.py"
         self.asked = []
-        audit = b.execute.side_effect
+        audit = engine.execute.side_effect
 
         def fake(agent, prompt, mode, cwd, *args, **kwargs):
             if mode == "research":
@@ -439,7 +437,7 @@ class Scope(Repository):
             Path(cwd, "src").mkdir(exist_ok=True)
             Path(cwd, self.target).write_text("new")
             return 0, "done", False, {}, True
-        self.enterContext(patch.object(b, "execute", side_effect=fake))
+        self.enterContext(patch.object(engine, "execute", side_effect=fake))
         self.policy.pop("paths")
         self.policy.update(perimeter=["src/", "setup.cfg"], commands=[[sys.executable, "--version"]])
 
@@ -483,21 +481,23 @@ class Scope(Repository):
         self.assertEqual((self.asked, self.calls), ([], []))
 
     def test_addresses_and_context_words_are_not_paths(self):
-        found = b.scope_paths(self.policy, "See https://site.org/src/z.py and HTTP/1 in src: update setup.cfg, v1.2")
+        found = workspace.scope_paths(self.policy, "See https://site.org/src/z.py and HTTP/1 in src: update setup.cfg, v1.2")
         self.assertEqual(found, ["setup.cfg"])
 
     def test_bridge_applies_the_perimeter_too(self):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
         with self.assertRaisesRegex(ValueError, "Outside the approved perimeter"):
-            b.implement("codex", "Fix lib/a.py", self.repo, None, "ticket", "chat",
+            engine.implement("codex", "Fix lib/a.py", self.repo, None, "ticket", "chat",
                         acceptance_commands=self.policy["commands"])
         self.assertEqual(self.asked, [])
 
     def test_unavailable_audit_gives_phase_and_working_command(self):
-        with patch.object(c, "review_provider", return_value=None):
+        choose = c.routing.choose
+        with patch.object(c.routing, "choose", side_effect=lambda *args, **kwargs: dict(
+                choose(*args, **kwargs), **(dict(mode="blocked", lead=None) if kwargs["reviewing"] else {}))):
             code, _, err = self.cli("Fix src/a.py", "--repo", self.repo)
         self.assertEqual((code, err["phase"]), (3, "validated"))
-        self.assertIn("No eligible reviewer", err["reason"])
+        self.assertIn("Independent review required", err["reason"])
         self.assertIn(err["task"], err["resume"])
         self.assertIn("it''s a profile.json", err["resume"])
         self.assertNotIn("src/a.py", err["resume"])
@@ -513,17 +513,17 @@ class BatchBudget(Repository):
         self.answers = ["yes", "yes\n"]
         real = c.review
         def spend(task, *args):
-            if b.progress(task).get("index", 0) == 0 and not getattr(self, "spent", False):
+            if store.progress(task).get("index", 0) == 0 and not getattr(self, "spent", False):
                 self.spent = True
-                b.reserve_agent_calls(task, ["claude"])
+                store.reserve_agent_calls(task, ["claude"])
             return real(task, *args)
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 6), patch.object(c, "review", side_effect=spend):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6), patch.object(c, "review", side_effect=spend):
             with self.assertRaisesRegex(c.Blocked, "Raise max_task_calls to 7"):
                 self.go()
-        state = b.progress("ticket")
+        state = store.progress("ticket")
         self.assertEqual((state["phase"], self.calls), ("validated", ["research", "implement"]))
-        self.assertEqual(b.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
-        with patch.object(b, "MAX_SESSION_AGENT_CALLS", 7):
+        self.assertEqual(process.git(self.repo, "rev-parse", "HEAD").strip(), self.base)
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 7):
             self.assertEqual(self.go()["index"], 1)
 
 

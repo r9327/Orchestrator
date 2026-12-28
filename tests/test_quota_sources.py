@@ -6,7 +6,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from src import quota_sources as sources
+from src import process, quota_sources as sources, settings
 
 
 def native_window(used, minutes, reset):
@@ -154,14 +154,14 @@ class NativeCodex(unittest.TestCase):
                 result(5, {'account': identity, 'userId': 'other-user' if mode == 'changed' else 'user-fixture'})
             assert not sys.stdin.read()
         '''), encoding="utf-8")
-        launch = sources.bridge.launch
+        launch = process.launch
 
         def fake_cli(argv, *args, **kwargs):
             self.assertEqual(argv, [sys.executable, "app-server"])
             return launch([sys.executable, str(self.script)], *args, **kwargs)
 
-        self.enterContext(patch.object(sources.bridge, "agent_binary", return_value=sys.executable))
-        self.enterContext(patch.object(sources.bridge, "launch", side_effect=fake_cli))
+        self.enterContext(patch.object(settings, "agent_binary", return_value=sys.executable))
+        self.enterContext(patch.object(process, "launch", side_effect=fake_cli))
 
     def test_reads_only_account_and_quotas_and_ends_on_eof(self):
         with patch.dict(os.environ, QUOTA_FIXTURE="acct-one"):
@@ -191,11 +191,11 @@ class NativeCodex(unittest.TestCase):
         self.assertEqual((rows[0]["status"], rows[0]["used"]), ("unknown", 0))
 
     def test_read_timeout_does_not_leave_registered_children(self):
-        previous = set(sources.bridge.ACTIVE_CHILD_GROUPS)
+        previous = set(process.ACTIVE_CHILD_GROUPS)
         with patch.object(sources, "READ_TIMEOUT", 0.1), patch.dict(os.environ, QUOTA_FIXTURE="timeout"):
             with self.assertRaisesRegex(sources.NativeReadError, "timed out"):
                 sources.read_codex()
-        self.assertEqual(sources.bridge.ACTIVE_CHILD_GROUPS, previous)
+        self.assertEqual(process.ACTIVE_CHILD_GROUPS, previous)
 
 
 if __name__ == "__main__":

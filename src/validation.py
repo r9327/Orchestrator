@@ -1,70 +1,155 @@
 """Deterministic local checks. Only trusted host configuration supplies argv."""
 from fnmatch import fnmatchcase
 import json
+import os
+import posixpath
 from pathlib import Path
 import re
 import subprocess
 import time
 
-from . import agent_orchestrator as bridge, metrics
+from . import metrics, process, routing, settings, workspace
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
+def inside(root, folder, name):
+    """A regular file of the project, reached without any link. Anything else is not read."""
+    path = Path(os.path.normpath(folder / name))
+    return path if (path.is_relative_to(root) and ".git" not in path.relative_to(root).parts
+                    and path.is_file() and path.resolve() == path) else None
+
+
+def folder_rules(root, folder, private):
+    """Rules that this folder gives to either agent. For Codex an override replaces the usual file."""
+    def shared(name):
+        path = inside(root, folder, name)
+        return path if path and not private(path) else None
+    agents = shared("AGENTS.override.md") or shared("AGENTS.md")
+    found = [agents] if agents else []
+    for name in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        path = shared(name)
+        if path and not (agents and path.read_bytes() == agents.read_bytes()):
+            found.append(path)
+    return found
+
+
+def imports(root, path):
+    """Files that a CLAUDE.md includes: the name of each, its path in the project if any, and whether it can be read."""
+    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1|`[^`\n]*`", "", path.read_bytes().decode("utf-8"))
+    found = []
+    for name in re.findall(r"(?<!\S)@([^\s@]*[^\s@.,;:!?)])", text):
+        target = None if name.startswith("~") or Path(name).anchor else Path(os.path.normpath(path.parent / name))
+        target = target if target and target.is_relative_to(root) else None
+        readable = target is not None and inside(root, path.parent, name) is not None
+        if readable or "/" in name or name.endswith(".md"):  # Otherwise an ordinary mention.
+            found.append((name, target, readable))
+    return found
+
+
 @metrics.span("rules")
-def rules_for(root, data, paths):
-    """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
+def rules_for(root, data, paths, ignored=()):
+    """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them.
+
+    A file that Git ignores belongs to this computer: no agent receives it, or what only it imports.
+    """
     root = Path(root).resolve()
-    rules = [(rule, rule) for rule in data.get("rules", [])]
+    ignored = {name.casefold() for name in ignored}
+
+    def private(path):
+        name = path.relative_to(root).as_posix().casefold()
+        return name in ignored or name.startswith(tuple(folder for folder in ignored if folder.endswith("/")))
+    found = {}
+
+    def declare(rule, label):
+        path = (root / rule).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Rule outside repository")
+        if path != Path(os.path.normpath(root / rule)):
+            raise ValueError("Rule reached through a link: " + rule)
+        if private(path):
+            raise ValueError("Rule ignored by Git: " + rule)
+        found.setdefault(path, (rule, label))
+    for rule in data.get("rules", []):
+        declare(rule, rule)
     for pattern, rule in data.get("scoped_rules", {}).items():
         literal = re.split(r"[*?\[]", pattern)[0]
         if any(fnmatchcase(p.replace("\\", "/"), pattern) or (
                 p.endswith("/") and (literal.startswith(p) or p.startswith(literal))) for p in paths):
-            rules.append((rule, "%s (for %s)" % (rule, pattern)))
-    parents = set()
-    for candidate in ["AGENTS.md", *paths]:
+            declare(rule, "%s (for %s)" % (rule, pattern))
+    folders = [p for p in paths if p.endswith("/")]
+    # Any file below an open folder can change, so every rule below it can apply.
+    below = [name for name in process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+             if Path(name).name in ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md")] if folders else []
+    parents, expanded = set(), set()
+    for candidate in [".", *paths, *below]:
         path = (root / candidate).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Candidate outside repository")
         parent = path if path.is_dir() else path.parent
         while parent.is_relative_to(root) and parent not in parents:
             parents.add(parent)
-            if (parent / "AGENTS.md").is_file():
-                name = (parent / "AGENTS.md").relative_to(root).as_posix()
-                rules.append((name, name))
+            queue = folder_rules(root, parent, private)
+            for rule in queue:  # Imports join the queue. A cycle ends, since each file is expanded once.
+                found.setdefault(rule, (rule.relative_to(root).as_posix(),) * 2)
+                if rule not in expanded and not rule.name.startswith("AGENTS"):
+                    expanded.add(rule)
+                    queue.extend(target for _, target, readable in imports(root, rule) if readable and not private(target))
             parent = parent.parent
-    folders = [p for p in paths if p.endswith("/")]
-    if folders:
-        # Any file below these folders can change, so every rule below them can apply.
-        rules.extend((name, name) for name in bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
-                     if Path(name).name == "AGENTS.md")
-    found = {}
-    for name, label in rules:
-        path = (root / name).resolve()
-        if not path.is_relative_to(root):
-            raise ValueError("Rule outside repository")
-        found.setdefault(path, (name, label))
     return found
 
 
+def check_rules(root, data, files):
+    """Refuse a change of a file that the rules of this scope include, even a missing one: it would become a rule."""
+    root = Path(root).resolve()
+    rules = rules_for(root, data, data.get("paths", []), workspace.ignored_files(str(root)))
+    protected = {*rules, *(target for rule in rules if not rule.name.startswith("AGENTS")
+                           for _, target, _ in imports(root, rule) if target)}
+    changed = {path.relative_to(root).as_posix().casefold() for path in protected} & {name.casefold() for name in files}
+    if changed:
+        raise RuntimeError("Protected project rule changed: " + ", ".join(sorted(changed)))
+
+
+def preloaded(root, agent):
+    """The root rules, when this CLI surely puts them whole in its own context. Claude gives no such certainty."""
+    rules = Path(root, "AGENTS.md")
+    whole = (agent == "codex" and rules.is_file() and rules.stat().st_size <= settings.CODEX_RULES
+             and all("project_doc_max_bytes=%d" % settings.CODEX_RULES in args for args in settings.AGENTS[agent]["args"].values())
+             and not os.path.lexists(Path(root, "AGENTS.override.md")))
+    return {"AGENTS.md"} if whole else set()
+
+
+def other_criteria(data, objective):
+    """Approved criteria that are not already a line of the objective."""
+    return [item for item in data.get("criteria") or [] if item != objective and item not in objective.split("\n")]
+
+
 @metrics.span("context")
-def context(root, policy, base, located=()):
+def context(root, data, located=(), agent=None, objective=""):
     """Give the agent its scope and rules. located names the files that the request is about, when it is known.
 
     Their rules are then sent in full, and the other ones of an open folder are named: none is ever left out.
+    What the objective says or the CLI of this agent loads is not repeated.
     """
-    data = json.loads(policy)
     paths = data.get("paths", [])
-    rules = near = rules_for(root, data, paths)
-    sections = ["Base " + base, "Scope " + json.dumps(paths)]
-    if data.get("criteria"):
-        sections.append("Acceptance criteria " + json.dumps(data["criteria"]))
+    private = workspace.ignored_files(root)  # Asked for each message: the user can change it at any time.
+    rules = near = rules_for(root, data, paths, private)
+    sections = ["Scope " + json.dumps(paths, ensure_ascii=False)]
+    criteria = other_criteria(data, objective)
+    if criteria:
+        sections.append("Acceptance criteria " + json.dumps(criteria, ensure_ascii=False))
     if located and any(p.endswith("/") for p in paths):
-        near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))])
+        near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))], private)
         sections.append("Files that use the names of this request: " + json.dumps(list(located)))
-    sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items())
+    known = preloaded(root, agent)
+    sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items() if name not in known)
+    unread = sorted({name for path in near if not path.name.startswith("AGENTS") for name, target, _ in imports(
+        Path(root).resolve(), path) if target not in rules})
+    if unread:
+        sections.append("Rule imports that were not read, since they are missing, linked, ignored or outside the project: "
+                        + ", ".join(unread))
     others = [label for path, (_, label) in rules.items() if path not in near]
     if others:
         sections.append("Mandatory rules of the rest of the scope. Read a rule before you edit a file that it governs: "
@@ -77,7 +162,7 @@ def mentions(root, words, *paths):
     """Tracked files that contain one of these words, from the Git index."""
     if not words:
         return set()
-    code, output, _ = bridge.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
+    code, output, _ = process.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
         part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
     return set(filter(None, output.split("\0"))) if not code else set()
 
@@ -95,7 +180,7 @@ def locate(root, paths, objective):
     names = set(re.findall(r"[^\W\d]\w{2,}", objective)) - UNSPECIFIC
     code = {name for name in names if re.search(r"\w_\w|[a-z][A-Z]", name)
             or re.search(r"`%s`|\b%s\(" % (name, name), objective)}
-    tracked = bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+    tracked = process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
     found = {name for name in tracked if Path(name).stem in names} | mentions(root, code, *folders)
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 
@@ -128,7 +213,7 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
     """
     root, sized = Path(root).resolve(), []
     names = [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
-    entries = bridge.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names).split("\0") if names else []
+    entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names).split("\0") if names else []
     tracked = {entry.partition("\t")[2] for entry in entries if entry.startswith("100")}
     for name in [*rules, *(name for name in names if name in tracked)]:
         path = (root / name).resolve()
@@ -140,7 +225,7 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
             break
         try:
             if name not in rules:
-                bridge.check_paths([name], {})
+                workspace.check_paths([name], {})
             found[name] = path.read_bytes().decode("utf-8")
         except (RuntimeError, ValueError):
             continue
@@ -173,6 +258,30 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
     return results, key
 
 
+def check_lots(data):
+    """batch_paths gives each batch its own part of the approved paths. pipeline also states that the batches
+    do not depend on each other, so they must not share any file."""
+    lots, paths = data.get("batch_paths"), data.get("paths") or []
+    if lots is None:
+        if data.get("pipeline"):
+            raise ValueError("pipeline requires batch_paths")
+        return
+    if (not isinstance(lots, list) or len(lots) != len(data.get("batches", [""]))
+            or not all(isinstance(lot, list) and lot and all(isinstance(path, str) for path in lot) for lot in lots)):
+        raise ValueError("batch_paths must list the paths of each batch")
+    if not all(workspace.in_scope(path, paths) for lot in lots for path in lot):
+        raise ValueError("batch_paths must stay inside the approved paths")
+    if data.get("pipeline"):
+        if not data.get("commit"):
+            raise ValueError("pipeline requires authorized local commits")
+        # Two spellings can name one file: a disk of Windows or macOS ignores the case.
+        lots = [[posixpath.normpath(path).casefold() + "/" * path.endswith("/") for path in lot] for lot in lots]
+        for index, lot in enumerate(lots):
+            for other in lots[index + 1:]:
+                if any(workspace.in_scope(path, other) for path in lot) or any(workspace.in_scope(path, lot) for path in other):
+                    raise ValueError("The batches of a pipeline overlap: keep them sequential")
+
+
 def freeze(policy):
     data = json.loads(policy)
     scoped = data.get("scoped_rules", {})
@@ -186,20 +295,21 @@ def freeze(policy):
         raise ValueError("Expected nonempty acceptance criteria")
     if data.get("planning", "auto") not in ("auto", "full"):
         raise ValueError("Expected planning auto or full")
-    for key in ("complex", "critical", "escalate", "light_audit"):
+    for key in ("complex", "critical", "escalate", "light_audit", "pipeline"):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
+    check_lots(data)
     efforts = data.get("efforts", [])
-    if not isinstance(efforts, list) or set(map(str, efforts)) - set(bridge.EFFORTS):
-        raise ValueError("efforts must be a list among " + ", ".join(bridge.EFFORTS))
-    if data.get("profile") is not None and data["profile"] not in bridge.PROFILES:
+    if not isinstance(efforts, list) or set(map(str, efforts)) - set(settings.EFFORTS):
+        raise ValueError("efforts must be a list among " + ", ".join(settings.EFFORTS))
+    if data.get("profile") is not None and data["profile"] not in settings.PROFILES:
         raise ValueError("unknown model profile: " + str(data["profile"]))
     checks = data.get("checks", [])
     seen = {}
     commands = {tuple(argv) for argv in data.get("commands", [])}
     for check in checks:
-        bridge.validate_acceptance([check["argv"]])
-        bridge.validate_acceptance_timeout(check.get("timeout"))
+        settings.validate_acceptance([check["argv"]])
+        settings.validate_acceptance_timeout(check.get("timeout"))
         if check.get("cwd", ".") == "." and tuple(check["argv"]) in commands:
             raise ValueError("Duplicate mandatory command in supplemental checks")
         needs = set(check.get("needs", ()))
@@ -239,7 +349,9 @@ def selected(checks, files, stage):
 def run(root, checks, files, stage, request=None, cancel=None, prior=()):
     results = []
     statuses = {r["name"]: r["status"] for r in prior}
-    for check in selected(checks, files, stage):
+    chosen = selected(checks, files, stage)
+    environment = workspace.tree_environment(root, [check["argv"] for check in chosen])
+    for check in chosen:
         start = time.monotonic()
         cwd = (Path(root) / check.get("cwd", ".")).resolve()
         name = check["name"]
@@ -249,8 +361,8 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 and not (cancel and cancel.is_set())):
             try:
                 with metrics.span("graphify" if name == "Graphify" else "tests"):
-                    code, output, _ = bridge.run_local(check["argv"], str(cwd),
-                        check.get("timeout", 900), request, cancel)
+                    code, output, _ = process.run_local(check["argv"], str(cwd),
+                        check.get("timeout", 900), request, cancel, env=environment)
                 status = "FAIL" if code else "PASS"
                 if not code and check.get("json"):
                     status = "FAIL"
@@ -306,7 +418,7 @@ def graph_sources(root, tree, patterns):
     """Without declared paths the whole tree matters. Otherwise only the matching files do."""
     if not patterns:
         return tree
-    return [entry for entry in bridge.git(root, "ls-tree", "-r", "-z", tree).split("\0")
+    return [entry for entry in process.git(root, "ls-tree", "-r", "-z", tree).split("\0")
             if any(fnmatchcase(entry.partition("\t")[2], pattern) for pattern in patterns)]
 
 
@@ -325,4 +437,43 @@ def graph_key(root, tree, checks):
     digest = hashlib.sha256(raw).hexdigest()
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
-    return bridge.fingerprint([sources, generator, digest, bridge.tools_key([c["argv"] for c in generator])])
+    return workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator])])
+
+
+AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplication",
+               "complexity", "performance")
+
+
+def contributors(state):
+    """Providers whose work is in the delivery, earlier lots included. Unknown provenance counts as all of them."""
+    lots = [*state.get("history", ()), *([state] if "agent" in state else [])]
+    authors = [lot.get("authors") for lot in lots]
+    return list(routing.AGENTS) if None in authors else sorted({name for names in authors for name in names})
+
+
+def valid_observations(observations):
+    if not isinstance(observations, dict) or set(observations) != set(AUDIT_AREAS):
+        return False
+    facts = {v.strip() for v in observations.values() if isinstance(v, str)}
+    return len(facts) == len(AUDIT_AREAS) and all(12 <= len(f) <= 800 for f in facts)
+
+
+def audit_passed(state):
+    """The one decision that approves a tree. Nobody approves a delivery that they helped to write."""
+    receipt = state.get("audit") or {}
+    return (receipt.get("reviewer") not in contributors(state)
+            and valid_observations(receipt.get("evidence")) and state.get("tree")
+            and receipt.get("tree") == state["tree"]
+            and receipt.get("proof") == receipt_proof(state, receipt)
+            and receipt.get("status") == "PASS" and bool(receipt.get("reviewer")))
+
+
+def receipt_proof(state, receipt):
+    """Bind the verdict to the reviewer that was really called and to what it reported."""
+    return workspace.fingerprint([audit_key(state), {k: v for k, v in receipt.items() if k != "proof"}])
+
+
+def audit_key(state):
+    return workspace.fingerprint([
+        state["workflow"], state["base"], state["tree"], state.get("index", 0), state["environment"],
+        state["validation"], state.get("checks", []), state.get("authors"), state.get("ecc"), state.get("ecc_review")])

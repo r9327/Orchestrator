@@ -14,14 +14,15 @@ peak_kib = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src/metrics
 
 def measure(correction, preflight=False, bounded=False, complex=False, resume=False):
     sys.path[:0] = [os.getcwd(), str(Path.cwd() / "tests")]
-    from test_controller import ControllerTests, b
+    from test_controller import ControllerTests
+    from src import engine, process, store
 
     case = ControllerTests()
     try:
         case.setUp()
         rule = "R" * 8000 + "exact test rule"
         Path(case.repo, "AGENTS.md").write_text(rule)
-        b.git(case.repo, "commit", "-am", "rules")
+        process.git(case.repo, "commit", "-am", "rules")
         if preflight:
             case.policy.update(checks=[dict(name="fixture", stage="before", argv=[
                 sys.executable, "-c", "print('x' * 2048)"])])
@@ -34,18 +35,18 @@ def measure(correction, preflight=False, bounded=False, complex=False, resume=Fa
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(case.policy)
         if correction:
             case.answers = ["no", "yes"]
-        execute = b.execute.side_effect
+        execute = engine.execute.side_effect
 
         def simulated(agent, prompt, mode, *args, **kwargs):
             if mode == "implement":
-                b.progress("ticket", session="fake-observed")
+                store.progress("ticket", session="fake-observed")
             result = execute(agent, prompt, mode, *args, **kwargs)
             if mode == "implement" and complex:
                 Path(args[0], "other.txt").write_text("checked")
             return result
 
-        with patch.object(b, "run_local", wraps=b.run_local) as commands, \
-                patch.object(b, "execute", side_effect=simulated) as calls:
+        with patch.object(process, "run_local", wraps=process.run_local) as commands, \
+                patch.object(engine, "execute", side_effect=simulated) as calls:
             start, cpu = time.monotonic(), time.process_time()
             result = case.go()
             if resume:
@@ -69,6 +70,26 @@ def measure(correction, preflight=False, bounded=False, complex=False, resume=Fa
         case.doCleanups()
 
 
+def lots(pipeline, seconds):
+    """Two independent lots whose simulated developments and reviews each last this long."""
+    sys.path[:0] = [os.getcwd(), str(Path.cwd() / "tests")]
+    from tests.test_pipeline import TwoLots
+
+    case = TwoLots()
+    try:
+        case.setUp()
+        case.sync(pipeline=pipeline)
+        case.during = dict.fromkeys(("write x", "review x", "write y", "review y"), lambda: time.sleep(seconds))
+        start = time.monotonic()
+        result = case.go()
+        elapsed = time.monotonic() - start
+        case.delivered(result)
+        return dict(simulated=True, pipeline=pipeline, provider_seconds=seconds, elapsed_ms=round(elapsed * 1000),
+                    peak_kib=peak_kib(), calls=len(case.log), provider_tokens=None)
+    finally:
+        case.doCleanups()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--correction", action="store_true")
@@ -76,5 +97,7 @@ if __name__ == "__main__":
     parser.add_argument("--bounded", action="store_true")
     parser.add_argument("--complex", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--lots", choices=("sequential", "pipeline"), help="two independent lots, by one of the routes")
+    parser.add_argument("--provider-seconds", type=float, default=5, help="with --lots, the length of each simulated call")
     args = parser.parse_args()
-    print(json.dumps(measure(args.correction, args.preflight, args.bounded, args.complex, args.resume)))
+    print(json.dumps(lots(args.lots == "pipeline", args.provider_seconds)) if args.lots else json.dumps(measure(args.correction, args.preflight, args.bounded, args.complex, args.resume)))

@@ -2,14 +2,13 @@
 from datetime import datetime
 import hashlib
 import json
-import os
 import queue
 import re
 import subprocess
 import threading
 import time
 
-from . import agent_orchestrator as bridge, metrics
+from . import metrics, process, settings
 
 
 READ_TIMEOUT = 10
@@ -159,7 +158,7 @@ def claude_event(info, observed):
     counters = counters if isinstance(counters, dict) else {}
     for name, item in counters.items():
         if name != window and identifier(name) and isinstance(item, dict):
-            yield from claude_event(dict(item, rateLimitType=name), observed)
+            yield from claude_event(dict(item, rateLimitType=name, unifiedWindows=None), observed)
     minutes, model = CLAUDE_WINDOWS.get(window, (None, None))
     own = counters.get(window)
     own = own if isinstance(own, dict) else {}
@@ -316,16 +315,16 @@ def read_codex():
     """Return the active subscription key, observed windows and verified bucket IDs."""
     observed = time.time()
     deadline = time.monotonic() + READ_TIMEOUT
-    env = os.environ.copy()
+    env = settings.clean_environment()
     env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1")
     try:
-        proc = bridge.launch([bridge.agent_binary("codex"), "app-server"], None, env,
+        proc = process.launch([settings.agent_binary("codex"), "app-server"], None, env,
                              None, separate=True, pipe_input=True)
     except (OSError, RuntimeError):
         raise NativeReadError("Codex app-server is unavailable") from None
     inbox = queue.Queue(maxsize=16)
     stdout = threading.Thread(target=read_packets, args=(proc.stdout, inbox), daemon=True)
-    drain, _ = bridge.read_bounded_stream(proc.stderr, max_bytes=0)
+    drain, _ = process.read_bounded_stream(proc.stderr, max_bytes=0)
     stderr = threading.Thread(target=drain, daemon=True)
     stdout.start()
     stderr.start()
@@ -359,11 +358,11 @@ def read_codex():
             proc.stdin.close()
             proc.wait(timeout=1)
         except (OSError, subprocess.TimeoutExpired):
-            bridge.signal_child_group(proc.pid, bridge.KILL_SIGNAL)
+            process.signal_child_group(proc.pid, process.KILL_SIGNAL)
             proc.wait()
         finally:
             for worker, stream in ((stdout, proc.stdout), (stderr, proc.stderr)):
-                bridge.drain_reader(worker, proc.pid)
+                process.drain_reader(worker, proc.pid)
                 if not worker.is_alive():
                     stream.close()
-            bridge.unregister_child(None, proc.pid)
+            process.unregister_child(None, proc.pid)

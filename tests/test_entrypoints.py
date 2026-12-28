@@ -7,21 +7,21 @@ import sys
 import tempfile
 import unittest
 
-from src import agent_orchestrator as bridge
+from src import cli_events, process
 
 
 class EntryTests(unittest.TestCase):
     def test_require_complete_cli_output(self):
         for agent in ("claude", "codex"):
             for payload in ("", "not-json", "{}"):
-                self.assertNotEqual(bridge.agent_exit_status(agent, 0, payload), 0)
+                self.assertNotEqual(cli_events.agent_exit_status(agent, 0, cli_events.json_events(payload)), 0)
 
     def test_implementation_entrypoints(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             repo = str(root / "repo")
             subprocess.run(["git", "init", "-q", "-b", "work/demo", repo], check=True)
-            bridge.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+            process.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
                        "commit", "--allow-empty", "-m", "seed")
             commands = [[sys.executable, "--version"]]
             policy = dict(repo=repo, branch="work/demo", commands=commands)
@@ -34,12 +34,12 @@ class EntryTests(unittest.TestCase):
                 request = dict(jsonrpc="2.0", id=1, method="tools/call",
                                params=dict(name="delegate_agent", arguments=args))
                 with subprocess.Popen([sys.executable, script], env=env, stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, text=True) as process:
-                    process.stdin.write(json.dumps(request) + "\n")
-                    process.stdin.flush()
-                    response = json.loads(process.stdout.readline())["result"]
-                    process.stdin.close()
-                    process.wait(timeout=10)
+                                      stdout=subprocess.PIPE, text=True) as server:
+                    server.stdin.write(json.dumps(request) + "\n")
+                    server.stdin.flush()
+                    response = json.loads(server.stdout.readline())["result"]
+                    server.stdin.close()
+                    server.wait(timeout=10)
                 self.assertTrue(response["isError"])
                 self.assertIn("Subscription preflight: billing", response["content"][0]["text"])
 

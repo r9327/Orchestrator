@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import agent_orchestrator as bridge
+from src import engine, process, settings
 
 
 class ProcessTreeTests(unittest.TestCase):
@@ -15,14 +15,14 @@ class ProcessTreeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp, "été & (tests)")
             repo.mkdir()
-            with patch.object(bridge, "HOME", str(Path(tmp, "home"))), patch.dict(
+            with patch.object(settings, "HOME", str(Path(tmp, "home"))), patch.dict(
                     os.environ, ORCHESTRATOR_REPO=str(repo)):
-                _, cwd = bridge.validate_args({"cwd": str(repo)}, False)
+                _, cwd = engine.validate_args({"cwd": str(repo)}, False)
                 with self.assertRaises(ValueError):
-                    bridge.validate_args({"cwd": str(repo) + "-other"}, False)
+                    engine.validate_args({"cwd": str(repo) + "-other"}, False)
                 arg = "été & | %PATH% !"
                 cmd = [sys.executable, "-X", "utf8", "-c", "import sys; print(sys.argv[1])", arg]
-                _, passed, output = bridge.run_acceptance_commands(cwd, [cmd], 10)
+                _, passed, output = process.run_acceptance_commands(cwd, [cmd], 10)
                 self.assertTrue(passed, output)
                 self.assertEqual(output.splitlines()[-1], arg)
 
@@ -40,9 +40,9 @@ class ProcessTreeTests(unittest.TestCase):
                     parent += "time.sleep(15)"
                 cmd = [sys.executable, "-c", parent]
                 results = []
-                with patch.dict(bridge.MCP_REQUESTS, {mode: event}):
+                with patch.dict(process.MCP_REQUESTS, {mode: event}):
                     worker = threading.Thread(target=lambda: results.append(
-                        bridge.run_acceptance_commands(tmp, [cmd], 1 if mode == "timeout" else 10,
+                        process.run_acceptance_commands(tmp, [cmd], 1 if mode == "timeout" else 10,
                                                        mode, event)))
                     worker.start()
                     deadline = time.monotonic() + 5
@@ -50,9 +50,9 @@ class ProcessTreeTests(unittest.TestCase):
                         time.sleep(.01)
                     self.assertTrue(ready.exists())
                     if mode == "cancel":
-                        bridge.cancel_request(mode)
+                        process.cancel_request(mode)
                     elif mode == "shutdown":
-                        bridge.stop_active_children()
+                        process.stop_active_children()
                     worker.join(4)
                     self.assertFalse(worker.is_alive())
                     self.assertEqual(results[0][1], mode == "exit")

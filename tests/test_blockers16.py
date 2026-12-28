@@ -8,11 +8,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import cli, routing as r
+from src import cli, engine, process, routing as r, store, validation
 from tests import test_controller, test_routing
 
 c = test_controller.c
-b = c.bridge
 window = test_routing.window
 
 
@@ -20,36 +19,42 @@ class Provenance(unittest.TestCase):
     setUp = test_controller.ControllerTests.setUp
     go = test_controller.ControllerTests.go
 
-    def independent(self):
-        self.policy["independent"] = True
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
-
     def test_returning_first_author_is_not_independent(self):
-        ready = {"availability": {"codex": "ready", "claude": "ready"}}
-        both = {"agent": "claude", "authors": ["claude", "codex"]}
-        self.assertIsNone(c.review_provider(both, ready, True))
-        self.assertEqual(c.review_provider(both, ready, False), "codex")
-        self.assertEqual(c.review_provider({"agent": "claude", "authors": ["claude"]}, ready, True), "codex")
+        both = ["claude", "codex"]
+        self.assertEqual(c.validation.contributors({"agent": "claude", "authors": both}), both)
+        self.assertEqual(c.validation.contributors({"agent": "claude", "authors": ["claude"]}), ["claude"])
         # A lot saved by an older version has no provenance to rely on.
-        self.assertIsNone(c.review_provider({"agent": "claude"}, ready, True))
+        self.assertLessEqual(set(both), set(c.validation.contributors({"agent": "claude"})))
+        # The author of an earlier lot of the same delivery is not independent either.
+        earlier = {"agent": "claude", "authors": ["claude"], "history": [{"authors": ["codex"]}]}
+        self.assertLessEqual(set(both), set(c.validation.contributors(earlier)))
+        self.assertLessEqual(set(both), set(c.validation.contributors(dict(earlier, history=[{}]))))
 
-    def test_handover_is_recorded_and_reported_as_non_independent(self):
-        self.answers = ["quota", "yes"]
-        def lift(*args, **kwargs):
-            result = choose(*args, **kwargs)
-            if b.progress("ticket").get("phase") == "validated":
-                result["availability"] = {"codex": "ready", "claude": "ready"}
-            return result
-        choose = c.routing.choose
-        with patch.object(c.routing, "choose", side_effect=lift):
-            state = self.go()
-        self.assertEqual(state["authors"], ["claude", "codex"])
-        self.assertIn("no independent", state["review"])
+    def test_no_policy_can_allow_a_self_review(self):
+        self.policy["independent"] = False
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+        with self.assertRaisesRegex(ValueError, "independent"):
+            self.go()
+        self.assertEqual(self.calls, [])
+
+    def test_a_receipt_of_an_author_never_integrates(self):
+        """The direct integration has no policy argument: it must refuse too."""
+        with patch.object(engine, "finish_task", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        state = store.progress("ticket")
+        self.assertTrue(validation.audit_passed(state))
+        for authors in (["claude", "codex"], ["codex"], None):
+            changed = dict(state, authors=authors)
+            changed["audit"] = dict(state["audit"], proof=None)
+            changed["audit"]["proof"] = validation.receipt_proof(changed, changed["audit"])
+            store.progress("ticket", authors=authors, audit=changed["audit"])
+            with self.subTest(authors), self.assertRaisesRegex(RuntimeError, "audit required"):
+                engine.finish_task(self.repo, "ticket", "integrate")
+        self.assertFalse(Path(self.repo, "answer").exists())
 
     def test_independent_lot_never_gets_a_second_author(self):
-        self.independent()
         self.answers = ["no", "yes"]
-        execute = b.execute.side_effect
+        execute = engine.execute.side_effect
         workers = []
         def warned(agent, prompt, mode, cwd, *args, **kwargs):
             if mode == "implement":
@@ -58,22 +63,21 @@ class Provenance(unittest.TestCase):
                 c.routing.quota_state.save(agent, [window("week", status="allowed_warning", used=95,
                                                           seen=now, reset=now + 900)])
             return execute(agent, prompt, mode, cwd, *args, **kwargs)
-        with patch.object(b, "execute", side_effect=warned):
+        with patch.object(engine, "execute", side_effect=warned):
             state = self.go()
         self.assertEqual(workers, ["claude", "claude"])
         self.assertEqual((state["authors"], state["audit"]["reviewer"]), (["claude"], "codex"))
 
     def test_unknown_provenance_blocks_before_spending_a_call(self):
-        self.independent()
-        with patch.object(b, "run_acceptance_commands", side_effect=KeyboardInterrupt), \
+        with patch.object(process, "run_acceptance_commands", side_effect=KeyboardInterrupt), \
                 self.assertRaises(KeyboardInterrupt):
             self.go()
         with patch.object(c, "review", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.go()
-        state = b.progress("ticket")
+        state = store.progress("ticket")
         self.assertEqual(state["phase"], "validated")
         del state["authors"]
-        with b.open_db() as db, db:
+        with store.open_db() as db, db:
             db.execute("UPDATE progress SET state=? WHERE task_id='ticket'", (json.dumps(state),))
         calls = list(self.calls)
         with self.assertRaisesRegex(c.Blocked, "No independent reviewer"):
@@ -82,28 +86,29 @@ class Provenance(unittest.TestCase):
         self.assertTrue(Path(state["worktree"], "answer").exists())
 
     def test_provider_that_changed_nothing_is_not_an_author(self):
-        execute = b.execute.side_effect
+        execute = engine.execute.side_effect
         def refused(agent, prompt, mode, cwd, *args, **kwargs):
             if mode == "implement" and agent == "claude":
                 c.routing.observe(agent, 1, "quota exceeded")
                 return 1, "quota exceeded", False, {}, True
             return execute(agent, prompt, mode, cwd, *args, **kwargs)
-        with patch.object(b, "execute", side_effect=refused):
-            self.assertEqual(self.go()["authors"], ["codex"])
+        with patch.object(engine, "execute", side_effect=refused), self.assertRaises(c.Blocked):
+            self.go()
+        self.assertEqual(store.progress("ticket")["authors"], [])
 
     def test_generic_receipt_is_refused_and_paths_are_accepted(self):
-        execute = b.execute.side_effect
+        execute = engine.execute.side_effect
         def generic(agent, prompt, mode, cwd, *args, **kwargs):
             result = list(execute(agent, prompt, mode, cwd, *args, **kwargs))
             if "technical audit" in prompt:
                 data = json.loads(result[1])
-                data["evidence"] = {k: "Unverified generic placeholder " + k for k in c.AUDIT_AREAS}
+                data["evidence"] = {k: "Unverified generic placeholder " + k for k in validation.AUDIT_AREAS}
                 result[1] = json.dumps(data)
             return tuple(result)
-        with patch.object(b, "execute", side_effect=generic), \
+        with patch.object(engine, "execute", side_effect=generic), \
                 self.assertRaisesRegex(c.Blocked, "Incomplete or inconsistent"):
             self.go()
-        saved = b.progress("ticket")["audit_refused"]
+        saved = store.progress("ticket")["audit_refused"]
         self.assertIn("only 0 of 7", saved["reason"])
         self.assertIn("generic placeholder", saved["answer"])
         for text in ("src/a.py:12 is fine", "see ./src/a.py.", r"src\a.py holds", "`a.py` holds"):
@@ -122,7 +127,7 @@ class Provenance(unittest.TestCase):
                 c.audit_answer(text)
 
     def test_answer_shapes_seen_with_real_models(self):
-        good = {area: "a.py checked for " + area for area in c.AUDIT_AREAS}
+        good = {area: "a.py checked for " + area for area in validation.AUDIT_AREAS}
         def read(**changes):
             return c.read_audit(json.dumps(dict(dict(tree="t", status="PASS", findings="", evidence=good), **changes)),
                                 "t", {"a.py"}, {"a.py"})
@@ -130,11 +135,11 @@ class Provenance(unittest.TestCase):
             self.assertEqual(read(findings=empty), ("PASS", "", good))
         self.assertEqual(read(status="FAIL", findings=["a.py:1 wrong", {"file": "a.py", "issue": "x"}])[1],
                          "a.py:1 wrong; a.py; x")
-        shaped = {area: {"file": "a.py", "note": "checked for " + area} for area in c.AUDIT_AREAS}
+        shaped = {area: {"file": "a.py", "note": "checked for " + area} for area in validation.AUDIT_AREAS}
         self.assertEqual(read(evidence=shaped)[0], "PASS")
         partial = dict(good, duplication="No duplicated logic found")
         self.assertEqual(read(evidence=partial, status="FAIL", findings="a.py:1 wrong")[0], "FAIL")
-        generic = {area: "Nothing to report on " + area for area in c.AUDIT_AREAS}
+        generic = {area: "Nothing to report on " + area for area in validation.AUDIT_AREAS}
         for changes, reason in ((dict(findings=["bug"]), "PASS with findings"), (dict(status="FAIL"), "FAIL without"),
                                 (dict(tree="other"), "tree"), (dict(status="OK"), "neither"),
                                 (dict(evidence={}), "seven areas"), (dict(evidence=generic), "only 0 of 7"),
@@ -218,7 +223,7 @@ class Quotas(unittest.TestCase):
     def test_unreadable_codex_billing_blocks_until_a_reading_succeeds(self):
         self.read.side_effect = r.quota_sources.NativeReadError("timeout")
         roles = self.choose(101)
-        self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("unverified", "claude"))
+        self.assertEqual((roles["availability"]["codex"], roles["mode"]), ("unverified", "blocked"))
         with patch.object(r.time, "time", return_value=102):
             self.assertEqual(r.check("codex"), ("unverified", None))
         self.read.side_effect = None
