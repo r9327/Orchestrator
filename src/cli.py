@@ -4,13 +4,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import time
 import uuid
+
+from . import process
 
 
 def cause(exc):
@@ -21,8 +22,7 @@ def cause(exc):
         text = "Invalid JSON: " + str(exc)
     else:
         text = str(exc) or type(exc).__name__
-    text = re.sub(r"://[^/@\s]+@", "://***@", text)
-    return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
+    return process.redacted(text)
 
 
 def resume_command(task, opts):
@@ -71,7 +71,7 @@ def main(args=None):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
-    from . import (capabilities, controller, metrics, process, routing, settings, store, validation, workspace)
+    from . import (capabilities, controller, metrics, routing, settings, store, validation, workspace)
     metrics.start()
     started = False
     task = opts.status or opts.resume or uuid.uuid4().hex

@@ -117,10 +117,10 @@ class ControllerTests(unittest.TestCase):
                 usage = {"input_tokens": 30, "output_tokens": 0}
             return code, result, expired, usage, saved
         progress = store.progress
-        def interrupt(task, **changes):
+        def interrupt(*args, **changes):
             if changes.get("phase") == "validated":
                 raise KeyboardInterrupt
-            return progress(task, **changes)
+            return progress(*args, **changes)
         with patch.object(engine, "execute", side_effect=metered), \
                 patch.object(store, "progress", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
             self.go()

@@ -117,9 +117,9 @@ def operations(info):
         left = run["seconds"] - sum(row["seconds"] for row in run["spans"].values())
         for name, row in [*run["spans"].items(), ("moteur", dict(count=1, seconds=left))]:
             into = rows.setdefault(name, dict(count=0, seconds=0.0, child_cpu_s=0.0, child_ram_mib=0))
-            for key in ("count", "seconds", "child_cpu_s"):
-                into[key] += row.get(key, 0)
-            into["child_ram_mib"] = max(into["child_ram_mib"], row.get("child_ram_mib", 0))
+            for key, join in (("count", sum), ("seconds", sum), ("child_cpu_s", sum), ("child_ram_mib", max)):
+                both = into[key], row.get(key, 0)
+                into[key] = None if None in both else join(both)
     return rows
 
 
@@ -228,7 +228,9 @@ def render(info):
             sum(run["cpu_s"] for run in runs), max(run["ram_mib"] for run in runs), len(runs),
             sum(run["seconds"] for run in runs)))
         parts.append(table(("Opération locale", "Nombre", "Durée propre (s)", "CPU des commandes (s)", "RAM max (Mio)"), *(
-            (name, row["count"], "%.2f" % row["seconds"], "%.1f" % row["child_cpu_s"], "%.0f" % row["child_ram_mib"])
+            (name, row["count"], "%.2f" % row["seconds"], *(
+                "UNKNOWN" if row[key] is None else form % row[key]
+                for key, form in (("child_cpu_s", "%.1f"), ("child_ram_mib", "%.0f"))))
             for name, row in sorted(operations(info).items(), key=lambda pair: -pair[1]["seconds"]))))
     advice = recommendations(info)
     if advice:

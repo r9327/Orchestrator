@@ -45,7 +45,11 @@ def open_db():
 @contextlib.contextmanager
 def transaction():
     """One atomic write, private to the user. Reading never takes this lock."""
-    os.makedirs(os.path.dirname(USAGE_DB), exist_ok=True)
+    os.makedirs(os.path.dirname(USAGE_DB), mode=0o700, exist_ok=True)
+    try:  # Private from its first byte. An existing file is not opened: closing it would drop the POSIX locks.
+        os.close(os.open(USAGE_DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        pass
     with open_db() as database, database:
         database.execute("BEGIN IMMEDIATE")
         yield database
@@ -161,11 +165,20 @@ def save_run(task_id, costs):
 def _saved_state(database, task_id):
     row = has_table(database, "progress") and database.execute(
         "SELECT state FROM progress WHERE task_id=?", (task_id,)).fetchone()
-    return json.loads(row[0]) if row else {}
+    try:
+        state = json.loads(row[0]) if row else {}
+    except (ValueError, TypeError, RecursionError):
+        state = None
+    if not isinstance(state, dict):
+        raise RuntimeError("The saved state of task {!r} is damaged. It was kept unchanged".format(task_id))
+    return state
 
 
-def progress(task_id, **changes):
-    """Read the state of a task, or update it atomically. Only an update takes the write lock."""
+def progress(task_id, attempt=None, **changes):
+    """Read the state of a task, or update it atomically. Only an update takes the write lock.
+
+    attempt names the attempt that reports a result. A late one cannot overwrite its successor.
+    """
     if not changes:
         if not os.path.isfile(USAGE_DB):
             return {}
@@ -173,6 +186,9 @@ def progress(task_id, **changes):
             return _saved_state(db, task_id)
     with transaction() as db:
         db.execute("CREATE TABLE IF NOT EXISTS progress(task_id TEXT PRIMARY KEY, state TEXT NOT NULL)")
-        state = dict(_saved_state(db, task_id), **changes)
+        state = _saved_state(db, task_id)
+        if attempt and state.get("attempt_id") != attempt:
+            raise RuntimeError("Task {!r} moved on to another attempt. This late result was not saved".format(task_id))
+        state.update(changes)
         db.execute("INSERT OR REPLACE INTO progress VALUES (?,?)", (task_id, json.dumps(state)))
         return state

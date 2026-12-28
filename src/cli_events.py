@@ -50,8 +50,9 @@ def normalized_usage(value):
         group, key = nested.get(target, ("", ""))
         inner = value.get(group)
         for count in (inner.get(key) if isinstance(inner, dict) else None, *map(value.get, names)):
-            if type(count) in (int, float) and count >= 0:
-                found[target] = int(count)
+            count = metrics.counter(count)
+            if count is not None:
+                found[target] = count
                 break
     return found or None
 
@@ -96,7 +97,9 @@ def extract_usage(agent, output, events):
         # Codex may expose a total in its human-readable footer on older versions.
         match = re.search(r"tokens used\s+([0-9][0-9 ,]*)", output, re.IGNORECASE)
         if match:
-            usage = {"total_tokens": int(re.sub(r"[^0-9]", "", match.group(1)))}
+            usage = {"total_tokens": int(re.sub(r"[^0-9]", "", match.group(1)[:40]))}
+    if usage:  # A sum or a printed total can also exceed what the database holds.
+        usage = {key: count for key, count in usage.items() if metrics.counter(count) is not None} or None
     if texts:
         prefix = "...[earlier output truncated]\n" if output.startswith("...[earlier output truncated]\n") else ""
         output = prefix + "\n".join(text.strip() for text in texts if text.strip())
@@ -116,7 +119,7 @@ def agent_exit_status(agent, return_code, events):
                      and str(event.get("subtype")).startswith("error") for event in events) or not (
             return_code or any(event.get("type") == "result" and event.get("subtype") == "success" for event in events))
     elif parser == "codex":
-        kinds = {event.get("type") for event in events}
+        kinds = [event.get("type") for event in events]
         failed = "turn.failed" in kinds or not return_code and "turn.completed" not in kinds
     return return_code or int(bool(failed))
 
@@ -145,7 +148,7 @@ class EventStream:
     """Decode a CLI event stream once, as it arrives, in bounded memory.
 
     The latest events are kept up to max_bytes. Quota, session and final events are kept
-    apart, so a long answer cannot push them out.
+    apart, up to max_bytes too, so a long answer cannot push them out.
     """
     KEPT = 64
 
@@ -156,7 +159,8 @@ class EventStream:
         self.oversized = False
         self.count = self.size = 0
         self.recent = deque()
-        self.kept = {}
+        self.kept, self.kept_size = {}, 0
+        self.lost = False  # An evicted refusal or final state could change the verdict.
         self.models = set()
         self.activity = metrics.Activity()
         self.started, self.first_event_s = time.monotonic(), None
@@ -196,10 +200,15 @@ class EventStream:
             self.size -= self.recent.popleft()[1]
         key = self._essential(event)
         if key:
-            self.kept.pop(key, None)
-            self.kept[key] = (self.count, event)
-            if len(self.kept) > self.KEPT:
-                self.kept.pop(next(iter(self.kept)))
+            self._forget(key)
+            self.kept[key] = (len(raw), self.count, event)
+            self.kept_size += len(raw)
+            while len(self.kept) > self.KEPT or self.kept_size > self.max_bytes:
+                self._forget(next(iter(self.kept)))
+                self.lost = True
+
+    def _forget(self, key):
+        self.kept_size -= self.kept.pop(key, (0,))[0]
 
     @staticmethod
     def _essential(event):
@@ -220,13 +229,13 @@ class EventStream:
 
     def essentials(self):
         with self.lock:
-            return [event for _, event in self.kept.values()]
+            return [event for *_, event in self.kept.values()]
 
     def events(self):
         with self.lock:
             if self.pending:
                 self._decode()
-            found = dict(self.kept.values())
+            found = {number: event for _, number, event in self.kept.values()}
             found.update((number, event) for number, _, event in self.recent)
             return [found[number] for number in sorted(found)]
 

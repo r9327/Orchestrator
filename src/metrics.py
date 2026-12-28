@@ -7,11 +7,17 @@ import time
 
 MAX_NAMES = 64  # Distinct tools kept for one call.
 MAX_FILES = 1000
+MAX_COUNT = 2**63 - 1  # What SQLite can store.
 
 _LOCK = threading.Lock()
 _STACK = threading.local()
 _SPANS = {}
 _STARTED = [0.0, 0.0]
+
+
+def counter(value):
+    """A whole number that can be stored, or None. An invalid counter is unknown, never zero."""
+    return int(value) if type(value) in (int, float) and 0 <= value <= MAX_COUNT and value == int(value) else None
 
 
 def start():
@@ -23,12 +29,19 @@ def start():
 
 @contextlib.contextmanager
 def span(name):
-    """Time one operation. Its seconds exclude the operations inside it, so all of them add up."""
+    """Time one operation. Its seconds exclude the operations inside it, so all of them add up.
+
+    total adds the work of parallel threads. wall counts the moments when at least one was running.
+    """
     stack = _STACK.__dict__.setdefault("frames", [])
     frame = [name, 0.0]
     outer = all(name != other for other, _ in stack)
     stack.append(frame)
     began = time.monotonic()
+    with _LOCK:
+        row = _row(name)
+        row["since"] = row["since"] if row["open"] else began
+        row["open"] += 1
     try:
         yield
     finally:
@@ -39,21 +52,28 @@ def span(name):
         with _LOCK:
             row = _row(name)
             row["count"] += 1
+            row["open"] = max(0, row["open"] - 1)
+            if not row["open"]:
+                row["wall"] += time.monotonic() - max(row["since"], _STARTED[0])
             row["seconds"] += elapsed - frame[1]
             row["total"] += elapsed * outer
 
 
 def _row(name):
-    return _SPANS.setdefault(name, dict(count=0, seconds=0.0, total=0.0))
+    return _SPANS.setdefault(name, dict(count=0, seconds=0.0, total=0.0, wall=0.0, open=0, since=0.0))
 
 
 def child(cpu, memory):
-    """Charge a finished command, with its descendants, to the operation that started it."""
+    """Charge a finished command, with its descendants, to the operation that started it.
+
+    One unavailable counter makes the sum unknown.
+    """
     stack = _STACK.__dict__.get("frames")
     with _LOCK:
         row = _row(stack[-1][0] if stack else "other")
-        row["child_cpu_s"] = row.get("child_cpu_s", 0.0) + cpu
-        row["child_ram_mib"] = max(row.get("child_ram_mib", 0), memory / 2**20)
+        spent, peak = row.get("child_cpu_s", 0.0), row.get("child_ram_mib", 0)
+        row["child_cpu_s"] = None if None in (spent, cpu) else spent + cpu
+        row["child_ram_mib"] = None if None in (peak, memory) else max(peak, memory / 2**20)
 
 
 def peak_kib():
@@ -81,7 +101,8 @@ def peak_kib():
 def report():
     """The costs since start. Commands report their own CPU and memory on Windows only."""
     with _LOCK:
-        spans = {name: {key: round(value, 3) for key, value in row.items()} for name, row in _SPANS.items()}
+        spans = {name: {key: value and round(value, 3) for key, value in row.items()
+                        if key not in ("open", "since")} for name, row in _SPANS.items()}
     return dict(seconds=round(time.monotonic() - _STARTED[0], 3), cpu_s=round(time.process_time() - _STARTED[1], 3),
                 ram_mib=round(peak_kib() / 1024, 1), spans=spans)
 
@@ -91,7 +112,7 @@ class Activity:
 
     def __init__(self):
         self.tools, self.files, self.reads = Counter(), Counter(), set()
-        self.claude = False
+        self.claude = self.broken = False
         self.steps = self.refused = self.read_chars = self.tool_chars = 0
         self.step = self.first = self.last = None
 
@@ -100,6 +121,13 @@ class Activity:
         self.tools[name if name in self.tools or len(self.tools) < MAX_NAMES else "other"] += 1
 
     def add(self, event):
+        """Telemetry never decides the result of a call: an unexpected event only makes it unknown."""
+        try:
+            self._add(event)
+        except Exception:
+            self.broken = True
+
+    def _add(self, event):
         kind, message, item = event.get("type"), event.get("message"), event.get("item")
         if kind == "system" and event.get("subtype") == "permission_denied":
             self.refused += 1
@@ -120,8 +148,9 @@ class Activity:
 
     def _context(self, usage):
         names = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-        if isinstance(usage, dict) and all(isinstance(usage.get(name, 0), int) for name in names):
-            self.last = sum(usage.get(name, 0) for name in names)
+        counts = [counter(usage.get(name, 0)) for name in names] if isinstance(usage, dict) else [None]
+        if None not in counts:
+            self.last = sum(counts)
             self.first = self.last if self.first is None else self.first
 
     def _block(self, block):
@@ -130,16 +159,18 @@ class Activity:
             data = block.get("input")
             if block.get("name") == "Read" and isinstance(data, dict) and len(self.reads) < MAX_FILES:
                 self.files[hash(str(data.get("file_path")))] += 1
-                self.reads.add(block.get("id"))
+                self.reads.add(str(block.get("id")))
         elif block.get("type") == "tool_result":
             content = block.get("content")
             size = sum(len(str(part.get("text") or "")) for part in content if isinstance(part, dict)) if isinstance(
                 content, list) else len(str(content or ""))
             self.tool_chars += size
-            if block.get("tool_use_id") in self.reads:
+            if str(block.get("tool_use_id")) in self.reads:
                 self.read_chars += size
 
     def report(self):
+        if self.broken:
+            return None
         # Codex reads files through shell commands: their number cannot be told apart.
         known = dict(steps=self.steps, refused=self.refused, files_read=len(self.files),
                      files_reread=sum(count > 1 for count in self.files.values()), read_chars=self.read_chars)

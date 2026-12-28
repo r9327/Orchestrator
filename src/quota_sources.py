@@ -159,7 +159,7 @@ def claude_event(info, observed):
     counters = counters if isinstance(counters, dict) else {}
     for name, item in counters.items():
         if name != window and identifier(name) and isinstance(item, dict):
-            yield from claude_event(dict(item, rateLimitType=name), observed)
+            yield from claude_event(dict(item, rateLimitType=name, unifiedWindows=None), observed)
     minutes, model = CLAUDE_WINDOWS.get(window, (None, None))
     own = counters.get(window)
     own = own if isinstance(own, dict) else {}

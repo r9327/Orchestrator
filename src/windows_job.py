@@ -8,13 +8,14 @@ LIMITS_SIZE = 144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112
 
 
 def job_usage(kernel, handle):
+    """CPU seconds and peak bytes. A counter that Windows refuses to give is None."""
     times = (ctypes.c_longlong * 6)()  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
-    kernel.QueryInformationJobObject(handle, 1, times, ctypes.sizeof(times), None)
+    timed = kernel.QueryInformationJobObject(handle, 1, times, ctypes.sizeof(times), None)
     # JOBOBJECT_EXTENDED_LIMIT_INFORMATION ends with the peak.
     info = ctypes.create_string_buffer(LIMITS_SIZE)
-    kernel.QueryInformationJobObject(handle, 9, info, LIMITS_SIZE, None)
+    measured = kernel.QueryInformationJobObject(handle, 9, info, LIMITS_SIZE, None)
     peak = ctypes.c_size_t.from_buffer(info, LIMITS_SIZE - ctypes.sizeof(ctypes.c_size_t)).value
-    return (times[0] + times[1]) / 1e7, peak
+    return (times[0] + times[1]) / 1e7 if timed else None, peak if measured else None
 
 
 class Job:

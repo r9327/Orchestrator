@@ -1,0 +1,263 @@
+"""External data is untrusted: a wrong value never crashes a call, hides a failure or grants a success."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from src import agent_orchestrator as mcp
+from src import cli_events, engine, metrics, process, routing, store
+
+
+def line(**event):
+    return json.dumps(event).encode() + b"\n"
+
+
+class Counters(unittest.TestCase):
+    def test_only_a_storable_whole_number_is_a_counter(self):
+        for wrong in (float("inf"), float("nan"), 1.8, 2**70, -1, True, "12", None, [3]):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(cli_events.normalized_usage(dict(input_tokens=wrong, output_tokens=4)), dict(output_tokens=4))
+        self.assertEqual(cli_events.normalized_usage(dict(input_tokens=0, output_tokens=3.0)),
+                         dict(input_tokens=0, output_tokens=3))
+        self.assertIsNone(cli_events.normalized_usage(dict(input_tokens=float("inf"))))
+
+    def test_sums_and_the_text_total_stay_storable(self):
+        steps = [dict(type="step_finish", part=dict(tokens=dict(input=2**62))) for _ in range(4)]
+        self.assertIsNone(cli_events.extract_usage("opencode", "", steps)[1])
+        self.assertIsNone(cli_events.extract_usage("codex", "tokens used 9" + "0" * 40, [])[1])
+
+    def test_a_wrong_counter_loses_neither_the_answer_nor_its_record(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(store, "USAGE_DB", str(Path(folder, "u.db"))):
+            events = [dict(type="result", subtype="success", result="done", usage=dict(input_tokens=2**70, output_tokens=5))]
+            output, usage = cli_events.extract_usage("claude", "", events)
+            store.store_usage("t", "claude", "m", "research", 0, False, 1, usage)
+            with store.open_db() as db:
+                self.assertEqual(db.execute("SELECT input_tokens, output_tokens FROM agent_calls").fetchall(), [(None, 5)])
+            self.assertEqual(output, "done")
+
+
+class Stream(unittest.TestCase):
+    HOSTILE = (
+        dict(type="assistant", message=dict(id=[1], content=[dict(type="tool_use", id=[], name={}, input=dict(file_path=[]))])),
+        dict(type="assistant", message=dict(id="a", content=[dict(type="tool_use", id=["x"], name="Read", input=dict(file_path="a"))])),
+        dict(type="user", message=dict(content=[dict(type="tool_result", tool_use_id=[], content=[dict(text=3)])])),
+        dict(type=["result"]), dict(type={}), dict(type="item.completed", item=dict(type=["x"], aggregated_output=[1])),
+        dict(type="assistant", message=dict(usage=dict(input_tokens=-1))),
+        dict(type="rate_limit_event", rate_limit_info=[]), dict(method=[], params=3))
+
+    def test_an_unexpected_type_costs_only_its_own_telemetry(self):
+        stream = cli_events.EventStream()
+        for event in self.HOSTILE:
+            stream.feed(line(**event))
+        stream.feed(line(type="result", subtype="success", result="ok"))
+        events = stream.events()
+        self.assertEqual(events[-1]["result"], "ok")
+        self.assertEqual(cli_events.agent_exit_status("claude", 0, events), 0)
+        self.assertEqual(cli_events.agent_exit_status("codex", 0, events), 1)
+        json.dumps(stream.activity.report())
+
+    def test_any_split_gives_the_same_events(self):
+        raw = line(type="x", text="é") + b"noise\n{broken\n" + line(type="result", subtype="success")
+        for size in (1, 2, 7, len(raw)):
+            stream = cli_events.EventStream()
+            for start in range(0, len(raw), size):
+                stream.feed(raw[start:start + size])
+            self.assertEqual([event["type"] for event in stream.events()], ["x", "result"])
+
+    def test_essential_events_have_a_total_limit_and_a_loss_is_known(self):
+        stream = cli_events.EventStream(max_bytes=1000)
+        for number in range(30):
+            stream.feed(line(type="rate_limit_event", rate_limit_info=dict(status=str(number), pad="x" * 200)))
+        self.assertLessEqual(sum(len(json.dumps(event)) for event in stream.essentials()), 1000)
+        self.assertTrue(stream.lost)
+
+    def run_script(self, script, observe):
+        return process.run_local([sys.executable, "-c", script], None, 30, None, None, observe=observe)
+
+    def test_a_failing_observer_neither_blocks_the_child_nor_passes(self):
+        def broken(chunk):
+            raise TypeError("unexpected value")
+        started = time.monotonic()
+        with self.assertRaises(process.UnreadOutput):  # The child writes more than a pipe holds.
+            self.run_script("print('x' * 3000000)", broken)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertFalse(process.ACTIVE_CHILD_GROUPS)
+
+
+class CallOutcome(unittest.TestCase):
+    """What a provider process did, whatever its text claims."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.enterContext(patch.object(store, "USAGE_DB", str(Path(folder.name, "u.db"))))
+        self.enterContext(patch.object(engine, "launch_refusal", return_value=None))
+        self.enterContext(patch.object(routing, "measure", return_value=[]))
+
+    def call(self, script, agent="claude", cancel=None, **options):
+        with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", script]):
+            return engine.execute(agent, "work", "research", self.folder, 30, task_id="t", cancel_event=cancel, **options)
+
+    def test_a_success_text_never_hides_a_failure(self):
+        passed = json.dumps(dict(type="result", subtype="success", result="PASS"))
+        for name, script in dict(
+                exit_code="print(%r); raise SystemExit(3)" % passed,
+                empty="pass",
+                malformed="print(%r)" % passed[:-1],
+                other_event="print('{\"type\": \"assistant\"}')").items():
+            with self.subTest(name):
+                self.assertNotEqual(self.call(script)[0], 0)
+        self.assertEqual(self.call("print(%r)" % passed)[:2], (0, "PASS"))
+
+    def test_a_cancellation_at_the_end_is_not_a_success(self):
+        event = threading.Event()
+        passed = json.dumps(dict(type="result", subtype="success", result="PASS"))
+        threading.Timer(1.5, event.set).start()
+        code, *_ = self.call("import time; print(%r, flush=True); time.sleep(3)" % passed, cancel=event)
+        self.assertEqual(code, 130)
+
+    def test_unreadable_output_is_recorded_as_a_failed_call(self):
+        with patch.object(cli_events.EventStream, "feed", side_effect=TypeError("bad")):
+            code, text, *_ = self.call("print('{}')")
+        self.assertEqual(code, 1)
+        self.assertIn("could not be read", text)
+        with store.open_db() as db:
+            self.assertEqual(db.execute("SELECT exit_code FROM agent_calls").fetchall(), [(1,)])
+
+    def test_no_agent_receives_a_key_that_can_pay(self):
+        script = ("import json, os; print(json.dumps(dict(type='result', subtype='success', "
+                  "result=' '.join(sorted(os.environ)))))")
+        with patch.dict(os.environ, OPENAI_API_KEY="x", ANTHROPIC_BASE_URL="x", PLAIN="x"):
+            names = self.call(script)[1].split()
+        self.assertFalse(set(routing.BILLING) & set(names))
+        self.assertIn("PLAIN", names)
+
+    def test_lost_final_events_are_a_failure(self):
+        script = "import json; print(json.dumps(dict(type='result', subtype='success', result='PASS')))"
+        with patch.object(cli_events.EventStream, "KEPT", 0):
+            code, text, *_ = self.call(script)
+        self.assertEqual((code, "cannot be trusted" in text), (1, True))
+
+
+class Environment(unittest.TestCase):
+    def test_an_empty_environment_is_not_a_missing_one(self):
+        with patch.dict(os.environ, LEAK="secret"):
+            _, names, _ = process.run_local([sys.executable, "-c", "import os; print(*os.environ)"], None, 30, None, None, env={})
+        self.assertNotIn("LEAK", names)
+
+
+class Protocol(unittest.TestCase):
+    def exchange(self, *lines):
+        """Run the real server loop on raw lines and return its replies."""
+        raw = b"\n".join(text if isinstance(text, bytes) else text.encode() for text in lines) + b"\n"
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), contextlib.redirect_stdout(out), \
+                patch.object(mcp.signal, "signal"), patch.object(mcp, "call_tool", side_effect=AssertionError("agent")):
+            mcp.main()
+        return [json.loads(reply) for reply in out.buffer.getvalue().decode().splitlines()]
+
+    def test_a_malformed_request_gets_an_error_and_the_next_one_works(self):
+        wrong = ({"method": 7, "id": 1}, {"method": ["ping"], "id": 1}, {"id": 1}, {"method": None, "id": 1}, [], 3, None,
+                 {"method": "ping", "id": {}}, {"method": "ping", "id": True}, {"method": "ping", "id": 1.5},
+                 {"method": "ping", "id": 1, "params": []}, {"method": "tools/call", "id": 1, "params": {"name": []}},
+                 {"method": "tools/call", "id": 1, "params": {"name": "delegate_agent", "arguments": 3}})
+        for request in wrong:
+            with self.subTest(request=request):
+                replies = self.exchange(json.dumps(request), json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 9}))
+                self.assertEqual([reply["id"] for reply in replies][-1], 9)
+                self.assertEqual(len(replies), 2)
+                self.assertIn("error", replies[0])
+
+    def test_unreadable_lines_do_not_stop_the_server(self):
+        replies = self.exchange("{", "[" * 200000, b"\xff\xfe{", json.dumps({"method": "ping", "id": 9}))
+        self.assertEqual([reply.get("error", {}).get("code") for reply in replies], [-32700] * 3 + [None])
+
+    def test_an_internal_error_is_an_error_without_a_secret(self):
+        with patch.object(mcp, "tools_for_host", side_effect=RuntimeError("https://me:pass@host sk-abcdefghijkl")):
+            [reply] = self.exchange(json.dumps({"method": "tools/list", "id": 4}))
+        self.assertEqual(reply["error"]["code"], -32603)
+        self.assertNotIn("pass@", json.dumps(reply))
+        self.assertNotIn("sk-abc", json.dumps(reply))
+
+
+class Database(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name, "new", "u.db")
+        self.enterContext(patch.object(store, "USAGE_DB", str(self.path)))
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_the_file_is_private_before_sqlite_opens_it(self):
+        seen, connect = [], sqlite3.connect
+
+        def observed(path, **options):
+            seen.append(stat.S_IMODE(os.stat(path).st_mode))
+            return connect(path, **options)
+        with patch.object(store.sqlite3, "connect", side_effect=observed):
+            store.progress("t", phase="x")
+        self.assertEqual(seen, [0o600])
+
+    def test_a_damaged_state_is_refused_and_kept(self):
+        store.progress("t", phase="x")
+        for damaged in ("{", "[]", "3"):
+            with store.transaction() as db:
+                db.execute("UPDATE progress SET state=?", (damaged,))
+            with self.subTest(damaged):
+                for change in ({}, dict(phase="y")):
+                    with self.assertRaisesRegex(RuntimeError, "damaged"):
+                        store.progress("t", **change)
+                with store.open_db() as db:
+                    self.assertEqual(db.execute("SELECT state FROM progress").fetchone()[0], damaged)
+
+    def test_a_file_that_is_not_a_database_is_kept(self):
+        self.path.parent.mkdir()
+        self.path.write_bytes(b"not a database" * 100)
+        with self.assertRaises(sqlite3.DatabaseError):
+            store.reserve_agent_calls("t", ["codex"])
+        self.assertTrue(self.path.read_bytes().startswith(b"not a database"))
+
+    def test_a_late_result_cannot_overwrite_the_next_attempt(self):
+        store.progress("t", attempt_id="first")
+        store.progress("t", attempt="first", session="a")
+        store.progress("t", attempt_id="second")
+        with self.assertRaisesRegex(RuntimeError, "another attempt"):
+            store.progress("t", attempt="first", session="late")
+        self.assertEqual(store.progress("t"), dict(attempt_id="second", session="a"))
+
+
+class ConcurrentTime(unittest.TestCase):
+    def test_wall_time_is_not_the_sum_of_parallel_work(self):
+        metrics.start()
+        barrier = threading.Barrier(2)
+
+        def work():
+            with metrics.span("provider"):
+                barrier.wait()
+                time.sleep(.2)
+        threads = [threading.Thread(target=work) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        row = metrics.report()["spans"]["provider"]
+        self.assertGreaterEqual(row["total"], .38)
+        self.assertLess(row["wall"], row["total"] * .75)
+        self.assertGreaterEqual(row["wall"], .19)
+
+    def test_an_unavailable_counter_is_unknown_not_zero(self):
+        metrics.start()
+        with metrics.span("git"):
+            metrics.child(None, None)
+        row = metrics.report()["spans"]["git"]
+        self.assertEqual((row["child_cpu_s"], row["child_ram_mib"]), (None, None))

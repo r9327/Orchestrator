@@ -1,6 +1,7 @@
 """Child processes: launch, bounded output, cancellation and cleanup of whole process trees."""
 from collections import deque
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -18,8 +19,18 @@ MCP_REQUESTS = {}
 MCP_STATE_LOCK = threading.RLock()
 
 
+def redacted(text):
+    """A diagnostic without credentials."""
+    text = re.sub(r"://[^/@\s]+@", "://***@", text)
+    return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
+
+
 class NotLaunched(OSError):
     """The process could not be started."""
+
+
+class UnreadOutput(RuntimeError):
+    """The output could not be interpreted, so nothing it says can be trusted."""
 
 
 CANCELLED = "Cancelled before agent launch."
@@ -28,7 +39,7 @@ CANCELLED = "Cancelled before agent launch."
 def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
     if cancel_event and cancel_event.is_set():
         return 130, CANCELLED, ""
-    env = (env or os.environ).copy()
+    env = dict(os.environ if env is None else env)
     env.pop("ORCHESTRATOR_POLICY", None)
     for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         if env.get(variable):
@@ -39,8 +50,17 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
         proc = launch(argv, cwd, env, request_id, separate)
     except OSError as exc:
         raise NotLaunched(str(exc)) from exc
+    unread = []
+
     def watch(chunk):
-        if observe(chunk):
+        if unread:
+            return  # Keep reading, so that a full pipe never blocks the child.
+        try:
+            stop = observe(chunk)
+        except Exception as exc:
+            unread.append(exc)
+            stop = True
+        if stop:
             signal_child_group(proc.pid, KILL_SIGNAL)
 
     readers = []
@@ -67,6 +87,8 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
         unregister_child(request_id, proc.pid)
     if cancel_event and cancel_event.is_set():
         return 130, "", "Cancelled"
+    if unread:
+        raise UnreadOutput("The agent output could not be read: " + type(unread[0]).__name__) from unread[0]
     return code, readers[0][2](), readers[1][2]() if separate else ""
 
 

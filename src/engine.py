@@ -131,12 +131,14 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     def observe(chunk):
         stream.feed(chunk)
         return agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
-    # This variable would silently replace the approved effort.
-    clean = dict(env={k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_EFFORT_LEVEL"}) if (
-        effort and "CLAUDE_CODE_EFFORT_LEVEL" in os.environ) else {}
+    # An agent never receives a key that could pay, even of another provider. The last variable
+    # would silently replace the approved effort.
+    hidden = {*(routing.BILLING if agent in routing.AGENTS else ()), *(["CLAUDE_CODE_EFFORT_LEVEL"] if effort else ())}
+    failure = None
     try:
         with metrics.span("provider"):
-            code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe, **clean)
+            code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
+                                               env={k: v for k, v in os.environ.items() if k not in hidden})
         if (code, output) == (130, process.CANCELLED):
             if reserve or admitted:
                 store.release_agent_call(task_id, agent)
@@ -148,6 +150,9 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     except subprocess.TimeoutExpired as exc:
         code, timed_out = 124, True
         output = (exc.output or b"").decode("utf-8", "replace") + "\nTimed out"
+    except process.UnreadOutput as exc:
+        code, output = 1, ""
+        failure = str(exc)
     except BaseException:
         session = checkpoint is not None and cli_events.observed_session(agent, stream.events())
         if session:
@@ -158,12 +163,15 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     other = cli_events.substitute(model, stream.models or {name for event in events for name in cli_events.answering_models(event)}
                        ) if agent == "claude" else None
     if other:
-        code, output, events = code or 1, "Stopped: {} answered instead of the approved {}".format(other, model), [
-            event for event in events if event.get("type") != "result"]
+        failure = "Stopped: {} answered instead of the approved {}".format(other, model)
+    elif stream.lost:
+        failure = "Too many quota or final events to keep. The result cannot be trusted"
+    if failure:
+        code, output, events = code or 1, failure, [event for event in events if event.get("type") != "result"]
     expired = code and any(m in output.lower() for m in (
         "session not found", "no conversation found", "thread not found"))
     provider_issue = None
-    if agent in routing.AGENTS and code != 130 and not expired:
+    if agent in routing.AGENTS and code != 130 and not expired and (other or not failure):
         provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
                                          substituted=bool(other))
     details = dict(phase=phase or mode, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
@@ -173,9 +181,10 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         session = cli_events.observed_session(agent, events) or checkpoint.get("session")
         if expired:
             session = None
-        store.progress(task_id, session=session, provider_issue=provider_issue if code else None,
+        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=provider_issue if code else None,
                  **(dict(call_details=details) if defer_store else {}))
     output, usage = cli_events.extract_usage(agent, output, events)
+    output = failure or output
     saved = False
     if not defer_store:
         try:
@@ -363,7 +372,7 @@ def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request
     started = time.monotonic()
     code, output, timed_out, usage, _ = execute(
         agent, prompt, "implement", cwd, DELEGATE_TIMEOUT, profile, task_id,
-        request_id, cancel_event, defer_store=True, checkpoint=previous, reserve=True, phase=phase)
+        request_id, cancel_event, defer_store=True, checkpoint=dict(previous, attempt=attempt), reserve=True, phase=phase)
     return authors, dict(code=code, output=output, timed_out=timed_out, usage=usage,
                          duration=time.monotonic() - started, attempt_id=attempt)
 
@@ -477,7 +486,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 store.progress(task_id, authors=authors)
 
         code, output = call["code"], call["output"]
-        state = store.progress(task_id, phase="checking", tree=tree, context_hash=context_hash, timeout=timeout,
+        state = store.progress(task_id, call["attempt_id"], phase="checking", tree=tree, context_hash=context_hash, timeout=timeout,
                          exit_code=124 if call["timed_out"] else code,
                          attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
         files = workspace.changed_files(worktree, base, tree)
@@ -528,7 +537,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     except Exception as exc:
         if call:
             record_usage()
-            store.progress(task_id, phase="failed", validation_error=True, error=str(exc)[:500])
+            store.progress(task_id, call["attempt_id"], phase="failed", validation_error=True, error=str(exc)[:500])
         elif planner:
             raise
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.

@@ -345,7 +345,7 @@ def run_tool_request(msg_id, params, cancel_event):
     except (ValueError, TypeError) as exc:
         response = text_result(str(exc), True)
     except Exception as exc:
-        response = text_result("{}: {}".format(type(exc).__name__, exc), True)
+        response = text_result(process.redacted("{}: {}".format(type(exc).__name__, exc)), True)
     with process.MCP_STATE_LOCK:
         if not cancel_event.is_set():
             result(msg_id, response)
@@ -356,22 +356,16 @@ def handle(request, executor=None):
     if not isinstance(request, dict):
         rpc_error(None, -32600, "Invalid Request")
         return
-    msg_id = request.get("id")
-    method = request.get("method")
-    if method == "notifications/cancelled":
-        params = request.get("params", {})
+    msg_id, method, params = request.get("id"), request.get("method"), request.get("params", {})
+    known = type(msg_id) in (str, int)
+    if not isinstance(method, str) or "id" in request and not known:
+        rpc_error(msg_id if known else None, -32600, "Invalid Request: method must be a string, id a string or an integer")
+        return
+    if "id" not in request:  # A notification never gets a reply.
         request_id = params.get("requestId") if isinstance(params, dict) else None
-        if request_id is not None and not isinstance(request_id, (dict, list, bool)):
+        if method == "notifications/cancelled" and type(request_id) in (str, int):
             process.cancel_request(request_id)
         return
-    if method and method.startswith("notifications/"):
-        return
-    if not isinstance(method, str):
-        rpc_error(msg_id, -32600, "method must be a string")
-        return
-    if "id" not in request:
-        return
-    params = request.get("params", {})
     if not isinstance(params, dict):
         rpc_error(msg_id, -32602, "params must be an object")
     elif method == "initialize":
@@ -387,8 +381,8 @@ def handle(request, executor=None):
         if not isinstance(name, str) or name not in {t["name"] for t in tools_for_host()}:
             rpc_error(msg_id, -32602, "Unknown tool: {}".format(name))
             return
-        if msg_id is None or isinstance(msg_id, (dict, list, bool)):
-            rpc_error(msg_id, -32600, "Invalid request id")
+        if not isinstance(params.get("arguments", {}), dict):
+            rpc_error(msg_id, -32602, "arguments must be an object")
             return
         with process.MCP_STATE_LOCK:
             if msg_id in process.MCP_REQUESTS:
@@ -405,9 +399,9 @@ def handle(request, executor=None):
 
 
 def main():
-    if os.name == "nt":
-        sys.stdin.reconfigure(encoding="utf-8")
-        sys.stdout.reconfigure(encoding="utf-8")
+    # A wrong byte spoils its own request, not the server.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     def stop_children(signum, frame):
         # Ignore repeated signals so the finally block can finish SIGKILL escalation.
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -420,14 +414,14 @@ def main():
             for line in sys.stdin:
                 try:
                     request = json.loads(line)
-                except ValueError as exc:
+                except (ValueError, RecursionError) as exc:
                     rpc_error(None, -32700, "Parse error", str(exc))
                     continue
                 try:
                     handle(request, executor)
                 except Exception as exc:
-                    request_id = request.get("id") if isinstance(request, dict) else None
-                    if request_id is not None:
-                        result(request_id, text_result("{}: {}".format(type(exc).__name__, exc), True))
+                    if "id" in request:
+                        rpc_error(request["id"], -32603, "Internal error",
+                                  process.redacted("{}: {}".format(type(exc).__name__, exc)))
         finally:
             process.stop_active_children()
