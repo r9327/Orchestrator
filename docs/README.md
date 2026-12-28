@@ -1,6 +1,6 @@
-# Point de reprise
+# Documentation d'Orchestrator
 
-Point d'entrée : lire `AGENTS.md`, ce document et le cahier actif ci-dessous. Ouvrir les autres guides selon la tâche. `archive/` garde les preuves historiques : ne l'ouvrir que pour vérifier un fait précis.
+[AGENTS.md](../AGENTS.md) est l'unique fichier de consignes partagé par les agents. Cet index et les guides sont des références à consulter selon la tâche ; seul le cahier de la PR traitée est nécessaire pour connaître ses critères. Les archives conservent les preuves historiques.
 
 ## Chantier actif : PR #17 — fondations et qualité du code
 
