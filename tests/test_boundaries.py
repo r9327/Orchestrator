@@ -501,7 +501,8 @@ class Isolation(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows has no program that runs without being readable")
     def test_a_program_that_cannot_be_read_runs_without_a_lasting_proof(self):
-        tool = Path(self.folder, "python3")
+        tool = Path(self.folder, "bin", "python3")
+        tool.parent.mkdir()
         tool.write_text("x")
         os.makedirs(os.path.join(self.folder, "lib", "python3", "site-packages"))
         policy = json.dumps(dict(commands=[[str(tool)]]))
