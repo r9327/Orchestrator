@@ -591,19 +591,32 @@ class CheckedTree(unittest.TestCase):
                     ran = process.run_local([command], folder, 20, None, None)[1].split()  # What the system really chose.
                     self.assertEqual(list(workspace.interpreter([command], folder)[0][1:]), ran[:2])
 
+    def test_a_program_that_is_not_found_is_not_read_elsewhere(self):
+        """The command then says itself that it is missing."""
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as controller, contextlib.chdir(controller):
+            for name in ("check", "tools/check"):
+                os.makedirs(os.path.dirname(name) or ".", exist_ok=True)
+                Path(name).write_text("#!/absent/python3\n")
+            self.assertIsNone(workspace.interpreter(["check"], folder))
+            if os.name != "nt":  # Windows does start the one of the controller.
+                self.assertIsNone(workspace.interpreter(["tools/check"], folder))
+
     @unittest.skipUnless(os.name == "nt" and shutil.which("py"), "Only the launcher of Windows reads this line itself")
     def test_the_launcher_chooses_the_same_python_for_the_question(self):
         """A relative path in the first line starts from a folder that depends on how the script is written."""
         with tempfile.TemporaryDirectory() as folder:
-            folder = os.path.realpath(folder)
-            for place in ("my env", "sub/my env"):
+            folder = os.path.join(os.path.realpath(folder), "work trees")
+            os.mkdir(folder)
+            for place in ("my env", "env", "sub/my env", "sub/env"):
                 venv.create(Path(folder, place), with_pip=False)
             script, found = Path(folder, "sub", "a.py"), set()
 
             def ask(argv):
                 return process.run_local(argv, folder, 20, None, None, separate=True)[1].strip()
             for line in ('"my env\\Scripts\\python.exe" -B', '"./my env/Scripts/python.exe"', '"..\\my env\\Scripts\\python.exe"',
-                         '"%s\\my env\\Scripts\\python.exe"' % folder, "/usr/bin/env python", "python3"):
+                         '"%s\\my env\\Scripts\\python.exe"' % folder, ".\\env\\Scripts\\python.exe -B", "env/Scripts/python.exe",
+                         "..\\my env\\Scripts\\python.exe -B", "my env\\Scripts\\python.exe", "%s\\my env\\Scripts\\python.exe -B" % folder,
+                         "..\\env\\Scripts\\python -B", "/usr/bin/env python", "python3", "python3 -X a/b"):
                 script.write_text("#!%s\nimport sys; print(sys.prefix)" % line)
                 for name in ("sub\\a.py", "sub/a.py", str(script)):
                     with self.subTest(line, name=name):

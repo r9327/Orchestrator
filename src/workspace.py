@@ -394,7 +394,7 @@ def interpreter(argv, folder):
     # The programs of a Python of Windows, such as those of conda, or those of a folder that can be moved.
     beside = next((((str(python),), b"") for python in (path.parent / "python.exe", path.parent.parent / "python.exe")
                    if path.parent.name.lower() == "scripts" and python.is_file()), None)
-    if path.is_file() and path.stat().st_size < 1_000_000:  # pip, pipx and uv write small programs.
+    if path.is_absolute() and path.is_file() and path.stat().st_size < 1_000_000:  # pip, pipx and uv write small programs.
         content = path.read_bytes()
         # Their .exe holds the first line that their script has elsewhere. A long path is given to a shell instead.
         found = re.search(rb"(?:#!|'''exec' )([^\r\n]*" + PYTHONS.encode() + rb"[^\r\n]*)", content if content.startswith(b"MZ") else
@@ -409,10 +409,12 @@ def interpreter(argv, folder):
 
 def program(name, folder):
     """The file that this name starts for a command that runs in this folder."""
-    if os.name == "nt":  # Found by the controller, from its own folder: see process.launch.
-        return Path(shutil.which(name) or name)
-    places = os.pathsep.join(os.path.join(folder, place) for place in os.get_exec_path())
-    return Path(shutil.which(os.path.join(folder, name) if os.path.dirname(name) else name, path=places) or name)
+    places = None
+    if os.name != "nt":  # Windows uses the folder of the controller: see process.launch.
+        places = os.pathsep.join(os.path.join(folder, place) for place in os.get_exec_path())
+        name = os.path.join(folder, name) if os.path.dirname(name) else name
+    found = shutil.which(name, path=places) or os.path.dirname(name) and name
+    return Path(os.path.abspath(found) if found else name)  # Not absolute: it is nowhere, so there is no file to read.
 
 
 def first_line(script, folder):
@@ -426,7 +428,8 @@ def first_line(script, folder):
         return b""
     # A relative path starts from the folder of the script. The launcher only sees that folder before a "\\".
     place = os.fsencode(os.path.join(folder, script[:script.rfind("\\") + 1]))
-    return re.sub(rb'#!\s*(?:"(?=[^"]*[\\/])|(?=[^\s"]*[\\/]))(?![\\/]|[A-Za-z]:)', lambda start: start[0] + place, line, count=1)
+    return re.sub(rb'#!\s*(?:"(?=[^"]*[\\/])|(?=[^\s"]*[\\/]))(?![\\/]|[A-Za-z]:)([^\s"]*)',
+                  lambda found: b'#!"' + place + found[1] + (b"" if b'"' in found[0] else b'"'), line, count=1)
 
 
 def imports(python, first, folder):
