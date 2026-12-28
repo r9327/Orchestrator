@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from scripts import essai_reel as essai
-from src import engine, process, routing, settings, store, validation
+from src import engine, process, routing, settings, store, validation, workspace
 
 SOLUTIONS = {
     "calcul.py": '''from decimal import Decimal, ROUND_HALF_UP
@@ -152,7 +154,7 @@ def provider(agent, prompt, mode, *_):
         code = "from pathlib import Path\\nfor n, t in " + repr({SOLUTIONS!r}) + ".items():\\n    if Path(n).exists(): Path(n).write_text(t, encoding='utf-8')\\n"
         code += "print(" + repr(json.dumps(dict(type="result", subtype="success", session_id="s", result="ok"))) + ")"
     elif not cut.exists():
-        code = "import time; from pathlib import Path; Path(" + repr(str(cut)) + ").touch(); time.sleep(30)"
+        code = "import time; from pathlib import Path; Path(" + repr(str(cut)) + ").touch(); time.sleep(10)"
     else:
         text = json.dumps(dict(tree=json.loads(prompt.split(chr(10), 1)[1])["tree"], status="PASS", findings="",
                                evidence={{a: "duree.py checked for " + a for a in validation.AUDIT_AREAS}}))
@@ -175,6 +177,23 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
         self.assertEqual(entry["appels_lances"], 3)  # The lost review stays counted.
         self.assertIn("COUPURE", out.getvalue())
         self.assertTrue(essai.judge(self.home, "3", "orchestrator")["caches"])
+
+    def test_the_resume_waits_for_the_agent_that_a_cut_left(self):
+        with tempfile.TemporaryDirectory() as repo:
+            process.git(repo, "init", "-q")
+            released, holding = threading.Event(), threading.Event()
+
+            def agent():
+                with workspace.developer_lock(repo):
+                    holding.set()
+                    time.sleep(1)
+                    released.set()
+            worker = threading.Thread(target=agent)
+            worker.start()
+            holding.wait()
+            essai.wait_for_agent(repo)
+            self.assertTrue(released.is_set())
+            worker.join()
 
     def direct(self, mode, answers, light=False):
         """Run one strategy with scripted providers. Return its entry and the launched commands."""

@@ -48,7 +48,8 @@ outside the lot or a worktree changed meanwhile stops the merge and keeps the wo
 
 A controller names the lot that it works on at each step. If another one delivered that
 lot first, it stops without writing. The next lot starts only on the commit that was approved.
-Outside Windows, an agent that outlives a killed controller still holds the repository lock.
+Outside Windows, an agent that outlives a killed controller still holds the repository lock:
+a resume is refused until it ends or is stopped.
 On Windows it ends with its controller.
 
 The MCP tools call the same execution, budget and worktree functions. They return

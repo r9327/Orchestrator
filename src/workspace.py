@@ -45,7 +45,7 @@ def developer_lock(root):
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise RuntimeError("Developer lock unavailable for this repository: another run, or an agent that it "
-                               "left behind, still works there") from exc
+                               "left behind, still works there. Wait for its end, or stop it, then resume") from exc
         if os.name == "nt":
             yield
             return

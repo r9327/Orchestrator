@@ -267,6 +267,19 @@ def cut_review(proc, task, reviewer):
         proc.kill()
 
 
+def wait_for_agent(repo):
+    """Outside Windows, an agent outlives its killed controller and keeps the lock. The trial resumes after it."""
+    from src import workspace
+    while True:
+        try:
+            with workspace.developer_lock(str(repo)):
+                return
+        except RuntimeError as error:
+            if "lock unavailable" not in str(error):
+                raise
+        time.sleep(.5)
+
+
 def run_orchestrator(home, lot, previous, cut=False):
     """cut kills Orchestrator once during the review, then resumes the same task."""
     from src import store
@@ -306,6 +319,7 @@ def run_orchestrator(home, lot, previous, cut=False):
         cutter.join()
     if cutter and code:
         print("  COUPURE pendant la relecture, puis reprise du même lot", flush=True)
+        wait_for_agent(repo)
         return dict(run_orchestrator(home, lot, dict(task=task)), coupure=True)
     info = evidence(task) if task else {}
     return dict(task=task, code=code, reason=reason, calls=info.get("calls", []), runs=info.get("runs", []),
