@@ -1,0 +1,248 @@
+"""Route B: the next independent lot is written while the other provider reviews the previous one."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from src import controller as c, engine, process, routing, settings, store, validation, workspace
+from tests.fixtures import seed_repository
+
+CHECK = ("import os, runpy; ns = [runpy.run_path(name) for name in ('x.py', 'y.py')]; "
+         "assert ns[1]['use'](ns[0]['make']) == 'ok'")
+SEED = {"x.py": "def make():\n    return 'ok'\n", "y.py": "def use(make):\n    return make()\n", "AGENTS.md": "rule"}
+
+
+class TwoLots(unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.repo = seed_repository(home / "project", "work/demo", SEED)
+        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
+        for owner, name, value in ((settings, "HOME", str(home)), (store, "USAGE_DB", str(home / "db"))):
+            self.enterContext(patch.object(owner, name, value))
+        self.policy = dict(repo=self.repo, branch="work/demo", paths=["x.py", "y.py"], commit=True, pipeline=True,
+                           criteria=["the check passes"], batches=["change x", "change y"],
+                           batch_paths=[["x.py"], ["y.py"]], commands=[[sys.executable, "-c", CHECK]])
+        self.enterContext(patch.dict(os.environ))
+        self.sync()
+        self.enterContext(patch.object(routing, "preflight", return_value="ready"))
+        self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))
+        no_credits = dict(group="subscription", window="billing-credits", status="allowed", used=None, reset=None,
+                          observed=100, model=None, source="fixture")
+        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [no_credits], ())))
+        self.log, self.lock = [], threading.Lock()
+        self.writes = {"x": ["# x\n" + SEED["x.py"]], "y": ["# y\n" + SEED["y.py"]]}
+        self.verdicts = []
+        self.during = {}  # What happens inside a call, by its name.
+        self.enterContext(patch.object(engine, "execute", side_effect=self.call))
+
+    def sync(self, **changes):
+        self.policy.update(changes)
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+
+    def call(self, agent, prompt, mode, cwd, *args, **kwargs):
+        store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
+        lot = "x" if "batch: change x" in prompt else "y"
+        name = ("write " if mode == "implement" else "review " if "technical audit" in prompt else "plan ") + lot
+        with self.lock:
+            self.log.append((name, agent))
+        self.during.get(name, lambda: None)()
+        if mode == "implement":
+            text = self.writes[lot].pop(0)
+            if text is not None:
+                Path(cwd, lot + ".py").write_text(text)
+            return 0, "done", False, {}, False
+        issue = self.verdicts.pop(0) if self.verdicts else ""
+        return 0, json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if issue else "PASS",
+                                  findings=issue, evidence={area: "%s.py checked for %s" % (lot, area)
+                                                            for area in validation.AUDIT_AREAS})), False, {}, True
+
+    def go(self):
+        return c.run(self.repo, "ticket", "two changes")
+
+    def names(self):
+        return sorted(name for name, _ in self.log)
+
+    def meet(self):
+        """Prove that the review and the next development run at the same moment."""
+        barrier = threading.Barrier(2, timeout=60)
+        self.during.update({"review x": barrier.wait, "write y": barrier.wait})
+
+    def delivered(self, state):
+        self.assertEqual((state["delivery"], state["index"]), ("COMMITTED", 1))
+        self.assertTrue(validation.audit_passed(state))
+        self.assertEqual(process.git(self.repo, "status", "--porcelain"), "")
+        self.assertEqual(process.git(self.repo, "rev-list", "--count", self.base + "..HEAD").strip(), "2")
+        self.assertEqual(process.git(self.repo, "rev-parse", "HEAD^{tree}").strip(), state["audit"]["tree"])
+
+    def test_the_second_lot_is_written_during_the_first_review(self):
+        self.meet()
+        state = self.go()
+        self.delivered(state)
+        self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+        self.assertEqual({agent for name, agent in self.log if name.startswith("write")}, {state["agent"]})
+        self.assertNotIn(state["audit"]["reviewer"], [state["agent"]])
+        self.assertEqual(state["base"], state["history"][0]["sha"])  # The audited tree holds both lots.
+        self.assertEqual(store.used_slots("ticket")[0], 4)
+        self.assertEqual(self.go()["sha"], state["sha"])
+        self.assertEqual(len(self.log), 4)
+
+    def test_without_the_approval_the_lots_follow_each_other(self):
+        self.sync(pipeline=False)
+        self.delivered(self.go())
+        self.assertEqual([name for name, _ in self.log], ["write x", "review x", "write y", "review y"])
+
+    def test_both_directions(self):
+        roles = routing.choose
+        with patch.object(routing, "choose", side_effect=lambda *a, **k: roles(*a, **dict(k, authors=k["authors"] or ["codex"]))):
+            self.meet()
+            state = self.go()
+        self.delivered(state)
+        self.assertEqual((state["agent"], state["audit"]["reviewer"]), ("codex", "claude"))
+
+    def test_a_refused_first_lot_is_corrected_and_the_second_is_kept(self):
+        self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6))
+        self.verdicts = ["x.py: missing word"]
+        self.writes["x"].append("# x fixed\n" + SEED["x.py"])
+        self.meet()
+        self.during["review x"] = lambda wait=self.during["review x"], once=[1]: once and once.pop() and wait()
+        self.delivered(self.go())
+        self.assertEqual(self.names(), ["review x", "review x", "review y", "write x", "write x", "write y"])
+
+    def test_a_semantic_conflict_is_found_by_the_tests_of_the_whole(self):
+        """Each lot is correct alone and Git merges them, but the call no longer matches the function."""
+        self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 5))
+        self.writes["x"] = ["def make(value):\n    return value\n"]
+        self.sync(commands=[[sys.executable, "-c", "import runpy; make = runpy.run_path('x.py')['make']; "
+                             "use = runpy.run_path('y.py')['use']; import inspect; "
+                             "assert '# y' not in open('y.py').read() or use(make) == 'ok'"]])
+        self.writes["y"].append("# y\ndef use(make):\n    return make('ok')\n")
+        state = self.go()
+        self.delivered(state)
+        self.assertEqual(self.names(), ["review x", "review y", "write x", "write y", "write y"])
+
+    def test_a_change_outside_the_lot_is_not_adopted(self):
+        def stray():
+            Path(store.progress("ticket#1")["worktree"], "x.py").write_text("stray")
+            self.during.pop("write y")
+        self.during["write y"] = stray
+        self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6))
+        self.writes["y"] *= 2
+        self.delivered(self.go())
+        self.assertEqual(store.progress("ticket#1")["phase"], "failed")
+        self.assertTrue(Path(store.progress("ticket#1")["worktree"]).exists())
+        self.assertNotIn("stray", Path(self.repo, "x.py").read_text())
+
+    def test_a_failed_second_lot_never_stops_the_first(self):
+        def crash():
+            self.during.pop("write y")
+            raise RuntimeError("provider lost")
+        self.during["write y"] = crash
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6):
+            self.delivered(self.go())
+        self.assertEqual(self.names().count("write y"), 2)
+
+    def test_an_interruption_stops_both_and_resumes(self):
+        started = threading.Event()
+
+        def leave():
+            started.wait(60)
+            raise KeyboardInterrupt
+        self.during = {"review x": leave, "write y": lambda: (started.set(), threading.Event().wait(.3))}
+        with self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual([thread for thread in threading.enumerate() if thread.name.startswith("ahead")], [])
+        with workspace.developer_lock(self.repo):  # Released.
+            pass
+        self.during = {}
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6):
+            self.delivered(self.go())
+        self.assertEqual(self.names().count("write x"), 1)
+
+    def test_a_crash_around_the_adoption_loses_and_repeats_nothing(self):
+        for name in ("read-tree", "update-ref"):
+            with self.subTest(name):
+                self.log.clear()
+                self.doCleanups()
+                self.setUp()
+                git = process.git
+
+                def killed(path, *args, **kwargs):
+                    result = git(path, *args, **kwargs)
+                    if args[0] == name and "worktrees" in path:
+                        raise KeyboardInterrupt
+                    return result
+                with patch.object(process, "git", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+                    self.go()
+                self.delivered(self.go())
+                self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+
+    def test_a_worktree_changed_meanwhile_is_kept_and_named(self):
+        def meddle(*args):
+            Path(store.progress("ticket#1")["worktree"], "y.py").write_text("someone else")
+            return advance(*args)
+        advance = c.advance
+        with patch.object(c, "advance", side_effect=meddle), self.assertRaisesRegex(RuntimeError, "changed"):
+            self.go()
+        self.assertEqual(Path(store.progress("ticket#1")["worktree"], "y.py").read_text(), "someone else")
+
+    def test_the_budget_holds_the_whole_delivery_first(self):
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 3), self.assertRaisesRegex(c.Blocked, "needs 4"):
+            self.go()
+        self.assertEqual(self.log, [])
+
+    def test_only_separate_lots_can_overlap_in_time(self):
+        for change, reason in ((dict(batch_paths=[["x.py"], ["x.py"]]), "overlap"),
+                               (dict(paths=["src/"], batch_paths=[["src/"], ["src/a.py"]]), "overlap"),
+                               (dict(batch_paths=[["x.py"], ["z.py"]]), "approved"),
+                               (dict(batch_paths=[["x.py"]]), "each batch"), (dict(batch_paths=None), "batch_paths"),
+                               (dict(commit=False), "commit"), (dict(pipeline="yes"), "true or false")):
+            with self.subTest(change), self.assertRaisesRegex(ValueError, reason):
+                validation.freeze(json.dumps(dict(self.policy, **change)))
+        self.assertEqual(validation.freeze(json.dumps(self.policy)), [])
+
+
+class SharedBudget(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(store, "USAGE_DB", str(Path(folder, "u.db"))))
+
+    def test_lots_share_one_budget_and_never_one_state(self):
+        store.progress("t", phase="reviewing")
+        store.progress("t#1", phase="running")
+        self.assertEqual((store.progress("t"), store.progress("t#1")), (dict(phase="reviewing"), dict(phase="running")))
+        granted, barrier = [], threading.Barrier(8)
+
+        def reserve(name):
+            barrier.wait()
+            try:
+                store.reserve_agent_calls(name, ["claude"])
+                granted.append(name)
+            except ValueError:
+                pass
+        with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 4):
+            threads = [threading.Thread(target=reserve, args=(("t", "t#1")[n % 2],)) for n in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual((len(granted), store.used_slots("t")[0], store.used_slots("t#1")[0]), (4, 4, 4))
+        store.release_agent_call("t#1", "claude")
+        self.assertEqual(store.used_slots("t")[0], 3)
+        store.store_usage("t#1", "claude", "m", "implement", 0, False, 1, None)
+        with store.open_db() as db:
+            self.assertEqual(db.execute("SELECT task_id FROM agent_calls").fetchall(), [("t",)])
+
+    def test_a_user_cannot_name_a_lot(self):
+        with self.assertRaises(ValueError):
+            store.resolve_task_id("t#1")
+
+    def test_moving_two_states_is_all_or_nothing(self):
+        first, second = store.progress("a", n=1), store.progress("b", n=1)
+        self.assertFalse(store.swap(("a", first, dict(n=2)), ("b", dict(n=9), dict(n=2))))
+        self.assertEqual((store.progress("a"), store.progress("b")), (first, second))
+        self.assertTrue(store.swap(("a", first, dict(n=2)), ("b", second, dict(n=3))))
+        self.assertEqual((store.progress("a"), store.progress("b")), (dict(n=2), dict(n=3)))

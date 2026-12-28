@@ -209,20 +209,20 @@ class NaturalScope(test_lot2.Scope):
         Path(self.repo, "python.md").write_text("python rule")
         process.git(self.repo, "add", ".")
         policy = json.dumps(dict(paths=["src/"], scoped_rules={"src/*.py": "python.md", "docs/*": "missing.md"}))
-        text = validation.context(self.repo, policy)
+        text = validation.context(self.repo, json.loads(policy))
         self.assertIn("deep rule", text)
         self.assertIn("python rule", text)
         # S2.2: once the files are known, the other rules are named instead of sent. None disappears.
         Path(self.repo, "src/a.py").write_text("x")
         Path(self.repo, "src/deep/b.txt").write_text("x")
-        short = validation.context(self.repo, policy, ["src/a.py"])
+        short = validation.context(self.repo, json.loads(policy), ["src/a.py"])
         self.assertIn("python rule", short)
         self.assertNotIn("deep rule", short)
         self.assertIn("src/deep/AGENTS.md", short.split("Mandatory rules")[1])
-        short = validation.context(self.repo, policy, ["src/deep/b.txt"])
+        short = validation.context(self.repo, json.loads(policy), ["src/deep/b.txt"])
         self.assertIn("deep rule", short)
         self.assertIn("python.md (for src/*.py)", short.split("Mandatory rules")[1])
-        self.assertNotIn("Mandatory rules", validation.context(self.repo, json.dumps(dict(paths=["src/a.py"]))))
+        self.assertNotIn("Mandatory rules", validation.context(self.repo, dict(paths=["src/a.py"])))
 
     def test_the_reviewer_gets_the_rules_of_the_real_change(self):
         """The developer may leave the files that the request named: the audit then names the rules of the new ones."""

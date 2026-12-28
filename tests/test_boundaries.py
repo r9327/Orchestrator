@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import venv
 from unittest.mock import patch
 
 from src import agent_orchestrator as mcp
@@ -264,3 +266,38 @@ class ConcurrentTime(unittest.TestCase):
             metrics.child(None, None)
         row = metrics.report()["spans"]["git"]
         self.assertEqual((row["child_cpu_s"], row["child_ram_mib"]), (None, None))
+
+
+
+class CheckedTree(unittest.TestCase):
+    """An exit code proves something about the lot only if the command reads the files of the lot."""
+
+    def imported(self, layout, marker="pyproject.toml"):
+        """What a check of the worktree imports when the main checkout is installed in editable mode."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            venv.create(root / "env")
+            python = root / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            for name in ("main", "worktree"):
+                (root / name / layout / "pkg").mkdir(parents=True)
+                (root / name / layout / "pkg/__init__.py").write_text("where = %r" % name)
+                (root / name / marker).touch()
+            (root / "check.py").write_text("import pkg; print('read ' + pkg.where)")
+            packages = subprocess.run([python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            Path(packages, "editable.pth").write_text(str(root / "main" / layout))
+            _, passed, output = process.run_acceptance_commands(
+                str(root / "worktree"), [[str(python), str(root / "check.py")]], 60)
+            self.assertTrue(passed, output)
+            return output.rsplit("read ", 1)[1].strip()
+
+    def test_an_editable_install_does_not_answer_for_the_worktree(self):
+        for layout in ("src", "."):
+            with self.subTest(layout):
+                self.assertEqual(self.imported(layout), "worktree")
+
+    def test_the_path_of_the_user_is_kept_after_the_tree(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONPATH="mine"):
+            self.assertIsNone(process.tree_environment(folder))  # Not a Python project: nothing changes.
+            Path(folder, "pyproject.toml").touch()
+            self.assertEqual(process.tree_environment(folder)["PYTHONPATH"], folder + os.pathsep + "mine")

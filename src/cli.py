@@ -115,7 +115,7 @@ def main(args=None):
         validation.freeze(raw)
         ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
-            validation.context(root, raw)
+            validation.context(root, json.loads(raw))
             workspace.check_ignored(process.git, root, policy["paths"])
             ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
         found = capabilities.describe(root, routing.AGENTS, policy)

@@ -1,4 +1,6 @@
 """Finite local workflow. Only the trusted host policy can enable publication."""
+import contextlib
+import functools
 import json
 import os
 from pathlib import PurePosixPath
@@ -6,7 +8,7 @@ import re
 import time
 from urllib.parse import quote
 
-from . import capabilities, engine, metrics, process, routing, settings, store, validation, workspace
+from . import capabilities, engine, metrics, pipeline, process, routing, settings, store, validation, workspace
 
 
 class Blocked(RuntimeError):
@@ -42,15 +44,20 @@ def research(agent, prompt, cwd, task, phase="plan"):
     return text.strip()
 
 
-def short_plan(policy, located=()):
+def lot_paths(policy, index):
+    return policy["batch_paths"][index] if policy.get("batch_paths") else policy["paths"]
+
+
+def short_plan(policy, located=(), index=0):
     """A request about a few known files, with explicit criteria, needs no separate planning call.
 
     These files are the authorized ones or, inside an open folder, those that the request names.
     """
-    files = located if any(path.endswith("/") for path in policy["paths"]) else policy["paths"]
+    paths = lot_paths(policy, index)
+    files = located if any(path.endswith("/") for path in paths) and not policy.get("batch_paths") else paths
     return (policy.get("planning", "auto") != "full" and not policy.get("complex")
-            and 0 < len(files) <= validation.SHORT_PLAN_FILES
-            and len(policy.get("batches", [""])) == 1 and not policy.get("publish")
+            and 0 < len(files) <= validation.SHORT_PLAN_FILES and not any(path.endswith("/") for path in files)
+            and (len(policy.get("batches", [""])) == 1 or bool(policy.get("batch_paths"))) and not policy.get("publish")
             and bool(policy.get("criteria")))
 
 
@@ -87,9 +94,14 @@ def audit_phase(policy, state=None, objective=""):
     return "light_audit" if small and not capabilities.topics(objective, [name for *_, name in changes]) else "audit"
 
 
+def lots_calls(policy, located=(), first=0):
+    """The calls of the batches from this one: a development and its review, with a separate plan if needed."""
+    return sum(2 if short_plan(policy, located, index) else 3 for index in range(first, len(policy.get("batches", [""]))))
+
+
 def call_needs(policy, located=()):
     """Return the calls needed when all goes well, and with one correction and its new audit."""
-    minimum = 2 if short_plan(policy, located) else 3 * len(policy.get("batches", [""]))
+    minimum = lots_calls(policy, located)
     return minimum, minimum + 2
 
 
@@ -104,9 +116,10 @@ def check_budget(task, policy, located=()):
 
 def hold_budget(task, policy, agents):
     """Check the next calls and the minimum of the remaining batches before any is spent."""
-    remaining = len(policy.get("batches", [""])) - store.progress(task).get("index", 0) - 1
+    following = store.progress(task).get("index", 0) + 1
+    remaining = lots_calls(policy, first=following) - pipeline.written(task, following)
     try:
-        store.ensure_agent_budget(task, agents + [agents[-1]] * (3 * remaining))
+        store.ensure_agent_budget(task, agents + [agents[-1]] * remaining)
     except ValueError as exc:
         raise Blocked(str(exc)) from exc
 
@@ -122,14 +135,14 @@ def plan(task, roles, objective):
         policy = settings.trusted_policy()
         manifest = policy.get("capabilities") and capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
         next_calls = [roles["worker"], roles["lead"]]
-        if short_plan(policy, state.get("located") or ()):
+        if short_plan(policy, state.get("located") or (), state.get("index", 0)):
             hold_budget(task, policy, next_calls)
-            result = "Before editing, plan briefly against the criteria."
+            result = pipeline.INLINE_PLAN
             store.progress(task, plan_key=None, plan=result, planning="inline")
             return result
         prompt = "\n".join([
             "Plan read-only. Short plan only, 2500 characters at most. No secrets or delegation.", objective,
-            validation.context(cwd, os.environ["ORCHESTRATOR_POLICY"], state.get("located") or (), roles["lead"], objective),
+            validation.context(cwd, dict(policy, paths=lot_paths(policy, state.get("index", 0))), state.get("located") or (), roles["lead"], objective),
             *(["Local capabilities: " + json.dumps(manifest, sort_keys=True)] if manifest else []),
             *(["Check data: " + json.dumps(evidence)] if evidence else [])])
         key = workspace.fingerprint([prompt, state["identity"]])
@@ -265,10 +278,12 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, graph=False):
 def audit_prompt(evidence):
     """One audit contract, whoever asks for it. evidence holds at least the tree and the objective.
 
-    A sentence about an item is sent only with that item.
+    A sentence about an item is sent only with that item. The tree to copy is written once, at the very end:
+    a reviewer that received a cut prompt cannot name it, so its verdict is refused.
     """
+    evidence = dict({key: value for key, value in evidence.items() if key != "tree"}, tree=evidence["tree"])
     return ("Read-only technical audit. Inspect "
-            + ("the supplied diff" if "diff" in evidence else "git diff HEAD " + evidence["tree"])
+            + ("the supplied diff" if "diff" in evidence else "git diff HEAD TREE, where TREE is the last field below,")
             + ", rules, callers, tests. "
             + ("The diff shows the changed files whole: do not read them again. " if "whole_files" in evidence else "")
             + ("sources holds whole files: do not read them again. " if "sources" in evidence else "")
@@ -289,11 +304,12 @@ def audit_prompt(evidence):
             "demonstrated; for one you could not check, write NOT_RUN and why. "
             + ("refused_answer is an earlier audit of this tree: keep what it proves, inspect only what its "
                "reason says is missing and return the complete object. " if "refused_answer" in evidence else "") + "Exact shape: "
-            + json.dumps(dict(tree=evidence["tree"], status="PASS or FAIL", findings="", evidence=dict.fromkeys(validation.AUDIT_AREAS, "")))
+            + json.dumps(dict(tree="copy the last field below", status="PASS or FAIL", findings="", evidence=dict.fromkeys(validation.AUDIT_AREAS, "")))
             + "\n" + json.dumps(evidence, separators=(",", ":"), ensure_ascii=False))
 
 
-def review(task, roles, objective):
+def review(task, roles, objective, meanwhile=contextlib.nullcontext):
+    """Ask the other provider about the exact tree. meanwhile is an independent work that waits for nothing here."""
     root = store.progress(task)["root"]
     with workspace.developer_lock(root):
         state = store.progress(task)
@@ -339,7 +355,8 @@ def review(task, roles, objective):
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
         # Also keeps this lot uncommitted when the following ones could not be finished.
         hold_budget(task, policy, [reviewer])
-        result = research(reviewer, audit_prompt(evidence), cwd, task, roles["phases"]["research"])
+        with meanwhile(state):
+            result = research(reviewer, audit_prompt(evidence), cwd, task, roles["phases"]["research"])
         if workspace.snapshot(process.git, cwd, state["base"], state["branch"]) != tree:
             raise Blocked("Audit modified checkout")
         try:
@@ -593,7 +610,8 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
         store.progress(task, **{mark: state["feedback"]})
     report, ok = engine.implement(
         state["agent"] if validating else roles["worker"], prompt, root, settings.work_profile(policy), task, task,
-        acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase)
+        acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase,
+        scope=lot_paths(policy, state.get("index", 0)))
     if ok:
         if validating:
             renew_audit(task)
@@ -630,10 +648,13 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     return False, report[-1500:]
 
 
-def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
+def lot_request(objective, batch):
+    return objective + ("\nCurrent authorized batch: " + batch if batch else "")
+
+
+def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext):
     policy = open_workflow(root, task, objective, located)
-    if batch:
-        objective += "\nCurrent authorized batch: " + batch
+    objective = lot_request(objective, batch)
     if not final:
         policy.pop("publish", None)
     detail, validated_here = "", False
@@ -676,7 +697,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
         store.progress(task, roles=roles, provider_wait=None)
         try:
             if reviewing:
-                if not review(task, roles, objective):
+                if not review(task, roles, objective, meanwhile):
                     return deliver(root, task, policy, validated_here)
                 detail = ""
             else:
@@ -701,10 +722,8 @@ def advance(root, task, state, index):
         next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))
-        with store.transaction() as db:
-            if db.execute("UPDATE progress SET state=? WHERE task_id=? AND state=?",
-                          (json.dumps(next_state), task, json.dumps(state))).rowcount != 1:
-                raise Blocked("Another controller advanced this task")
+        if not store.swap((task, state, next_state)):
+            raise Blocked("Another controller advanced this task")
 
 
 def request_text(policy, objective):
@@ -719,6 +738,7 @@ def run(root, task, objective, located=None):
         seconds = policy.get(key, 0)
         if type(seconds) is not int or not 0 <= seconds <= 3600:
             raise Blocked(key + " must be an integer from 0 to 3600")
+    validation.freeze(os.environ["ORCHESTRATOR_POLICY"])
     batches = policy.get("batches", [""])
     if not isinstance(batches, list) or not batches or not all(isinstance(s, str) for s in batches):
         raise Blocked("Invalid batch list")
@@ -735,7 +755,12 @@ def run(root, task, objective, located=None):
     while True:
         index = store.progress(task).get("index", 0)
         final = index == len(batches) - 1
-        state = run_batch(root, task, objective, batches[index], final, initial_wait, located)
+        if index and policy.get("pipeline"):
+            pipeline.adopt(root, task, index)
+        # Only a lot that needs no plan starts ahead: this route never adds a call.
+        meanwhile = functools.partial(pipeline.ahead, root, task, lot_request(objective, batches[index + 1]), index + 1) if (
+            policy.get("pipeline") and not final and short_plan(policy, (), index + 1)) else contextlib.nullcontext
+        state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile)
         if not final:
             advance(root, task, state, index + 1)
         else:

@@ -78,7 +78,7 @@ class Context(test_audit_cost.Audit):
     def test_rules_loaded_by_the_cli_are_not_sent_again(self):
         self.add(src__AGENTS_md="near rule")
         def text(agent):
-            return validation.context(self.repo, json.dumps(dict(paths=["src/a.py"])), agent=agent)
+            return validation.context(self.repo, dict(paths=["src/a.py"]), agent=agent)
         self.assertIn("exact test rule", text("claude"))
         self.assertNotIn("exact test rule", text("codex"))
         self.assertIn("near rule", text("codex"))
@@ -109,7 +109,7 @@ class Context(test_audit_cost.Audit):
 class Criteria(test_audit_cost.Audit):
     def test_a_short_criterion_is_not_lost_inside_another_word(self):
         policy = json.dumps(dict(self.policy, criteria=["no", "Exact line"]))
-        text = validation.context(self.repo, policy, objective="Write notes\nExact line")
+        text = validation.context(self.repo, json.loads(policy), objective="Write notes\nExact line")
         self.assertIn('Acceptance criteria ["no"]', text)
         self.assertEqual(validation.other_criteria(dict(criteria=None), "x"), [])
 

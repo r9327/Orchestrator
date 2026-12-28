@@ -240,7 +240,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
-              planner=None, validate_only=False, phase=None):
+              planner=None, validate_only=False, phase=None, scope=None):
     def run_git(*args):
         return process.git(*args, request_id=request_id, cancel_event=cancel_event)
 
@@ -260,7 +260,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with workspace.developer_lock(root):
             report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
                                           session_id, request_id, cancel_event,
-                                          acceptance_commands, acceptance_timeout, planner, validate_only, phase)
+                                          acceptance_commands, acceptance_timeout, planner, validate_only, phase, scope)
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -430,9 +430,19 @@ def provider_refusal(task_id, agent, code, output):
         return issue or None
 
 
+def task_identity(root, relative_path, source_branch, base, policy, session_id):
+    """What a saved task belongs to. Any change preserves its worktree and refuses to continue."""
+    return workspace.fingerprint([root, relative_path, source_branch, base, policy, session_id])
+
+
 def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
                      request_id, cancel_event, commands, timeout, planner,
-                     validate_only=False, phase=None):
+                     validate_only=False, phase=None, scope=None, develop_only=False):
+    """Develop then check one lot in its worktree. The caller holds the developer lock.
+
+    scope narrows the approved paths to those of this lot. develop_only leaves the checks for the
+    tree that will really be delivered.
+    """
     relative_path = os.path.relpath(path, root)
     source_branch, policy = workspace.approved_policy(root, commands)
     base = workspace.clean_head(run_git, root, source_branch)
@@ -444,10 +454,12 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
         previous = {}
     if "perimeter" in config and not config.get("paths"):
         config["paths"] = previous["scope"] if validate_only else workspace.scope_paths(config, task)
+    if scope:
+        config["paths"] = scope
     workspace.check_ignored(run_git, root, config.get("paths", []))
     prompt = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
                      "Summarize edits. ") + test_advice(agent, root, commands)
-    identity = workspace.fingerprint([root, relative_path, source_branch, base, policy, session_id])
+    identity = task_identity(root, relative_path, source_branch, base, policy, session_id)
     if previous:
         if previous["identity"] != identity:
             raise RuntimeError("Task base, checkout, host session or policy changed; preserved worktree")
@@ -497,7 +509,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 raise RuntimeError("Preflight changed the checkout")
         context_hash = previous.get("context_hash")
         if not validate_only:
-            context = validation.context(worktree, policy, located, agent, task)
+            context = validation.context(worktree, config, located, agent, task)
             request_hash = workspace.fingerprint([task, agent, profile, context])
             done = done and previous.get("request_hash") == request_hash
         if done:
@@ -548,6 +560,11 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 record_usage()
             store.progress(task_id, phase="quota_wait", diff_hash=outcome["diff_hash"], provider_issue=issue)
             return f"Subscription preflight: {issue}. Worktree preserved.", False
+        if develop_only:
+            ready = record_usage() and not code and not call["timed_out"]
+            # An interrupted development can continue. A failed one leaves the lot to the usual route.
+            store.progress(task_id, phase="ahead" if ready else "running" if code == 130 else "failed")
+            return output, ready
         records, report, proof = [], "", None
         outcome["acceptance_status"] = "skipped"
         if code == 0 and not call["timed_out"]:

@@ -74,6 +74,7 @@ class CliTests(unittest.TestCase):
         self.enterContext(patch.object(settings, "HOME", str(self.root)))
         self.enterContext(patch.object(store, "USAGE_DB", str(self.root / "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
+        self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))
         self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         def fixture(agent, prompt, mode, *_):
             if mode == "research":

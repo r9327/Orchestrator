@@ -28,14 +28,14 @@ class ContextTests(unittest.TestCase):
                 return is_file(path)
 
             with patch.object(Path, "read_bytes", observed_read), patch.object(Path, "is_file", observed_probe):
-                text = validation.context(repo, policy)
+                text = validation.context(repo, json.loads(policy))
             self.assertEqual(len(reads), 2)
             self.assertLessEqual(len(probes), 2 * 6)  # Once for each folder, not for each of the 100 files.
             self.assertEqual(text.count("mandatory\r\nexact"), 1)
             self.assertIn("local", text)
             (root / "AGENTS.md").write_bytes(b"changed")
-            self.assertIn("changed", validation.context(repo, policy))
-            self.assertNotIn("mandatory", validation.context(repo, policy))
+            self.assertIn("changed", validation.context(repo, json.loads(policy)))
+            self.assertNotIn("mandatory", validation.context(repo, json.loads(policy)))
 
     def rules(self, files, paths=("src/a.py",), links=()):
         """The text that an agent gets for a project made of these files."""
@@ -49,7 +49,7 @@ class ContextTests(unittest.TestCase):
                 (root / name).symlink_to(target)
             process.git(str(root), "init", "-q")
             process.git(str(root), "add", ".")
-            return validation.context(str(root), json.dumps(dict(paths=list(paths))))
+            return validation.context(str(root), dict(paths=list(paths)))
 
     def test_rules_of_both_agents_reach_the_agent(self):
         text = self.rules({"AGENTS.md": "root rule", "CLAUDE.md": "claude rule", "src/CLAUDE.md": "near rule",

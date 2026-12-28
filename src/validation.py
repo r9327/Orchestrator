@@ -99,13 +99,12 @@ def other_criteria(data, objective):
 
 
 @metrics.span("context")
-def context(root, policy, located=(), agent=None, objective=""):
+def context(root, data, located=(), agent=None, objective=""):
     """Give the agent its scope and rules. located names the files that the request is about, when it is known.
 
     Their rules are then sent in full, and the other ones of an open folder are named: none is ever left out.
     What the objective says or the CLI of this agent loads is not repeated.
     """
-    data = json.loads(policy)
     paths = data.get("paths", [])
     rules = near = rules_for(root, data, paths)
     sections = ["Scope " + json.dumps(paths, ensure_ascii=False)]
@@ -230,6 +229,28 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
     return results, key
 
 
+def check_lots(data):
+    """batch_paths gives each batch its own part of the approved paths. pipeline also states that the batches
+    do not depend on each other, so they must not share any file."""
+    lots, paths = data.get("batch_paths"), data.get("paths") or []
+    if lots is None:
+        if data.get("pipeline"):
+            raise ValueError("pipeline requires batch_paths")
+        return
+    if (not isinstance(lots, list) or len(lots) != len(data.get("batches", [""]))
+            or not all(isinstance(lot, list) and lot and all(isinstance(path, str) for path in lot) for lot in lots)):
+        raise ValueError("batch_paths must list the paths of each batch")
+    if not all(workspace.in_scope(path, paths) for lot in lots for path in lot):
+        raise ValueError("batch_paths must stay inside the approved paths")
+    if data.get("pipeline"):
+        if not data.get("commit"):
+            raise ValueError("pipeline requires authorized local commits")
+        for index, lot in enumerate(lots):
+            for other in lots[index + 1:]:
+                if any(workspace.in_scope(path, other) for path in lot) or any(workspace.in_scope(path, lot) for path in other):
+                    raise ValueError("The batches of a pipeline overlap: keep them sequential")
+
+
 def freeze(policy):
     data = json.loads(policy)
     scoped = data.get("scoped_rules", {})
@@ -243,9 +264,10 @@ def freeze(policy):
         raise ValueError("Expected nonempty acceptance criteria")
     if data.get("planning", "auto") not in ("auto", "full"):
         raise ValueError("Expected planning auto or full")
-    for key in ("complex", "critical", "escalate", "light_audit"):
+    for key in ("complex", "critical", "escalate", "light_audit", "pipeline"):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
+    check_lots(data)
     efforts = data.get("efforts", [])
     if not isinstance(efforts, list) or set(map(str, efforts)) - set(settings.EFFORTS):
         raise ValueError("efforts must be a list among " + ", ".join(settings.EFFORTS))
@@ -307,7 +329,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
             try:
                 with metrics.span("graphify" if name == "Graphify" else "tests"):
                     code, output, _ = process.run_local(check["argv"], str(cwd),
-                        check.get("timeout", 900), request, cancel)
+                        check.get("timeout", 900), request, cancel, env=process.tree_environment(root))
                 status = "FAIL" if code else "PASS"
                 if not code and check.get("json"):
                     status = "FAIL"

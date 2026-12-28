@@ -57,7 +57,7 @@ class ValidationTests(unittest.TestCase):
                       dict(name="Graphify", stage="before", needs=["env"], argv=[sys.executable, "-c", build])]
             results, key = v.preflight(repo, checks, "sha")
             self.assertTrue(v.passed(results), results)
-            self.assertIn("exact\r\nrule", v.context(repo, "{}"))
+            self.assertIn("exact\r\nrule", v.context(repo, {}))
             results, _ = v.preflight(repo, checks, "sha", key)
             self.assertTrue(results[-1]["reused"])
             checks[0]["argv"] = ["missing-in-test"]

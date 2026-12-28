@@ -93,6 +93,19 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
 
 
 @metrics.span("tests")
+def tree_environment(folder):
+    """The variables that make Python import the checked files first, or None for another kind of project.
+
+    An editable install writes the path of the main checkout for every program that uses this Python. Without
+    this, the checks of a worktree would test, and approve, the code of another folder.
+    """
+    if not any(os.path.exists(os.path.join(folder, name)) for name in ("pyproject.toml", "setup.py")):
+        return None
+    source = os.path.join(folder, "src")
+    paths = [source if os.path.isdir(source) else folder, os.environ.get("PYTHONPATH")]
+    return dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, paths)))
+
+
 def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_event=None):
     """Запускает команды приёмки по порядку в workdir до первой неудачи.
 
@@ -103,6 +116,7 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
     чему, но состав проверки в журнале должен остаться полным.
     """
     records, output, passed = [], "", bool(commands)
+    env = tree_environment(workdir)
     for argv in commands:
         record = dict(argv=list(argv), exit_code=None, duration_seconds=0.0, timed_out=False, skipped=not passed)
         records.append(record)
@@ -110,7 +124,7 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
             continue
         started = time.monotonic()
         try:
-            code, text, _ = run_local(argv, workdir, timeout, request_id, cancel_event)
+            code, text, _ = run_local(argv, workdir, timeout, request_id, cancel_event, env=env)
         except subprocess.TimeoutExpired as exc:
             code, text = 124, (exc.output or b"").decode("utf-8", errors="replace")
             record["timed_out"] = True

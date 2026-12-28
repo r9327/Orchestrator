@@ -60,6 +60,11 @@ def has_table(database, name):
     return database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
+def owner(task_id):
+    """A lot written ahead has its own state, but the task pays for its calls. Users cannot write this sign."""
+    return task_id.partition("#")[0]
+
+
 def reserve_agent_calls(task_id, agents):
     """Atomically reserves CLI-call slots per task_id, including parallel consultations."""
     _agent_budget(task_id, agents, reserve=True)
@@ -76,13 +81,13 @@ def release_agent_call(task_id, agent):
         calls, counts = _slots(database, task_id)
         counts[agent] -= 1
         database.execute("UPDATE task_agent_budgets SET calls_reserved=?, agents_json=? WHERE task_id=?",
-                         (calls - 1, json.dumps(+counts, sort_keys=True), task_id))
+                         (calls - 1, json.dumps(+counts, sort_keys=True), owner(task_id)))
 
 
 def _slots(database, task_id):
     """Calls reserved for a task, and their count per agent. Older records only list the names."""
     row = has_table(database, "task_agent_budgets") and database.execute(
-        "SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?", (task_id,)).fetchone()
+        "SELECT calls_reserved, agents_json FROM task_agent_budgets WHERE task_id = ?", (owner(task_id),)).fetchone()
     return (row[0], Counter(json.loads(row[1]))) if row else (0, Counter())
 
 
@@ -108,7 +113,7 @@ def _agent_budget(task_id, agents, *, reserve):
             database.execute("""CREATE TABLE IF NOT EXISTS task_agent_budgets (
                 task_id TEXT PRIMARY KEY, calls_reserved INTEGER NOT NULL, agents_json TEXT NOT NULL)""")
             database.execute("INSERT OR REPLACE INTO task_agent_budgets(task_id, calls_reserved, agents_json) VALUES (?, ?, ?)",
-                             (task_id, calls + len(agents), json.dumps(combined, sort_keys=True)))
+                             (owner(task_id), calls + len(agents), json.dumps(combined, sort_keys=True)))
 
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens")
 USAGE_COLUMNS = {
@@ -141,7 +146,7 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
     оптимизировать только дешёвость и не мог ничего сказать о качестве.
     """
     record = dict(
-        task_id=task_id, agent=agent, model=model, mode=mode, created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        task_id=owner(task_id), agent=agent, model=model, mode=mode, created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         exit_code=int(exit_code), timed_out=int(timed_out), duration_seconds=round(duration, 3),
         usage_reported=int(bool(usage)), **{field: (usage or {}).get(field) for field in USAGE_FIELDS},
         session_id=session_id, profile=profile, base_commit=base_commit, diff_hash=diff_hash,
@@ -192,3 +197,14 @@ def progress(task_id, attempt=None, **changes):
         state.update(changes)
         db.execute("INSERT OR REPLACE INTO progress VALUES (?,?)", (task_id, json.dumps(state)))
         return state
+
+
+def swap(*changes):
+    """Replace several states at once, each given as (task, expected, new). False: one of them moved, nothing changed."""
+    with transaction() as db:
+        for task_id, expected, state in changes:
+            if db.execute("UPDATE progress SET state=? WHERE task_id=? AND state=?", (
+                    json.dumps(state), task_id, json.dumps(expected))).rowcount != 1:
+                db.rollback()
+                return False
+        return True

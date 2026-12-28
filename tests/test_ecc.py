@@ -42,12 +42,12 @@ class ChecklistTests(unittest.TestCase):
             Path(repo, "rules.md").write_text("only once")
             policy = dict(paths=["test.foo"], rules=["rules.md"],
                           scoped_rules={"*.foo": "rules.md", "*.bar": "unused.md"})
-            self.assertEqual(validation.context(repo, json.dumps(policy)).count("only once"), 1)
+            self.assertEqual(validation.context(repo, policy).count("only once"), 1)
             with self.assertRaises(RuntimeError):
                 workspace.check_paths(["unused.md"], policy)
             policy["scoped_rules"]["*.foo"] = "../outside.md"
             with self.assertRaises(ValueError):
-                validation.context(repo, json.dumps(policy))
+                validation.context(repo, policy)
 
     def test_bad_profile_blocked_before_worktree(self):
         for value in (None, [], {"*.py": 123}, {"*": "../outside"}):
