@@ -6,6 +6,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Added
 
+- Added local cost records per run and activity per call, a cost report with recommendations computed without AI (`native_evidence.py ID --bilan`), an opt-in `light_audit` phase, and a four-strategy comparison in `essai_reel.py comparer`.
 - Added a bilingual (English/Russian) GitHub Pages landing in `site/`, deployed to GitHub Pages by `.github/workflows/pages.yml`, with the quick start, mechanism, limits, and links into the repository documentation.
 - Added an evidence section to the Pages landing summarizing the published research behind bridge-run acceptance, the one-implementer default, consultation scope, correlated second opinions, and the per-task call budget.
 - Added `acceptance_commands` and `acceptance_timeout` to implementation delegation. The bridge runs the fixed argv commands itself in the worktree after the agent finishes, stops at the first failure, and marks the call as an error when acceptance fails.

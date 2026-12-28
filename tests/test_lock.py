@@ -31,6 +31,21 @@ class LockTests(unittest.TestCase):
             with bridge.developer_lock(linked):
                 self.assertTrue(bridge.git(repo, "rev-parse", "HEAD"))
 
+    def test_lock_follows_a_repaired_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new, linked = (str(Path(tmp, name)) for name in ("old", "new", "linked"))
+            subprocess.run(["git", "init", "-q", old], check=True)
+            bridge.git(old, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+                       "commit", "--allow-empty", "-m", "seed")
+            bridge.git(old, "worktree", "add", "--detach", linked)
+            with bridge.developer_lock(linked):
+                pass
+            Path(old).rename(new)
+            bridge.git(new, "worktree", "repair", linked)
+            with bridge.developer_lock(linked), self.assertRaisesRegex(RuntimeError, "Developer lock"):
+                with bridge.developer_lock(new):
+                    self.fail()
+
     def test_exact_integration(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = str(Path(tmp, "repo"))

@@ -1,0 +1,234 @@
+"""Read-only evidence and cost report of a native run, without any AI call.
+
+Never prints prompts, config, raw logs or session IDs.
+"""
+import argparse
+import contextlib
+import json
+from pathlib import Path
+import sqlite3
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src import agent_orchestrator as bridge
+from src.controller import audit_passed
+
+
+def evidence(task):
+    path = Path(bridge.USAGE_DB).resolve()
+    if not path.is_file():
+        return {"status": "NOT_RUN"}
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone():
+            return {"status": "NOT_RUN"}
+        row = db.execute("SELECT state FROM progress WHERE task_id=?", (task,)).fetchone()
+        if not row:
+            return {"status": "NOT_RUN"}
+        state = json.loads(row[0])
+        calls = []
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='agent_calls'").fetchone():
+            for record in db.execute("SELECT * FROM agent_calls WHERE task_id=? ORDER BY id", (task,)):
+                fields = ("agent", "mode", "duration_seconds", "exit_code", "timed_out",
+                          "acceptance_status", *bridge.USAGE_FIELDS)
+                call = {k: record[k] for k in ("model", *fields) if k in record.keys()}
+                call.update(json.loads(record["details_json"] or "{}") if "details_json" in record.keys() else {},
+                            model=call.get("model"))
+                calls.append(call)
+        runs = [json.loads(data) for data, in db.execute("SELECT data FROM runs WHERE task_id=?", (task,))] if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone() else []
+        return dict(status="RECORDED", calls=calls, runs=runs,
+                    lost_calls=max(0, bridge.used_slots(task)[0] - len(calls)), sha=state.get("sha"),
+                    delivery=state.get("delivery", "NOT_RUN"), ci=state.get("ci", "NOT_RUN"),
+                    audit=bool(state.get("workflow") and audit_passed(state)),
+                    review=state.get("review", "NOT_RUN"),
+                    checks=[{k: check.get(k) for k in ("name", "status", "seconds")}
+                            for check in state.get("checks", [])])
+
+
+FACT, GUESS = "démontré", "hypothèse"
+PHASES = dict(plan="Planification", implement="Développement", complex="Développement", correction="Correction",
+              escalation="Correction", audit="Audit", light_audit="Audit", critical_audit="Audit")
+LOCAL = dict(validation="Validation", delivery="Livraison")
+TOKENS = ("fresh", "cache_read", "cache_write", "reasoning", "output")
+HEAD = ("Phase", "IA", "Modèle et effort demandés", "Appels", "Durée (s)", "Entrée non cachée", "Cache lu",
+        "Cache écrit", "Raisonnement", "Sortie", "Étapes", "Fichiers lus / relus", "Premier signe (s)")
+LOCAL_COST = 0.1  # Below this share of the run, a local operation is not worth a recommendation.
+
+
+def tokens(call):
+    """Codex includes its cached input in the input. Claude reports it apart."""
+    fresh, cached = call.get("input_tokens"), call.get("cached_input_tokens")
+    if call.get("agent") == "codex" and fresh is not None:
+        fresh = None if cached is None else fresh - cached
+    return dict(fresh=fresh, cache_read=cached, cache_write=call.get("cache_write_tokens"),
+                reasoning=call.get("reasoning_tokens"), output=call.get("output_tokens"))
+
+
+def total(values):
+    """A sum with a missing part is unknown, not smaller."""
+    values = list(values)
+    return None if not values or None in values else round(sum(values), 3)
+
+
+def label(call):
+    return PHASES.get(call.get("phase") or ("implement" if call.get("mode") == "implement" else "plan"), "Autre")
+
+
+def phases(info):
+    """Cost of each phase. Reading, writing and self-review of one call cannot be told apart, so they stay together."""
+    groups = {}
+    for call in info["calls"]:
+        groups.setdefault((label(call), call["agent"]), []).append(call)
+    names = [name for name, _ in groups]
+    rows = {}
+    for (name, agent), calls in groups.items():
+        seen = [call.get("activity") or {} for call in calls]
+        rows[name if names.count(name) == 1 else name + " (" + agent + ")"] = dict(
+            agent=agent, calls=len(calls), seconds=total(call.get("duration_seconds") for call in calls),
+            models=sorted({" ".join(filter(None, (call.get("model"), call.get("effort")))) for call in calls}),
+            **{key: total(tokens(call)[key] for call in calls) for key in TOKENS},
+            **{key: total(item.get(key) for item in seen) for key in ("steps", "files_read", "files_reread")},
+            first_event=total(call.get("first_event_s") for call in calls))
+    for span, name in LOCAL.items():
+        found = [run["spans"][span]["total"] for run in info.get("runs") or () if span in run["spans"]]
+        rows[name] = dict(agent="local", calls=0, seconds=total(found), models=[])
+    return rows
+
+
+def operations(info):
+    """Local operations without double counting: what is left of the run is the engine itself."""
+    rows = {}
+    for run in info.get("runs") or ():
+        left = run["seconds"] - sum(row["seconds"] for row in run["spans"].values())
+        for name, row in [*run["spans"].items(), ("moteur", dict(count=1, seconds=left))]:
+            into = rows.setdefault(name, dict(count=0, seconds=0.0, child_cpu_s=0.0, child_ram_mib=0))
+            for key in ("count", "seconds", "child_cpu_s"):
+                into[key] += row.get(key, 0)
+            into["child_ram_mib"] = max(into["child_ram_mib"], row.get("child_ram_mib", 0))
+    return rows
+
+
+def recommendations(info):
+    """Fixed rules over the recorded figures. No rule fires without its own evidence."""
+    calls, found = info["calls"], []
+
+    def advise(code, priority, status, cause, proof, gain, risk, action):
+        found.append(dict(code=code, priority=priority, status=status, cause=cause, proof=proof, gain=gain, risk=risk,
+                          action=action))
+    if not calls:
+        return found
+    spent = sum(call.get("duration_seconds") or 0 for call in calls)
+    whole = sum(run["seconds"] for run in info.get("runs") or ()) or info.get("secondes") or spent
+    audits = [call for call in calls if label(call) == "Audit"]
+    reviewed = sum(call.get("duration_seconds") or 0 for call in audits)
+    if audits and reviewed > whole * 0.3:
+        heavy = [call for call in audits if call.get("effort") not in (None, "low")]
+        advise("audit", "haute", FACT, "La relecture indépendante domine la durée",
+               "%.1f s sur %.1f s, %d appel(s)" % (reviewed, whole, len(audits)),
+               "Au plus ces %.1f s, le gain réel reste à mesurer" % reviewed,
+               "Un effort plus bas peut laisser passer un défaut" if heavy else "La supprimer retirerait la garantie",
+               "light_audit pour les petits lots ordinaires, après l'essai du défaut volontaire" if heavy
+               else "Garder l'effort actuel et regrouper les petits changements d'un même objectif")
+    if len(audits) > 1 or any(label(call) == "Correction" for call in calls):
+        extra = [call for call in calls if label(call) == "Correction"] + audits[1:]
+        advise("correction", "haute", FACT, "Le premier jet ou sa relecture n'a pas suffi",
+               "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
+               "Ces appels, si le critère manquant avait été écrit", "Aucun sur la qualité",
+               "Lire les constats de l'audit et préciser les critères du prochain lot")
+    failed = [call for call in calls if call.get("exit_code") or call.get("timed_out")]
+    if failed:
+        advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % len(failed),
+               "Leur durée et leurs tokens", "Aucun", "Traiter le motif affiché avant de relancer")
+    if info.get("lost_calls"):
+        advise("lost", "haute", FACT, "Des appels lancés n'ont laissé aucun compteur",
+               "%d appel(s) réservé(s) sans mesure" % info["lost_calls"], "Inconnu", "Le coût total est sous-estimé",
+               "Ne pas conclure sur l'économie de ce lot")
+    seen = [(call, call.get("activity") or {}) for call in calls]
+    refused = sum(item.get("refused") or 0 for _, item in seen)
+    if refused:
+        advise("refused", "moyenne", FACT, "L'IA a demandé des commandes refusées", "%d refus" % refused,
+               "Jusqu'à une étape par refus", "Autoriser trop large affaiblirait les protections",
+               "Autoriser seulement la commande de test approuvée, ou rappeler qu'elle sera lancée ensuite")
+    reread = sum(item.get("files_reread") or 0 for _, item in seen)
+    if reread:
+        advise("reread", "moyenne", FACT, "Des fichiers ont été relus dans le même appel", "%d fichier(s)" % reread,
+               "Une étape par relecture évitable", "Une relecture après modification est utile",
+               "Découper le lot si le nombre augmente")
+    for call, item in seen:
+        cached, steps = call.get("cached_input_tokens") or 0, item.get("steps")
+        if steps and steps > 3 and cached > 10 * (tokens(call)["output"] or 0):
+            advise("steps", "moyenne", FACT, "Le contexte est renvoyé à chaque étape (%s)" % label(call).lower(),
+                   "%d étapes, %d tokens relus en cache" % (steps, cached), "Environ %d tokens de cache par étape évitée"
+                   % (cached // steps), "Le poids du cache dans le quota est inconnu",
+                   "Fournir d'emblée les petits fichiers utiles")
+    loaded = [(call, call["loaded"], item.get("tools")) for call, item in seen if call.get("loaded")]
+    unused = [(kinds, used) for _, kinds, used in loaded
+              if used is not None and kinds.get("tools", 0) > 2 * len(used)]
+    if unused:
+        kinds, used = unused[0]
+        advise("extensions", "basse", GUESS, "Plus d'outils sont déclarés que d'outils utilisés",
+               ", ".join("%s %s" % (count, name) for name, count in kinds.items()) + " ; utilisés : "
+               + (", ".join(sorted(used)) or "aucun"),
+               "Inconnu : leur part du contexte n'est pas exposée", "Un outil retiré peut manquer au développeur",
+               "Comparer un appel avec --tools limité avant de changer le profil")
+    local = {name: row["seconds"] for name, row in operations(info).items() if name != "provider"}
+    worst = max(local, key=local.get, default=None)
+    if worst and local[worst] > LOCAL_COST * whole:
+        advise("local", "moyenne", FACT, "Une opération locale pèse sur la durée",
+               "%s : %.1f s sur %.1f s" % (worst, local[worst], whole), "Au plus cette durée, aucun token",
+               "C'est souvent une protection ou un test obligatoire", "La mesurer seule avant de la modifier")
+    if not any(row.get("change") for call in calls for row in call.get("quota") or ()):
+        advise("quota", "basse", FACT, "La variation de quota est nulle ou inconnue",
+               "Compteurs arrondis au point, ou sans relevé avant l'appel", "Sans objet",
+               "Conclure sur l'économie serait faux", "Comparer sur plusieurs lots, jamais en convertissant les tokens")
+    return sorted(found, key=lambda row: ("haute", "moyenne", "basse").index(row["priority"]))
+
+
+def shown(value):
+    return "UNKNOWN" if value is None else "%g" % round(value, 1) if isinstance(value, float) else str(value)
+
+
+def table(*rows):
+    head, *body = rows
+    return "\n".join("| " + " | ".join(map(str, row)) + " |" for row in (head, ("---",) * len(head), *body))
+
+
+def render(info):
+    """Markdown report: phases, local operations, recommendations and limits."""
+    lines = []
+    for name, row in phases(info).items():
+        local = row["agent"] == "local"
+        reads = "UNKNOWN" if row.get("files_read") is None else "%d / %d" % (row["files_read"], row["files_reread"])
+        lines.append((name, row["agent"], ", ".join(row["models"]) or "-", row["calls"], shown(row["seconds"]),
+                      *("-" if local else shown(row[key]) for key in (*TOKENS, "steps")), "-" if local else reads,
+                      "-" if local else shown(row["first_event"])))
+    parts = [table(HEAD, *lines)]
+    runs = info.get("runs") or []
+    if runs:
+        parts.append("Contrôleur : %.1f s de CPU, %s Mio au plus. %d exécution(s), %.1f s." % (
+            sum(run["cpu_s"] for run in runs), max(run["ram_mib"] for run in runs), len(runs),
+            sum(run["seconds"] for run in runs)))
+        parts.append(table(("Opération locale", "Nombre", "Durée propre (s)", "CPU des commandes (s)", "RAM max (Mio)"), *(
+            (name, row["count"], "%.2f" % row["seconds"], "%.1f" % row["child_cpu_s"], "%.0f" % row["child_ram_mib"])
+            for name, row in sorted(operations(info).items(), key=lambda pair: -pair[1]["seconds"]))))
+    advice = recommendations(info)
+    if advice:
+        parts.append(table(("Priorité", "Statut", "Cause", "Preuve", "Gain potentiel", "Risque", "Action"), *(
+            [row[key] for key in ("priority", "status", "cause", "proof", "gain", "risk", "action")] for row in advice)))
+    parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
+                 "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
+                 "Les tokens, surtout ceux du cache, ne mesurent pas le quota.")
+    return "\n\n".join(parts)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("task")
+    parser.add_argument("--bilan", action="store_true", help="phases, opérations locales et recommandations")
+    options = parser.parse_args()
+    result = evidence(options.task)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    print(render(result) if options.bilan and result["status"] != "NOT_RUN" else json.dumps(result, indent=2))
+    sys.exit(3 if result["status"] == "NOT_RUN" else 0)

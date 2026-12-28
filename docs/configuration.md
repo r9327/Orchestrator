@@ -34,7 +34,41 @@ Replace the example identifiers with models available in the corresponding CLI. 
 
 The bridge requests structured output from each CLI and stores the input, output, cache, and reasoning token counts the CLI reports in `~/.local/share/agent-orchestrator/usage.sqlite3` (or `$XDG_DATA_HOME/agent-orchestrator/usage.sqlite3`). It stores call metadata and counters, not prompts or responses. Use the `usage_report` tool to review recent task totals or details for a `task_id`. Reuse a `task_id` across calls to group them. Totals are per agent and requested model: the report never adds counters across different agents or models, because providers account for cache and reasoning tokens differently. Each counter shows its sum and coverage as `(calls reporting it / calls)`; a missing count (`unavailable`) is not treated as zero, while a reported zero is. Cache counters retain the provider's own categories; the report does not infer a shared relationship between cached and ordinary input. The bridge does not estimate counts or money.
 
-The bridge includes a `native` profile when no configuration file exists. If the file exists, its `default_profile` must name one of the configured profiles. An omitted `profile` uses this default.
+### Models and effort by phase
+
+A profile can also hold `phases`. Each phase lists, for each agent, its approved `[model, effort]` choices in order of preference:
+
+```json
+{"profiles": {"mine": {"phases": {
+  "implement": {"claude": [["sonnet", "medium"]], "codex": [["gpt-6.2-sol", "medium"]]},
+  "audit": {"codex": [["gpt-6.2-sol", "medium"]], "claude": [["sonnet", "medium"]]}
+}}}}
+```
+
+The phases are `plan`, `implement`, `complex`, `correction`, `escalation`, `audit`, `light_audit` and `critical_audit`. The built-in `economical` profile fills them with low and medium efforts. The controller uses it unless the policy sets `profile`, or `config.json` sets a default profile other than `native` or any preferred model. Direct MCP calls keep the default profile.
+
+These fields of the trusted policy control the choice. No model classifies the work:
+
+| Field | Effect |
+| --- | --- |
+| `profile` | Name of the profile to use |
+| `complex` | `true` uses the `complex` phase and a separate plan |
+| `critical` | `true` uses the `critical_audit` phase |
+| `light_audit` | `true` lets the `light_audit` phase, low effort first, review a small ordinary change. `false` by default: it found the planted defect in one real trial, which does not prove its general quality |
+| `escalate` | `true` allows one stronger attempt when a correction leaves the same failure. The task then stops with an explanation. All refused audits count as one failure |
+| `efforts` | Allowed efforts, `["low", "medium"]` by default. Add `"high"` or more to permit it |
+
+A choice is skipped only when its model is refused or out of quota. If no approved choice remains, the call does not start. A refused model is tried again after 24 hours. `CLAUDE_CODE_EFFORT_LEVEL` is removed from calls with an approved effort, because it would replace it. `usage_report` shows the requested effort, and the observed model when the CLI reports it. No CLI confirms the applied effort, so it is shown as unknown.
+
+### Minimal CLI profiles
+
+Delegated Codex and Claude calls do not load optional extensions. Repository rules and the tools that read, edit and test remain. Your personal settings are never changed. Codex receives `-c` settings that turn off plugins, apps, skills, hooks, memories and sub-agents. Claude receives `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands` and `--disallowedTools Agent`. To load something again, set the complete `args` lists of that agent in `config.json`.
+
+MCP servers written in your personal Codex `config.toml` are turned off by name for each call. Those of a repository's own `.codex/config.toml` are still loaded.
+
+A Claude call is stopped when a model other than the approved one answers. Codex does not report which model answered, so a substitution cannot be detected there.
+
+The bridge includes `native` and `economical` profiles when no configuration file exists. If the file exists, its `default_profile` must name one of the configured profiles. An omitted `profile` uses this default.
 
 Each `delegate_agent` and `consult_agents` call requires a `task_id` and a `session_id`. Reuse one `task_id` across all calls for the same task, and create a new `task_id` when moving to a new task in the same chat; reuse `session_id` for the chat. By default, the bridge atomically allows at most four launched agent calls and three distinct peer agents per `task_id` (configurable via top-level `max_task_calls`/`max_task_peers` or `max_session_calls`/`max_session_peers` integers in `config.json`). A consultation with two agents uses two call slots. `usage_report` accepts `task_id` to inspect usage and the remaining budget for that task. This is a hard limit per supplied identifier; it cannot authenticate that an identifier corresponds to a particular task.
 
@@ -116,8 +150,8 @@ budget applies across restarts. Changed base commits require manual review.
 The progress table in the usage database holds phase, Git references, native
 session ID, policy and objective fingerprints. Supply the objective again after
 restart. No raw prompt is needed in this table. Cached success requires unchanged
-task, tree, validation settings, environment and executable metadata. Ignored
-files disable reuse. Declare external inputs through the host environment.
+task, tree, validation settings, environment, executable metadata and inputs
+outside Git. See [Inputs outside Git](#inputs-outside-git).
 
 Host functions progress(task_id), finish_task(root, task_id, "abandon") and
 cleanup_task(root, task_id) inspect, preserve or remove temporary checkouts.
@@ -127,21 +161,72 @@ An interrupted integration can be retried with finish_task(root, task_id,
 
 ## Subscription routing
 
-The local controller calls src.routing.choose at batch boundaries. It checks
-Codex login status and Claude auth status. Disable extra usage in Claude first
-and set ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED=1 in the trusted host only
-after verifying that setting. This flag is a manual assertion. The CLI status
-does not establish the billing setting independently. Use subscription-only
-accounts without purchased overflow credits. API credentials and provider
-overrides cause the affected provider to be refused.
+Use subscription-only accounts. Disable Claude extra usage and Codex
+automatic reload, and confirm the accounts cannot spend overflow credits.
+Set `ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED=1` and
+`ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED=1` in the trusted host only after
+checking those settings. These flags are operator assertions. API keys,
+provider overrides, and observed enabled overflow or Codex credit balances
+block execution for the affected provider. The controller does not change
+billing settings.
 
-Ready means the login check passed. Remaining quota is unknown. A failed
-call with an explicit usage refusal suspends that provider. A known resets_at
-Unix timestamp permits retry after that instant. With no reset, record a
-manual availability signal after checking the account, for example
-`python -c "from src.routing import record; record('claude','ready')"`.
-A network, authentication or CLI failure has a five-minute cooldown.
-The role decision is saved in SQLite. Rescue mode has no independent review.
+At routing boundaries, the controller checks authentication and reads Codex
+subscription windows through the local app-server. It shares the observations
+and refresh cadence in the usage database across local repositories using the
+same provider profile. Distinct `CODEX_HOME` and `CLAUDE_CONFIG_DIR` paths
+isolate the local state. Two profile directories logged into the same remote
+subscription still use separate refresh cadences. Normal
+refreshes are at least five minutes apart. An expired rejection with a known
+reset allows a recheck at intervals of at least 30 seconds. Claude window data
+comes from the structured stream of work already requested. Without a verified
+non-generating read, Claude has no automatic account snapshot after a reset.
+After a Claude refusal whose reset has passed or is unknown, open `/usage` in
+Claude Code. If the window is available again, run
+`--confirm-quota claude:WINDOW` with the name shown by `--status` or the
+blocking message. This lifts only that window. It refuses a reset still ahead
+and any billing signal, and it starts no provider.
+
+Quota signals are decoded while the CLI runs, so a long answer cannot hide them.
+Within one stream the last explicit signal of a window applies. Between streams
+whose order is uncertain, the refusal applies. A provider message about a limit
+that is not recognized gives `unrecognized_limit`: calls stay blocked, without a
+billing claim or an invented reset. For Codex, a later account reading lifts it.
+For Claude, a structured refusal of unknown type needs `--confirm-quota
+claude:unrecognized` after checking `/usage`. An unknown text error alone blocks
+for five minutes.
+
+If the Codex account cannot be read, the controller cannot tell included usage
+from paid credits. Codex becomes `unverified` and stays unavailable until a
+reading succeeds. Reads are retried at intervals of at least 30 seconds. A
+Claude window reported as allowed with a full counter also blocks calls until
+its reset. Claude billing remains based on the operator assertion and the
+events of earlier calls, because no reading is available before the first one.
+
+With independent review, every provider that changed the lot is excluded from
+its audit, and a second provider cannot continue the work of the first. Lots
+saved before this rule have unknown provenance and need a human review. Each
+audit observation must name an existing file or an executed check. This checks
+the reference, not the truth of the statement.
+
+`--status TASK` shows windows, observation and reset dates, freshness, and the
+saved routing reason. Percentages describe observed quota only. Unknown or
+stale percentages cannot establish headroom. Development does not start when a
+fresh window leaves the reviewer less than 5 points. Each call stores the counters
+before and after it with their dates. The change is unknown, not zero, without two
+fresh readings of the same window, and other sessions can contribute to it. A
+Claude call that reports paid usage is stopped and Claude is blocked. A warning can change preference
+while leaving the provider eligible. Routing preserves the previous worker
+when fresh margins differ by less than ten percentage points. The comparison
+uses the tightest applicable window, without adding quotas or estimating task
+consumption. A rejected applicable window remains blocking until newer
+evidence for the same scope or a verified account change. Signing in again
+alone cannot clear an unknown quota rejection.
+
+The subscription state is local and can lag consumption from outside
+Orchestrator. Where a CLI does not reliably supply an account ID, switching
+accounts cannot safely be inferred from its login status. Resume with the
+original `--resume TASK --prompt ...` command to check current availability.
+An unverifiable refusal remains paused and the saved worktree is retained.
 
 ## Local validation profiles
 
@@ -149,6 +234,8 @@ Add a checks array to ORCHESTRATOR_POLICY. The original commands remain mandator
 Each check uses a unique name, a stage, literal argv, optional cwd under the
 checkout, timeout in seconds (1–3600), required (default true), and needs
 (names of preceding checks). A JSON check requires PASS, or READY for plan.
+Selecting a check also runs the checks it needs, in the approved order. A before
+check cannot need a later one: such a profile is refused before any edit.
 Use an absolute virtual environment interpreter and a required before check
 for its Python version and dependencies. No credentials or caches are copied.
 
@@ -174,19 +261,71 @@ and checks to the approved native commands of the project. Root and nested
 AGENTS.md files are included automatically. Use a before check named Graphify
 with an approved code-only argv. A valid graphify-out/graph.json with nodes
 is required for PASS. Set refresh_graph=true for structural changes.
+The generator must write the graph during its run. If it leaves an older graph
+untouched, it runs once more without that graph, then the result is UNVERIFIED.
+Without paths on this check, any change to the tree makes the graph stale. With
+paths, only a change to a matching file, to the generator or to the graph does.
 No graph tool is installed automatically. For a Python project use
 ["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
 after verifying the project's interpreter and entry points. Project-specific
 requirements, including Doctor where mandatory, remain in the host policy.
 
+### Inputs outside Git
+
+A saved validation also covers the approved executables, the list of Python
+packages beside an interpreter, the content of each file or folder named by an
+absolute path in a command, and the ignored files of the worktree. When one of
+them changes, the checks run again locally. A passed audit is kept if the tree
+and the check results stay the same, so no provider call is spent. Beyond 5,000
+files or 64 MiB the content is not fingerprinted. The dependencies of a tool other
+than Python are not known either. In both cases the checks run again before reuse,
+for the controller and for the MCP bridge. Name every other external input by an absolute path:
+nothing else on the machine is inspected.
+
+### Required capabilities
+
+A capability marked required must be AVAILABLE for the agent that is about to
+run, in its current checkout. This is verified before each plan, implementation,
+review, delegation and consultation. An agent without it gets no role. The other
+agent is used when the profile allows it, otherwise the task stops with the
+missing name. Only `tool:` entries can be proven AVAILABLE. A configured plugin,
+MCP server or skill is not a proof, so marking one as required always blocks.
+
 ## Autonomous batches
 
 The local controller uses the same ORCHESTRATOR_POLICY. Supply exact paths,
-commands and branch before starting. The optional batches list contains ordered
+commands and branch before starting. To reuse one profile for several objectives,
+replace paths with perimeter, a list of exact files and folders ending with a
+slash, such as `["src/", "setup.cfg"]`. If the objective or the batches name files
+by path, only those files are authorized, even if they are only mentioned. If they
+name none, the whole perimeter is authorized and never more. Keep it as narrow as
+the work allows. A path outside the perimeter is refused before any call. Commands, checks, criteria and protected files never change with the
+objective.
+
+An objective can also name its subject without a path. A word that is the name of
+a file (`prices` for src/prices.py), or a word written like code (`total_price`,
+`TotalPrice`, `total()`), is looked up locally in the open folders. If this gives
+one to three files, the request is known to be narrow: see
+[Planning](#planning-and-acceptance-criteria). The rules of these files are sent
+in full and the other rules of the perimeter are named, with the order to read
+one before editing what it governs. If nothing or too much is found, every rule
+is sent, as before. This lookup costs no call and never changes what may be
+written. The dry run shows it as `located`.
+
+ The optional batches list contains ordered
 instructions for one objective. The default is one batch. Set independent=true
 to block if an independent reviewer cannot run. A paired green batch normally
 needs three calls (plan, implementation, review). Configure max_session_calls
 for the whole task in advance. Correction and retry consume that same budget.
+A fresh run, or its dry run, is refused when the limit is below the calls needed
+without any correction. The message gives that number, the number with one
+correction and the `max_task_calls` line to write in config.json.
+The planner checks capacity for the current plan, implementation and review,
+and the minimum for remaining batches before it calls a provider. The same check
+precedes each review, so a batch is not committed when the next ones cannot be
+finished. A call refused or never started uses no budget. The existing
+atomic call reservations enforce the configured limit at launch. Corrective
+iterations can require additional approved capacity.
 The controller stores compact plans, findings and phase transitions locally.
 Keep secrets out of objectives, commands, plans and diagnostics.
 
@@ -197,18 +336,37 @@ local batches also pin head_sha to the initial remote working branch. Only an
 existing working branch and same-repository PR are supported. Push is normal
 fast-forward only. No target PR is automatically merged. GitHub CLI access
 is required for CI monitoring. Only a matching SHA, base and successful checks
-count. Missing checks, polling expiry and conflicts require investigation.
-Resume with the same objective and task ID to refresh CI. A required failing
-job permits one bounded repair within the original budget. Inspect remote
-logs for infrastructure and permissions failures before retrying.
+count. Set `ci_wait_seconds` to an integer from 0 to 3600 to configure the
+polling window (default 165 seconds; 0 reads the latest result and returns).
+The repository lock is released between CI checks. A pending or unreported
+check can be refreshed by resuming with the same objective, policy and task
+ID. The controller checks the PR and published SHA before continuing, and
+resumes polling an unchanged push. A required failing job ends delivery with
+`FAIL`. A subsequent corrective attempt needs a separately approved task.
 
 ## Mandatory technical audit
 
 The controller replaces the old ACCEPT reply with a structured read-only review
 of the validated tree, original goal and local evidence. It requires separate
 findings on objective, compliance, regressions, dead code, duplication,
-complexity and performance. A malformed response blocks delivery. A negative
+complexity and performance. The reviewer receives the changed files, up to 20
+related files and the diff when it is under 12,000 characters. When the changed
+files are small, the diff shows them whole. Small rule and related files are sent as
+text too, 12,000 bytes in all: only approved rules and regular tracked files, never
+a link or a name that could hold a secret. Each test comes with the version of its
+Python or Node interpreter, else UNKNOWN. The reviewer
+can still open any other file. A malformed response
+repeats only the audit, once per run, then blocks delivery. A negative
 audit goes back to the same task for correction, validation and a fresh audit.
+Its findings are saved with the verdict, so a resumed task receives them without
+repeating the audit.
+PASS requires each of the seven areas to name a repository file or a check that
+passed, and at least one to name a changed file. An area marked NOT_RUN prevents
+approval. A light review keeps the same seven areas and the same receipt. It needs
+`light_audit`, at most three text files and 60 changed lines, one batch and no
+publication, and it never judges a complex or critical task, a sensitive subject,
+a correction, or a tree whose first review was unusable. The receipt is bound to the tree, the checks, the reviewer that was
+called and its independence from every author.
 The existing task budget applies. A red audit followed by a successful repair
 normally requires five calls including planning. Set max_task_calls accordingly
 before starting. No budget is automatically raised.
@@ -228,3 +386,87 @@ Unrelated ignored files are allowed. A conflicting ignored path is refused.
 After commit, unchanged temporary worktrees are removed without force. Review
 retained worktrees manually. A failed review or missing final CLI event is never
 accepted. The same subscription checks apply to direct Codex and Claude calls.
+
+## ECC
+
+Stack-specific guidance belongs to the project profile. For example, add
+these fields to the trusted policy alongside the authorized branch, exact
+candidate paths and commands.
+
+```json
+{
+  "rules": ["docs/contracts.md"],
+  "scoped_rules": {
+    "*.ts": "docs/typescript.md",
+    "db/*.sql": "docs/database.md"
+  },
+  "ecc": "auto"
+}
+```
+
+Use repository-relative files. Patterns match the authorized paths with
+case-sensitive Python fnmatch semantics and forward slashes. A star can span
+directories. Matching rules join the plan and developer context. All configured
+rule files are protected, including inactive ones. Mandatory rules and applicable
+AGENTS.md files still apply for unknown extensions. Add patterns and approved
+commands for a new stack without changing Python. Do not put credentials in
+rule files. There is no global dependency on a particular toolchain.
+
+ECC is `off` by default. The `auto` mode selects standalone ECC checklists for authentication
+and security, database queries or architecture by words in the objective and
+authorized paths. This is a lexical hint, not a complete risk assessment.
+`off` disables the lists. `required` blocks before development if no relevant
+list is available and rechecks at review. This does not satisfy a requirement
+for a native plugin. No remote installation, model change, automatic tool,
+agent, summary or hook is involved.
+
+Dry runs report `ecc`. Completed reviews expose `ecc_review.mode` and
+`selected`. ADVISORY means verified review data. DISABLED, DENIED,
+NOT_APPLICABLE or UNAVAILABLE means no checklist was sent. The seven-axis
+audit and deterministic validation are always required. Do not enable
+unrelated automatic services in native profiles. The launcher cannot constrain
+arbitrary third-party code.
+
+## Planning and acceptance criteria
+
+An optional trusted policy field fixes the task's acceptance contract before
+development.
+
+```json
+{
+  "criteria": ["Export the constant 42 and pass the approved assertion"],
+  "planning": "auto"
+}
+```
+
+With one to three known files, criteria, one batch, no publication and both providers ready,
+auto combines brief planning and development in the worker's call. The other
+provider performs the mandatory audit. Criteria are included in the exact rule
+context and in the audit evidence. Empty or malformed criteria block before
+provider calls.
+
+The files are known when paths lists them, or when the objective locates them inside
+an open folder. Without criteria, with a folder and no located file, with more files, several batches, `complex`, publication
+or rescue, a separate planning call remains. Use planning=full for a complex or high-risk task even if
+few files are involved. The route checks the approved contract and availability,
+not semantic difficulty. No model is called to classify a task. Status exposes
+planning as inline or separate. Corrections reuse the observed session when the
+context still matches. Audit, validation, scope and budget are identical on both
+routes.
+
+If the second provider becomes unavailable after an inline worker succeeds,
+the validated worktree is preserved and delivery waits for independent review.
+The original developer can stay unavailable during this review. A provider call
+that already started consumes its reserved slot.
+The full route retains the existing permitted rescue review unless the policy
+requires independence.
+
+Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
+of automatic waiting across a run (0 by default, maximum 3600). A route must
+have a verifiable retry time for its unavailable quota windows. The controller
+releases the repository lock before waiting and checks provider availability
+again after the deadline. If a Codex reset has passed but the last account
+reading is too recent to repeat, it schedules the next reading instead of stopping. Restart with the same task ID, objective and policy
+when automatic waiting is disabled, exceeds its budget or cannot establish a
+retry time. A validated worktree keeps its local evidence. The review rechecks
+the authorized branch, tree and validation environment before using that evidence.

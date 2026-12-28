@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest import mock
 
+from test_routing import NO_CREDITS
 from src import agent_orchestrator as bridge
 
 
@@ -21,11 +22,12 @@ class CommandTests(unittest.TestCase):
         agents["codex"] = dict(agents["codex"], preferred_models={"research": "gpt-6.1-terra", "implement": "gpt-6-luna"})
         with mock.patch.object(bridge, "AGENTS", agents):
             with mock.patch.object(bridge, "PROFILES", {"native": {"models": {}}}):
-                with mock.patch.object(bridge, "agent_binary", return_value="/bin/codex"):
+                with mock.patch.object(bridge, "agent_binary", return_value="/bin/codex"), \
+                        mock.patch.object(bridge, "personal_mcp_off", return_value=[]):
                     research = bridge.cli_command("codex", "inspect this", "research")
                     implementation = bridge.cli_command("codex", "edit this", "implement")
-        self.assertEqual(research, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", "--json", "--model", "gpt-6.1-terra", "--", "inspect this"])
-        self.assertEqual(implementation, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", "--json", "--model", "gpt-6-luna", "--", "edit this"])
+        self.assertEqual(research, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", *bridge.CODEX_MINIMAL[:-1], "--json", "--model", "gpt-6.1-terra", "--", "inspect this"])
+        self.assertEqual(implementation, ["/bin/codex", "exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", *bridge.CODEX_MINIMAL[:-1], "--json", "--model", "gpt-6-luna", "--", "edit this"])
 
     def test_agy_receives_prompt_as_print_value(self):
         agents = dict(bridge.AGENTS)
@@ -93,7 +95,7 @@ class CommandTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, profiles, default = bridge.load_settings(path)
+            agents, profiles, default = bridge.load_config(path)[:3]
         self.assertEqual(default, "native")
         self.assertEqual(agents["my-agent"]["preferred_models"]["research"], "model-x")
         self.assertIn("native", profiles)
@@ -194,7 +196,7 @@ class UsageTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, _, _ = bridge.load_settings(path)
+            agents, _, _ = bridge.load_config(path)[:3]
         with mock.patch.object(bridge, "AGENTS", agents):
             answer, usage = bridge.extract_usage("my-claude", '{"result":"OK","usage":{"input_tokens":5,"output_tokens":2}}')
         self.assertEqual(answer, "OK")
@@ -289,7 +291,8 @@ class BudgetTests(unittest.TestCase):
                       "task_id": "task-b", "session_id": "same-chat"}
             with mock.patch.object(bridge, "HOME", os.path.realpath(directory)), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
-                    mock.patch.object(bridge, "execute", return_value=(0, "ok", False, {}, True)):
+                    mock.patch.object(bridge, "cli_command", return_value=["agy"]), \
+                    mock.patch.object(bridge, "run_local", return_value=(0, "ok", "")):
                 for _ in range(4):
                     bridge.call_tool("delegate_agent", args_a)
                 with self.assertRaisesRegex(ValueError, "used 4/4"):
@@ -305,7 +308,8 @@ class BudgetTests(unittest.TestCase):
                     "task_id": "task-one", "session_id": "chat-one"}
             with mock.patch.object(bridge, "HOME", os.path.realpath(directory)), \
                     mock.patch.object(bridge, "USAGE_DB", usage_path), \
-                    mock.patch.object(bridge, "execute", return_value=(0, "ok", False, {}, True)) as execute:
+                    mock.patch.object(bridge, "cli_command", return_value=["agy"]), \
+                    mock.patch.object(bridge, "run_local", return_value=(0, "ok", "")) as execute:
                 for _ in range(4):
                     bridge.call_tool("delegate_agent", args)
                 with self.assertRaisesRegex(ValueError, "used 4/4"):
@@ -603,17 +607,19 @@ class ImplementAcceptanceTests(unittest.TestCase):
                 recorded = bridge.record_outcome(
                     {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
                 self.assertIn("accepted", recorded)
-                with mock.patch.dict(os.environ, CHANGED_VALIDATION_INPUT="yes"):
-                    with self.assertRaisesRegex(RuntimeError, "environment"):
-                        bridge.finish_task(repo, "task-acc", "integrate")
                 original = bridge.integrate_tree
                 def crash(*args):
                     original(*args)
                     raise KeyboardInterrupt
-                with mock.patch.object(bridge, "integrate_tree", side_effect=crash):
+                changed = mock.patch.dict(os.environ, CHANGED_VALIDATION_INPUT="yes")
+                with changed, mock.patch.object(bridge, "integrate_tree", side_effect=crash), mock.patch.object(
+                        bridge, "run_acceptance_commands", wraps=bridge.run_acceptance_commands) as checks:
                     with self.assertRaises(KeyboardInterrupt):
                         bridge.finish_task(repo, "task-acc", "integrate")
-                with mock.patch.object(bridge, "integrate_tree") as apply:
+                    checks.assert_called_once()  # The new environment was checked before the integration.
+                with self.assertRaisesRegex(RuntimeError, "environment"):
+                    bridge.finish_task(repo, "task-acc", "integrate")
+                with changed, mock.patch.object(bridge, "integrate_tree") as apply:
                     state = bridge.finish_task(repo, "task-acc", "integrate")
                     self.assertEqual(state["phase"], "integrated")
                     apply.assert_not_called()
@@ -664,7 +670,12 @@ class ImplementAcceptanceTests(unittest.TestCase):
                     mock.patch.object(bridge, "HOME", home), \
                     mock.patch.object(bridge, "USAGE_DB", os.path.join(home, "usage.sqlite3")):
                 args = ("codex", "edit", repo, None, "stable", "chat")
+                def reserved(*a, **kw):
+                    self.assertTrue(kw["reserve"])
+                    bridge.reserve_agent_calls("stable", ["codex"])
+                    return 0, "", False, {}, False
                 def interrupted(*a, **kw):
+                    reserved(*a, **kw)
                     self.fake_execute(*a)
                     bridge.progress("stable", session="real-id")
                     raise KeyboardInterrupt
@@ -672,7 +683,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
                     with self.assertRaises(KeyboardInterrupt):
                         bridge.implement(*args, acceptance_commands=[command])
                 before = bridge.progress("stable")
-                with mock.patch.object(bridge, "execute", return_value=(0, "", False, {}, False)) as execute:
+                with mock.patch.object(bridge, "execute", side_effect=reserved) as execute:
                     with mock.patch.object(bridge, "run_acceptance_commands", side_effect=KeyboardInterrupt):
                         with self.assertRaises(KeyboardInterrupt):
                             bridge.implement(*args, acceptance_commands=[command])
@@ -696,6 +707,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
             command = [sys.executable, "-c", "print('session not found');exit(1)"]
             with mock.patch.object(bridge, "USAGE_DB", path), \
                     mock.patch("src.routing.preflight", return_value="ready"), \
+                    mock.patch("src.routing.quota_sources.read_codex", return_value=(None, [NO_CREDITS], ())), \
                     mock.patch.object(bridge, "cli_command", return_value=command + ["--", "task"]):
                 bridge.progress("ticket", session="expired")
                 bridge.execute("codex", "task", "implement", tmp, 10, task_id="ticket",

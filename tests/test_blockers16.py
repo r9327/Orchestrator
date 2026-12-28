@@ -1,0 +1,230 @@
+"""Regression tests for the four blocking audit findings and the generic audit receipt."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import time
+import unittest
+from unittest.mock import patch
+
+from src import cli, routing as r
+from tests import test_controller, test_routing
+
+c = test_controller.c
+b = c.bridge
+window = test_routing.window
+
+
+class Provenance(unittest.TestCase):
+    setUp = test_controller.ControllerTests.setUp
+    go = test_controller.ControllerTests.go
+
+    def independent(self):
+        self.policy["independent"] = True
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+
+    def test_returning_first_author_is_not_independent(self):
+        ready = {"availability": {"codex": "ready", "claude": "ready"}}
+        both = {"agent": "claude", "authors": ["claude", "codex"]}
+        self.assertIsNone(c.review_provider(both, ready, True))
+        self.assertEqual(c.review_provider(both, ready, False), "codex")
+        self.assertEqual(c.review_provider({"agent": "claude", "authors": ["claude"]}, ready, True), "codex")
+        # A lot saved by an older version has no provenance to rely on.
+        self.assertIsNone(c.review_provider({"agent": "claude"}, ready, True))
+
+    def test_handover_is_recorded_and_reported_as_non_independent(self):
+        self.answers = ["quota", "yes"]
+        def lift(*args, **kwargs):
+            result = choose(*args, **kwargs)
+            if b.progress("ticket").get("phase") == "validated":
+                result["availability"] = {"codex": "ready", "claude": "ready"}
+            return result
+        choose = c.routing.choose
+        with patch.object(c.routing, "choose", side_effect=lift):
+            state = self.go()
+        self.assertEqual(state["authors"], ["claude", "codex"])
+        self.assertIn("no independent", state["review"])
+
+    def test_independent_lot_never_gets_a_second_author(self):
+        self.independent()
+        self.answers = ["no", "yes"]
+        execute = b.execute.side_effect
+        workers = []
+        def warned(agent, prompt, mode, cwd, *args, **kwargs):
+            if mode == "implement":
+                workers.append(agent)
+                now = time.time()
+                c.routing.quota_state.save(agent, [window("week", status="allowed_warning", used=95,
+                                                          seen=now, reset=now + 900)])
+            return execute(agent, prompt, mode, cwd, *args, **kwargs)
+        with patch.object(b, "execute", side_effect=warned):
+            state = self.go()
+        self.assertEqual(workers, ["claude", "claude"])
+        self.assertEqual((state["authors"], state["audit"]["reviewer"]), (["claude"], "codex"))
+
+    def test_unknown_provenance_blocks_before_spending_a_call(self):
+        self.independent()
+        with patch.object(b, "run_acceptance_commands", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.go()
+        with patch.object(c, "review", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        state = b.progress("ticket")
+        self.assertEqual(state["phase"], "validated")
+        del state["authors"]
+        with b.open_db() as db, db:
+            db.execute("UPDATE progress SET state=? WHERE task_id='ticket'", (json.dumps(state),))
+        calls = list(self.calls)
+        with self.assertRaisesRegex(c.Blocked, "No independent reviewer"):
+            self.go()
+        self.assertEqual(self.calls, calls)
+        self.assertTrue(Path(state["worktree"], "answer").exists())
+
+    def test_provider_that_changed_nothing_is_not_an_author(self):
+        execute = b.execute.side_effect
+        def refused(agent, prompt, mode, cwd, *args, **kwargs):
+            if mode == "implement" and agent == "claude":
+                c.routing.observe(agent, 1, "quota exceeded")
+                return 1, "quota exceeded", False, {}, True
+            return execute(agent, prompt, mode, cwd, *args, **kwargs)
+        with patch.object(b, "execute", side_effect=refused):
+            self.assertEqual(self.go()["authors"], ["codex"])
+
+    def test_generic_receipt_is_refused_and_paths_are_accepted(self):
+        execute = b.execute.side_effect
+        def generic(agent, prompt, mode, cwd, *args, **kwargs):
+            result = list(execute(agent, prompt, mode, cwd, *args, **kwargs))
+            if "technical audit" in prompt:
+                data = json.loads(result[1])
+                data["evidence"] = {k: "Unverified generic placeholder " + k for k in c.AUDIT_AREAS}
+                result[1] = json.dumps(data)
+            return tuple(result)
+        with patch.object(b, "execute", side_effect=generic), \
+                self.assertRaisesRegex(c.Blocked, "Incomplete or inconsistent"):
+            self.go()
+        saved = b.progress("ticket")["audit_refused"]
+        self.assertIn("only 0 of 7", saved["reason"])
+        self.assertIn("generic placeholder", saved["answer"])
+        for text in ("src/a.py:12 is fine", "see ./src/a.py.", r"src\a.py holds", "`a.py` holds"):
+            self.assertTrue(c.cites(text, {"src/a.py", "a.py"}), text)
+        for text in ("data.python holds", "extra.py holds", "a.pyc holds"):
+            self.assertFalse(c.cites(text, {"src/a.py", "a.py"}), text)
+
+    def test_real_answer_formats(self):
+        answer = {"tree": "a", "evidence": {"objective": "{x}"}}
+        body = json.dumps(answer, indent=2)
+        for text in (body, json.dumps(answer), "```json\n" + body + "\n```\n",
+                     "I will inspect the diff.\n{not json}\n" + body):
+            self.assertEqual(c.audit_answer(text), answer)
+        for text in (body + "\nHowever, one test is missing.", "PASS", "[1]", ""):
+            with self.assertRaises(ValueError):
+                c.audit_answer(text)
+
+    def test_answer_shapes_seen_with_real_models(self):
+        good = {area: "a.py checked for " + area for area in c.AUDIT_AREAS}
+        def read(**changes):
+            return c.read_audit(json.dumps(dict(dict(tree="t", status="PASS", findings="", evidence=good), **changes)),
+                                "t", {"a.py"}, {"a.py"})
+        for empty in ("", [], None, {}):
+            self.assertEqual(read(findings=empty), ("PASS", "", good))
+        self.assertEqual(read(status="FAIL", findings=["a.py:1 wrong", {"file": "a.py", "issue": "x"}])[1],
+                         "a.py:1 wrong; a.py; x")
+        shaped = {area: {"file": "a.py", "note": "checked for " + area} for area in c.AUDIT_AREAS}
+        self.assertEqual(read(evidence=shaped)[0], "PASS")
+        partial = dict(good, duplication="No duplicated logic found")
+        self.assertEqual(read(evidence=partial, status="FAIL", findings="a.py:1 wrong")[0], "FAIL")
+        generic = {area: "Nothing to report on " + area for area in c.AUDIT_AREAS}
+        for changes, reason in ((dict(findings=["bug"]), "PASS with findings"), (dict(status="FAIL"), "FAIL without"),
+                                (dict(tree="other"), "tree"), (dict(status="OK"), "neither"),
+                                (dict(evidence={}), "seven areas"), (dict(evidence=generic), "only 0 of 7"),
+                                (dict(evidence=partial), "not demonstrated: duplication")):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                read(**changes)
+
+
+class Quotas(unittest.TestCase):
+    setUp = test_routing.RoutingTests.setUp
+    choose = test_routing.RoutingTests.choose
+
+    def claude(self, now):
+        with patch.object(r.time, "time", return_value=now):
+            return r.check("claude")
+
+    def test_operator_lifts_only_the_window_that_was_reset(self):
+        r.quota_state.save("claude", [window("five_hour", status="rejected", reset=150),
+                                      window("seven_day", status="rejected", reset=900),
+                                      window("billing", status="rejected")])
+        self.assertEqual(r.unverified("claude", 149), [])
+        self.assertEqual(r.unverified("claude", 151), ["claude:five_hour"])
+        for target in ("claude:seven_day", "claude:billing", "claude:nope", "claude", "codex:primary"):
+            with self.subTest(target), self.assertRaises(ValueError):
+                r.confirm(target, 151)
+        self.assertEqual(r.confirm("claude:five_hour", 151), [])
+        self.assertEqual({w["window"] for w in r.quota_state.read("claude")}, {"seven_day", "billing"})
+
+    def test_reset_alone_does_not_rearm_and_confirmation_does(self):
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
+        self.assertEqual(self.claude(5000), ("quota", None))
+        r.confirm("claude:seven_day", 5000)
+        self.assertEqual(self.claude(5001), ("ready", None))
+        r.record("claude", "quota", now=5002)
+        self.assertEqual(self.claude(5003), ("quota", None))
+        self.assertEqual(r.confirm("claude:unscoped", 5004), [])
+        self.assertEqual(self.claude(5005), ("ready", None))
+
+    def test_newer_refusal_survives_a_stale_confirmation(self):
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
+        rows = r.quota_state.read("claude")
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=900, seen=300)])
+        self.assertFalse(r.quota_state.forget("claude", rows))
+        self.assertEqual(self.claude(301)[0], "quota")
+
+    def test_confirmation_command(self):
+        def run(*args):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                return cli.main(list(args)), out.getvalue(), err.getvalue()
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
+        with patch.dict(os.environ, ORCHESTRATOR_CHILD="1"):
+            self.assertEqual(run("--confirm-quota", "claude:seven_day")[0], 3)
+        code, out, _ = run("--confirm-quota", "claude:seven_day")
+        self.assertEqual((code, json.loads(out)["still_unverified"]), (0, []))
+        code, _, err = run("--confirm-quota", "claude:seven_day")
+        self.assertEqual(code, 3)
+        self.assertIn("not awaiting", err)
+
+    def event(self, now, status, used, reset=600):
+        info = dict(status=status, rateLimitType="seven_day", utilization=used, resetsAt=reset)
+        with patch.object(r.time, "time", return_value=now):
+            r.observe("claude", 0, json.dumps(dict(type="rate_limit_event", rate_limit_info=info)))
+
+    def test_full_counter_never_authorizes_a_call_before_reset(self):
+        self.event(100, "allowed", 0)
+        self.assertEqual(self.claude(101), ("ready", None))
+        self.event(110, "allowed_warning", 0.97)
+        self.assertEqual(self.claude(111), ("ready", None))
+        self.event(120, "allowed", 1)
+        self.assertEqual(self.claude(121), ("quota", 600))
+        self.assertEqual(self.claude(599), ("quota", 600))
+        self.assertEqual(self.claude(601), ("quota", None))
+        self.event(610, "allowed_warning", 1, 900)
+        self.assertEqual(self.claude(611), ("quota", 900))
+        self.event(620, "allowed", 0.2, 900)
+        self.assertEqual(self.claude(621), ("ready", None))
+        self.event(630, "allowed", None, 900)
+        self.assertEqual(self.claude(631), ("ready", None))
+
+    def test_unreadable_codex_billing_blocks_until_a_reading_succeeds(self):
+        self.read.side_effect = r.quota_sources.NativeReadError("timeout")
+        roles = self.choose(101)
+        self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("unverified", "claude"))
+        with patch.object(r.time, "time", return_value=102):
+            self.assertEqual(r.check("codex"), ("unverified", None))
+        self.read.side_effect = None
+        self.assertEqual(self.choose(110)["availability"]["codex"], "unverified")
+        self.assertEqual(self.choose(132)["availability"]["codex"], "ready")
+
+
+if __name__ == "__main__":
+    unittest.main()

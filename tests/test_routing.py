@@ -6,6 +6,15 @@ from unittest.mock import patch
 from src import routing as r
 
 
+def window(name, *, status="allowed", used=None, reset=None, seen=100, model=None):
+    return dict(group="subscription", window=name, status=status, used=used, reset=reset,
+                observed=seen, model=model, source="fixture")
+
+
+# What a real account reading reports when no paid credit can be used.
+NO_CREDITS = window("billing-credits")
+
+
 class RoutingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -13,62 +22,147 @@ class RoutingTests(unittest.TestCase):
         self.root = tmp.name
         r.bridge.git(self.root, "init", "-q")
         self.enterContext(patch.object(r.bridge, "USAGE_DB", os.path.join(self.root, "usage.db")))
+        self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
+        self.auth = r.preflight
+        self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
 
-    def test_batch_boundaries(self):
-        with patch.object(r, "preflight", return_value="ready") as probe:
-            def choose(t, review=False):
-                return r.choose(self.root, "task", review, t)
-            self.assertEqual(choose(1)["worker"], "claude")
-            with r.bridge.developer_lock(self.root), self.assertRaises(RuntimeError):
-                choose(2)
-            r.record("claude", "quota", 20, now=3)
-            self.assertEqual(choose(4)["worker"], "codex")
-            self.assertFalse(choose(5)["cross_review_available"])
-            self.assertEqual(choose(6, True)["mode"], "blocked")
-            self.assertEqual(choose(7)["mode"], "rescue")
-            r.record("codex", "quota", 30, now=7)
-            probe.reset_mock()
-            self.assertEqual(choose(8)["retry_at"], 20)
-            probe.assert_not_called()
-            self.assertEqual(choose(21)["lead"], "claude")
-            self.assertEqual(choose(31)["mode"], "pair")
-            r.record("codex", "quota", now=32)
-            self.assertEqual(choose(10000)["mode"], "rescue")
-            r.record("codex", "ready", now=10001)
-            self.assertEqual(choose(10002)["mode"], "pair")
+    def choose(self, now=101, independent=False):
+        return r.choose(self.root, "task", independent, now)
 
-    def test_failures(self):
-        for text, reason in (("token could not be refreshed", "auth"), ("connection reset", "network"),
-                             ("quota exceeded", "quota"), ("bad argument", "cli")):
-            self.assertEqual(r.classify(text), reason)
-        with patch.dict(os.environ, OPENAI_API_KEY="fixture"):
-            self.assertEqual(r.preflight("codex"), "billing")
+    def test_batch_boundaries_and_continuity(self):
+        self.assertEqual(self.choose()["worker"], "claude")
+        with r.bridge.developer_lock(self.root), self.assertRaises(RuntimeError):
+            self.choose(102)
+        r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
+        self.assertEqual(self.choose(103)["worker"], "codex")
+        self.assertFalse(self.choose(104)["cross_review_available"])
+        self.assertEqual(self.choose(105, True)["mode"], "blocked")
+        r.quota_state.save("claude", [window("week", used=25, reset=750, seen=106)])
+        self.assertEqual(self.choose(107)["worker"], "codex")
+        self.assertEqual(self.choose(108)["reason"], "continuity")
+        self.read.assert_called_once()
+
+    def test_latest_applicable_reset_and_unverified_expiry(self):
+        r.quota_state.save("codex", [window("five_hour", status="rejected", reset=110),
+                                    window("week", status="rejected", reset=140)])
+        r.quota_state.save("claude", [window("week", status="rejected", reset=200)])
+        self.assertEqual(self.choose(103)["retry_at"], 140)
+        r.quota_state.save("codex", [window("five_hour", used=0, reset=500, seen=111)])
+        self.assertEqual(self.choose(112)["availability"]["codex"], "quota")
+        self.assertEqual(self.choose(141)["mode"], "blocked")
+        self.assertEqual(self.choose(142)["retry_at"], 141 + r.RESET_PROBE_SECONDS)
+        r.quota_state.save("codex", [window("week", used=0, reset=750, seen=143)])
+        self.assertEqual(self.choose(144)["mode"], "rescue")
+        self.assertEqual(self.choose(145, True)["mode"], "blocked")
+
+    def test_warning_changes_preference_but_keeps_independent_reviewer(self):
+        with patch.object(r.time, "time", return_value=100):
+            r.observe("claude", 0, '{"type":"rate_limit_event","rate_limit_info":'
+                      '{"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.97,"resetsAt":300}}')
+        roles = self.choose()
+        self.assertEqual((roles["mode"], roles["worker"], roles["lead"]), ("pair", "codex", "claude"))
+        self.assertEqual(roles["reason"], "quota_headroom")
+        self.assertEqual(r.status(101)["claude"]["windows"][0]["used"], 97)
+        self.assertEqual(r.status(401)["claude"]["state"], "STALE")
+        self.assertEqual(self.choose(401)["availability"]["claude"], "ready")
+
+    def test_model_scope_uses_approved_role_models(self):
+        r.quota_state.save("claude", [window("seven_day_opus", status="rejected", reset=150, model="opus")])
+        def model(agent, mode):
+            return "sonnet" if mode == "implement" else "claude-opus-4-7"
+        with patch.object(r.bridge, "agent_model", side_effect=model):
+            roles = self.choose()
+        self.assertEqual(roles["implementation_availability"]["claude"], "ready")
+        self.assertEqual(roles["availability"]["claude"], "quota")
+        self.assertEqual((roles["worker"], roles["lead"]), ("claude", "codex"))
+
+    def test_technical_failure_does_not_replace_quota(self):
+        r.record("codex", "quota", 150, now=100)
+        r.record("codex", "network", now=101)
+        self.assertEqual(self.choose(102)["availability"]["codex"], "network")
+        r.record("codex", "ready", now=103)
+        self.assertEqual(self.choose(104)["availability"]["codex"], "quota")
+        self.assertEqual(self.choose(151)["availability"]["codex"], "quota")
+
+    def test_affirmative_native_billing_denial_survives_refresh_cooldown(self):
+        self.read.side_effect = r.quota_sources.NativeReadError("billing", reason="billing")
+        self.assertEqual(self.choose()["availability"]["codex"], "billing")
+        self.assertEqual(self.choose(102)["availability"]["codex"], "billing")
+        with patch.object(r.time, "time", return_value=103):
+            self.assertEqual(r.check("codex"), ("billing", None))
+        self.read.assert_called_once()
+        self.read.side_effect = r.quota_sources.NativeReadError("timeout")
+        self.assertEqual(self.choose(500)["availability"]["codex"], "billing")
+        with patch.object(r.time, "time", return_value=501):
+            self.assertEqual(r.check("codex"), ("billing", None))
+        self.read.side_effect = None
+        self.assertEqual(self.choose(900)["availability"]["codex"], "ready")
+
+    def test_observed_extra_usage_is_never_an_eligible_route(self):
+        r.quota_state.save("claude", [window("billing", status="rejected")])
+        r.quota_state.save("codex", [window("billing-credits", status="rejected")])
+        roles = self.choose()
+        self.assertEqual(roles["mode"], "blocked")
+        self.assertEqual(roles["availability"], {"codex": "billing", "claude": "billing"})
+        self.assertIsNone(roles["retry_at"])
+
+    def test_unknown_and_zero_are_distinct(self):
+        r.quota_state.save("codex", [window("primary", used=0), window("secondary", status="unknown")])
+        result = r.status(101)
+        self.assertEqual(result["claude"]["state"], "UNKNOWN")
+        self.assertEqual([w["remaining"] for w in result["codex"]["windows"]], [100, None])
+        self.assertEqual([w["freshness"] for w in r.status(99)["codex"]["windows"]], ["STALE", "STALE"])
+
+    def test_subscription_preflight(self):
+        for message, reason in (("token could not be refreshed", "auth"), ("connection reset", "network"),
+                                ("quota exceeded", "quota"), ("rate_limit_error", "rate_limit")):
+            self.assertEqual(r.classify(message), reason)
         with patch.dict(os.environ, {}, clear=True), patch.object(r.bridge, "agent_binary", return_value="cli"), \
                 patch.object(r.bridge, "run_local") as run:
+            self.assertEqual(self.auth("codex"), "billing")
+            os.environ["ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED"] = "1"
             run.return_value = (0, "Logged in using ChatGPT", "")
-            self.assertEqual(r.preflight("codex"), "ready")
+            self.assertEqual(self.auth("codex"), "ready")
+            with patch.dict(os.environ, OPENAI_API_KEY="fixture"):
+                self.assertEqual(self.auth("codex"), "billing")
             run.return_value = (0, '{"loggedIn":true,"authMethod":"apiKey"}', "")
-            self.assertEqual(r.preflight("claude"), "billing")
+            self.assertEqual(self.auth("claude"), "billing")
             os.environ["ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED"] = "1"
-            self.assertEqual(r.preflight("claude"), "auth")
+            self.assertEqual(self.auth("claude"), "auth")
             run.return_value = (0, '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}', "")
-            self.assertEqual(r.preflight("claude"), "ready")
+            self.assertEqual(self.auth("claude"), "ready")
 
-    def test_inversion_and_lead_failure(self):
-        with patch.object(r, "preflight", return_value="ready"):
-            r.observe("claude", 1, '{"error":{"type":"usage_limit_reached","resets_at":4102444800}}')
-            self.assertEqual(r.choose(self.root, "batch")["worker"], "codex")
-            roles = r.choose(self.root, "batch", now=4102444801)
-            self.assertEqual((roles["lead"], roles["worker"]), ("claude", "codex"))
-            r.observe("claude", 1, "failed to connect")
-            roles = r.choose(self.root, "batch")
-            self.assertEqual(roles["mode"], "rescue")
-            self.assertEqual(roles["availability"]["claude"], "network")
-            self.assertEqual(roles["lead"], "codex")
+    def test_codex_counters_without_a_credit_answer_do_not_authorize(self):
+        """A03: included usage and paid credits look the same without an explicit answer."""
+        def answer(**bucket):
+            payload = dict(ordinaryUsageAllowed=True, rateLimits=dict(
+                primary=dict(usedPercent=10), secondary=dict(usedPercent=20), **bucket))
+            return (None, *r.quota_sources.codex_snapshot(payload, now))
+        off = dict(hasCredits=False, unlimited=False)
+        for now, bucket, expected in (
+                (1000, {}, "billing_unverified"), (2000, dict(spendControlReached=False), "billing_unverified"),
+                (3000, dict(credits=dict(hasCredits=False)), "billing_unverified"), (4000, dict(credits=off), "ready"),
+                (5000, {}, "billing_unverified"), (6000, dict(credits=dict(off, hasCredits=True)), "billing"),
+                (7000, dict(credits=off, spendControlReached=True), "billing")):
+            with self.subTest(bucket=bucket, now=now), patch.object(r.time, "time", return_value=now):
+                self.read.return_value = answer(**bucket)
+                self.assertEqual(r.check("codex", "gpt-6.2-sol")[0], expected)
 
-    def test_structured_warning_waits_for_boundary(self):
-        with patch.object(r, "preflight", return_value="ready"):
-            r.observe("claude", 0, '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":4102444800}}')
-            roles = r.choose(self.root, "batch")
-            self.assertEqual(roles["retry_at"], 4102444800)
-            self.assertEqual(roles["worker"], "codex")
+    def test_full_claude_window_needs_evidence_after_its_reset(self):
+        """A04: a reset date alone does not turn a full counter into a permission."""
+        def full(seen, reset):
+            info = dict(status="allowed", rateLimitType="five_hour", utilization=1, resetsAt=reset)
+            r.quota_state.save("claude", r.quota_sources.claude_event(info, seen))
+        full(100, 200)
+        state = lambda now: r._windows("claude", "sonnet", now, r.quota_state.read("claude"))[:2]
+        self.assertEqual([state(150), state(201)], [("quota", 200), ("quota", None)])
+        self.assertEqual([r.unverified("claude", now) for now in (150, 201)], [[], ["claude:five_hour"]])
+        with self.assertRaises(ValueError):
+            r.confirm("claude:five_hour", 150)
+        self.assertEqual(r.confirm("claude:five_hour", 201), [])
+        self.assertEqual(state(202)[0], "ready")
+        full(210, 300)
+        r.quota_state.save("claude", [window("five_hour", used=2, reset=600, seen=310)])
+        self.assertEqual(state(311)[0], "ready")
+        r.quota_state.save("claude", [window("five_hour", status="rejected", used=100, reset=600, seen=320)])
+        self.assertEqual(state(321)[0], "quota")

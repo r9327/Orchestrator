@@ -2,34 +2,150 @@
 from fnmatch import fnmatchcase
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 
-from . import agent_orchestrator as bridge
+from . import agent_orchestrator as bridge, metrics
+
+SHORT_PLAN_FILES = 3
+MAX_SOURCES = 12000
+UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
-def context(root, policy, base):
+@metrics.span("rules")
+def rules_for(root, data, paths):
+    """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
     root = Path(root).resolve()
-    data = json.loads(policy)
-    paths = data.get("paths", [])
-    rules = list(data.get("rules", []))
+    rules = [(rule, rule) for rule in data.get("rules", [])]
+    for pattern, rule in data.get("scoped_rules", {}).items():
+        literal = re.split(r"[*?\[]", pattern)[0]
+        if any(fnmatchcase(p.replace("\\", "/"), pattern) or (
+                p.endswith("/") and (literal.startswith(p) or p.startswith(literal))) for p in paths):
+            rules.append((rule, "%s (for %s)" % (rule, pattern)))
+    parents = set()
     for candidate in ["AGENTS.md", *paths]:
         path = (root / candidate).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Candidate outside repository")
         parent = path if path.is_dir() else path.parent
-        while parent.is_relative_to(root):
-            rule = parent / "AGENTS.md"
-            if rule.is_file():
-                rules.append(str(rule.relative_to(root)))
+        while parent.is_relative_to(root) and parent not in parents:
+            parents.add(parent)
+            if (parent / "AGENTS.md").is_file():
+                name = (parent / "AGENTS.md").relative_to(root).as_posix()
+                rules.append((name, name))
             parent = parent.parent
-    sections = ["Base " + base, "Scope " + json.dumps(paths)]
-    for name in dict.fromkeys(rules):
+    folders = [p for p in paths if p.endswith("/")]
+    if folders:
+        # Any file below these folders can change, so every rule below them can apply.
+        rules.extend((name, name) for name in bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+                     if Path(name).name == "AGENTS.md")
+    found = {}
+    for name, label in rules:
         path = (root / name).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Rule outside repository")
-        sections.append(name + "\\n" + path.read_bytes().decode("utf-8"))
-    return "\\n".join(sections)
+        found.setdefault(path, (name, label))
+    return found
+
+
+@metrics.span("context")
+def context(root, policy, base, located=()):
+    """Give the agent its scope and rules. located names the files that the request is about, when it is known.
+
+    Their rules are then sent in full, and the other ones of an open folder are named: none is ever left out.
+    """
+    data = json.loads(policy)
+    paths = data.get("paths", [])
+    rules = near = rules_for(root, data, paths)
+    sections = ["Base " + base, "Scope " + json.dumps(paths)]
+    if data.get("criteria"):
+        sections.append("Acceptance criteria " + json.dumps(data["criteria"]))
+    if located and any(p.endswith("/") for p in paths):
+        near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))])
+        sections.append("Files that use the names of this request: " + json.dumps(list(located)))
+    sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items())
+    others = [label for path, (_, label) in rules.items() if path not in near]
+    if others:
+        sections.append("Mandatory rules of the rest of the scope. Read a rule before you edit a file that it governs: "
+                        + "; ".join(others))
+    return "\n".join(sections)
+
+
+@metrics.span("git")
+def mentions(root, words, *paths):
+    """Tracked files that contain one of these words, from the Git index."""
+    if not words:
+        return set()
+    code, output, _ = bridge.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
+        part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
+    return set(filter(None, output.split("\0"))) if not code else set()
+
+
+@metrics.span("context")
+def locate(root, paths, objective):
+    """Find the few files that a request without a path is about, from the names that it uses. No call.
+
+    A file name counts, and so does a word written like code. An ordinary word proves nothing. This never
+    changes what may be written: it only tells whether the request is narrow. Too many files is no answer.
+    """
+    folders = [p for p in paths if p.endswith("/")]
+    if not folders:
+        return []
+    names = set(re.findall(r"[^\W\d]\w{2,}", objective)) - UNSPECIFIC
+    code = {name for name in names if re.search(r"\w_\w|[a-z][A-Z]", name)
+            or re.search(r"`%s`|\b%s\(" % (name, name), objective)}
+    tracked = bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+    found = {name for name in tracked if Path(name).stem in names} | mentions(root, code, *folders)
+    return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
+
+
+@metrics.span("context")
+def related(root, files, graph=False, limit=20):
+    """Name the tracked files that mention the changed ones: from a fresh graph, else from Git.
+
+    This is a reading hint, never a proof. It costs no call.
+    """
+    names = set(files)
+    found = set()
+    if graph:
+        data = json.loads(Path(root, "graphify-out", "graph.json").read_text(encoding="utf-8"))
+        source = {node.get("id"): str(node.get("source_file") or "").replace("\\", "/") for node in data["nodes"]}
+        for link in data.get("links") or data.get("edges") or ():
+            ends = {source.get(link.get("source")), source.get(link.get("target"))}
+            if ends & names:
+                found |= ends
+    else:
+        found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
+    return sorted(found - names - {"", None})[:limit]
+
+
+def sources(root, names, rules=(), limit=MAX_SOURCES):
+    """Text of small files, the smallest first, so that a reviewer need not open them one by one.
+
+    Only the approved rules and the regular files of the validated tree are sent: never an untracked file,
+    a link, a name that could hold a secret, nor a file that is not plain text.
+    """
+    root, sized = Path(root).resolve(), []
+    names = [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
+    entries = bridge.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names).split("\0") if names else []
+    tracked = {entry.partition("\t")[2] for entry in entries if entry.startswith("100")}
+    for name in [*rules, *(name for name in names if name in tracked)]:
+        path = (root / name).resolve()
+        if path.is_relative_to(root) and path.is_file() and (name in rules or path == root / name):
+            sized.append((path.stat().st_size, name, path))
+    found = {}
+    for size, name, path in sorted(sized):
+        if size > limit:
+            break
+        try:
+            if name not in rules:
+                bridge.check_paths([name], {})
+            found[name] = path.read_bytes().decode("utf-8")
+        except (RuntimeError, ValueError):
+            continue
+        limit -= size
+    return found
 
 
 def preflight(root, checks, tree, previous=None, request=None, cancel=None, prior=()):
@@ -43,13 +159,15 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
                     for n in check.get("needs", ())):
                 results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
                 continue
-        results.extend(run(root, [check], [], "before", request, cancel, [*prior, *results]))
+        def execute():
+            return run(root, [check], [], "before", request, cancel, [*prior, *results])
         if check["name"] == "Graphify":
-            key = graph_key(root, tree, checks)
+            results.append(build_graph(root, execute))
+            key = graph_key(root, tree, checks) if results[-1]["status"] == "PASS" else None
             if not key and results[-1]["status"] == "PASS":
                 results[-1]["status"] = "FAIL"
-            if results[-1]["status"] != "PASS":
-                key = None
+        else:
+            results.extend(execute())
         if not passed(results):
             break
     return results, key
@@ -57,19 +175,40 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
 
 def freeze(policy):
     data = json.loads(policy)
+    scoped = data.get("scoped_rules", {})
+    if not isinstance(scoped, dict) or any(
+            not isinstance(glob, str) or not glob or not isinstance(rule, str) or not rule
+            or Path(rule).anchor or ".." in Path(rule).parts for glob, rule in scoped.items()):
+        raise ValueError("Expected scoped_rules mapping globs to relative rule files")
+    criteria = data.get("criteria")
+    if criteria is not None and (not isinstance(criteria, list) or not criteria
+                                 or not all(isinstance(item, str) and item.strip() for item in criteria)):
+        raise ValueError("Expected nonempty acceptance criteria")
+    if data.get("planning", "auto") not in ("auto", "full"):
+        raise ValueError("Expected planning auto or full")
+    for key in ("complex", "critical", "escalate", "light_audit"):
+        if type(data.get(key, False)) is not bool:
+            raise ValueError(key + " must be true or false")
+    efforts = data.get("efforts", [])
+    if not isinstance(efforts, list) or set(map(str, efforts)) - set(bridge.EFFORTS):
+        raise ValueError("efforts must be a list among " + ", ".join(bridge.EFFORTS))
+    if data.get("profile") is not None and data["profile"] not in bridge.PROFILES:
+        raise ValueError("unknown model profile: " + str(data["profile"]))
     checks = data.get("checks", [])
-    seen = set()
+    seen = {}
     commands = {tuple(argv) for argv in data.get("commands", [])}
     for check in checks:
         bridge.validate_acceptance([check["argv"]])
         bridge.validate_acceptance_timeout(check.get("timeout"))
         if check.get("cwd", ".") == "." and tuple(check["argv"]) in commands:
             raise ValueError("Duplicate mandatory command in supplemental checks")
+        needs = set(check.get("needs", ()))
         if (check["name"] in seen or check["stage"] not in ("before", "always", "target", "final")
-                or type(check.get("required", True)) is not bool
-                or not set(check.get("needs", ())).issubset(seen)):
-            raise ValueError("Invalid check or dependency order")
-        seen.add(check["name"])
+                or type(check.get("required", True)) is not bool or not needs.issubset(seen)):
+            raise ValueError("Invalid check or dependency order: " + str(check["name"]))
+        if check["stage"] == "before" and any(seen[name] != "before" for name in needs):
+            raise ValueError("A before check cannot need a later one: " + check["name"])
+        seen[check["name"]] = check["stage"]
     if data.get("refresh_graph") and not any(
             c["name"] == "Graphify" and c["stage"] == "before" for c in checks):
         raise ValueError("refresh_graph requires a Graphify before check")
@@ -84,14 +223,17 @@ def selected(checks, files, stage):
         path.endswith((".toml", ".ini", ".yaml", ".yml", ".lock", ".json", ".cfg"))
         or Path(path).name.startswith(("requirements", "setup.", "conftest"))
         or not any(matches(c, path) for c in targets) for path in files)
-    for check in checks:
+    def chosen(check):
         kind = check["stage"]
-        if stage == "before":
-            if kind == "before":
-                yield check
-        elif kind == "always" or (kind == "final" and broad) or (
-                kind == "target" and (broad or any(matches(check, p) for p in files))):
-            yield check
+        if stage == "before" or kind == "before":
+            return stage == kind
+        return kind == "always" or broad or (kind == "target" and any(matches(check, p) for p in files))
+    names = {c["name"] for c in checks if chosen(c)}
+    # Dependencies come first in an approved profile, so one reverse pass closes the selection.
+    for check in reversed(checks):
+        if check["name"] in names:
+            names.update(check.get("needs", ()))
+    return [c for c in checks if c["name"] in names and (c["stage"] == "before") == (stage == "before")]
 
 
 def run(root, checks, files, stage, request=None, cancel=None, prior=()):
@@ -106,8 +248,9 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 and all(statuses.get(n) == "PASS" for n in check.get("needs", ()))
                 and not (cancel and cancel.is_set())):
             try:
-                code, output, _ = bridge.run_local(check["argv"], str(cwd),
-                    check.get("timeout", 900), request, cancel)
+                with metrics.span("graphify" if name == "Graphify" else "tests"):
+                    code, output, _ = bridge.run_local(check["argv"], str(cwd),
+                        check.get("timeout", 900), request, cancel)
                 status = "FAIL" if code else "PASS"
                 if not code and check.get("json"):
                     status = "FAIL"
@@ -130,8 +273,45 @@ def passed(results):
     return all(r["status"] == "PASS" for r in results if r["required"])
 
 
+def build_graph(root, execute):
+    """Accept a graph only if the approved generator wrote it during this run.
+
+    A generator that succeeds without touching an older graph proves nothing about this tree.
+    It gets one full run without that graph, then the result stays UNVERIFIED.
+    """
+    graph = Path(root, "graphify-out", "graph.json")
+
+    def stamp():
+        if graph.is_file():
+            stat = graph.stat()
+            return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino
+    before = stamp()
+    [result] = execute()
+    if result["status"] != "PASS" or not before or stamp() != before:
+        return result
+    aside = graph.with_name("graph.json.previous")
+    graph.replace(aside)
+    try:
+        [result] = execute()
+    finally:
+        if graph.exists():
+            aside.unlink()
+        else:
+            aside.replace(graph)
+            result.update(status="UNVERIFIED", tail="The generator did not write a graph for this tree")
+    return result
+
+
+def graph_sources(root, tree, patterns):
+    """Without declared paths the whole tree matters. Otherwise only the matching files do."""
+    if not patterns:
+        return tree
+    return [entry for entry in bridge.git(root, "ls-tree", "-r", "-z", tree).split("\0")
+            if any(fnmatchcase(entry.partition("\t")[2], pattern) for pattern in patterns)]
+
+
 def graph_key(root, tree, checks):
-    """Only reuse Atlas output when both the source tree and graph still match."""
+    """Only reuse graph output when its sources, its generator and the graph still match."""
     graph = Path(root, "graphify-out", "graph.json")
     if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
         return None
@@ -143,5 +323,6 @@ def graph_key(root, tree, checks):
     except (ValueError, AttributeError):
         return None
     digest = hashlib.sha256(raw).hexdigest()
-    return bridge.fingerprint([tree, checks, digest, bridge.environment_key(
-        json.dumps({"commands": [c["argv"] for c in checks if c["name"] == "Graphify"]}))])
+    generator = [c for c in checks if c["name"] == "Graphify"]
+    sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
+    return bridge.fingerprint([sources, generator, digest, bridge.tools_key([c["argv"] for c in generator])])
