@@ -26,7 +26,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | L08 | Performances moteur : Git/SQLite, latence par étape, CPU/RAM du process-tree, démarrage, parallélisme A/B et reprise, Windows. | Mesures comparables alternées et dispersion ; régressions expliquées ou corrigées ; B reste inactif si non prouvé. | DONE sur `1111b9c` : Codex PASS, mesures alternées, écart avec #16 expliqué ; B reste inactif. Voir « Lots L03 à L10 » |
 | L09 | Documentation : règles partagées, architecture, configuration, commandes, liens, état et guide utilisateur ; compléter la vérification des documents actifs sans réécrire archives/licences. | Documentation exacte et concise ; une seule source de règles ; aucun objectif non prouvé annoncé terminé. | DONE sur `1111b9c` : Codex PASS, documents actifs exacts, aucun lien mort. Voir « Lots L03 à L10 » |
 | L10 | Facilité de développement : tests ciblés rapides, commandes, diagnostics, reproduction et reprise ; Graphify local au besoin. | Workflow simple et exploitable, gain mesuré ou démontré ; pas d'outil runtime supplémentaire. | DONE sur `1111b9c` : Codex PASS, tests ciblés en une commande. Voir « Lots L03 à L10 » |
-| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | NOT_RUN / PARTIAL |
+| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | PARTIAL. Audit final du candidat complet : Codex PASS sur `4426adf`. Campagne native et comparatif externe : NOT_RUN. Voir « Lot L11 » |
 
 **Méthode :** un lot actif à la fois, dans cet ordre, sans lancer un nouveau chantier avant d'avoir traité le besoin actif. En début de lot, lire les sources et tests concernés et fixer les critères précis ; conserver les mesures de référence existantes et compléter uniquement celles nécessaires au comparatif. À la fin, consigner le diff/commit, les tests, les preuves, les limites et le statut dans ce tableau ou les sections de preuves existantes. Reprendre uniquement les vérifications invalidées. Les contrôles natifs nécessitant une autorisation restent explicitement NOT_RUN tant qu'ils ne sont pas exécutés ; leur attente n'empêche pas les travaux locaux indépendants, mais interdit la certification. Aucun nouveau constat ne doit disparaître : traiter un défaut important dans son lot avant de poursuivre, ou réouvrir le lot concerné si découvert plus tard.
 
@@ -151,25 +151,25 @@ Même machine Windows, fournisseurs simulés, Git réel, cinq passages alternés
 
 | Scénario | Temps (ms) #15 / #16 / #17 | CPU cumulé (ms) | RAM max (Mio) | Commandes Git | Caractères envoyés |
 |---|---|---|---|---|---|
-| Lot simple | 2 502 [2 385-2 525] / 1 837 [1 804-1 975] / 1 998 [1 956-2 227] | 3 094 / 2 422 / 2 562 | 30,5 / 31,6 / 31,6 | 46 / 31 / 34 | 11 245 / 10 396 / 10 396 |
-| Deux fichiers | 2 482 [2 436-2 587] / 1 953 [1 899-2 249] / 2 060 [2 045-2 209] | 3 141 / 2 516 / 2 641 | 30,8 / 31,2 / 31,4 | 46 / 32 / 35 | 19 608 / 10 667 / 10 667 |
-| Correction | 3 186 [3 147-3 400] / 2 786 [2 752-2 847] / 3 127 [3 108-3 257] | 3 828 / 3 266 / 3 672 | 32,3 / 34,2 / 33,9 | 59 / 47 / 55 | 19 674 / 10 848 / 10 848 |
-| Reprise | 2 665 [2 636-2 741] / 2 146 [2 102-2 241] / 2 269 [2 233-2 286] | 3 344 / 2 703 / 2 828 | 30,3 / 31,4 / 31,2 | 51 / 37 / 40 | 19 120 / 10 293 / 10 293 |
-| Prévol | 294 [289-298] / 142 [140-148] / 190 [188-199] | 656 / 562 / 609 | 22,1 / 22,9 / 23,6 | 5 / 2 / 3 | 0 |
+| Lot simple | 2 465 [2 441-2 561] / 1 938 [1 849-1 986] / 2 058 [2 011-2 082] | 3 219 / 2 422 / 2 516 | 30,6 / 31,7 / 31,4 | 46 / 31 / 34 | 11 245 / 10 396 / 10 396 |
+| Deux fichiers | 2 577 [2 514-2 681] / 1 980 [1 954-2 076] / 2 128 [2 093-2 217] | 3 312 / 2 562 / 2 641 | 30,6 / 31,4 / 31,2 | 46 / 32 / 35 | 19 608 / 10 667 / 10 667 |
+| Correction | 3 267 [3 225-3 363] / 2 823 [2 792-2 990] / 3 236 [3 179-3 349] | 3 984 / 3 375 / 3 812 | 32,9 / 33,6 / 33,6 | 59 / 47 / 55 | 19 674 / 10 848 / 10 848 |
+| Reprise | 2 723 [2 683-2 823] / 2 216 [2 173-3 212] / 2 322 [2 296-2 381] | 3 266 / 2 797 / 2 875 | 30,8 / 31,6 / 31,2 | 51 / 37 / 40 | 19 120 / 10 293 / 10 293 |
+| Prévol | 302 [300-340] / 147 [140-153] / 196 [193-209] | 672 / 562 / 672 | 22,1 / 22,9 / 23,3 | 5 / 2 / 3 | 0 |
 
-Mesuré après L06, avant les corrections de l'audit, qui ne changent pas le nombre de commandes Git de ces scénarios. #17 est plus lent que #16 : 5 à 9 % par lot, 12 % avec une correction, 48 ms au prévol. Il reste 2 à 20 % plus rapide que #15 par lot. La cause est mesurée : Git prend environ 94 % du temps d'un lot simulé, et la capture relit chaque contenu et vérifie marques et liens (lot L02). Ces garanties sont conservées : l'écart, au plus 0,35 s, est faible devant un appel d'IA.
+Mesuré sur `4426adf`. #17 est plus lent que #16 : 5 à 7 % par lot, 15 % avec une correction, 49 ms au prévol. Il reste 15 à 17 % plus rapide que #15, et 1 % avec une correction. La cause est mesurée : Git prend environ 94 % du temps d'un lot simulé, et la capture relit chaque contenu et vérifie marques et liens (lot L02). Ces garanties sont conservées : l'écart, au plus 0,41 s, est faible devant un appel d'IA.
 
-Par étape, lot simple, #16 puis #17 : Git 1,74 et 1,86 s ; SQLite 51 et 53 opérations, 0,08 et 0,09 à 0,17 s ; création du worktree 0,17 et 0,17 s ; validation 0,14 et 0,20 s ; livraison 0,70 et 0,70 s.
+Par étape, lot simple, #16 puis #17, mesuré après L06 : Git 1,74 et 1,86 s ; SQLite 51 et 53 opérations, 0,08 et 0,09 à 0,17 s ; création du worktree 0,17 et 0,17 s ; validation 0,14 et 0,20 s ; livraison 0,70 et 0,70 s.
 
 Parallélisme, deux lots, trois passages : l'un après l'autre (A) 23,9 s, relecture pendant l'écriture du suivant (B) 19,8 s, mêmes quatre appels. Gain de 17 %, dû aux durées simulées des appels : rien n'est prouvé avec de vraies IA, donc B reste inactif par défaut.
 
 | Volume | #15 | #16 | #17 |
 |---|---|---|---|
-| Lignes de `src` | 4 946 | 5 784 | 6 067 |
-| Fonctions | 286 | 342 | 371 |
-| Décisions | 1 744 | 1 979 | 2 057 |
+| Lignes de `src` | 4 946 | 5 784 | 6 126 |
+| Fonctions | 286 | 342 | 373 |
+| Décisions | 1 744 | 1 979 | 2 081 |
 | Lignes de `scripts` | 981 | 1 034 | 1 093 |
-| Tests | - | 488 | 553 |
+| Tests | - | 488 | 563 |
 
 Les lignes ajoutées portent le refus des marques Git, la recherche des modules perdus et l'information du relecteur. Le découpage de `deliver`, `execute` et `main` ajoute des en-têtes de fonction. La sonde d'import et la sauvegarde des réponses payées viennent des constats d'audit. Le volume total n'a pas baissé.
 
@@ -322,7 +322,7 @@ Développés ensemble, puis audités par Codex avec un verdict par lot. Code : `
 | L05 | Commentaires et descriptions MCP russes traduits en anglais. Descriptions MCP : 6 859 à 4 897 octets | Noms et champs des outils inchangés, vérifié par Codex |
 | L06 | `test_guarantees` : refus de relecture, de livraison et de configuration. Deux tests de liens ignorés sous Windows y tournent maintenant. Couverture par ligne de 94,9 % avant ces tests | 41 protections retirées une à une : 41 détectées. Deux trous trouvés ainsi, comblés |
 | L07 | Les 13 réglages d'isolation de Codex sont reconnus par la CLI installée. Contexte de départ mesuré sans modèle : 68 318 à 51 110 caractères dans ce dépôt | Tokens réels : L11 |
-| L08 | Voir « Mesures ». 395 arrêts forcés, un avant chaque effet de 4 scénarios simulés : 395 reprises livrées | Rejoué sur `b7dfcff` et les corrections de L03 à L06, avant celles de l'audit |
+| L08 | Voir « Mesures ». 395 arrêts forcés, un avant chaque effet de 4 scénarios simulés : 395 reprises livrées | Rejoué sur `4426adf` |
 | L09 | Propriétaires des états, liens sous Windows, `CODEX_BIN`, commandes de développement | 29 documents actifs : aucun lien ni ancre mort |
 | L10 | `scripts/parallel_tests.py` lance tous les tests ou les modules nommés, et échoue si un test demandé n'a pas tourné. La CI l'utilise | Deux modules, 77 tests : 24 s. Suite complète : 233 s |
 
@@ -340,20 +340,50 @@ Codex Medium, lecture seule, abonnement ChatGPT, aucun crédit.
 
 Points mineurs contestés avec leurs raisons et acceptés par Codex : la réparation d'un audit illisible part d'une nouvelle session, une lecture SQLite de 1 à 2 ms est faite deux fois après un appel, et le dossier est relu après un contrôle facultatif qui n'a pas démarré. Un constat sur les noms accentués ne se reproduit pas : Git enregistre alors un fichier ordinaire. Codex l'a fermé.
 
+## Lot L11 — Certification et livraison
+
+### Audit final du candidat complet
+
+Codex Medium, lecture seule, abonnement ChatGPT, aucun crédit. Le premier appel couvre tout le candidat, les suivants les corrections et leurs interactions. Il cherchait les défauts entre modules, que les audits par lot ne voient pas.
+
+| Commit | Verdict | Tokens en entrée (dont cache) / sortie |
+|---|---|---|
+| `8edad96` | FAIL : 5 constats importants | 1 333 562 (1 234 932) / 5 919 |
+| `773e8b7` | FAIL : 2 fermés, 3 ouverts, 2 nouveaux | 466 617 (408 773) / 4 033 |
+| `4426adf` | FAIL : 4 fermés, 1 ouvert | 193 931 (159 217) / 1 923 |
+| `4426adf`, point contesté | **PASS** | 86 069 (62 730) / 515 |
+
+| Constat | Suite | Test |
+|---|---|---|
+| La reprise d'une intégration coupée pouvait écraser une édition faite pendant la reprise | Un index privé décrit le dossier, et Git refuse de remplacer un fichier changé depuis | `test_an_edit_made_during_the_recovery_is_kept` |
+| Une correction ou une escalade coupée comptait comme tentée, et l'escalade bloquait la tâche | Seule une tentative terminée compte | `test_an_interrupted_attempt_is_made_again`, `test_only_a_finished_attempt_counts` |
+| Un compte Codex sans nom pouvait autoriser un appel | Refusé : rien ne relie la réponse au compte qui travaillera | `test_an_account_that_codex_does_not_name_allows_nothing` |
+| Une entrée externe changée pendant les tests recevait une preuve réutilisable | La preuve n'est plus réutilisable. Lecture faite avant les premiers contrôles | `OutsideProof`, deux tests |
+| Un contrôle facultatif pouvait changer de résultat entre l'audit et la livraison | La livraison s'arrête avant le commit. Les contrôles initiaux ne sont pas comparés | `OutsideProof`, deux tests |
+| Lien vers un dossier pris pour un fichier absent | Corrigé | `test_an_interrupted_deletion_of_a_link_to_a_folder_is_completed`, ignoré sans privilège |
+
+Chaque test a été vu en échec avant sa correction, sauf celui du lien vers un dossier, que ce compte Windows ne peut pas créer. Treize protections retirées une à une : treize détectées.
+
+Deux points contestés, acceptés par Codex. Un fichier supprimé pendant la reprise est recréé, comme avec Git : aucun contenu n'est perdu. Un format d'état propre à `773e8b7` n'est pas relu : ce commit n'a pas été publié avant sa correction.
+
+### Campagne native
+
+NOT_RUN. Elle est préparée et vérifiée sans appel d'IA. `essai_reel.py comparer` demande à une personne de confirmer que l'usage payant est désactivé chez les deux fournisseurs, et refuse de démarrer depuis une IA. Sans elle, la qualité comparée, les tokens réels et le mode B ne sont pas prouvés : **la V1 n'est pas certifiée.**
+
 ## Notes par axe
 
-Notes de l'auteur du code sur `1111b9c`, pas de l'auditeur. Critère de 10 : aucun défaut connu ni preuve manquante sur l'axe.
+Notes de l'auteur du code sur `4426adf`, pas de l'auditeur. Critère de 10 : aucun défaut connu ni preuve manquante sur l'axe.
 
 | Axe | Note | Raison |
 |---|---|---|
 | Architecture | 9 | Aucun cycle, un propriétaire par décision et par état. `controller.py` reste le plus gros module |
-| Simplicité | 8 | Aucun code mort ni doublon confirmé, mais 283 lignes de `src` de plus que #16 |
+| Simplicité | 8 | Aucun code mort ni doublon confirmé, mais 342 lignes de `src` de plus que #16 |
 | Maintenabilité | 8 | Une responsabilité par fonction, code en une langue. Certaines règles restent denses |
 | Fiabilité | 8 | 395 arrêts forcés tous repris, en simulation. Aucune preuve native de #17 |
 | Sécurité et isolation | 8 | Marques, imports, liens et secrets contrôlés. Un worktree n'est pas un bac à sable, limites documentées |
-| Performances | 7 | Plus rapide que #15, 5 à 12 % plus lent que #16, cause connue |
+| Performances | 7 | Plus rapide que #15, 5 à 15 % plus lent que #16, cause connue |
 | Sobriété IA | 6 | Contexte réduit et aucune réponse payée rachetée. Tokens réels non comparés |
-| Couverture des invariants | 9 | Chaque protection testée échoue si on la retire. 8 tests ignorés sous Windows |
+| Couverture des invariants | 9 | Chaque protection testée échoue si on la retire. 9 tests ignorés sur ce PC |
 | Documentation | 8 | Exacte et sans lien mort. Longue pour un nouvel utilisateur |
 | Facilité de développement | 8 | Tests ciblés en une commande. Suite complète : près de quatre minutes |
 
@@ -366,9 +396,9 @@ Notes de l'auteur du code sur `1111b9c`, pas de l'auditeur. Critère de 10 : auc
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
 | P1 simplification | DONE | Lots L03 et L04 : Codex PASS |
 | P2 métriques | PARTIAL | Windows, SQLite et latence par étape mesurés. Tokens réels : L11 |
-| P3 tests locaux | DONE | 553 tests, 8 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
-| P3 audit indépendant | PARTIAL | L01 à L10 : PASS par lot. L'audit final du candidat complet est réservé à L11 |
+| P3 tests locaux | DONE | Sur `4426adf` : 563 tests, 9 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
+| P3 audit indépendant | DONE | L01 à L10 : PASS par lot. Candidat complet : PASS sur `4426adf` |
 | P3 CI Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
-| P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
+| P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Campagne préparée, à lancer par une personne. V1 non certifiée |
 
 Le rapport final contient l'inventaire intégral, suppressions et corrections justifiées, comparaison avant/après, notes par axe argumentées, tests et CI sur SHA exact, verdict indépendant et liste des travaux restant ouverts. Statuts DONE/PARTIAL/FAIL/NOT_DONE/NOT_RUN/BLOCKED/DEFERRED : mêmes règles de vérité que #16. Mettre à jour ici au fil des travaux. Dev autonome, gros lots selon dépendances, pas de GO intermédiaire, ni micro-commits. Utiliser les rapports existants plutôt que créer une seconde source d'état. Conserver les preuves d'audit au SHA vérifié, jamais les logs bruts, sessions, identifiants ou données privées.

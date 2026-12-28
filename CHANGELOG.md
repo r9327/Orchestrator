@@ -47,6 +47,10 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - A review prompt cut in transit cannot give a verdict: the tree to copy is its last field.
 - Invalid counters, malformed native events and malformed MCP requests no longer lose a result, a record or the server. A damaged state is refused and kept.
 - A late result cannot overwrite the next attempt.
+- The recovery of an interrupted integration cannot overwrite an edit saved while it runs.
+- An interrupted correction or escalation is made again, instead of counting as a failed attempt.
+- A Codex account without a name allows no call.
+- An input outside Git that changes during the checks is not proven, and a check that changes its result after the review stops the delivery.
 - The review reads the diff of the validated tree, not of the live index.
 - The usage database is private to the user from its first write, also when a quota reading creates it.
 - Reject implementation requests without acceptance commands before launching an agent, and reject accepted verdicts unless implementation and checks both passed.
