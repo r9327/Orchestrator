@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -323,6 +324,35 @@ class Accounts(unittest.TestCase):
             self.assertEqual(routing.check("claude")[0], "quota")
         self.assertNotIn(b"other", Path(store.USAGE_DB).read_bytes())
 
+    def test_a_recent_refusal_of_claude_does_not_block_another_account(self):
+        with self.login("a"):
+            routing.check("claude")
+            routing.record("claude", "billing")
+            self.assertEqual(routing.check("claude")[0], "billing")
+        with self.login("other"):
+            self.assertEqual(routing.check("claude")[0], "ready")
+        with self.login("a"):
+            self.assertEqual(routing.check("claude")[0], "billing")
+
+    def test_an_unnamed_codex_account_neither_uses_nor_changes_the_previous_one(self):
+        credentials = self.folder / "auth.json"
+        credentials.write_text("a")
+        os.utime(credentials, (time.time() - 60,) * 2)
+
+        def reading(key, status):
+            row = dict(group="subscription", minutes=None, reset=None, model=None, source="codex_account_read")
+            return lambda: (key, [dict(row, window="billing-credits", status="allowed", used=None, observed=time.time()),
+                                  dict(row, window="week", status=status, used=10, observed=time.time())], ())
+        with patch.object(process, "run_local", return_value=(0, "Logged in using ChatGPT", "")), \
+                patch.object(quota_sources, "read_codex", side_effect=reading("A", "rejected")) as read:
+            self.assertEqual(routing.check("codex")[0], "quota")
+            credentials.write_text("another")
+            read.side_effect = reading(None, "allowed")
+            self.assertEqual(routing.check("codex")[0], "ready")
+            read.side_effect = reading("A", "rejected")
+            credentials.write_text("a, a third time")
+            self.assertEqual(routing.check("codex")[0], "quota")
+
     def test_a_new_login_of_codex_is_read_at_once(self):
         credentials = self.folder / "auth.json"
         credentials.write_text("a")
@@ -345,37 +375,53 @@ class Accounts(unittest.TestCase):
 class CheckedTree(unittest.TestCase):
     """An exit code proves something about the lot only if the command reads the files of the lot."""
 
-    def imported(self, layout, files=("pyproject.toml",), finder=False):
+    def imported(self, layout, files=("pyproject.toml",), finder=False, flags=(), user=False, change=None):
         """What a check of the worktree imports when the main checkout is installed in editable mode."""
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONUSERBASE=os.path.join(folder, "user")):
             root = Path(folder).resolve()
-            venv.create(root / "env")
-            python = root / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            venv.create(root / "env", system_site_packages=user)
+            python = str(root / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
             package = (Path(layout) / "pkg/__init__.py").as_posix()
             main = seed_repository(root / "main", "main", {package: "where = 'main'", **dict.fromkeys(files, "")})
             process.git(main, "worktree", "add", "-q", "-b", "other", str(root / "worktree"))
             (root / "worktree" / package).write_text("where = 'worktree'")
+            if change:
+                change((root / "worktree" / package).parent)
             (root / "check.py").write_text("import pkg; print('read ' + pkg.where)")
-            packages = subprocess.run([python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
-                                      check=True, capture_output=True, text=True).stdout.strip()
+            packages = Path(subprocess.run([python, "-c", "import site, sysconfig; print(%s)" % (
+                "site.getusersitepackages()" if user else "sysconfig.get_path('purelib')")],
+                check=True, capture_output=True, text=True).stdout.strip())
+            packages.mkdir(parents=True, exist_ok=True)
             source = os.path.normpath(root / "main" / layout)
             if finder:  # What setuptools writes when the packages have no common folder.
-                Path(packages, "__editable___pkg_finder.py").write_text(
-                    "import sys\nMAPPING: dict[str, str] = %r\nsys.path.append(%r)\n" % (
-                        {"pkg": os.path.join(source, "pkg")}, source))
-                Path(packages, "editable.pth").write_text("import __editable___pkg_finder")
+                (packages / "__editable___pkg_finder.py").write_text(
+                    "import sys\nMAPPING: dict[str, str] = %r\nclass _EditableFinder:\n    @classmethod\n"
+                    "    def find_spec(cls, *args): return None\ndef install():\n    sys.meta_path.append(_EditableFinder)\n"
+                    "    sys.path.append(%r)\n" % ({"pkg": os.path.join(source, finder)}, source))
+                (packages / "editable.pth").write_text("import __editable___pkg_finder; __editable___pkg_finder.install()")
             else:
-                Path(packages, "editable.pth").write_text(source)
-            commands = [[str(python), str(root / "check.py")]]
-            _, passed, output = process.run_acceptance_commands(
-                str(root / "worktree"), commands, 60, env=workspace.tree_environment(str(root / "worktree"), commands))
+                (packages / "editable.pth").write_text(source)
+            commands = [[python, *flags, str(root / "check.py")]]
+            tree = str(root / "worktree")
+            code, passed, output = process.run_acceptance_commands(
+                tree, commands, 60, env=workspace.tree_environment(tree, commands))
             self.assertTrue(passed, output)
             return output.rsplit("read ", 1)[1].strip()
 
     def test_an_editable_install_does_not_answer_for_the_worktree(self):
-        for layout, options in (("src", {}), (".", {}), ("lib", {}), ("python/core", dict(finder=True)), ("lib", dict(files=()))):
+        for layout, options in (("src", {}), (".", {}), ("lib", {}), ("python/core", dict(finder="pkg")), ("lib", dict(files=())),
+                                ("lib", dict(files=("json.py",))),
+                                ("lib", dict(user=True)), ("lib", dict(flags=["-X", "utf8", "-B"]))):
             with self.subTest(layout, **options):
                 self.assertEqual(self.imported(layout, **options), "worktree")
+
+    def test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used(self):
+        for options in (dict(flags=["-I"]), dict(finder="other"), dict(change=shutil.rmtree),
+                        dict(change=lambda folder: folder.rename(folder.with_name("renamed")))):
+            with self.subTest(options), self.assertRaisesRegex(workspace.Unprovable, "editable"):
+                self.imported("lib", **options)
+        with self.assertRaisesRegex(AssertionError, "No module named"):  # Python itself never loads it.
+            self.imported("lib", finder="other", flags=["-S"])
 
     def test_the_path_of_the_user_is_kept_after_the_tree(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONPATH="mine"):

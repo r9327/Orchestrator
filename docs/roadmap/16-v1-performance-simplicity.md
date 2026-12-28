@@ -182,14 +182,14 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 | P0 fiabilité native, tours, limites | PARTIAL | Arrêts nommés (`test_stops`), arrêt après chaque écriture d'état et relecteur défaillant (`test_faults`), valeurs non fiables (`test_boundaries`) ; bac à sable Codex interrogé sans modèle | Un développement Codex réel sous Windows depuis la correction |
 | P1 socle/contextes/isolement | PARTIAL | Règles AGENTS, CLAUDE, overrides et imports (`test_context14`), session liée aux règles et à l'arbre (`test_controller`) | Vérification sur de vraies sessions |
 | P2 route A unifiée | DONE en simulation | Deux appels, audit de l'arbre exact, relecteur différent de tous les auteurs, dans les deux sens (`test_controller`, `test_routing`) | Mesure native : dernière ligne |
-| P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 20,0 s contre 24,4 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
+| P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 20,5 s contre 24,7 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
 | P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Le cœur grossit au lieu de réduire |
-| P4 tests/contre-audit/CI | PARTIAL | Audit Codex de `018f4b0` : FAIL, 11 constats, tous reproduits par un test puis corrigés (liste ci-dessous) | Aucun audit indépendant ne porte sur les corrections : demande une autorisation |
+| P4 tests/contre-audit/CI | PARTIAL | Deux audits Codex : FAIL sur `018f4b0` (11 constats), puis FAIL sur ses corrections `e0d382c` (12 constats). Tous corrigés et testés (listes ci-dessous) | Aucun audit indépendant ne porte sur les dernières corrections : demande une autorisation |
 | P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
 
-### Audit indépendant du 28/12/2026
+### Premier audit indépendant du 28/12/2026
 
 Un appel Codex en lecture seule, effort Medium, sur `018f4b0` : 465 710 tokens en entrée, dont 364 580 en cache, et 5 704 en sortie. Verdict FAIL. Chaque constat a été vérifié dans le code, puis couvert par un test qui échouait avant la correction.
 
@@ -207,6 +207,25 @@ Un appel Codex en lecture seule, effort Medium, sur `018f4b0` : 465 710 tokens e
 | Clés payantes transmises aux questions de connexion | important | `test_no_question_to_a_provider_carries_a_key_that_can_pay` |
 | Refus de quota appliqué à un autre compte | important | `test_boundaries.Accounts` |
 
+### Second audit, limité aux corrections
+
+Un appel Codex en lecture seule, effort Medium, sur `e0d382c` : 387 120 tokens en entrée, dont 322 659 en cache, et 7 519 en sortie. Verdict FAIL : 4 corrections closes, 7 incomplètes, 12 constats. Plusieurs venaient d'une vérification répétée à la main à chaque étape. Elle est maintenant faite à un seul endroit.
+
+| Constat | Gravité | Correction et test |
+|---|---|---|
+| Un contrôleur dépassé écrivait encore dans l'état du lot suivant | bloquant | Le lot est vérifié dans la transaction de chaque lecture et écriture (`store.only_lot`) ; `test_a_late_controller_never_works_on_the_next_lot`, `test_an_expired_proof_does_not_undo_what_another_controller_delivered` |
+| Un commit livré puis réécrit avant le lot suivant était accepté | important | `test_a_message_changed_before_the_next_lot_is_not_the_approved_commit` |
+| Droits, liens et suppressions indexées mal comparés à la reprise | important | Entrées Git complètes, dans l'index et dans le dossier ; `test_an_interrupted_integration_compares_whole_entries`, `test_an_interrupted_integration_knows_its_own_links` |
+| Modification après le déplacement de la branche attribuée à l'agent | important | `test_an_edit_after_the_branch_moved_is_not_taken_for_the_work_of_the_agent` |
+| Sous Linux, un agent gardait aussi le verrou d'autres dépôts | important | `test_a_child_holds_only_the_lock_of_its_own_work` |
+| Le code du dossier principal restait importable, ou refusé à tort (deux constats) | important | Chaque Python dit lui-même ce qu'il importe ; `test_an_editable_install_does_not_answer_for_the_worktree`, `test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used` |
+| Règle devenue privée encore envoyée, règle privée qui en importait une autre (deux constats) | important | `test_a_private_rule_reaches_nothing_and_the_answer_is_never_old` |
+| Une règle approuvée mais non modifiée bloquait le développement | important | Seuls les fichiers réellement changés sont contrôlés (`engine.judge_call`) ; `test_context14` |
+| Un compte Codex sans nom utilisait l'ancien | important | `test_an_unnamed_codex_account_neither_uses_nor_changes_the_previous_one` |
+| Un refus récent bloquait un autre compte Claude | important | `test_a_recent_refusal_of_claude_does_not_block_another_account` |
+
+La relecture de ces corrections a aussi montré qu'un fichier `json.py` du projet rendait muette la détection des installations : corrigé et testé.
+
 Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu.
 
 ### Mesures locales face à #15
@@ -215,22 +234,22 @@ Windows, trois passages alternés, médianes. Fournisseurs simulés, Git, SQLite
 
 | Scénario | Durée #15 | Durée #16 | Commandes Git | Prompt envoyé (caractères) |
 |---|---|---|---|---|
-| Lot simple | 2,18 s | 2,15 s | 46 puis 45 | 11 245 puis 10 396 |
-| Deux fichiers | 2,22 s | 2,20 s | 46 puis 45 | 19 607 puis 10 667 |
-| Avec une correction | 2,90 s | 2,85 s | 59 puis 58 | 19 674 puis 10 848 |
-| Avec reprise | 2,41 s | 2,44 s | 51 puis 50 | 19 120 puis 10 293 |
+| Lot simple | 2,30 s | 2,44 s | 46 puis 46 | 11 245 puis 10 396 |
+| Deux fichiers | 2,34 s | 2,55 s | 46 puis 47 | 19 607 puis 10 667 |
+| Avec une correction | 3,01 s | 3,37 s | 59 puis 62 | 19 674 puis 10 848 |
+| Avec reprise | 2,56 s | 2,67 s | 51 puis 52 | 19 120 puis 10 293 |
 | Prévol | 0,28 s | 0,22 s | 5 puis 4 | - |
 
-Hors prévol, les durées sont équivalentes : aucun gain de temps démontré sur un lot. Pic mémoire du contrôleur : environ 36,5 puis 34,3 Mio.
+Hors prévol, #16 est plus lent de 0,1 à 0,4 s par lot. L'essentiel vient de la question posée à chaque Python sur ce qu'il importe. Sa réponse n'est pas gardée : une réponse ancienne pourrait valider le mauvais code. Pic mémoire du contrôleur : environ 36,8 puis 34,4 Mio.
 
 | Structure | #15 | #16 |
 |---|---|---|
-| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 651 / 333 / 1 934 |
-| Lignes / fonctions / décisions de `scripts` | 981 / 42 / 305 | 1 020 / 45 / 303 |
+| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 765 / 339 / 1 977 |
+| Lignes / fonctions / décisions de `scripts` | 981 / 42 / 305 | 1 034 / 46 / 306 |
 | Imports circulaires | oui, autour de `agent_orchestrator` | 0 |
 | Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 778 lignes |
 
-La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes, de la route B (environ 120 lignes) et des corrections de l'audit (environ 190 lignes). La relecture de secours, deux migrations jamais publiées et les options associées ont été retirées.
+La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes, de la route B (environ 120 lignes) et des corrections des deux audits (environ 300 lignes). La relecture de secours, deux migrations jamais publiées et les options associées ont été retirées.
 
 ### Règle de vérité du suivi (non négociable)
 

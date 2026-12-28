@@ -1,4 +1,5 @@
 """Route B: the next independent lot is written while the other provider reviews the previous one."""
+import contextvars
 import json
 import os
 from pathlib import Path
@@ -275,14 +276,14 @@ class TwoLots(unittest.TestCase):
 
     def test_a_late_controller_never_works_on_the_next_lot(self):
         """It chose its work for the first lot, and another one delivered that lot before it took the lock."""
-        for owner, name in ((engine, "implement"), (c, "review"), (c, "deliver")):
+        for owner, name in ((routing, "choose"), (c, "current_state"), (engine, "implement"), (c, "review"), (c, "deliver")):
             with self.subTest(name):
                 self.log.clear()
                 self.doCleanups()
                 self.setUp()
                 self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 12))
                 self.sync(pipeline=False)
-                original, advance, late = getattr(owner, name), c.advance, [True]
+                original, advance, late, after = getattr(owner, name), c.advance, [True], {}
 
                 def leave(*args):
                     advance(*args)
@@ -291,13 +292,74 @@ class TwoLots(unittest.TestCase):
                 def overtaken(*args, **kwargs):
                     if late and late.pop():
                         with patch.object(c, "advance", side_effect=leave), self.assertRaises(KeyboardInterrupt):
-                            self.go()
+                            contextvars.Context().run(self.go)  # Another program knows nothing of this one.
+                        after.update(contextvars.Context().run(store.progress, "ticket"))
                     return original(*args, **kwargs)
                 with patch.object(owner, name, side_effect=overtaken), self.assertRaisesRegex(RuntimeError, "Another controller"):
                     self.go()
                 self.assertNotIn("write y", self.names())
+                self.assertEqual(store.progress("ticket"), after)  # It wrote nothing at all.
                 self.assertEqual(process.git(self.repo, "rev-list", "--count", self.base + "..HEAD").strip(), "1")
                 self.delivered(self.go())
+
+    def test_an_expired_proof_does_not_undo_what_another_controller_delivered(self):
+        self.sync(pipeline=False, batches=["change x"], batch_paths=[["x.py", "y.py"]])
+        with patch.object(c, "review", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        expire, late = c.expire_validation, [True]
+
+        def overtaken(*args):
+            if late and late.pop():
+                contextvars.Context().run(self.go)
+            return expire(*args)
+        required = workspace.require_proof
+        stale = [True]
+
+        def once(*args, **kwargs):
+            if stale and stale.pop():
+                raise workspace.StaleProof("changed")
+            return required(*args, **kwargs)
+        with patch.object(c, "expire_validation", side_effect=overtaken), patch.object(workspace, "require_proof", side_effect=once):
+            state = self.go()
+        self.assertEqual((state["phase"], state["delivery"], self.names()), ("integrated", "COMMITTED", ["review x", "write x"]))
+
+    def test_an_edit_after_the_branch_moved_is_not_taken_for_the_work_of_the_agent(self):
+        git = process.git
+
+        def killed(path, *args, **kwargs):
+            result = git(path, *args, **kwargs)
+            if args[0] == "update-ref" and "worktrees" in path:
+                raise KeyboardInterrupt
+            return result
+        with patch.object(process, "git", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        edited = Path(store.progress("ticket#1")["worktree"], "y.py")
+        edited.write_text("someone else")
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            self.go()
+        self.assertEqual(edited.read_text(), "someone else")
+
+    def test_a_message_changed_before_the_next_lot_is_not_the_approved_commit(self):
+        with patch.object(c, "advance", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        process.git(self.repo, "commit", "-q", "--amend", "-m", "another message")
+        with self.assertRaisesRegex(RuntimeError, "approved commit"):
+            self.go()
+
+    def test_work_that_an_install_makes_unprovable_is_not_bought_again(self):
+        self.sync(pipeline=False, batches=["change x"], batch_paths=[["x.py", "y.py"]])
+        real = workspace.tree_environment
+
+        def refused(folder, commands):
+            if self.names():
+                raise workspace.Unprovable("editable install")
+            return real(folder, commands)
+        with patch.object(workspace, "tree_environment", side_effect=refused):
+            for _ in range(2):
+                with self.assertRaisesRegex(RuntimeError, "editable install"):
+                    self.go()
+        self.assertEqual(self.names(), ["write x"])
+        self.assertEqual((self.go()["phase"], self.names()), ("integrated", ["review x", "write x"]))
 
     def test_the_budget_holds_the_whole_delivery_first(self):
         with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 3), self.assertRaisesRegex(c.Blocked, "needs 4"):

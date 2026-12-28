@@ -1,6 +1,7 @@
 """The one SQLite database: task state, call budget and usage records."""
 from collections import Counter
 import contextlib
+import contextvars
 import json
 import os
 import re
@@ -167,6 +168,22 @@ def save_run(task_id, costs):
         database.execute("INSERT INTO runs VALUES (?, ?)", (task_id, json.dumps(costs)))
 
 
+_LOT = contextvars.ContextVar("lot", default=None)
+
+
+@contextlib.contextmanager
+def only_lot(task_id, index):
+    """Until the end, this controller reads and writes the state of the task only while this lot is the current one.
+
+    Another controller can deliver the lot at any moment without a lock, for example during a quota wait.
+    """
+    token = _LOT.set((task_id, index))
+    try:
+        yield
+    finally:
+        _LOT.reset(token)
+
+
 def _saved_state(database, task_id):
     row = has_table(database, "progress") and database.execute(
         "SELECT state FROM progress WHERE task_id=?", (task_id,)).fetchone()
@@ -176,6 +193,9 @@ def _saved_state(database, task_id):
         state = None
     if not isinstance(state, dict):
         raise RuntimeError("The saved state of task {!r} is damaged. It was kept unchanged".format(task_id))
+    expected = _LOT.get()
+    if expected and expected[0] == task_id and state.get("index", 0) != expected[1]:
+        raise RuntimeError("Another controller advanced this task. Nothing was changed: resume it")
     return state
 
 
@@ -197,12 +217,6 @@ def progress(task_id, attempt=None, **changes):
         state.update(changes)
         db.execute("INSERT OR REPLACE INTO progress VALUES (?,?)", (task_id, json.dumps(state)))
         return state
-
-
-def require_lot(state, lot):
-    """Refuse the work of a controller that another one overtook. lot is the workflow and the index that it works on."""
-    if lot and (state.get("workflow"), state.get("index", 0)) != tuple(lot):
-        raise RuntimeError("Another controller advanced this task. Nothing was changed: resume it")
 
 
 def swap(*changes):

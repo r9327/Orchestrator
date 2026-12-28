@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -105,6 +106,66 @@ class LockTests(unittest.TestCase):
                     workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
                     self.assertEqual(workspace.staged_tree(process.git, repo, "work/demo"), (base, tree))
                     self.assertEqual(Path(repo, "late.py").read_text(), "new\n")
+
+    def test_an_interrupted_integration_compares_whole_entries(self):
+        """A mode, a link or a staged deletion is an edit too, even when the bytes are the same."""
+        def seeded(folder):
+            repo = seed_repository(folder, "work/demo", {"run.sh": "old\n", "kept.py": "old\n"})
+            base = process.git(repo, "rev-parse", "HEAD").strip()
+            Path(repo, "run.sh").write_text("new\n")
+            process.git(repo, "add", "-A")
+            tree = process.git(repo, "write-tree").strip()
+            process.git(repo, "reset", "-q", "--hard")
+            return repo, base, tree
+        for name in ("staged deletion", "mode"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                repo, base, tree = seeded(folder)
+                if name == "mode":
+                    process.git(repo, "update-index", "--chmod=+x", "kept.py")
+                else:
+                    process.git(repo, "rm", "-q", "--cached", "kept.py")
+                before = process.git(repo, "status", "--porcelain=v2")
+                with self.assertRaisesRegex(RuntimeError, "kept.py"):
+                    workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+                self.assertEqual(process.git(repo, "status", "--porcelain=v2"), before)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows needs a privilege to create a link")
+    def test_an_interrupted_integration_knows_its_own_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "work/demo", {"a.py": "old\n"})
+            base = process.git(repo, "rev-parse", "HEAD").strip()
+            Path(repo, "link").symlink_to("a.py")
+            Path(repo, "tool").write_text("x")
+            Path(repo, "tool").chmod(0o755)
+            process.git(repo, "add", "-A")
+            tree = process.git(repo, "write-tree").strip()
+            process.git(repo, "read-tree", base)
+            workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+            self.assertEqual(workspace.staged_tree(process.git, repo, "work/demo"), (base, tree))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows ends every agent with its controller")
+    def test_a_child_holds_only_the_lock_of_its_own_work(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repos = [str(Path(folder, name)) for name in "ab"]
+            for repo in repos:
+                subprocess.run(["git", "init", "-q", repo], check=True)
+            held, done, seen = threading.Event(), threading.Event(), []
+
+            def other():
+                with workspace.developer_lock(repos[0]):
+                    held.set()
+                    done.wait(30)
+            worker = threading.Thread(target=other)
+            worker.start()
+            held.wait(30)
+            with workspace.developer_lock(repos[1]):
+                code = ("import os\nfor name in os.listdir('/proc/self/fd'):\n try: print(os.readlink('/proc/self/fd/' + name))\n"
+                        " except OSError: pass")
+                seen = process.run_local([sys.executable, "-c", code], None, 30, None, None)[1]
+            done.set()
+            worker.join()
+        self.assertIn(str(Path(repos[1]).resolve() / ".git/orchestrator.lock"), seen)
+        self.assertNotIn(str(Path(repos[0]).resolve() / ".git/orchestrator.lock"), seen)
 
     def test_exact_integration(self):
         with tempfile.TemporaryDirectory() as tmp:

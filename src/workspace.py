@@ -1,5 +1,4 @@
 """Git checkouts of a task: lock, scope, trees, and what a validation of them depends on."""
-import ast
 import contextlib
 import functools
 import hashlib
@@ -49,12 +48,11 @@ def developer_lock(root):
         if os.name == "nt":
             yield
             return
-        process.LOCK_FILES.add(handle.fileno())
+        token = process.LOCK_FILE.set(handle.fileno())
         try:
             yield
         finally:
-            with process.MCP_STATE_LOCK:
-                process.LOCK_FILES.discard(handle.fileno())
+            process.LOCK_FILE.reset(token)
             fcntl.flock(handle, fcntl.LOCK_UN)  # A child that inherited the file cannot keep it after a normal end.
 
 
@@ -138,27 +136,55 @@ def check_ignored(run_git, root, paths):
                 raise RuntimeError("Ignored file conflicts with requested change")
 
 
-def unknown_changes(root, branch, old, new, files):
-    """Name what a stopped update cannot explain: it leaves each file as in old or, for these files, as in new."""
-    head, changes = checkout_status(process.git, root, branch)
-    found = {name: set() for name in changed_files(root, head, old)}
-    for line in changes:
-        fields = line.split(" ", {"?": 1, "u": 10}.get(line[0], 8))
-        # The staged content counts too: only the index may hold it.
-        found.setdefault(fields[-1], set()).update([fields[7]] if line[0] == "1" and line[2] not in ".D" else [])
-    names = sorted(found)
-    if not names:
-        return []
+def tree_entries(root, tree, names):
+    """Mode and object of each of these files in a tree."""
+    entries = process.git(root, "ls-tree", "-r", "-z", tree, "--", *names).split("\0") if names else []
+    return {name: (fields.split()[0], fields.split()[2]) for fields, _, name in (entry.partition("\t") for entry in entries if entry)}
 
-    def blobs(tree):
-        entries = process.git(root, "ls-tree", "-r", "-z", tree, "--", *names).split("\0")
-        return {entry.partition("\t")[2]: entry.split()[2] for entry in entries if entry}
-    before, after = blobs(old), blobs(new)
-    regular = [name for name in names if os.path.isfile(os.path.join(root, name)) and not os.path.islink(os.path.join(root, name))]
-    current = dict(zip(regular, process.git(root, "hash-object", "--", *regular).split(), strict=True)) if regular else {}
-    for name in names:
-        found[name].add(current.get(name, "unknown" if os.path.lexists(os.path.join(root, name)) else None))
-    return [name for name in names if not found[name] <= {before.get(name), after.get(name) if name in files else before.get(name)}]
+
+def folder_entries(root, modes):
+    """Mode and object of these files as they are in the folder. A mode that the system does not keep is None."""
+    found, regular = {}, []
+    for name, mode in modes.items():
+        path = os.path.join(root, name)
+        if os.path.islink(path):
+            target = os.fsencode(os.readlink(path).replace(os.sep, "/"))
+            found[name] = "120000", hashlib.sha1(b"blob %d\0" % len(target) + target).hexdigest()
+        elif os.path.isfile(path):
+            regular.append(name)
+            found[name] = mode or (None if os.name == "nt" else "100755" if os.stat(path).st_mode & 0o100 else "100644")
+        else:
+            found[name] = ("folder", None) if os.path.lexists(path) else None
+    objects = process.git(root, "hash-object", "--", *regular).split() if regular else []
+    return dict(found, **{name: (found[name], content) for name, content in zip(regular, objects, strict=True)})
+
+
+def unknown_changes(root, branch, old, new, files):
+    """Name what a stopped update cannot explain, in the index or in the folder.
+
+    It leaves each file as in old or, for these files, as in new: same mode, same content or both absent.
+    """
+    head, changes = checkout_status(process.git, root, branch)
+    staged, modes = {}, {}
+    for line in changes:
+        if line[0] == "1":
+            fields = line.split(" ", 8)
+            staged[fields[8]] = None if fields[4] == "000000" else (fields[4], fields[7])
+            modes[fields[8]] = None if fields[5] == "000000" else fields[5]
+        elif line[0] == "?":
+            staged.setdefault(line[2:], None)
+            modes[line[2:]] = None
+        else:
+            return [line]  # A conflict: this update makes none.
+    names = sorted({*staged, *changed_files(root, head, old)})
+    here, before, after = (tree_entries(root, tree, names) for tree in (head, old, new))
+    folder = folder_entries(root, modes)
+
+    def known(name, entry):
+        allowed = [before.get(name), *([after.get(name)] if name in files else [])]
+        return entry in allowed or entry and entry[0] is None and entry[1] in [found[1] for found in allowed if found]
+    return [name for name in names if not (known(name, staged.get(name, here.get(name)))
+                                           and known(name, folder.get(name, here.get(name))))]
 
 
 def integrate_tree(root, branch, base, tree, interrupted=False):
@@ -243,11 +269,8 @@ def file_digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def package_folders(binary):
-    prefix = Path(binary).parent
-    return [folder for folder in (
-        prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
-        *prefix.parent.glob("lib/python*/*-packages")) if folder.is_dir()]
+class Unprovable(RuntimeError):
+    """The checks would read another checkout. Nothing is wrong with the work, which is kept."""
 
 
 def checkout_of(path):
@@ -261,28 +284,72 @@ def checkout_of(path):
     return None, None
 
 
+# What an interpreter really imports from, with the packages that the finder of setuptools redirects.
+# The current folder leaves the path first: a json.py of the project would answer instead of the library.
+IMPORTS = ("import sys; sys.path = [path for path in sys.path if path]; import json; print(json.dumps([sys.flags.ignore_environment, sys.prefix, sys.path, {name: str(path) "
+           "for finder in sys.meta_path for name, path in getattr(sys.modules.get(getattr(finder, '__module__', '')), "
+           "'MAPPING', {}).items()}]))")
+
+
+def interpreter(argv):
+    """The Python that runs this command, with its own options. None: another program, or a launcher that hides it."""
+    path = Path(shutil.which(argv[0]) or argv[0])
+    if re.match(r"(python[\d.]*|pyw?)(\.exe)?$", path.name.lower()):
+        options = []
+        for arg in argv[1:]:
+            if options and options[-1] in ("-X", "-W"):
+                options.append(arg)
+            elif not arg.startswith("-") or arg == "-":
+                break
+            elif re.match(r"-[A-Za-z]*[mc]$", arg):  # The program follows: "-m unittest", or "-Im unittest".
+                options.extend([arg[:-1]] if len(arg) > 2 else [])
+                break
+            else:
+                options.append(arg)
+        return (argv[0], *options)
+    if path.parent.name.lower() == "scripts":  # Where pip writes the programs of a Python of Windows.
+        return next(((str(python),) for python in (path.parent / "python.exe", path.parent.parent / "python.exe")
+                     if python.is_file()), None)
+    if path.is_file():
+        with open(path, "rb") as script:
+            first = script.readline(300)
+        if first.startswith(b"#!") and b"python" in first:
+            return tuple(os.fsdecode(first[2:]).split())
+    return None
+
+
+def modules(folder):
+    """What Python can import by name from this folder."""
+    return {path.stem if path.is_file() else path.name for path in folder.iterdir()
+            if path.suffix == ".py" or (path / "__init__.py").is_file()} if folder.is_dir() else set()
+
+
 def editable_folders(folder, commands):
-    """Where this tree holds the folders that an editable install makes these programs read in another checkout of it."""
+    """The folders of this tree to import from, since these commands would read them in another checkout of it."""
     found, (here, shared) = [], checkout_of(Path(folder).resolve())
-    for binary in {shutil.which(argv[0]) or argv[0] for argv in commands}:
-        for entry in [entry for folder in package_folders(binary) for pattern in ("*.pth", "__editable__*.py")
-                      for entry in sorted(folder.glob(pattern))]:
-            text = entry.read_text(encoding="utf-8", errors="replace")
-            if entry.suffix == ".pth":
-                sources = [(line.strip(), None) for line in text.splitlines()]
-            else:  # The finder of setuptools names each package and its folder.
-                mapping = re.search(r"(?m)^MAPPING\b[^=]*=\s*(\{.*\})\s*$", text)
-                sources = [(path, name) for name, path in ast.literal_eval(mapping[1]).items()] if mapping else []
-            for path, name in sources:
-                top, common = checkout_of(Path(path).resolve()) if os.path.isabs(path) else (None, None)
-                if not common or common != shared or top == here:
-                    continue
-                parts = Path(path).parts
-                depth = len(name.split(".")) if name else 0
-                if name and list(parts[-depth:]) != name.split("."):
-                    raise RuntimeError("The editable install of {} reads {} under another name, so the tests would check "
-                                       "that checkout. Install it without --editable".format(name, path))
-                found.append(str(here / Path(*parts[:len(parts) - depth]).resolve().relative_to(top)))
+    for python in dict.fromkeys(filter(None, map(interpreter, commands if shared else ()))):
+        try:
+            code, output, _ = process.run_local([*python, "-c", IMPORTS], folder, 20, None, None, separate=True)
+            closed, prefix, paths, packages = json.loads(output.splitlines()[-1])
+        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+            continue  # The command itself will say why.
+        for name, path in [*((None, path) for path in paths), *packages.items()]:
+            source = Path(path).resolve()
+            top, common = checkout_of(source) if os.path.isabs(path) and not source.is_relative_to(Path(prefix).resolve()) else (None, None)
+            if not common or common != shared or top == here:
+                continue
+            parts = tuple(name.split(".")) if name else ()
+            origin = source.parents[len(parts) - 1] if parts else source
+            mine = here / origin.relative_to(top)
+            lost = ({name} if not mine.joinpath(*parts).exists() else set()) if name else modules(origin) - modules(mine)
+            if lost and not name:  # Only what the project delivers: a file that Git ignores stays in its checkout.
+                lost = {Path(entry).parts[0].removesuffix(".py") for entry in process.git(
+                    str(origin), "ls-files", "-z").split("\0") if entry} & lost
+            if closed or lost or source.parts[len(source.parts) - len(parts):] != parts:
+                raise Unprovable("The editable install of this Python makes the checks read {}{}. Nothing they say proves this "
+                                 "work. Install the project without --editable for {}, then resume".format(
+                                     source, " for " + ", ".join(sorted(lost)) if lost else "", " ".join(python)))
+            found.append(str(mine))
     return list(dict.fromkeys(found))
 
 
@@ -303,7 +370,10 @@ def tree_environment(folder, commands):
 
 def python_packages(binary):
     """List the packages installed beside an interpreter, without reading their code. None: not an interpreter."""
-    folders = package_folders(binary)
+    prefix = Path(binary).parent
+    folders = [folder for folder in (
+        prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
+        *prefix.parent.glob("lib/python*/*-packages")) if folder.is_dir()]
     if not folders or not re.match(r"python[\d.]*(\.exe)?$", Path(binary).name.lower()):
         return None
     found = []

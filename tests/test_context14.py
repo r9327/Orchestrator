@@ -39,7 +39,7 @@ class ContextTests(unittest.TestCase):
             self.assertIn("changed", validation.context(repo, json.loads(policy)))
             self.assertNotIn("mandatory", validation.context(repo, json.loads(policy)))
 
-    def rules(self, files, paths=("src/a.py",), links=(), declared=()):
+    def rules(self, files, paths=("src/a.py",), links=(), declared=(), raw=()):
         """The text that an agent gets for a project made of these files."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve() / "project"
@@ -47,6 +47,8 @@ class ContextTests(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
+            for name in raw:
+                (root / name).write_bytes(raw[name])
             for name, target in links:
                 (root / name).symlink_to(target)
             process.git(str(root), "init", "-q")
@@ -106,6 +108,18 @@ class ContextTests(unittest.TestCase):
             self.skipTest("Links need a privilege on this Windows")
         with self.assertRaisesRegex(ValueError, "link"):
             self.rules(files, links=[("rule.md", "private.md")], declared=["rule.md"])
+
+    def test_a_private_rule_reaches_nothing_and_the_answer_is_never_old(self):
+        text = self.rules({".gitignore": "private.md\nbinary.md", "CLAUDE.md": "@private.md @binary.md", "private.md": "@second.md",
+                           "second.md": "only for me"}, raw={"binary.md": b"\xff\xfe"})
+        self.assertNotIn("only for me", text)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(seed_repository(folder, "work/demo", {"CLAUDE.md": "@local.md"}))
+            (root / "local.md").write_text("local text")
+            self.assertIn("local text", validation.context(str(root), {}))
+            with open(root / ".git/info/exclude", "a") as exclude:
+                exclude.write("\nlocal.md\n")
+            self.assertNotIn("local text", validation.context(str(root), {}))
 
     def test_the_files_that_a_rule_imports_are_rules(self):
         """Changed, deleted or created, they would change what the next agent must obey."""

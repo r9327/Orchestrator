@@ -243,7 +243,8 @@ def read_audit(text, tree, references, changed):
 def expire_validation(task, state):
     """Run the tests again without any provider call. A passed audit is set aside, not lost."""
     kept = dict(audit=state["audit"], checks=check_statuses(state)) if validation.audit_passed(state) else None
-    store.progress(task, phase="checking", audit=None, audit_kept=kept)
+    # Another controller may have moved the task since: its newer state then stays, and is read again.
+    store.swap((task, state, dict(state, phase="checking", audit=None, audit_kept=kept)))
 
 
 def renew_audit(task):
@@ -262,7 +263,8 @@ def check_statuses(state):
 def change_evidence(cwd, base, tree, files, policy, reviewer, graph=False):
     """Give the change and the small files around it, instead of one provider step for each reading."""
     loaded = validation.preloaded(cwd, reviewer)
-    rules = [name for name, _ in validation.rules_for(cwd, policy, files).values() if name not in loaded]
+    rules = [name for name, _ in validation.rules_for(cwd, policy, files, validation.private_files(cwd)).values()
+             if name not in loaded]
     related = validation.related(cwd, files, graph=graph)
     texts = validation.sources(cwd, related, rules)
     whole = sum(os.path.getsize(path) for path in (os.path.join(cwd, name) for name in files)
@@ -308,14 +310,11 @@ def audit_prompt(evidence):
             + "\n" + json.dumps(evidence, separators=(",", ":"), ensure_ascii=False))
 
 
-def review(task, roles, objective, meanwhile=contextlib.nullcontext, lot=None):
+def review(task, roles, objective, meanwhile=contextlib.nullcontext):
     """Ask the other provider about the exact tree. meanwhile is an independent work that waits for nothing here."""
-    state = store.progress(task)
-    store.require_lot(state, lot)
-    root = state["root"]
+    root = store.progress(task)["root"]
     with workspace.developer_lock(root):
         state = store.progress(task)
-        store.require_lot(state, lot)
         cwd, tree = state["worktree"], state["tree"]
         if state["phase"] != "validated" or not state.get("validation"):
             raise Blocked("Missing validation evidence")
@@ -459,21 +458,19 @@ def recheck(root, task, policy):
 
 
 @metrics.span("delivery")
-def deliver(root, task, policy, checked, lot=None):
+def deliver(root, task, policy, checked):
     state = store.progress(task)
-    store.require_lot(state, lot)
     if not validation.audit_passed(state):
         raise Blocked("Missing approval")
     if state["phase"] in ("integrated", "integrating") and not checked:
         recheck(root, task, policy)
         state = store.progress(task)
     if state["phase"] != "integrated":
-        state = engine.finish_task(root, task, "integrate", checked, lot)
+        state = engine.finish_task(root, task, "integrate", checked)
     def git(*args):
         return process.git(root, *args).strip()
 
     with workspace.developer_lock(root):
-        store.require_lot(store.progress(task), lot)
         branch = policy["branch"]
         head, tree = workspace.staged_tree(process.git, root, branch)
         if tree != state["tree"]:
@@ -489,6 +486,8 @@ def deliver(root, task, policy, checked, lot=None):
             raise Blocked("A Git hook changed the approved content. The commit was undone and nothing was published")
         if tree != state["tree"] or parent != state["base"] or git("status", "--porcelain"):
             raise Blocked("Unexpected commit")
+        if state.get("sha", sha) != sha:
+            raise Blocked("HEAD is not the approved commit of this lot. Restore it, then resume: " + state["sha"])
         if state.get("delivery") != "PUSHED":
             state = store.progress(task, sha=sha, delivery="COMMITTED")
         try:
@@ -605,7 +604,7 @@ def current_state(task, validated_here):
     return state
 
 
-def develop(root, task, policy, state, roles, objective, detail, validating, lot=None):
+def develop(root, task, policy, state, roles, objective, detail, validating):
     """Run one development attempt, or only its checks. Return whether it is valid, and what failed."""
     prompt = objective
     # Quoted on one line, a finding cannot pass for a line of the objective.
@@ -620,7 +619,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating, lot
     report, ok = engine.implement(
         state["agent"] if validating else roles["worker"], prompt, root, settings.work_profile(policy), task, task,
         acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase,
-        scope=lot_paths(policy, state.get("index", 0)), lot=lot)
+        scope=lot_paths(policy, state.get("index", 0)))
     if ok:
         if validating:
             renew_audit(task)
@@ -661,9 +660,8 @@ def lot_request(objective, batch):
     return objective + ("\nCurrent authorized batch: " + batch if batch else "")
 
 
-def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext, index=0):
+def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext):
     policy = open_workflow(root, task, objective, located)
-    lot = store.progress(task)["workflow"], index
     objective = lot_request(objective, batch)
     if not final:
         policy.pop("publish", None)
@@ -672,10 +670,9 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
     # Short waits before a new account reading must not use up the attempts.
     for _ in range(2 * settings.MAX_SESSION_AGENT_CALLS + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
         state = current_state(task, validated_here)
-        store.require_lot(state, lot)
         reviewing = state.get("phase") == "validated"
         if state.get("phase") in ("integrated", "integrating") or reviewing and validation.audit_passed(state):
-            return deliver(root, task, policy, validated_here, lot)
+            return deliver(root, task, policy, validated_here)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
         authors = validation.contributors(state)
         if not validating and set(routing.AGENTS) <= set(authors):
@@ -708,13 +705,13 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
         store.progress(task, roles=roles, provider_wait=None)
         try:
             if reviewing:
-                if not review(task, roles, objective, meanwhile, lot):
-                    return deliver(root, task, policy, validated_here, lot)
+                if not review(task, roles, objective, meanwhile):
+                    return deliver(root, task, policy, validated_here)
                 detail = ""
             else:
                 if not validating and policy.get("ecc") == "required":
                     capabilities.review_checks(policy, objective, [roles["lead"], roles["worker"]])
-                valid, detail = develop(root, task, policy, state, roles, objective, detail, validating, lot)
+                valid, detail = develop(root, task, policy, state, roles, objective, detail, validating)
                 validated_here = validated_here or valid
         except (ProviderUnavailable, AuditRefused):
             continue
@@ -771,7 +768,8 @@ def run(root, task, objective, located=None):
         # Only a lot that needs no plan starts ahead: this route never adds a call.
         meanwhile = functools.partial(pipeline.ahead, root, task, lot_request(objective, batches[index + 1]), index + 1) if (
             policy.get("pipeline") and not final and short_plan(policy, (), index + 1)) else contextlib.nullcontext
-        state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile, index)
+        with store.only_lot(task, index):
+            state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile)
         if not final:
             advance(root, task, state, index + 1)
         else:

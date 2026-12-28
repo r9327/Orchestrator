@@ -1,5 +1,6 @@
 """Child processes: launch, bounded output, cancellation and cleanup of whole process trees."""
 from collections import deque
+import contextvars
 import os
 import re
 import shutil
@@ -17,7 +18,7 @@ ACTIVE_CHILD_GROUPS = set()
 ACTIVE_CHILDREN_BY_REQUEST = {}
 MCP_REQUESTS = {}
 MCP_STATE_LOCK = threading.RLock()
-LOCK_FILES = set()  # Open repository locks, outside Windows.
+LOCK_FILE = contextvars.ContextVar("lock_file", default=None)  # The open repository lock of this work, outside Windows.
 
 
 def redacted(text):
@@ -161,8 +162,8 @@ def launch(argv, cwd, env, request_id, separate=False, pipe_input=False):
         WINDOWS_JOBS[proc.pid] = job
     else:
         # A child that outlives a killed controller still holds its lock, so nobody works beside it.
-        with MCP_STATE_LOCK:
-            proc = subprocess.Popen(argv, start_new_session=True, pass_fds=tuple(LOCK_FILES), **options)
+        lock = LOCK_FILE.get()
+        proc = subprocess.Popen(argv, start_new_session=True, pass_fds=() if lock is None else (lock,), **options)
     register_child(request_id, proc.pid)
     return proc
 

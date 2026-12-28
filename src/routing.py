@@ -62,7 +62,7 @@ def _bind_account(agent, answer, files, known, started):
     last = quota_state.claimed(agent)
     # Without a readable login file, only a recent reading can be trusted.
     if last is not None and (known and files != known or (files[1][2] > last if files else last + RESET_PROBE_SECONDS < started)):
-        quota_state.unclaim(agent)
+        quota_state.unbind(agent)
 
 
 def preflight(agent):
@@ -152,7 +152,7 @@ def record(agent, reason, reset=None, now=None):
         raise ValueError("Technical failures have no subscription reset")
     if reason in TECHNICAL:
         _LOGINS.pop(agent, None)
-    scope = quota_state.storage_scope(agent)
+    scope = quota_state.health_scope(agent)
     with quota_state.transaction() as db:
         if reason in ("ready", "native_ready"):
             db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND (reason GLOB 'native_*')=?",
@@ -203,9 +203,10 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
 def _failures(agent, now):
     if not os.path.isfile(store.USAGE_DB):
         return None, None
+    scope = quota_state.health_scope(agent)
     with store.open_db() as db:
         failures = db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (
-            quota_state.storage_scope(agent),)).fetchall() if store.has_table(db, "provider_health") else []
+            scope,)).fetchall() if store.has_table(db, "provider_health") else []
     recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
     recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "unrecognized_limit", "cli")
                           if reason in recent), None)
@@ -314,10 +315,12 @@ def _next_reading(agent, reason, rows, now):
 
 
 def _probe(agent, now):
+    # Claude names its account at login, and a failure of another account says nothing about it.
+    reason = preflight(agent) if agent == "claude" else None
     recent, native = _failures(agent, now)
-    if recent:
+    if recent and reason in (None, "ready"):
         return recent, []
-    reason = preflight(agent)
+    reason = reason or preflight(agent)
     if reason != "ready":
         record(agent, reason, now=now)
         return reason, []

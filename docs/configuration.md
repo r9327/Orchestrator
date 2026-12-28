@@ -287,11 +287,15 @@ requirements, including Doctor where mandatory, remain in the host policy.
 ### Python packages installed in editable mode
 
 An editable install points to the main checkout, so the tests of a worktree could
-import the old code. The approved commands therefore receive a `PYTHONPATH` that starts with
-the same folders in the worktree. They are read from the `.pth` files and the setuptools finders beside
-the interpreter of each command. When the root holds a pyproject.toml or a setup.py, `src` follows, or the
-root if there is no `src` folder, then your own `PYTHONPATH`. A package installed under another
-name than its folder cannot be moved this way: the task is refused before any call. Other tools
+import the old code. Before the checks, the Python of each approved command says, with its own
+options, which folders it imports from. The commands then receive a `PYTHONPATH` that starts with
+the same folders in the worktree. When the root holds a pyproject.toml or a setup.py, `src` follows, or the
+root if there is no `src` folder, then your own `PYTHONPATH`.
+
+Some installs cannot be moved this way: a package installed under another name than its folder,
+a package that the work removed or renamed, or a command with `-E` or `-I`. The task then stops, before
+any call when possible, and keeps the work. Install the project without `--editable` for that Python, then
+resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, and other tools
 with their own import hook are not recognized: name the right folder in the command itself.
 
 ### Inputs outside Git

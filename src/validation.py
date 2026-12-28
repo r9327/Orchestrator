@@ -47,18 +47,25 @@ def imports(root, path):
     return found
 
 
-@functools.lru_cache(maxsize=32)
-def ignored(root, *names):
-    """Those of these rules that Git ignores. No agent can change .gitignore, so one answer serves the whole run."""
-    return process.git(root, "--icase-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-                       "--", *names).split("\0")[:-1] if names else []
+def private_files(root):
+    """Tell whether Git ignores a file: it then belongs to this computer, and no agent receives it.
+
+    Git is asked at the first question only. Keep the answer for one message: the user can change it at any time.
+    """
+    names = functools.cache(lambda: tuple(name.casefold() for name in process.git(
+        str(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").split("\0") if name))
+
+    def private(path):
+        name = path.relative_to(Path(root).resolve()).as_posix().casefold()
+        return name in names() or name.startswith(tuple(folder for folder in names() if folder.endswith("/")))
+    return private
 
 
 @metrics.span("rules")
-def rules_for(root, data, paths):
+def rules_for(root, data, paths, private=lambda path: False):
     """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
     root = Path(root).resolve()
-    found, declared = {}, set()
+    found = {}
 
     def declare(rule, label):
         path = (root / rule).resolve()
@@ -66,8 +73,9 @@ def rules_for(root, data, paths):
             raise ValueError("Rule outside repository")
         if path != Path(os.path.normpath(root / rule)):
             raise ValueError("Rule reached through a link: " + rule)
+        if private(path):
+            raise ValueError("Rule ignored by Git: " + rule)
         found.setdefault(path, (rule, label))
-        declared.add(path)
     for rule in data.get("rules", []):
         declare(rule, rule)
     for pattern, rule in data.get("scoped_rules", {}).items():
@@ -87,20 +95,13 @@ def rules_for(root, data, paths):
         parent = path if path.is_dir() else path.parent
         while parent.is_relative_to(root) and parent not in parents:
             parents.add(parent)
-            queue = folder_rules(root, parent)
+            queue = [rule for rule in folder_rules(root, parent) if not private(rule)]
             for rule in queue:  # Imports join the queue. A cycle ends, since each file is expanded once.
                 found.setdefault(rule, (rule.relative_to(root).as_posix(),) * 2)
                 if rule not in expanded and not rule.name.startswith("AGENTS"):
                     expanded.add(rule)
-                    queue.extend(target for _, target, readable in imports(root, rule) if readable)
+                    queue.extend(target for _, target, readable in imports(root, rule) if readable and not private(target))
             parent = parent.parent
-    # What Git ignores is private to this computer: no agent receives it.
-    names = {path.relative_to(root).as_posix().casefold(): path for path in found}
-    for name in ignored(str(root), *names):
-        path = names.get(name.casefold())
-        if path in declared:
-            raise ValueError("Rule ignored by Git: " + name)
-        found.pop(path, None)
     return found
 
 
@@ -137,13 +138,14 @@ def context(root, data, located=(), agent=None, objective=""):
     What the objective says or the CLI of this agent loads is not repeated.
     """
     paths = data.get("paths", [])
-    rules = near = rules_for(root, data, paths)
+    private = private_files(root)
+    rules = near = rules_for(root, data, paths, private)
     sections = ["Scope " + json.dumps(paths, ensure_ascii=False)]
     criteria = other_criteria(data, objective)
     if criteria:
         sections.append("Acceptance criteria " + json.dumps(criteria, ensure_ascii=False))
     if located and any(p.endswith("/") for p in paths):
-        near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))])
+        near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))], private)
         sections.append("Files that use the names of this request: " + json.dumps(list(located)))
     known = preloaded(root, agent)
     sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items() if name not in known)

@@ -173,20 +173,38 @@ def claimed(agent):
         return row[0] if row else None
 
 
-def unclaim(agent):
-    """Forget the last refresh: another account may be connected since."""
+def unbind(agent):
+    """Another account may be connected. Until a reading names it, no evidence of the last one speaks for it."""
     with transaction() as db:
-        db.execute("UPDATE quota_account SET claimed=NULL WHERE agent=?", (storage_scope(agent),))
+        db.execute("""UPDATE quota_account SET claimed=NULL, account='', identity_seen=-1, identity_since=-1
+            WHERE agent=?""", (storage_scope(agent),))
 
 
-def identify(agent, account, started):
+def account(agent):
+    """The connected account, as a fingerprint. Empty when nothing named it."""
+    if not os.path.isfile(store.USAGE_DB):
+        return ""
+    with store.open_db() as db:
+        row = store.has_table(db, "quota_account") and db.execute(
+            "SELECT account FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone()
+        return row[0] if row else ""
+
+
+def health_scope(agent):
+    """Whose failures these are. The reading of Codex settles its own ones, before it can name the account."""
+    name = account(agent) if agent == "claude" else ""
+    return storage_scope(agent) + ("@" + name if name else "")
+
+
+def identify(agent, name, started):
     """Name the connected account. The evidence of the others stays, and counts again when they return."""
-    if os.path.isfile(store.USAGE_DB):
-        with store.open_db() as db:
-            if store.has_table(db, "quota_account") and db.execute(
-                    "SELECT account FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone() == (account,):
-                return
-    save(agent, [], account, started)
+    before, scope = account(agent), health_scope(agent)
+    if name == before:
+        return
+    save(agent, [], name, started)
+    if not before:  # The first name owns what was seen without one.
+        with transaction() as db:
+            db.execute("UPDATE OR REPLACE provider_health SET agent=? WHERE agent=?", (health_scope(agent), scope))
 
 
 def claim(agent, now, interval):

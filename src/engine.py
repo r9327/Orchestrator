@@ -256,7 +256,6 @@ class Request:
     phase: str | None = None
     scope: list | None = None  # Narrows the approved paths to those of this lot.
     develop_only: bool = False  # Leaves the checks for the tree that will really be delivered.
-    lot: tuple | None = None  # What the controller believes to be the current lot.
 
     def git(self, *args):
         # A lot written ahead is stopped with its agent. Reading what the agent left must still succeed: it is paid.
@@ -265,7 +264,7 @@ class Request:
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
-              planner=None, validate_only=False, phase=None, scope=None, lot=None):
+              planner=None, validate_only=False, phase=None, scope=None):
     task_id = store.resolve_task_id(task_id)
     session_id = store.resolve_task_id(session_id)
     acceptance_commands = settings.validate_acceptance(acceptance_commands)
@@ -283,7 +282,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with workspace.developer_lock(root):
             report, ok = implement_locked(Request(
                 root, agent, task, path, task_id, session_id, acceptance_commands, acceptance_timeout, profile,
-                request_id, cancel_event, planner, validate_only, phase, scope, lot=lot))
+                request_id, cancel_event, planner, validate_only, phase, scope))
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -318,14 +317,13 @@ def revalidate(root, task_id, state, policy):
     return store.progress(task_id)
 
 
-def finish_task(root, task_id, action, checked=False, lot=None):
+def finish_task(root, task_id, action, checked=False):
     """Host only. Never remove modified worktrees, including after a crash.
 
     checked means that the local checks already ran in this process.
     """
     with workspace.developer_lock(root):
         state = store.progress(task_id)
-        store.require_lot(state, lot)
         if not state or state["root"] != root:
             raise ValueError("Unknown task for this checkout")
         if action == "abandon" and state["phase"] not in ("integrated", "integrating"):
@@ -495,7 +493,6 @@ def open_lot(request):
     base = workspace.clean_head(request.git, root, source_branch)
     config, checks = json.loads(policy), validation.freeze(policy)
     previous = store.progress(task_id)
-    store.require_lot(previous, request.lot)
     delivered = previous.get("history")
     if delivered and base != delivered[-1]["sha"]:
         raise RuntimeError("HEAD is not the approved commit of the previous lot. Restore it, then resume: " + delivered[-1]["sha"])
@@ -518,9 +515,7 @@ def open_lot(request):
         raise RuntimeError("No completed implementation to validate")
     branch, worktree, base_tree = prepare_checkout(request.git, root, task_id, request.agent, base, policy, identity,
                                                    previous, dict(path=relative_path, session=request.session_id))
-    # Refused here, these two cost no call.
-    workspace.tree_environment(worktree, request.commands)
-    validation.check_rules(worktree, config, [path for path in config.get("paths", []) if not path.endswith("/")])
+    workspace.tree_environment(worktree, request.commands)  # Refused here, an install costs no call.
     return Lot(policy, config, checks, source_branch, relative_path, base, located, previous, branch, worktree, base_tree, base_tree)
 
 
@@ -682,6 +677,10 @@ def implement_locked(request):
             return process.CANCELLED + " Worktree: " + lot.worktree, False
         state, answer = judge_call(request, lot)
         return answer or check_lot(request, lot, state)
+    except workspace.Unprovable:
+        if lot.call:  # The work is complete: once the install is corrected, a resume only checks it.
+            record_usage(request, lot)
+        raise
     except Exception as exc:
         call = lot.call
         if call:
