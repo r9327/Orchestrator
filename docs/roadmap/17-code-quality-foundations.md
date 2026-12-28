@@ -12,7 +12,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 
 | Lot | Besoin et périmètre | Condition de clôture | État initial |
 |---|---|---|---|
-| L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | PARTIAL : développé et testé, dernière correction (une ligne) non relue. Voir [les preuves](#lot-l01--fiabilité) |
+| L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | DONE sur `d8345bc` : Codex PASS, CI Ubuntu et Windows verte. Voir [les preuves](#lot-l01--fiabilité) |
 | L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | PARTIAL |
 | L03 | Architecture : responsabilités et interfaces, notamment controller, engine, workspace, routing et store ; cycles, couplages, propriétaire des décisions et des états. | Architecture simple et vérifiée ; corriger seulement les problèmes concrets ; aucun cycle ni source de vérité concurrente. | PARTIAL |
 | L04 | Simplicité : code mort, doublons, branches, options, dépendances et abstractions ; vérifier les usages indirects avant retrait. | Aucun doublon/code mort confirmé restant ; chaque complexité conservée a une raison. Le nombre de lignes ou la taille d'un fichier ne constituent pas un défaut en soi. | PARTIAL |
@@ -79,7 +79,7 @@ Chaque fichier de `git ls-files` appartient à une ligne. « Lu » : contenu lu 
 
 | Fichier | Rôle et consommateurs | Constat | Action et preuve | État |
 |---|---|---|---|---|
-| `workspace.py` | Verrou, lecture du dossier, capture, intégration ; tous les flux | Trois défauts P0. `observe` contournable par une marque Git, imports du dépôt principal | Une seule lecture qui refuse, index reconstruit à la capture, `lost_modules`, sonde d'import qui refuse sans réponse ; `test_lock`, `test_boundaries` | PARTIAL : voir le lot L01 |
+| `workspace.py` | Verrou, lecture du dossier, capture, intégration ; tous les flux | Trois défauts P0. `observe` contournable par une marque Git, imports du dépôt principal | Une seule lecture qui refuse, index reconstruit à la capture, `lost_modules`, sonde d'import qui refuse sans réponse ; `test_lock`, `test_boundaries` | DONE : voir le lot L01 |
 | `controller.py` | Lots, revue, livraison ; `cli` | `deliver` portait commit, push et CI. Deux lectures directes de `git status`. Contrôle de la PR jamais testé | `commit_lot`, `push`, `remote_head`, `await_ci`, `audit_evidence`, `paid_answer` ; `test_publication`, `test_pipeline` | DONE |
 | `engine.py` | Appel d'un fournisseur, contrôles ; `controller`, `agent_orchestrator` | `execute` mélangeait réservation et processus. Une réponse payée était perdue si l'arrêt venait pendant la lecture du quota | `run_cli` extrait, réponse sauvée avant cette lecture, `developed` ; `test_pipeline`, `test_stops` | DONE |
 | `routing.py` | Rôles et quotas ; `controller`, `engine`, `cli` | Tuple anonyme à quatre champs, valeur de retour inutilisée | `Signal` nommé ; `test_routing`, `test_signals17` | DONE |
@@ -186,7 +186,7 @@ Codex CLI, abonnement, lecture seule, modèle `gpt-6.2-sol`, effort medium. Troi
 | Contre-audit : `python -mmodule` refusé | Fermé par Codex | `test_the_options_of_python_end_where_its_program_starts` |
 | Dernière relecture : `py -V:3.12` pris pour un affichage de version, donc import non vérifié. Introduit par la correction précédente | Fermé par Codex dans L01 | Même test, cas du lanceur Windows |
 
-Chaque test a été vu en échec avant sa correction, sauf la contestation. La suite est dans le lot L01 : aucun verdict indépendant PASS n'existe.
+Chaque test a été vu en échec avant sa correction, sauf la contestation. La suite est dans le lot L01, qui a reçu un PASS limité à son périmètre.
 
 ## Lot L01 — Fiabilité
 
@@ -217,12 +217,15 @@ Un appel n'est payé deux fois que si l'arrêt tombe entre sa fin et sa premièr
 | Audit de `0a84398`. Un premier envoi, coupé avant tout verdict, n'a pas donné de compteur | FAIL : `py -V:3.12` fermé, 3 importants | 90 814 / 68 160 / 2 053 |
 | Contre-audit de `8751b23` | FAIL : PyPy fermé, 1 mineur, 1 important | 49 604 / 29 716 / 1 724 |
 | Second contre-audit, autorisé à part, de `f622113` | FAIL : les deux fermés, 1 nouvel important | 45 161 / 36 900 / 1 290 |
+| Dernier contre-audit, autorisé à part, de `d8345bc` | **PASS** : constat fermé, aucun nouveau défaut | 43 017 / 36 283 / 360 |
 
 Les constats du premier contre-audit, corrigés dans `31c87d8`, sont fermés : un programme absent du worktree était lu dans le dossier du contrôleur ; une première ligne relative sans guillemets dans un dossier avec espace est maintenant écrite entre guillemets.
 
-Le dernier constat est traité dans `4133b8e` : sous Linux, `lien/../programme` était simplifié avant de suivre le lien, donc la sonde pouvait lire un autre programme. Introduit par `31c87d8`. La correction est celle que Codex propose ; test vu en échec avant, et cas réel exécuté dans la CI Ubuntu. Codex ne l'a pas relue.
+Le dernier constat est traité dans `4133b8e` : sous Linux, `lien/../programme` était simplifié avant de suivre le lien, donc la sonde pouvait lire un autre programme. Introduit par `31c87d8`. La correction est celle que Codex propose ; test vu en échec avant, et cas réel exécuté dans la CI Ubuntu. Fermé par Codex.
 
-Restent ouverts : la relecture de `4133b8e`, et pour L02, `tools_key`, qui cherche encore le programme depuis le dossier du contrôleur sous Linux quand le `PATH` est relatif.
+[CI](https://github.com/r9327/Orchestrator/actions/runs/52361746018) de `d8345bc` : 516 tests sur Ubuntu et sur Windows, 0 échec. Le PASS de Codex porte sur le choix du Python interrogé, pas sur tout le candidat #17. Le balayage des arrêts et les 752 formes datent de `0a84398` ; `python_options`, le moteur et le contrôleur n'ont pas changé depuis.
+
+Reste pour L02 : `tools_key` cherche encore le programme depuis le dossier du contrôleur sous Linux quand le `PATH` est relatif.
 
 ## Notes par axe
 
@@ -245,13 +248,13 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 
 | Porte | État | Preuve / reste |
 |---|---|---|
-| P0 arbre, preuve et import exact | PARTIAL | Trois défauts corrigés et testés, constats P0 fermés par Codex. Le choix du Python interrogé est repris dans le lot L01, dernière correction non relue |
+| P0 arbre, preuve et import exact | DONE | Trois défauts corrigés, testés et fermés par Codex ; le choix du Python interrogé a reçu un PASS dans le lot L01 |
 | P0 autres invariants #16 | DONE | Décisions ci-dessus, tests de #16 conservés |
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
 | P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées ; L03/L04 doivent confirmer responsabilités et absence de complexité injustifiée, indépendamment du volume. |
 | P2 métriques | PARTIAL | Windows mesuré. Ubuntu, SQLite, latence par étape et tokens réels non mesurés |
 | P3 tests locaux | DONE | 516 tests, 7 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
-| P3 audit indépendant | FAIL | Six relectures, sans verdict PASS. Dernière correction de L01 non relue |
+| P3 audit indépendant | PARTIAL | Six FAIL, puis PASS limité au lot L01. L'audit final du candidat complet est réservé à L11 |
 | P3 CI Ubuntu et Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
 | P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
 
