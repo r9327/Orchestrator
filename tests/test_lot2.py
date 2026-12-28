@@ -291,7 +291,7 @@ class OutsideProof(Repository):
         def key():
             policy = os.environ["ORCHESTRATOR_POLICY"]
             return workspace.validation_key(self.repo, self.repo, self.base, "tree", policy, "x", None, 1,
-                                    workspace.environment_key(policy), workspace.outside_key(self.repo, policy))
+                                    workspace.environment_key(self.repo, policy), workspace.outside_key(self.repo, policy))
         before = key()
         self.assertEqual(before, key())
         (self.folder / "input").write_text("two")

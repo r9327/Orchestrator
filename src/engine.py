@@ -423,7 +423,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     config = json.loads(policy)
     checks = config.get("checks", [])  # The caller already refused an invalid profile.
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
-    environment, results = workspace.environment_key(policy), list(prior)
+    environment, results = workspace.environment_key(worktree, policy), list(prior)
     commands = settings.validate_acceptance(config["commands"])
     records, passed, output = process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
@@ -435,7 +435,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     after = workspace.observe(run_git, worktree, state["branch"], ignored=True)
     if not after.holds(base, tree):
         raise RuntimeError("Validation changed the developer tree")
-    proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(policy))
+    proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(worktree, policy))
     if proof["environment"] != environment:
         raise RuntimeError("Environment changed during validation")
     return records, results, output, proof if passed else None

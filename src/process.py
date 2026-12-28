@@ -36,6 +36,9 @@ class UnreadOutput(RuntimeError):
 
 
 CANCELLED = "Cancelled before agent launch."
+# Git gives them to its hooks and aliases. A program started from one of them would work in that repository.
+REPOSITORY = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+              "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
 
 
 def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
@@ -43,6 +46,9 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
         return 130, CANCELLED, ""
     env = dict(os.environ if env is None else env)
     env.pop("ORCHESTRATOR_POLICY", None)
+    for variable in REPOSITORY:
+        if variable in env and env[variable] == os.environ.get(variable):  # Inherited, not chosen by the caller.
+            del env[variable]
     for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         if env.get(variable):
             env[variable] = os.path.realpath(os.path.expanduser(env[variable]))
@@ -250,8 +256,8 @@ def drain_reader(reader, pid):
 
 @metrics.span("git")
 def git(path, *args, request_id=None, cancel_event=None, env=None):
-    # Reading a checkout must not write in it, and a file monitor could answer in place of the folder.
-    code, stdout, stderr = run_local(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, *args], None, 30,
+    # Reading a checkout must not write in it. A file monitor, or a replaced object, could answer in place of the real one.
+    code, stdout, stderr = run_local(["git", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", path, *args], None, 30,
                                      request_id, cancel_event, env=env, separate=True)
     if code or stdout.startswith("...[earlier output truncated]"):
         raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))

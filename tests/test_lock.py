@@ -184,7 +184,7 @@ class LockTests(unittest.TestCase):
             process.git(repo, "branch", "-D", "work/demo")
             process.git(repo, "symbolic-ref", "HEAD", "refs/heads/work/demo")
         for change, reason in ((moved, "Developer moved HEAD"), (switched, "Unexpected branch"), (orphan, "with a commit"),
-                               (weakened, "Existing validation changed"), (conflicting, "Unmerged")):
+                               (weakened, "Existing validation changed"), (conflicting, "unmerged")):
             with self.subTest(reason), tempfile.TemporaryDirectory() as folder, \
                     patch.dict(os.environ, ORCHESTRATOR_POLICY='{"commands": []}'):
                 repo = seed_repository(folder, "work/demo", {"a.py": "old\n", "test_a.py": "assert False\n"})

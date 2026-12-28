@@ -143,12 +143,23 @@ class CallOutcome(unittest.TestCase):
         script = ("import json, os; print(json.dumps(dict(type='result', subtype='success', "
                   "result=' '.join(sorted(os.environ)))))")
         with patch.dict(os.environ, OPENAI_API_KEY="x", ANTHROPIC_BASE_URL="x", GITHUB_TOKEN="x",
-                        Db_Password="x", PLAIN="x"):
+                        Db_Password="x", PLAIN="x", GIT_DIR="elsewhere", GIT_WORK_TREE="elsewhere"):
             names = self.call(script)[1].split()
         self.assertFalse({*settings.BILLING, "GITHUB_TOKEN", "DB_PASSWORD"} & {name.upper() for name in names})
+        self.assertFalse({"GIT_DIR", "GIT_WORK_TREE"} & set(names))
         self.assertIn("PLAIN", names)
         if os.name == "nt":
             self.assertIn("SYSTEMROOT", names)
+
+    def test_a_secret_is_known_by_the_words_of_its_name_or_by_its_address(self):
+        secrets = ("AWS_SECRET_ACCESS_KEY AWS_ACCESS_KEY_ID DJANGO_SECRET_KEY SSH_KEY AZURE_STORAGE_KEY GITHUB_PAT DB_PASS "
+                   "MYSQL_PWD PGPASSWORD PASSPHRASE NPM_TOKEN MY_TOKEN_FILE APP_SECRETS githubToken").split()
+        kept = "PATH PWD OLDPWD KEYBOARD CLAUDE_CODE_MAX_OUTPUT_TOKENS CODEX_HOME COMPASS PATTERN".split()
+        addresses = dict(DATABASE_URL="postgres://user:x@host/db", REDIS="redis://:x@host")
+        # A provider program needs its proxy to connect, even one with a password.
+        plain = dict(SITE="https://host/a:b@c", HTTPS_PROXY="http://user:x@proxy:8080")
+        with patch.dict(os.environ, {**dict.fromkeys((*secrets, *kept), "x"), **addresses, **plain}, clear=True):
+            self.assertEqual({name.upper() for name in settings.clean_environment()}, {*kept, *plain})
 
     def test_lost_final_events_are_a_failure(self):
         script = "import json; print(json.dumps(dict(type='result', subtype='success', result='PASS')))"
@@ -430,6 +441,80 @@ class Finder:
     def find_spec(cls, name, *args): return spec_from_file_location(name, known[name]) if name in known else None
 sys.meta_path.insert(0, Finder)
 '''
+
+
+class Isolation(unittest.TestCase):
+    """What is captured is what the checks read, and all of it can be delivered."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.folder = os.path.realpath(folder.name)
+        self.repo = seed_repository(os.path.join(self.folder, "repo"), "work/demo", {"src/a.py": "A = 1\n"})
+        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
+
+    def captured(self):
+        return workspace.snapshot(process.git, self.repo, self.base, "work/demo")
+
+    def test_a_repository_inside_the_work_is_refused(self):
+        """Git records only its commit: the checks would read files that nobody receives."""
+        seed_repository(os.path.join(self.repo, "src", "lib"), "main", {"b.py": "B = 1\n"})
+        with self.assertRaisesRegex(RuntimeError, "another Git repository.*src/lib"):
+            self.captured()
+
+    @unittest.skipIf(os.name == "nt", "Windows needs a privilege to create a link")
+    def test_a_link_that_leaves_the_work_is_refused(self):
+        Path(self.repo, "src", "near").symlink_to("a.py")
+        self.assertTrue(self.captured())
+        for target in ("../../outside", self.folder, "near/../../../outside"):
+            with self.subTest(target=target):
+                link = Path(self.repo, "src", "far")
+                link.symlink_to(target)
+                with self.assertRaisesRegex(RuntimeError, "outside.*src/far"):
+                    self.captured()
+                link.unlink()
+
+    def test_an_edit_that_keeps_size_and_date_is_captured(self):
+        path = Path(self.repo, "src", "a.py")
+        os.utime(path, (10**9, 10**9))
+        process.git(self.repo, "update-index", "--refresh")
+        path.write_bytes(path.read_bytes().replace(b"1", b"2"))
+        os.utime(path, (10**9, 10**9))
+        self.assertEqual(workspace.changed_files(self.repo, self.base, self.captured()), ["src/a.py"])
+
+    def test_a_repository_named_by_the_caller_is_not_used(self):
+        """A Git hook or alias that starts this program names its own repository in the environment."""
+        other = seed_repository(os.path.join(self.folder, "other"), "work/demo", {"src/a.py": "other\n"})
+        Path(self.repo, "src", "a.py").write_text("A = 2\n")
+        names = dict(GIT_DIR=os.path.join(other, ".git"), GIT_WORK_TREE=other, GIT_INDEX_FILE=os.path.join(other, ".git", "index"))
+        for name, value in names.items():
+            with self.subTest(name), patch.dict(os.environ, {name: value}):
+                self.assertEqual(process.git(self.repo, "show", self.captured() + ":src/a.py"), "A = 2\n")
+                shown = process.run_local([sys.executable, "-c", "import os; print(os.environ.get(%r))" % name], self.repo, 20, None, None)
+                self.assertEqual(shown[1].strip(), "None")
+
+    def test_a_replaced_object_does_not_hide_a_change(self):
+        """git replace shows another object here, and only here: the published one keeps its content."""
+        Path(self.repo, "src", "a.py").write_text("A = 2\n")
+        tree = self.captured()
+        process.git(self.repo, "replace", tree + ":src/a.py", self.base + ":src/a.py")
+        self.assertEqual(process.git(self.repo, "show", tree + ":src/a.py"), "A = 2\n")
+
+    @unittest.skipIf(os.name == "nt", "Windows finds a program from the folder of the controller")
+    def test_a_proof_covers_the_program_of_its_own_folder(self):
+        tool = Path(self.repo, "check")
+        tool.write_text("one")
+        tool.chmod(0o755)
+        for command, path in ("./check", os.environ["PATH"]), ("check", "."):
+            with self.subTest(command), patch.dict(os.environ, PATH=path):
+                before = workspace.tools_key([[command]], self.repo)
+                tool.write_text(tool.read_text() + " more")
+                self.assertNotEqual(before, workspace.tools_key([[command]], self.repo))
+
+    def test_the_files_that_usually_hold_a_key_are_protected(self):
+        for name in ("id_ed25519", "deploy/id_ecdsa", "a.p12", ".netrc", ".pypirc", ".gitmodules"):
+            with self.subTest(name), self.assertRaisesRegex(RuntimeError, "Protected"):
+                workspace.check_paths([name], {})
 
 
 class CheckedTree(unittest.TestCase):

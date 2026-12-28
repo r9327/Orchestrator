@@ -96,12 +96,15 @@ BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
            "CLAUDE_CODE_OAUTH_TOKEN")
-SECRET = re.compile(r"(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|API_?KEY|PRIVATE_KEY)$", re.IGNORECASE)
+SECRET = re.compile(r"(?:TOKEN|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|KEY|_PASS|_PWD|_PAT)(?:_|$)", re.IGNORECASE)
+# An address with a password. The one of a proxy stays: the provider program could not connect without it.
+SECRET_ADDRESS = re.compile(r"\w://[^/\s@]*:[^/\s@]+@")
 
 
 def clean_environment():
     """The environment of every provider program: no secret, nor any key that could pay, even for another provider."""
-    return {name: value for name, value in os.environ.items() if name not in BILLING and not SECRET.search(name)}
+    return {name: value for name, value in os.environ.items() if name not in BILLING and not SECRET.search(name)
+            and (name.upper().endswith("_PROXY") or not SECRET_ADDRESS.search(value))}
 
 
 def _texts(value):

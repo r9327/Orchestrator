@@ -66,7 +66,7 @@ Delegated Codex and Claude calls do not load optional extensions. Repository rul
 
 A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. For both, the same action that fails six times without any file change stops the call. A stop is named, keeps the session and the worktree, and never restarts a call by itself.
 
-An agent does not receive the variables of the host that hold a billing setting or whose name ends with TOKEN, SECRET, PASSWORD, CREDENTIALS, API_KEY or PRIVATE_KEY. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
+An agent does not receive the variables of the host that hold a billing setting or whose name holds a word such as TOKEN, SECRET, PASSWORD, CREDENTIALS, KEY, PASS or PAT, nor one whose value is an address with a password, such as `DATABASE_URL`. A proxy keeps its address, since the CLI needs it to connect. A secret under another name is not recognized. The approved checks keep the whole environment. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
 
 MCP servers written in your personal Codex `config.toml` are turned off by name for each call. Those of a repository's own `.codex/config.toml` are still loaded.
 
@@ -307,9 +307,19 @@ computes its folder without storing it are not recognized: name the right folder
 ### Edits hidden from Git
 
 `git update-index --assume-unchanged` and `--skip-worktree` tell Git to ignore the edits of a file, so the
-tests could read something else than what is reviewed. In the worktree, the content of the file enters the
-captured tree. After that, or in your own checkout, each step refuses such a mark and names the file.
+tests could read something else than what is reviewed. At the capture, Git reads the
+content of every file of the worktree, whatever its mark, size or date. After that, or in your own checkout, each step refuses such a mark and names the file.
 A sparse checkout uses the same mark, so it is refused as well. A file monitor is never asked.
+
+### What cannot be delivered
+
+A capture is refused, and the work kept, when it holds another Git repository or a new link that leads outside the
+worktree: the checks would read files that the delivery does not contain. A repository named by the environment, as in
+a Git hook or alias, is ignored: only the checkout of the task is used. Objects replaced by `git replace` are not followed.
+
+The Git configuration of the machine and of the repository is trusted, as are its hooks. A `clean` filter, such as the one of
+Git LFS, records another content than the one that the checks read. After the capture, an edit that keeps the size and
+the date of a file is not seen on Windows.
 
 ### Inputs outside Git
 

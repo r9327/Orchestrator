@@ -102,10 +102,11 @@ def check_paths(paths, policy):
     for path in paths:
         parts = path.casefold().split("/")
         if (set(parts) & {".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build", ".claude", ".codex"}
-                or parts[-1].startswith((".env", "conftest.", "credentials", "id_rsa"))
-                or parts[-1].endswith((".pem", ".key", ".pfx", ".pyc"))
+                or parts[-1].startswith((".env", "conftest.", "credentials", "id_rsa", "id_ed25519", "id_ecdsa"))
+                or parts[-1].endswith((".pem", ".key", ".pfx", ".p12", ".pyc"))
                 or path.casefold() in protected
-                or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore"}):
+                or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
+                                 ".gitmodules", ".netrc", ".pypirc"}):
             raise RuntimeError("Protected validation path, secret or artifact changed")
 
 
@@ -295,30 +296,38 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
 
 def snapshot(run_git, worktree, base, branch):
     """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds."""
-    if hidden_files(worktree):  # A mark of the developer. An index read again from its own tree has none, so the edit is seen.
-        run_git(worktree, "read-tree", run_git(worktree, "write-tree").strip())
+    # An index read again from its own tree knows no date and has no mark, so Git reads the content of every file.
+    run_git(worktree, "read-tree", run_git(worktree, "write-tree").strip())
+    run_git(worktree, "add", "-A", "--", ".")
     checkout = observe(run_git, worktree, branch)
     if checkout.head != base:
         raise RuntimeError("Developer moved HEAD")
-    dirty = False
     paths = []
     for line in checkout.changes:
-        if line.startswith("? "):
-            path, kind = line[2:], "A"
-        elif line.startswith("1 "):
-            path, kind = line.split(" ", 8)[-1], line[2:4]
-        else:
-            raise RuntimeError("Unmerged or unexpected Git status")
-        dirty |= line.startswith("? ") or kind[-1] != "."
+        if not line.startswith("1 "):
+            raise RuntimeError("Unexpected Git status")
+        path, kind = line.split(" ", 8)[-1], line[2:4]
         parts = path.casefold().split("/")
         if ("test" in parts or "tests" in parts or parts[-1].startswith("test_")
                 or parts[-1].endswith("_test.py")) and "A" not in kind:
             raise RuntimeError("Existing validation changed")
         paths.append(path)
     check_paths(paths, settings.trusted_policy())
-    if dirty:
-        run_git(worktree, "add", "-A", "--", ".")
-    return run_git(worktree, "write-tree").strip()
+    tree = run_git(worktree, "write-tree").strip()
+    check_kinds(worktree, changed_entries(worktree, base, tree))
+    return tree
+
+
+def check_kinds(worktree, entries):
+    """Refuse what the checks can read here, but that the tree does not deliver."""
+    kinds = {name: after[0] for name, (_, after) in entries.items() if after}
+    nested = [name for name, mode in kinds.items() if mode == "160000"]
+    if nested:
+        raise RuntimeError("The work holds another Git repository, whose files would not be delivered: " + ", ".join(nested))
+    top = Path(worktree).resolve()
+    away = [name for name, mode in kinds.items() if mode == "120000" and not Path(top, name).resolve().is_relative_to(top)]
+    if away:
+        raise RuntimeError("A link leads outside the work: " + ", ".join(away))
 
 
 def fingerprint(value):
@@ -550,7 +559,7 @@ def tool_version(name, cwd):
     """Version of the interpreter that runs a test. An unknown program is not started just to ask."""
     if not re.fullmatch(r"(python[\d.]*|node)(\.exe)?", Path(name).name.lower()):
         return "UNKNOWN"
-    if os.path.realpath(shutil.which(name) or name) == os.path.realpath(sys.executable):
+    if os.path.realpath(program(name, cwd)) == os.path.realpath(sys.executable):
         return "Python " + sys.version.split()[0]
     try:
         code, output, _ = process.run_local([name, "--version"], cwd, 10, None, None)
@@ -559,12 +568,12 @@ def tool_version(name, cwd):
     return output.strip()[:80] if not code and output.strip() else "UNKNOWN"
 
 
-def tools_key(commands, packages=None):
-    """Fingerprint approved executables, their Python packages and the outside files they name."""
+def tools_key(commands, folder, packages=None):
+    """Fingerprint the programs of commands that run in this folder, their Python packages and the outside files they name."""
     found = []
     for argv in commands:
-        path = shutil.which(argv[0])
-        if path:
+        path = program(argv[0], folder)
+        if path.is_absolute() and path.is_file():
             stat = os.stat(path)
             found.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns, (packages or python_packages)(path)])
         else:
@@ -585,7 +594,7 @@ def outside_key(worktree, policy, packages=None, ignored=None):
     """
     data = json.loads(policy)
     commands = settings.approved_commands(data)
-    if any((packages or python_packages)(shutil.which(argv[0]) or argv[0]) is None for argv in commands):
+    if any((packages or python_packages)(program(argv[0], worktree)) is None for argv in commands):
         return None
     names = [os.path.join(worktree, name) for name in (ignored_files(worktree) if ignored is None else ignored)]
     inside = os.path.join(os.path.realpath(worktree), "")
@@ -625,16 +634,16 @@ def require_proof(state, policy, checked=False, ignored=None):
         raise StaleProof("Validation environment changed or cannot be proven")
 
 
-def environment_key(policy, packages=None):
+def environment_key(worktree, policy, packages=None):
     return fingerprint([sys.version, sys.executable, os.name, {k: v for k, v in os.environ.items() if k not in ("_", "SHLVL", "OLDPWD")},
-                        tools_key(settings.approved_commands(json.loads(policy)), packages)])
+                        tools_key(settings.approved_commands(json.loads(policy)), worktree, packages)])
 
 
 @metrics.span("fingerprints")
 def proof_inputs(worktree, policy, ignored=None):
     """Everything outside the Git tree that a validation depends on. ignored: these files, when Git just named them."""
     packages = functools.cache(python_packages)
-    return dict(environment=environment_key(policy, packages), outside=outside_key(worktree, policy, packages, ignored))
+    return dict(environment=environment_key(worktree, policy, packages), outside=outside_key(worktree, policy, packages, ignored))
 
 
 def validation_key(root, worktree, base, tree, policy, task, profile, timeout, environment, outside):

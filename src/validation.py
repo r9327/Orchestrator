@@ -437,7 +437,7 @@ def graph_key(root, tree, checks):
     digest = hashlib.sha256(raw).hexdigest()
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
-    return workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator])])
+    return workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator], root)])
 
 
 AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplication",
