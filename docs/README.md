@@ -4,7 +4,7 @@ Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les au
 
 ## Chantier actif : PR #16 (28 décembre 2026)
 
-[Le cahier V1 unifiée Claude + Codex](roadmap/16-v1-performance-simplicity.md) est le contrat de développement actif sur cette branche. Repartir du moteur #15, reprendre sélectivement les corrections justifiées de [l'ancien candidat](https://github.com/r9327/Orchestrator/tree/archive/pr16-performance-51fe919) et vérifier chaque invariant. Cette préparation ne contient pas encore d'implémentation V1 unifiée. Les états ci-dessous décrivent la référence #15, pas un résultat du nouveau chantier.
+[Le cahier V1 unifiée Claude + Codex](roadmap/16-v1-performance-simplicity.md) est le contrat de développement actif sur cette branche. Repartir du moteur #15, reprendre sélectivement les corrections justifiées de [l'ancien candidat](https://github.com/r9327/Orchestrator/tree/archive/pr16-performance-51fe919) et vérifier chaque invariant. Le comparatif P-1 documente les trois candidats externes et les premiers essais Windows : conserver notre moteur, sélectionner seulement les mécanismes supérieurs démontrés, sans empiler les applications. Cette préparation ne contient pas encore d'implémentation V1 unifiée. Les états ci-dessous décrivent la référence #15, pas un résultat du nouveau chantier.
 
 ## État au 27 décembre 2026
 
