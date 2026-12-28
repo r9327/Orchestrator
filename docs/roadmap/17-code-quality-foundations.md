@@ -368,7 +368,34 @@ Deux points contestés, acceptés par Codex. Un fichier supprimé pendant la rep
 
 ### Campagne native
 
-NOT_RUN. Elle est préparée et vérifiée sans appel d'IA. `essai_reel.py comparer` demande à une personne de confirmer que l'usage payant est désactivé chez les deux fournisseurs, et refuse de démarrer depuis une IA. Sans elle, la qualité comparée, les tokens réels et le mode B ne sont pas prouvés : **la V1 n'est pas certifiée.**
+Lancée le 29/12/2026 par une personne, qui a confirmé la facturation : usage supplémentaire de Claude désactivé, aucun crédit Codex. Code : `5c90409`, dont `src` et `scripts` sont ceux de `4426adf`. Vraies IA, 10 appels sur 14 permis, un seul passage : `essai_reel.py comparer`.
+
+**Défaut volontaire :** le relecteur Codex, à l'effort léger, l'a refusé. Claude l'a corrigé, un second audit complet a donné PASS et la version corrigée a été livrée, en 83 s et 4 appels.
+
+**Lot 3, une fonction sur deux fichiers.** Les quatre résultats passent les tests cachés, sans fichier hors périmètre ni correction :
+
+| Mode | Appels | Durée | Entrée neuve | Entrée en cache | Sortie | Total de tokens | Relecture indépendante |
+|---|---|---|---|---|---|---|---|
+| Claude seul | 1 | 16,7 s | 5 378 | 81 346 | 1 751 | 88 475 | non |
+| Codex seul | 1 | 72,6 s | 5 148 | 124 275 | 1 770 | 131 193 | non |
+| Deux IA sans Orchestrator | 2 | 35,6 s | 16 770 | 146 939 | 2 525 | 166 234 | oui |
+| Orchestrator | 2 | 33,1 s | 15 690 | 91 531 | 1 807 | 109 028 | oui |
+
+L'entrée neuve de Claude comprend l'écriture du cache. Quota : 1 point au plus par fenêtre et par mode, trop peu pour comparer.
+
+Ce que cela prouve : la route A livre un travail correct et relu avec de vraies IA, et une erreur volontaire est arrêtée. Le moteur a pris 2,5 s des 33,1 s, le reste est le temps des fournisseurs.
+
+Ce que cela ne prouve pas : une économie. Claude a fait 4 étapes avec Orchestrator et 7 sans, ce qui suffit à expliquer l'écart de tokens. Avec un seul passage, l'effet du moteur et le hasard ne se séparent pas. Au passage du 27/12, sur une version de travail de #15, Orchestrator était au contraire plus lent (38,2 s contre 29,8 s) et plus coûteux (159 100 tokens contre 140 007).
+
+Non exécuté avec de vraies IA :
+
+| Élément | État | Raison |
+|---|---|---|
+| Relecture en parallèle (B) | NOT_RUN | Pas dans cette campagne. Reste désactivée par défaut |
+| Codex développeur et Claude relecteur, par Orchestrator | NOT_RUN | Simulé seulement. Codex seul a développé le lot 3 |
+| Lots 1 et 2, passages répétés, arrêt et reprise | NOT_RUN | Hors du plafond de 14 appels. Reprise prouvée en simulation |
+| #15 le même jour, dans les mêmes conditions | NOT_RUN | Seul le passage du 27/12 existe |
+| Moteurs externes de #16 | NOT_RUN | Aucun n'a prouvé qu'il respecte l'abonnement seul : pas d'accès aux comptes réels. Comparaison par fonction dans le cahier #16 |
 
 ## Notes par axe
 
