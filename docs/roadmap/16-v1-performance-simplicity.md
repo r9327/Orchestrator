@@ -181,7 +181,7 @@ Documentation consultée le 28/12/2026 ; vérifier les options sur les versions 
 | [Cross-Provider Review as a Runtime Contract](https://arxiv.org/abs/2610.10961), [gate du plugin officiel](https://github.com/openai/codex-plugin-cc/blob/main/plugins/codex/prompts/stop-review-gate.md) | Étude pilote limitée et défauts de faux succès reproductibles ; renforcer les tests de contrat, éviter les revues de tours sans édition, ne pas déduire un gain global ni accéder aux logs bruts. |
 | [Anthropic : building effective agents](https://www.anthropic.com/research/building-effective-agents), [harnesses long-running](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents), [Aider repo map](https://aider.chat/docs/repomap.html) | Workflow simple, checkpoints vérifiables, contexte ciblé. Réutiliser Git et état existant, pas importer un graphe ou une nouvelle mémoire. |
 
-ECC, Graphify, Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, autres plugins/skills/MCP et intégrations de projets restent V2 pour le moteur. Exception de périmètre : Graphify en CLI locale code-only est un outil de développement du dépôt (voir AGENTS.md et docs/README.md), sans appel modèle, dépendance runtime, hook, intégration aux fournisseurs ni exigence CI. Une idée indépendante d'extension ne peut entrer en V1 que si son besoin est démontré, qu'elle remplace du travail et qu'elle respecte les garanties.
+ECC, Graphify, Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, autres plugins/skills/MCP et intégrations de projets restent hors périmètre V1 pour le moteur (initialement V2 ; la [roadmap actuelle](../README.md#roadmap-des-versions) les répartit désormais en V1.1 à V1.3, sans changer les portes V1). Exception de périmètre : Graphify en CLI locale code-only est un outil de développement du dépôt (voir AGENTS.md et docs/README.md), sans appel modèle, dépendance runtime, hook, intégration aux fournisseurs ni exigence CI. Une idée indépendante d'extension ne peut entrer en V1 que si son besoin est démontré, qu'elle remplace du travail et qu'elle respecte les garanties.
 
 ## Suivi et ordre de travail pour Claude
 
@@ -199,8 +199,8 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
 | P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Plus rapide que #15 sur chaque scénario simulé, mais le cœur reste plus gros |
-| P4 tests/contre-audit/CI | PARTIAL | Trois audits Codex : FAIL sur `018f4b0` (11 constats), FAIL sur ses corrections `e0d382c` (12 constats), FAIL sur le candidat intégré `61f378d` (13), FAIL sur `03a30a2` (5 nouveaux), puis FAIL au contre-audit de `1039167` (4). Tous traités un par un ci-dessous | Aucun verdict indépendant PASS : les corrections qui suivent le contre-audit n'ont pas été relues par l'autre IA |
-| P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
+| P4 tests/contre-audit/CI | PARTIAL | Cinq audits Codex : FAIL sur `018f4b0` (11 constats), FAIL sur ses corrections `e0d382c` (12 constats), FAIL sur le candidat intégré `61f378d` (13), FAIL sur `03a30a2` (5 nouveaux), puis FAIL au contre-audit de `1039167` (4). Tous traités un par un ci-dessous | Aucun verdict indépendant PASS : les corrections qui suivent le contre-audit n'ont pas été relues par l'autre IA |
+| P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne à autoriser explicitement. Économie non démontrée |
 
 ### Premier audit indépendant du 28/12/2026
 

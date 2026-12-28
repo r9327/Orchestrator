@@ -24,17 +24,15 @@ MCP bridge also supports configured providers.
 | cli / Orchestrator.ps1 | Host configuration, prompt, resume, status and installation relay |
 | agent_orchestrator | The stdio MCP server: tools, reports and protocol errors |
 
-Each module imports only those that come before it in this order: settings, process,
-store / cli_events / workspace, quota_*, routing, validation, engine, pipeline, controller,
-cli / agent_orchestrator. There is no import cycle. A decision has one owner:
+The internal dependency graph is acyclic in the #16 candidate. Keep settings, metrics,
+process and other foundational modules independent of the controller; store / cli_events /
+workspace / quota helpers feed routing and validation, then engine, pipeline, controller,
+and the CLI/MCP entry points. Do not treat this grouping as a complete import list. A decision has one owner:
 `validation.audit_passed` for an approval, `routing.choose` for the roles,
 `store.reserve_agent_calls` for the budget, `workspace.require_proof` for a saved validation.
 
 For each lot the controller fixes scope, criteria and checks before the worker.
-A task on at most three known files with explicit criteria, a pair of available
-providers, a single batch and no publication can combine planning and
-implementation. The files are named exactly or located by Git from the request. Other tasks keep
-a separate plan. The reviewer must inspect the exact validated tree. The same
+A non-complex lot on at most three known files with explicit criteria can combine planning and implementation when the policy permits it. The paths are exact or located by Git; multiple lots need explicit batch paths. A lot that publishes the final delivery requires a separate plan, as do the other cases that fail `controller.short_plan`. The reviewer must inspect the exact validated tree. A checkout whose edits Git was told to ignore is refused, and so is a Python that would import another checkout: the known limits are in [configuration](configuration.md#edits-hidden-from-git). The same
 budget covers retries and review. A failed or unsupported audit cannot authorize
 integration. A provider that wrote any part of the delivery, in this batch or an earlier
 one, can never approve it, and no option lifts this rule. When the other provider is
