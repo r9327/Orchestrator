@@ -70,6 +70,26 @@ def measure(correction, preflight=False, bounded=False, complex=False, resume=Fa
         case.doCleanups()
 
 
+def lots(pipeline, seconds):
+    """Two independent lots whose simulated developments and reviews each last this long."""
+    sys.path[:0] = [os.getcwd(), str(Path.cwd() / "tests")]
+    from tests.test_pipeline import TwoLots
+
+    case = TwoLots()
+    try:
+        case.setUp()
+        case.sync(pipeline=pipeline)
+        case.during = dict.fromkeys(("write x", "review x", "write y", "review y"), lambda: time.sleep(seconds))
+        start = time.monotonic()
+        result = case.go()
+        elapsed = time.monotonic() - start
+        case.delivered(result)
+        return dict(simulated=True, pipeline=pipeline, provider_seconds=seconds, elapsed_ms=round(elapsed * 1000),
+                    peak_kib=peak_kib(), calls=len(case.log), provider_tokens=None)
+    finally:
+        case.doCleanups()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--correction", action="store_true")
@@ -77,5 +97,7 @@ if __name__ == "__main__":
     parser.add_argument("--bounded", action="store_true")
     parser.add_argument("--complex", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--lots", choices=("sequential", "pipeline"), help="two independent lots, by one of the routes")
+    parser.add_argument("--provider-seconds", type=float, default=5, help="with --lots, the length of each simulated call")
     args = parser.parse_args()
-    print(json.dumps(measure(args.correction, args.preflight, args.bounded, args.complex, args.resume)))
+    print(json.dumps(lots(args.lots == "pipeline", args.provider_seconds)) if args.lots else json.dumps(measure(args.correction, args.preflight, args.bounded, args.complex, args.resume)))

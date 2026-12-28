@@ -283,7 +283,7 @@ def audit_prompt(evidence):
     """
     evidence = dict({key: value for key, value in evidence.items() if key != "tree"}, tree=evidence["tree"])
     return ("Read-only technical audit. Inspect "
-            + ("the supplied diff" if "diff" in evidence else "git diff HEAD TREE, where TREE is the last field below,")
+            + ("the supplied diff" if "diff" in evidence else "git diff HEAD TREE, where TREE is the last field below")
             + ", rules, callers, tests. "
             + ("The diff shows the changed files whole: do not read them again. " if "whole_files" in evidence else "")
             + ("sources holds whole files: do not read them again. " if "sources" in evidence else "")

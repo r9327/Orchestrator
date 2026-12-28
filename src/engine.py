@@ -1,4 +1,6 @@
 """One agent call, and one implementation in its worktree with its local proof."""
+from collections.abc import Callable
+from dataclasses import dataclass, field
 import functools
 import hashlib
 import json
@@ -8,6 +10,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -238,12 +241,34 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     return code, output[-MAX_OUTPUT:], timed_out, usage, saved
 
 
+@dataclass(frozen=True)
+class Request:
+    """One lot to develop, or only to check again, exactly as the caller asked for it."""
+    root: str
+    agent: str
+    task: str
+    path: str
+    task_id: str
+    session_id: str
+    commands: list
+    timeout: int
+    profile: str | None = None
+    request_id: object = None
+    cancel_event: threading.Event | None = None
+    planner: Callable | None = None  # Only the controller plans. Without it, the host reads the whole report.
+    validate_only: bool = False
+    phase: str | None = None
+    scope: list | None = None  # Narrows the approved paths to those of this lot.
+    develop_only: bool = False  # Leaves the checks for the tree that will really be delivered.
+
+    def git(self, *args):
+        # A lot written ahead is stopped with its agent. Reading what the agent left must still succeed: it is paid.
+        return process.git(*args, request_id=self.request_id, cancel_event=None if self.develop_only else self.cancel_event)
+
+
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
               planner=None, validate_only=False, phase=None, scope=None):
-    def run_git(*args):
-        return process.git(*args, request_id=request_id, cancel_event=cancel_event)
-
     task_id = store.resolve_task_id(task_id)
     session_id = store.resolve_task_id(session_id)
     acceptance_commands = settings.validate_acceptance(acceptance_commands)
@@ -252,15 +277,16 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     acceptance_timeout = settings.validate_acceptance_timeout(acceptance_timeout)
     if cancel_event is not None and cancel_event.is_set():
         return "Implementation cancelled before worktree creation.", False
-    root = os.path.realpath(run_git(path, "rev-parse", "--show-toplevel").strip())
+    root = os.path.realpath(process.git(path, "rev-parse", "--show-toplevel", request_id=request_id,
+                                        cancel_event=cancel_event).strip())
     validate_args({"cwd": root}, task_required=False)
     if os.environ.get("ORCHESTRATOR_CHILD"):
         raise RuntimeError("Recursive implementation refused")
     try:
         with workspace.developer_lock(root):
-            report, ok = implement_locked(run_git, root, agent, task, path, profile, task_id,
-                                          session_id, request_id, cancel_event,
-                                          acceptance_commands, acceptance_timeout, planner, validate_only, phase, scope)
+            report, ok = implement_locked(Request(
+                root, agent, task, path, task_id, session_id, acceptance_commands, acceptance_timeout, profile,
+                request_id, cancel_event, planner, validate_only, phase, scope))
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -286,10 +312,10 @@ def revalidate(root, task_id, state, policy):
     if not origin:
         raise workspace.StaleProof("Validation environment changed. This older task cannot be checked again")
     store.progress(task_id, phase="checking")
-    report, ok = implement_locked(
-        process.git, root, state["agent"], "", os.path.join(root, origin["path"]), state.get("profile"), task_id,
-        origin["session"], None, None, settings.validate_acceptance(json.loads(policy)["commands"]),
-        state["timeout"], None, validate_only=True)
+    report, ok = implement_locked(Request(
+        root, state["agent"], "", os.path.join(root, origin["path"]), task_id, origin["session"],
+        settings.validate_acceptance(json.loads(policy)["commands"]), state["timeout"], state.get("profile"),
+        validate_only=True))
     if not ok:
         raise RuntimeError("The local checks no longer pass: " + report[-500:])
     return store.progress(task_id)
@@ -331,12 +357,6 @@ def finish_task(root, task_id, action, checked=False):
             store.progress(task_id, phase="integrating")
             workspace.integrate_tree(root, branch, base, tree)
         return store.progress(task_id, phase="integrated")
-
-
-def cleanup_task(root, task_id):
-    with workspace.developer_lock(root):
-        state = store.progress(task_id)
-        workspace.cleanup_locked(root, state)
 
 
 @metrics.span("worktree")
@@ -435,176 +455,229 @@ def task_identity(root, relative_path, source_branch, base, policy, session_id):
     return workspace.fingerprint([root, relative_path, source_branch, base, policy, session_id])
 
 
-def implement_locked(run_git, root, agent, task, path, profile, task_id, session_id,
-                     request_id, cancel_event, commands, timeout, planner,
-                     validate_only=False, phase=None, scope=None, develop_only=False):
-    """Develop then check one lot in its worktree. The caller holds the developer lock.
+@dataclass
+class Lot:
+    """What is known about the lot while it is developed and checked."""
+    policy: str
+    config: dict
+    checks: list
+    source_branch: str
+    relative_path: str
+    base: str
+    located: list  # Files that the request names, when they are known.
+    previous: dict  # The saved state, empty for a new task.
+    branch: str
+    worktree: str
+    start_tree: str
+    tree: str  # The current one.
+    results: list = field(default_factory=list)
+    call: dict | None = None
+    outcome: dict = field(default_factory=lambda: dict(diff_hash=None, acceptance_status="not_run", acceptance=None))
 
-    scope narrows the approved paths to those of this lot. develop_only leaves the checks for the
-    tree that will really be delivered.
-    """
-    relative_path = os.path.relpath(path, root)
-    source_branch, policy = workspace.approved_policy(root, commands)
-    base = workspace.clean_head(run_git, root, source_branch)
-    config = json.loads(policy)
-    checks = validation.freeze(policy)
+    def snapshot(self, request):
+        return workspace.snapshot(request.git, self.worktree, self.base, self.branch)
+
+    def key(self, request, proof):
+        return workspace.validation_key(request.root, self.worktree, self.base, self.tree, self.policy, request.task,
+                                        request.profile, request.timeout, **proof)
+
+
+def open_lot(request):
+    """Refuse what the policy or the saved state does not allow, then find or create the worktree."""
+    root, task_id = request.root, request.task_id
+    relative_path = os.path.relpath(request.path, root)
+    source_branch, policy = workspace.approved_policy(root, request.commands)
+    base = workspace.clean_head(request.git, root, source_branch)
+    config, checks = json.loads(policy), validation.freeze(policy)
     previous = store.progress(task_id)
-    index, located = previous.get("index", 0), previous.get("located") or ()
+    located = previous.get("located") or []
     if "identity" not in previous:
         previous = {}
     if "perimeter" in config and not config.get("paths"):
-        config["paths"] = previous["scope"] if validate_only else workspace.scope_paths(config, task)
-    if scope:
-        config["paths"] = scope
-    workspace.check_ignored(run_git, root, config.get("paths", []))
-    prompt = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
-                     "Summarize edits. ") + test_advice(agent, root, commands)
-    identity = task_identity(root, relative_path, source_branch, base, policy, session_id)
+        config["paths"] = previous["scope"] if request.validate_only else workspace.scope_paths(config, request.task)
+    if request.scope:
+        config["paths"] = request.scope
+    workspace.check_ignored(request.git, root, config.get("paths", []))
+    identity = task_identity(root, relative_path, source_branch, base, policy, request.session_id)
     if previous:
         if previous["identity"] != identity:
             raise RuntimeError("Task base, checkout, host session or policy changed; preserved worktree")
         if previous["phase"] in ("abandoned", "integrated", "integrating", "blocked"):
             raise RuntimeError("Task is " + previous["phase"])
-        if previous["agent"] != agent:
-            previous["session"] = None
-            prompt += " Previous developer stopped at tree " + str(previous.get("tree"))
-    if validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
-                          or previous.get("agent") != agent):
+    if request.validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
+                                  or previous.get("agent") != request.agent):
         raise RuntimeError("No completed implementation to validate")
-    branch, worktree, base_tree = prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous,
-                                                   dict(path=relative_path, session=session_id))
-    # Журнал пишется после diff и приёмки; при сбое между ними завершённый вызов не должен потеряться.
-    call, results = None, []
-    outcome = dict(diff_hash=None, acceptance_status="not_run", acceptance=None)
+    branch, worktree, base_tree = prepare_checkout(request.git, root, task_id, request.agent, base, policy, identity,
+                                                   previous, dict(path=relative_path, session=request.session_id))
+    return Lot(policy, config, checks, source_branch, relative_path, base, located, previous, branch, worktree, base_tree, base_tree)
 
-    def record_usage():
-        details = store.progress(task_id).get("call_details") or {}
-        try:
-            store.store_usage(task_id, agent, details.get("model") or settings.agent_model(agent, profile, "implement") or "cli-default",
-                        "implement", call["code"], call["timed_out"], call["duration"], call["usage"],
-                        session_id=session_id, profile=profile or settings.DEFAULT_PROFILE, base_commit=base,
-                        attempt_id=call["attempt_id"], details=details, **outcome)
-            return True
-        except Exception as exc:
-            print("agent-orchestrator: unable to save usage metrics:", exc, file=sys.stderr)
-            return False
 
+def record_usage(request, lot):
+    call, details = lot.call, store.progress(request.task_id).get("call_details") or {}
     try:
-        tree = start_tree = workspace.snapshot(run_git, worktree, base, branch) if previous else base_tree
+        store.store_usage(
+            request.task_id, request.agent,
+            details.get("model") or settings.agent_model(request.agent, request.profile, "implement") or "cli-default",
+            "implement", call["code"], call["timed_out"], call["duration"], call["usage"],
+            session_id=request.session_id, profile=request.profile or settings.DEFAULT_PROFILE, base_commit=lot.base,
+            attempt_id=call["attempt_id"], details=details, **lot.outcome)
+        return True
+    except Exception as exc:
+        print("agent-orchestrator: unable to save usage metrics:", exc, file=sys.stderr)
+        return False
+
+
+def preflight(request, lot):
+    lot.results, graph_key = validation.preflight(lot.worktree, lot.checks, lot.start_tree, lot.previous.get("graph_key"),
+                                                  request.request_id, request.cancel_event)
+    store.progress(request.task_id, graph_key=graph_key)
+    if not validation.passed(lot.results):
+        raise RuntimeError("Preflight failed: " + json.dumps(lot.results))
+    if lot.snapshot(request) != lot.start_tree:
+        raise RuntimeError("Preflight changed the checkout")
+
+
+def develop(request, lot, context, request_hash):
+    """Send the work to the developer. Return False when the cancellation came before any process started."""
+    previous, context_hash = lot.previous, workspace.fingerprint(context)
+    prompt = request.task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
+                             "Summarize edits. ") + test_advice(request.agent, request.root, request.commands)
+    if previous and previous["agent"] != request.agent:
+        previous["session"] = None
+        prompt += " Previous developer stopped at tree " + str(previous.get("tree"))
+    # A session continues only from what it knows: the same rules, and the tree it left or was writing.
+    resumed = previous.get("session") and previous.get("context_hash") == context_hash and (
+        previous["phase"] == "running" or previous.get("tree") == lot.start_tree)
+    if previous and not resumed:
+        previous["session"] = None
+    evidence = [(r["name"], r["status"]) for r in lot.results]
+    prompt += ("" if resumed else "\n" + context) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
+    if request.planner:
+        instructions = request.planner(lot.worktree, evidence)
+        if not resumed or previous.get("plan") != instructions:
+            prompt += "\nPlan: " + instructions
+    else:
+        store.ensure_agent_budget(request.task_id, [request.agent])
+    authors, call = run_developer(
+        request.agent, prompt, os.path.normpath(os.path.join(lot.worktree, lot.relative_path)), request.profile,
+        request.task_id, previous, request.phase, request.request_id, request.cancel_event,
+        scope=lot.config.get("paths"), request_hash=request_hash, context_hash=context_hash)
+    if (call["code"], call["output"]) == (130, process.CANCELLED):
+        # Nothing ran: no usage, no contributor and no failed attempt to remember.
+        store.progress(request.task_id, phase="failed", exit_code=130, authors=authors)
+        return False
+    lot.call, lot.tree = call, lot.snapshot(request)
+    if lot.tree == lot.start_tree:
+        store.progress(request.task_id, authors=authors)
+    return True
+
+
+def judge_call(request, lot):
+    """Save what the call left. Return its state, and a final answer when no check must follow."""
+    call, task_id = lot.call, request.task_id
+    code, output, tree = call["code"], call["output"], lot.tree
+    state = store.progress(task_id, call["attempt_id"], phase="checking", tree=tree, timeout=request.timeout,
+                           exit_code=124 if call["timed_out"] else code,
+                           attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
+    files, paths = workspace.changed_files(lot.worktree, lot.base, tree), lot.config.get("paths")
+    if not code and not files:
+        activity = (state.get("call_details") or {}).get("activity") or {}
+        raise RuntimeError("Empty implementation: {} refused actions. The agent said: {}".format(
+            activity.get("refused") or 0, process.redacted(output[-300:].strip()) or "nothing"))
+    if paths and not all(workspace.in_scope(path, paths) for path in files):
+        raise RuntimeError("Scope changed; replan before running checks")
+    lot.outcome["diff_hash"] = hashlib.sha256((lot.base + ":" + tree).encode("ascii")).hexdigest()
+    issue = provider_refusal(task_id, request.agent, code, output)
+    if issue:
+        if code != 126:
+            record_usage(request, lot)
+        store.progress(task_id, phase="quota_wait", diff_hash=lot.outcome["diff_hash"], provider_issue=issue)
+        return state, (f"Subscription preflight: {issue}. Worktree preserved.", False)
+    if request.develop_only:
+        ready = record_usage(request, lot) and not code and not call["timed_out"]
+        # An interrupted development can continue. A failed one leaves the lot to the usual route.
+        store.progress(task_id, phase="ahead" if ready else "running" if code == 130 else "failed")
+        return state, (output, ready)
+    return state, None
+
+
+def check_lot(request, lot, state):
+    """Run the approved checks on the tree of the call, and save the verdict with everything it depends on."""
+    task_id, call, tree, outcome = request.task_id, lot.call, lot.tree, lot.outcome
+    records, report, proof = [], "", None
+    outcome["acceptance_status"] = "skipped"
+    if call["code"] == 0 and not call["timed_out"]:
+        outcome["acceptance_status"] = "failed"
+        intermediate = request.planner and state.get("index", 0) + 1 < len(lot.config.get("batches", []))
+        records, results, report, proof = run_checks(request.git, task_id, state, lot.policy, lot.start_tree, lot.results,
+                                                     intermediate, request.request_id, request.cancel_event)
+        store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
+        if workspace.clean_head(request.git, request.root, lot.source_branch) != lot.base:
+            raise RuntimeError("Source repository changed during implementation")
+        if workspace.approved_policy(request.root, request.commands)[1] != lot.policy:
+            raise RuntimeError("Policy changed")
+        outcome.update(acceptance=records, acceptance_status="passed" if proof else "failed")
+    valid = record_usage(request, lot) and outcome["acceptance_status"] == "passed"
+    failure = workspace.fingerprint([tree, call["code"], outcome["acceptance_status"], [r["exit_code"] for r in records]])
+    repeats = lot.previous.get("repeats", 0) + 1 if lot.previous.get("failure") == failure else 1
+    store.progress(task_id, phase="validated" if valid else "blocked" if repeats >= 3 else "failed",
+                   failure=failure, repeats=repeats, diff_hash=outcome["diff_hash"],
+                   key=lot.key(request, proof) if valid and not lot.checks else None,
+                   validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
+                                    seconds=r["duration_seconds"]) for r in records],
+                   profile=request.profile, attempt_metrics=None, **(proof if valid else {}))
+    return (report[-1500:] if request.planner else host_report(request, lot, len(records), report)), valid
+
+
+def host_report(request, lot, commands, report):
+    diff = request.git(lot.worktree, "diff", lot.base, "--no-ext-diff", "--binary", "--full-index", "--")
+    if len(diff) > MAX_OUTPUT:
+        diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"
+    return (f"Agent: {request.agent}\nExit code: {lot.call['code']}\nWorktree: {lot.worktree}\nBranch: {lot.branch}\n"
+            f"Base commit: {lot.base}\nTree: {lot.tree}\nTask ID: {request.task_id}\nDiff:\n{diff}\n"
+            f"Acceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
+            f"{report}\nAgent response:\n{lot.call['output']}")
+
+
+def implement_locked(request):
+    """Develop then check one lot in its worktree. The caller holds the developer lock."""
+    lot = open_lot(request)
+    previous = lot.previous
+    try:
+        if previous:
+            lot.start_tree = lot.tree = lot.snapshot(request)
         done = (previous.get("phase") in ("checking", "validated") and previous.get("exit_code") == 0
-                and previous.get("tree") == tree)
-        if validate_only and not done:
+                and previous.get("tree") == lot.tree)
+        if request.validate_only and not done:
             raise RuntimeError("Completed developer tree changed")
         # An expired validation is in phase checking: only new tests can restore it.
-        if not checks and done and previous["phase"] == "validated" and previous.get("key") and previous["key"] == workspace.validation_key(
-                root, worktree, base, tree, policy, task, profile, timeout, **workspace.proof_inputs(worktree, policy)):
-            return "Reused validated tree {} in {}".format(tree, worktree), True
-        if checks:
-            results, graph_key = validation.preflight(
-                worktree, checks, tree, previous.get("graph_key"), request_id, cancel_event)
-            store.progress(task_id, graph_key=graph_key)
-            if not validation.passed(results):
-                raise RuntimeError("Preflight failed: " + json.dumps(results))
-            if workspace.snapshot(run_git, worktree, base, branch) != tree:
-                raise RuntimeError("Preflight changed the checkout")
-        context_hash = previous.get("context_hash")
-        if not validate_only:
-            context = validation.context(worktree, config, located, agent, task)
-            request_hash = workspace.fingerprint([task, agent, profile, context])
+        if not lot.checks and done and previous["phase"] == "validated" and previous.get("key") and (
+                previous["key"] == lot.key(request, workspace.proof_inputs(lot.worktree, lot.policy))):
+            return "Reused validated tree {} in {}".format(lot.tree, lot.worktree), True
+        if lot.checks:
+            preflight(request, lot)
+        if not request.validate_only:
+            context = validation.context(lot.worktree, lot.config, lot.located, request.agent, request.task)
+            request_hash = workspace.fingerprint([request.task, request.agent, request.profile, context])
             done = done and previous.get("request_hash") == request_hash
         if done:
-            metrics = previous.get("attempt_metrics") or {}
-            call = dict(code=0, output="Recovered completed CLI call. Review the saved worktree.", timed_out=False,
-                        usage=metrics.get("usage"), duration=metrics.get("duration", 0.0), attempt_id=previous.get("attempt_id"))
-        else:
-            # A session continues only from what it knows: the same rules, and the tree it left or was writing.
-            resumed = previous.get("session") and context_hash == workspace.fingerprint(context) and (
-                previous["phase"] == "running" or previous.get("tree") == start_tree)
-            if previous and not resumed:
-                previous["session"] = None
-            context_hash = workspace.fingerprint(context)
-            evidence = [(r["name"], r["status"]) for r in results]
-            prompt += ("" if resumed else "\n" + context) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
-            if planner:
-                instructions = planner(worktree, evidence)
-                if not resumed or previous.get("plan") != instructions:
-                    prompt += "\nPlan: " + instructions
-            else:
-                store.ensure_agent_budget(task_id, [agent])
-            authors, call = run_developer(agent, prompt, os.path.normpath(os.path.join(worktree, relative_path)), profile,
-                                          task_id, previous, phase, request_id, cancel_event,
-                                          scope=config.get("paths"), request_hash=request_hash, context_hash=context_hash)
-            if (call["code"], call["output"]) == (130, process.CANCELLED):
-                # Nothing ran: no usage, no contributor and no failed attempt to remember.
-                store.progress(task_id, phase="failed", exit_code=130, authors=authors)
-                return process.CANCELLED + " Worktree: " + worktree, False
-            tree = workspace.snapshot(run_git, worktree, base, branch)
-            if tree == start_tree:
-                store.progress(task_id, authors=authors)
-
-        code, output = call["code"], call["output"]
-        state = store.progress(task_id, call["attempt_id"], phase="checking", tree=tree, context_hash=context_hash, timeout=timeout,
-                         exit_code=124 if call["timed_out"] else code,
-                         attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
-        files = workspace.changed_files(worktree, base, tree)
-        if not code and not files:
-            activity = (state.get("call_details") or {}).get("activity") or {}
-            raise RuntimeError("Empty implementation: {} refused actions. The agent said: {}".format(
-                activity.get("refused") or 0, process.redacted(output[-300:].strip()) or "nothing"))
-        if config.get("paths") and not all(workspace.in_scope(path, config["paths"]) for path in files):
-            raise RuntimeError("Scope changed; replan before running checks")
-        outcome["diff_hash"] = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()
-        issue = provider_refusal(task_id, agent, code, output)
-        if issue:
-            if code != 126:
-                record_usage()
-            store.progress(task_id, phase="quota_wait", diff_hash=outcome["diff_hash"], provider_issue=issue)
-            return f"Subscription preflight: {issue}. Worktree preserved.", False
-        if develop_only:
-            ready = record_usage() and not code and not call["timed_out"]
-            # An interrupted development can continue. A failed one leaves the lot to the usual route.
-            store.progress(task_id, phase="ahead" if ready else "running" if code == 130 else "failed")
-            return output, ready
-        records, report, proof = [], "", None
-        outcome["acceptance_status"] = "skipped"
-        if code == 0 and not call["timed_out"]:
-            outcome["acceptance_status"] = "failed"
-            records, results, report, proof = run_checks(
-                run_git, task_id, state, policy, start_tree, results,
-                planner and index + 1 < len(config.get("batches", [])), request_id, cancel_event)
-            store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
-            if workspace.clean_head(run_git, root, source_branch) != base:
-                raise RuntimeError("Source repository changed during implementation")
-            if workspace.approved_policy(root, commands)[1] != policy:
-                raise RuntimeError("Policy changed")
-            outcome.update(acceptance=records, acceptance_status="passed" if proof else "failed")
-        status = outcome["acceptance_status"]
-        valid = record_usage() and status == "passed"
-        failure = workspace.fingerprint([tree, code, status, [r["exit_code"] for r in records]])
-        repeats = previous.get("repeats", 0) + 1 if previous.get("failure") == failure else 1
-        store.progress(task_id, phase="validated" if valid else "blocked" if repeats >= 3 else "failed",
-                 failure=failure, repeats=repeats, diff_hash=outcome["diff_hash"],
-                 key=workspace.validation_key(root, worktree, base, tree, policy, task, profile, timeout, **proof)
-                 if valid and not checks else None,
-                 validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
-                                  seconds=r["duration_seconds"]) for r in records],
-                 profile=profile, attempt_metrics=None, **(proof if valid else {}))
-        if planner:
-            return report[-1500:], valid
-        diff = run_git(worktree, "diff", base, "--no-ext-diff", "--binary", "--full-index", "--")
-        if len(diff) > MAX_OUTPUT:
-            diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"
-        return (f"Agent: {agent}\nExit code: {code}\nWorktree: {worktree}\nBranch: {branch}\n"
-                f"Base commit: {base}\nTree: {tree}\nTask ID: {task_id}\nDiff:\n{diff}\n"
-                f"Acceptance: {status} ({len(records)} commands)\n"
-                f"{report}\nAgent response:\n{output}"), valid
+            saved = previous.get("attempt_metrics") or {}
+            lot.call = dict(code=0, output="Recovered completed CLI call. Review the saved worktree.", timed_out=False,
+                            usage=saved.get("usage"), duration=saved.get("duration", 0.0),
+                            attempt_id=previous.get("attempt_id"))
+        elif not develop(request, lot, context, request_hash):
+            return process.CANCELLED + " Worktree: " + lot.worktree, False
+        state, answer = judge_call(request, lot)
+        return answer or check_lot(request, lot, state)
     except Exception as exc:
+        call = lot.call
         if call:
-            record_usage()
-            store.progress(task_id, call["attempt_id"], phase="failed", validation_error=True, error=str(exc)[:500])
-        elif planner:
+            record_usage(request, lot)
+            store.progress(request.task_id, call["attempt_id"], phase="failed", validation_error=True, error=str(exc)[:500])
+        elif request.planner:
             raise
         # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
-                "Agent response:\n{}".format(agent, worktree, branch, base, exc, call["output"] if call else "(agent did not start)"), False)
+                "Agent response:\n{}".format(request.agent, lot.worktree, lot.branch, lot.base, exc,
+                                             call["output"] if call else "(agent did not start)"), False)

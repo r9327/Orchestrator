@@ -35,10 +35,10 @@ def ahead(root, task, request, index, state):
 
     def develop():
         try:
-            engine.implement_locked(
-                process.git, root, state["agent"], request, root, settings.work_profile(policy), lot, task, None, cancel,
-                settings.validate_acceptance(policy["commands"]), state["timeout"], lambda *_: INLINE_PLAN,
-                phase="implement", scope=policy["batch_paths"][index], develop_only=True)
+            engine.implement_locked(engine.Request(
+                root, state["agent"], request, root, lot, task, settings.validate_acceptance(policy["commands"]),
+                state["timeout"], settings.work_profile(policy), cancel_event=cancel, planner=lambda *_: INLINE_PLAN,
+                phase="implement", scope=policy["batch_paths"][index], develop_only=True))
         except Exception as exc:  # The review goes on. This lot is then developed in its turn.
             store.progress(lot, phase="failed", error=process.redacted(str(exc)))
 
