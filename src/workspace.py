@@ -360,6 +360,9 @@ def interpreter(argv):
         for arg in rest:
             if not arg.startswith("-") or arg == "-":
                 break
+            if arg.startswith("-V:"):  # The Python that the launcher of Windows must run, not "print the version".
+                options.append(arg)
+                continue
             # Letters can share one dash, and the last one can hold its value: "-Im unittest", "-munittest", "-Xutf8".
             letters, last, value = re.match(r"-([^-mcXW]*)([mcXW]?)(.*)", arg, re.DOTALL).groups()
             if re.search("[Vh?]", letters) or arg.startswith(("--version", "--help")):

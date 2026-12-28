@@ -57,9 +57,9 @@ Chaque fichier de `git ls-files` appartient à une ligne. « Lu » : contenu lu 
 
 | Fichier | Rôle et consommateurs | Constat | Action et preuve | État |
 |---|---|---|---|---|
-| `workspace.py` | Verrou, lecture du dossier, capture, intégration ; tous les flux | Trois défauts P0. `observe` contournable par une marque Git, imports du dépôt principal | Une seule lecture qui refuse, index reconstruit à la capture, `lost_modules`, sonde d'import qui refuse sans réponse ; `test_lock`, `test_boundaries` | PARTIAL : `interpreter` corrigé après le contre-audit |
-| `controller.py` | Lots, revue, livraison ; `cli` | `deliver` portait commit, push et CI. Deux lectures directes de `git status`. Contrôle de la PR jamais testé | `commit_lot`, `push`, `remote_head`, `await_ci`, `audit_evidence`, `paid_answer` ; `test_publication`, `test_pipeline` | PARTIAL : reprise d'un verdict corrigée après le contre-audit |
-| `engine.py` | Appel d'un fournisseur, contrôles ; `controller`, `agent_orchestrator` | `execute` mélangeait réservation et processus. Une réponse payée était perdue si l'arrêt venait pendant la lecture du quota | `run_cli` extrait, réponse sauvée avant cette lecture, `developed` ; `test_pipeline`, `test_stops` | PARTIAL : `developed` corrigé après le contre-audit |
+| `workspace.py` | Verrou, lecture du dossier, capture, intégration ; tous les flux | Trois défauts P0. `observe` contournable par une marque Git, imports du dépôt principal | Une seule lecture qui refuse, index reconstruit à la capture, `lost_modules`, sonde d'import qui refuse sans réponse ; `test_lock`, `test_boundaries` | PARTIAL : `py -V:version` corrigé après la dernière relecture |
+| `controller.py` | Lots, revue, livraison ; `cli` | `deliver` portait commit, push et CI. Deux lectures directes de `git status`. Contrôle de la PR jamais testé | `commit_lot`, `push`, `remote_head`, `await_ci`, `audit_evidence`, `paid_answer` ; `test_publication`, `test_pipeline` | DONE |
+| `engine.py` | Appel d'un fournisseur, contrôles ; `controller`, `agent_orchestrator` | `execute` mélangeait réservation et processus. Une réponse payée était perdue si l'arrêt venait pendant la lecture du quota | `run_cli` extrait, réponse sauvée avant cette lecture, `developed` ; `test_pipeline`, `test_stops` | DONE |
 | `routing.py` | Rôles et quotas ; `controller`, `engine`, `cli` | Tuple anonyme à quatre champs, valeur de retour inutilisée | `Signal` nommé ; `test_routing`, `test_signals17` | DONE |
 | `validation.py` | Contrôles, reçu, règles ; `controller`, `engine` | Dense mais une règle par fonction, aucune duplication trouvée | Aucune modification : un découpage déplacerait la complexité | DONE |
 | `process.py` | Processus et Git ; tous | Lire un dossier pouvait écrire l'index ou interroger un moniteur | Options Git fixées à un seul endroit ; `test_lock` | DONE |
@@ -133,9 +133,9 @@ Mesuré sur `8ce1982`. #17 n'accélère pas #16 : 1 à 5 % de plus par lot et 47
 
 | Volume | #15 | #16 | #17 |
 |---|---|---|---|
-| Lignes de `src` | 4 946 | 5 784 | 5 924 |
+| Lignes de `src` | 4 946 | 5 784 | 5 927 |
 | Fonctions | 286 | 342 | 360 |
-| Décisions | 1 744 | 1 979 | 2 016 |
+| Décisions | 1 744 | 1 979 | 2 017 |
 | Lignes de `scripts` | 981 | 1 034 | 1 032 |
 | Tests | - | 488 | 506 |
 
@@ -143,26 +143,28 @@ Les lignes ajoutées portent le refus des marques Git, la recherche des modules 
 
 ## Audit indépendant de Codex
 
-Codex CLI, abonnement, lecture seule, modèle `gpt-6.2-sol`, effort medium. Deux appels, sans autre relance.
+Codex CLI, abonnement, lecture seule, modèle `gpt-6.2-sol`, effort medium. Trois appels, le dernier autorisé à part.
 
 | Commit | Portée | Verdict | Tokens entrée / cache / sortie |
 |---|---|---|---|
 | `8c33733` | Diff de `src` et `scripts` depuis `1039167`, donc aussi `39f7e27` jamais relu | FAIL : 3 importants, 3 mineurs, 1 simplification | 383 148 / 320 926 / 5 485 |
 | `c43996c` | Corrections seulement | FAIL : 1 point resté ouvert, 2 nouveaux défauts importants | 282 469 / 241 041 / 3 170 |
+| `1582d3d` | Les trois corrections de `8ce1982` | FAIL : les trois sont fermées, 1 nouveau défaut important | 152 927 / 135 292 / 1 812 |
 
 | Constat | Suite | Test |
 |---|---|---|
 | Module unique redirigé par setuptools. Voisins trouvés en corrigeant : `NAMESPACES`, mode strict | Fermé par Codex | `test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used` |
 | Sonde d'import muette ou expirée acceptée | Fermé par Codex | `test_a_python_that_does_not_say_what_it_imports_proves_nothing` |
-| Réponse payée perdue par un arrêt | Corrigé, puis complété : le verdict servait seulement avec du quota | `test_a_stop_while_the_quota_is_read_loses_no_answer`, `test_a_paid_verdict_is_used_even_when_it_took_the_last_quota` |
+| Réponse payée perdue par un arrêt | Corrigé, complété pour un verdict payé avec le dernier quota, puis fermé par Codex | `test_a_stop_while_the_quota_is_read_loses_no_answer`, `test_a_paid_verdict_is_used_even_when_it_took_the_last_quota` |
 | Édition locale pendant l'attente de la CI | Contesté, accepté par Codex : la CI juge le commit poussé | - |
 | Liste des fichiers ignorés coupée sans le dire | Fermé par Codex | `test_a_cut_list_says_how_many_files_are_missing` |
 | Type d'erreur changé | Fermé par Codex | `test_confirmation_command` |
 | Comparaison d'un chemin avec lui-même | Fermé par Codex | `test_lock` |
-| Contre-audit : écrivain interrompu pris pour terminé, introduit par la correction précédente | Corrigé, non relu | `test_an_interrupted_writer_is_not_taken_for_a_finished_one` |
-| Contre-audit : `python -mmodule` refusé | Corrigé, non relu | `test_the_options_of_python_end_where_its_program_starts` |
+| Contre-audit : écrivain interrompu pris pour terminé, introduit par la correction précédente | Fermé par Codex | `test_an_interrupted_writer_is_not_taken_for_a_finished_one` |
+| Contre-audit : `python -mmodule` refusé | Fermé par Codex | `test_the_options_of_python_end_where_its_program_starts` |
+| Dernière relecture : `py -V:3.12` pris pour un affichage de version, donc import non vérifié. Introduit par la correction précédente | Corrigé, non relu | Même test, cas du lanceur Windows |
 
-Chaque test a été vu en échec avant sa correction, sauf la contestation. Les trois dernières corrections, dans `8ce1982`, n'ont pas été relues par Codex : aucun verdict indépendant PASS n'existe.
+Chaque test a été vu en échec avant sa correction, sauf la contestation. La dernière correction, trois lignes de `workspace.interpreter`, n'a pas été relue par Codex : aucun verdict indépendant PASS n'existe.
 
 ## Notes par axe
 
@@ -171,9 +173,9 @@ Notes de l'auteur du code, pas de l'auditeur. Critère de 10 : aucun défaut con
 | Axe | Note | Raison |
 |---|---|---|
 | Architecture | 8 | Aucun cycle, un propriétaire par décision. `controller.py` reste le plus gros module |
-| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 140 lignes de `src` de plus que #16 |
+| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 143 lignes de `src` de plus que #16 |
 | Maintenabilité | 8 | Fonctions découpées par responsabilité. Docstrings en trois langues |
-| Fiabilité | 7 | P0 corrigé et arrêts simulés après chaque réponse. Un défaut a encore été introduit entre deux audits |
+| Fiabilité | 7 | P0 corrigé et arrêts simulés après chaque réponse. Deux corrections ont chacune introduit un défaut, trouvé par la relecture suivante |
 | Sécurité et isolation | 8 | Marques Git et imports étrangers refusés. Un worktree n'est pas un bac à sable, limites documentées |
 | Performances | 7 | Plus rapide que #15, un peu plus lent que #16. Ubuntu non mesuré |
 | Sobriété IA | 6 | Même contexte que #16, aucune réponse payée rachetée. Tokens réels non mesurés |
@@ -185,13 +187,13 @@ Notes de l'auteur du code, pas de l'auditeur. Critère de 10 : aucun défaut con
 
 | Porte | État | Preuve / reste |
 |---|---|---|
-| P0 arbre, preuve et import exact | PARTIAL | Trois défauts corrigés et testés, constats P0 fermés par Codex. La lecture des options de Python, corrigée ensuite, n'a pas été relue |
+| P0 arbre, preuve et import exact | PARTIAL | Trois défauts corrigés et testés, constats P0 fermés par Codex. Le cas `py -V:version`, corrigé ensuite, n'a pas été relu |
 | P0 autres invariants #16 | DONE | Décisions ci-dessus, tests de #16 conservés |
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
 | P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées. Le volume de `src` dépasse encore #15 et #16 |
 | P2 métriques | PARTIAL | Windows mesuré. Ubuntu, SQLite, latence par étape et tokens réels non mesurés |
 | P3 tests locaux | DONE | 506 tests, 6 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
-| P3 audit indépendant | FAIL | Un audit et un contre-audit, sans verdict PASS. Dernières corrections non relues |
+| P3 audit indépendant | FAIL | Trois relectures, sans verdict PASS. Dernière correction non relue |
 | P3 CI Ubuntu et Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
 | P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
 

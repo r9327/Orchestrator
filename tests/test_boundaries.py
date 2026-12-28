@@ -520,6 +520,10 @@ class CheckedTree(unittest.TestCase):
                 self.assertEqual(workspace.interpreter([sys.executable, *options.split()]), (sys.executable, *kept.split()))
         for options in (["--version"], ["-VV"], ["-B", "-V"], ["--help-all"]):
             self.assertIsNone(workspace.interpreter([sys.executable, *options]), "Such a command imports nothing")
+        for program, choice in (("py", "-V:3.12"), ("pyw", "-V:Astral/cpython3.12"), ("py", "-3.12-64")):
+            with self.subTest(choice):  # The launcher of Windows takes the version to run from it, and prints nothing.
+                self.assertEqual(workspace.interpreter([program, choice, "-I", "-m", "unittest"]), (program, choice, "-I"))
+                self.assertIsNone(workspace.interpreter([program, choice, "-V"]))
 
     def test_a_python_that_does_not_say_what_it_imports_proves_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
