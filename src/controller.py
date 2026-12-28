@@ -6,8 +6,7 @@ import re
 import time
 from urllib.parse import quote
 
-from . import agent_orchestrator as bridge
-from . import capabilities, metrics, routing, validation
+from . import capabilities, engine, metrics, process, routing, settings, store, validation, workspace
 
 
 class Blocked(RuntimeError):
@@ -28,9 +27,9 @@ class AuditRefused(Blocked):
 
 
 def research(agent, prompt, cwd, task, phase="plan"):
-    profile = bridge.work_profile(bridge.trusted_policy())
+    profile = settings.work_profile(settings.trusted_policy())
     try:
-        code, text, expired, _, _ = bridge.execute(agent, prompt, "research", cwd, bridge.CONSULT_TIMEOUT, profile,
+        code, text, expired, _, _ = engine.execute(agent, prompt, "research", cwd, engine.CONSULT_TIMEOUT, profile,
                                                     task_id=task, reserve=True, phase=phase)
     except ValueError as exc:
         raise Blocked(str(exc)) from exc
@@ -77,9 +76,9 @@ def audit_phase(policy, state=None, objective=""):
         return "critical_audit"
     if (not state or not policy.get("light_audit") or policy.get("complex") or policy.get("publish") is not None
             or len(policy.get("batches", [""])) > 1 or state.get("corrected") or state.get("audit_refused")
-            or "light_audit" not in bridge.PROFILES[bridge.work_profile(policy)].get("phases", {})):
+            or "light_audit" not in settings.PROFILES[settings.work_profile(policy)].get("phases", {})):
         return "audit"
-    changes = [line.split("\t") for line in bridge.git(
+    changes = [line.split("\t") for line in process.git(
         state["worktree"], "diff", "--no-renames", "--numstat", state["base"], "--").splitlines()]
     small = 0 < len(changes) <= validation.SHORT_PLAN_FILES and all(added != "-" for added, *_ in changes) and sum(
         int(added) + int(removed) for added, removed, _ in changes) <= LIGHT_AUDIT_LINES
@@ -95,43 +94,43 @@ def call_needs(policy, located=()):
 def check_budget(task, policy, located=()):
     """Refuse before the first call a profile that cannot finish."""
     minimum, advised = call_needs(policy, located)
-    if bridge.MAX_SESSION_AGENT_CALLS < minimum and not bridge.progress(task).get("workflow"):
+    if settings.MAX_SESSION_AGENT_CALLS < minimum and not store.progress(task).get("workflow"):
         raise Blocked("This profile needs %d agent calls, or %d with one correction, but the limit is %d. "
                       "Set \"max_task_calls\": %d in %s. No agents were started." % (
-                          minimum, advised, bridge.MAX_SESSION_AGENT_CALLS, advised, bridge.CONFIG_PATH))
+                          minimum, advised, settings.MAX_SESSION_AGENT_CALLS, advised, settings.CONFIG_PATH))
 
 
 def hold_budget(task, policy, agents):
     """Check the next calls and the minimum of the remaining batches before any is spent."""
-    remaining = len(policy.get("batches", [""])) - bridge.progress(task).get("index", 0) - 1
+    remaining = len(policy.get("batches", [""])) - store.progress(task).get("index", 0) - 1
     try:
-        bridge.ensure_agent_budget(task, agents + [agents[-1]] * (3 * remaining))
+        store.ensure_agent_budget(task, agents + [agents[-1]] * (3 * remaining))
     except ValueError as exc:
         raise Blocked(str(exc)) from exc
 
 
 def capability_reason(lacking):
-    return bridge.CAPABILITY_REFUSAL + "; ".join(
+    return engine.CAPABILITY_REFUSAL + "; ".join(
         agent + " " + ", ".join(keys) for agent, keys in lacking.items())
 
 
 def plan(task, roles, objective):
     def prepare(cwd, evidence):
-        state = bridge.progress(task)
-        policy = bridge.trusted_policy()
+        state = store.progress(task)
+        policy = settings.trusted_policy()
         manifest = policy.get("capabilities") and capabilities.manifest(cwd, [roles["lead"], roles["worker"]], policy)
         next_calls = [roles["worker"], roles["lead"]]
         if short_plan(policy, state.get("located") or ()) and roles["mode"] == "pair":
             hold_budget(task, policy, next_calls)
             result = "Before editing, plan briefly against the criteria."
-            bridge.progress(task, plan_key=None, plan=result, planning="inline")
+            store.progress(task, plan_key=None, plan=result, planning="inline")
             return result
         prompt = "\n".join([
             "Plan read-only. Short plan only, 2500 characters at most. No secrets or delegation.", objective,
             validation.context(cwd, os.environ["ORCHESTRATOR_POLICY"], state.get("located") or (), roles["lead"], objective),
             *(["Local capabilities: " + json.dumps(manifest, sort_keys=True)] if manifest else []),
             *(["Check data: " + json.dumps(evidence)] if evidence else [])])
-        key = bridge.fingerprint([prompt, state["identity"]])
+        key = workspace.fingerprint([prompt, state["identity"]])
         cached = state.get("plan_key") == key
         hold_budget(task, policy, next_calls + [roles["lead"]] * (not cached))
         if cached:
@@ -139,21 +138,9 @@ def plan(task, roles, objective):
         result = research(roles["lead"], prompt, cwd, task)
         if not result or len(result) > 4000:
             raise Blocked("Invalid plan")
-        bridge.progress(task, plan_key=key, plan=result, planning="separate")
+        store.progress(task, plan_key=key, plan=result, planning="separate")
         return result
     return prepare
-
-
-AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplication",
-               "complexity", "performance")
-
-
-def contributors(state):
-    """Providers whose work is in the lot. Unknown provenance counts as all of them."""
-    if "agent" not in state:
-        return []
-    authors = state.get("authors")
-    return list(routing.AGENTS) if authors is None else authors
 
 
 def audit_references(state):
@@ -165,11 +152,11 @@ def audit_references(state):
 
     def names(files):
         return {*files, *(PurePosixPath(path).name for path in files)}
-    changed = names(bridge.changed_files(cwd, state["base"], state["tree"]))
+    changed = names(workspace.changed_files(cwd, state["base"], state["tree"]))
     # A check made before the work says nothing about the audited tree.
-    before = early_checks(bridge.trusted_policy())
+    before = early_checks(settings.trusted_policy())
     checks = {item["name"] for item in state.get("checks", []) if item["status"] == "PASS"} - before
-    return changed | names(bridge.git(cwd, "ls-files", "-z").split("\0")[:-1]) | checks, changed
+    return changed | names(process.git(cwd, "ls-files", "-z").split("\0")[:-1]) | checks, changed
 
 
 def early_checks(policy):
@@ -222,71 +209,39 @@ def read_audit(text, tree, references, changed):
     if bool(issues) != (status == "FAIL"):
         raise ValueError(status + (" with findings" if issues else " without findings"))
     evidence = answer.get("evidence")
-    if not isinstance(evidence, dict) or set(evidence) != set(AUDIT_AREAS):
+    if not isinstance(evidence, dict) or set(evidence) != set(validation.AUDIT_AREAS):
         raise ValueError("evidence does not cover exactly the seven areas")
     evidence = {area: flat(value)[:800] for area, value in evidence.items()}
-    if not valid_observations(evidence):
+    if not validation.valid_observations(evidence):
         raise ValueError("evidence is repeated or too short")
-    generic = [area for area in AUDIT_AREAS if evidence[area].upper().startswith("NOT_RUN")
+    generic = [area for area in validation.AUDIT_AREAS if evidence[area].upper().startswith("NOT_RUN")
                or not cites(evidence[area], references)]
     # A refusal only needs actionable findings. An approval needs every area.
-    if len(generic) > (0 if status == "PASS" else len(AUDIT_AREAS) // 2):
+    if len(generic) > (0 if status == "PASS" else len(validation.AUDIT_AREAS) // 2):
         raise ValueError("only %d of 7 areas name a file or a passed check; not demonstrated: %s" % (
-            len(AUDIT_AREAS) - len(generic), ", ".join(generic)))
+            len(validation.AUDIT_AREAS) - len(generic), ", ".join(generic)))
     if status == "PASS" and not any(cites(value, changed) for value in evidence.values()):
         raise ValueError("no area names a changed file")
     return status, issues, evidence
 
 
-def valid_observations(observations):
-    if not isinstance(observations, dict) or set(observations) != set(AUDIT_AREAS):
-        return False
-    facts = {v.strip() for v in observations.values() if isinstance(v, str)}
-    return len(facts) == len(AUDIT_AREAS) and all(12 <= len(f) <= 800 for f in facts)
-
-
-def audit_passed(state, policy=None):
-    receipt = state.get("audit") or {}
-    return ((not needs_independence(state, policy) or receipt.get("reviewer") not in contributors(state))
-            and valid_observations(receipt.get("evidence")) and state.get("tree")
-            and receipt.get("tree") == state["tree"]
-            and receipt.get("proof") == receipt_proof(state, receipt)
-            and receipt.get("status") == "PASS" and bool(receipt.get("reviewer")))
-
-
-def needs_independence(state, policy=None):
-    """A lot planned by its own author, or an independent profile, needs an outside reviewer."""
-    return bool((policy or {}).get("independent")) or state.get("planning") == "inline"
-
-
-def receipt_proof(state, receipt):
-    """Bind the verdict to the reviewer that was really called and to what it reported."""
-    return bridge.fingerprint([audit_key(state), {k: v for k, v in receipt.items() if k != "proof"}])
-
-
 def expire_validation(task, state):
     """Run the tests again without any provider call. A passed audit is set aside, not lost."""
-    kept = dict(audit=state["audit"], checks=check_statuses(state)) if audit_passed(state) else None
-    bridge.progress(task, phase="checking", audit=None, audit_kept=kept)
+    kept = dict(audit=state["audit"], checks=check_statuses(state)) if validation.audit_passed(state) else None
+    store.progress(task, phase="checking", audit=None, audit_kept=kept)
 
 
 def renew_audit(task):
     """An audit still holds when the same tree passes the same checks again."""
-    state = bridge.progress(task)
+    state = store.progress(task)
     kept = state.get("audit_kept")
     if kept and kept["audit"]["tree"] == state["tree"] and kept["checks"] == check_statuses(state):
-        bridge.progress(task, audit=dict(kept["audit"], proof=receipt_proof(state, kept["audit"])),
+        store.progress(task, audit=dict(kept["audit"], proof=validation.receipt_proof(state, kept["audit"])),
                         audit_kept=None)
 
 
 def check_statuses(state):
     return [[check["name"], check["status"]] for check in state.get("checks", [])]
-
-
-def audit_key(state):
-    return bridge.fingerprint([
-        state["workflow"], state["base"], state["tree"], state.get("index", 0), state["environment"],
-        state["validation"], state.get("checks", []), state.get("authors"), state.get("ecc"), state.get("ecc_review")])
 
 
 def change_evidence(cwd, base, tree, files, policy, reviewer, graph=False):
@@ -297,7 +252,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, graph=False):
     texts = validation.sources(cwd, related, rules)
     whole = sum(os.path.getsize(path) for path in (os.path.join(cwd, name) for name in files)
                 if os.path.isfile(path)) <= MAX_AUDIT_DIFF
-    diff = bridge.git(cwd, "diff", "--no-ext-diff", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
+    diff = process.git(cwd, "diff", "--no-ext-diff", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
     # A binary file or a new mode has no hunk: its content is not in the diff.
     whole = whole and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
@@ -332,37 +287,37 @@ def audit_prompt(evidence):
             "demonstrated; for one you could not check, write NOT_RUN and why. "
             + ("refused_answer is an earlier audit of this tree: keep what it proves, inspect only what its "
                "reason says is missing and return the complete object. " if "refused_answer" in evidence else "") + "Exact shape: "
-            + json.dumps(dict(tree=evidence["tree"], status="PASS or FAIL", findings="", evidence=dict.fromkeys(AUDIT_AREAS, "")))
+            + json.dumps(dict(tree=evidence["tree"], status="PASS or FAIL", findings="", evidence=dict.fromkeys(validation.AUDIT_AREAS, "")))
             + "\n" + json.dumps(evidence, separators=(",", ":"), ensure_ascii=False))
 
 
 def review(task, roles, objective):
-    root = bridge.progress(task)["root"]
-    with bridge.developer_lock(root):
-        state = bridge.progress(task)
+    root = store.progress(task)["root"]
+    with workspace.developer_lock(root):
+        state = store.progress(task)
         cwd, tree = state["worktree"], state["tree"]
         if state["phase"] != "validated" or not state.get("validation"):
             raise Blocked("Missing validation evidence")
         raw_policy = os.environ["ORCHESTRATOR_POLICY"]
         policy = json.loads(raw_policy)
-        if bridge.clean_head(bridge.git, root, policy["branch"]) != state["base"]:
+        if workspace.clean_head(process.git, root, policy["branch"]) != state["base"]:
             raise Blocked("Source branch changed since validation")
-        if bridge.snapshot(bridge.git, cwd, state["base"], state["branch"]) != tree:
+        if workspace.snapshot(process.git, cwd, state["base"], state["branch"]) != tree:
             raise Blocked("Changed checkout")
-        bridge.require_proof(state, raw_policy, checked=True)
-        if audit_passed(state):
+        workspace.require_proof(state, raw_policy, checked=True)
+        if validation.audit_passed(state):
             return ""
         reviewer = roles["reviewer"]
-        independent = reviewer not in contributors(state)
-        if not independent and needs_independence(state, policy):
+        independent = reviewer not in validation.contributors(state)
+        if not independent and validation.needs_independence(state, policy):
             raise Blocked("Independent review required; progress preserved")
-        files = bridge.changed_files(cwd, state["base"], tree)
+        files = workspace.changed_files(cwd, state["base"], tree)
         if not files:
             raise Blocked("Empty change")
         early = early_checks(policy)
         # The receipt keeps program names only: a reviewer needs the approved command to judge its result.
         evidence = dict(tree=tree, criteria=objective, tests=[
-            dict(argv=command, exit_code=result["exit_code"], version=bridge.tool_version(command[0], cwd))
+            dict(argv=command, exit_code=result["exit_code"], version=workspace.tool_version(command[0], cwd))
             for result, command in zip(state["validation"], policy["commands"], strict=True)])
         for name, found in (
                 ("acceptance_criteria", validation.other_criteria(policy, objective)),
@@ -375,7 +330,7 @@ def review(task, roles, objective):
         receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
         if checklist:
             evidence["advisory"] = checklist
-            receipt["advisory_hash"] = bridge.fingerprint(checklist)
+            receipt["advisory_hash"] = workspace.fingerprint(checklist)
         state["ecc_review"] = receipt
         refused = state.get("audit_refused") or {}
         repair = refused.get("tree") == tree
@@ -384,14 +339,14 @@ def review(task, roles, objective):
         # Also keeps this lot uncommitted when the following ones could not be finished.
         hold_budget(task, policy, [reviewer])
         result = research(reviewer, audit_prompt(evidence), cwd, task, roles["phases"]["research"])
-        if bridge.snapshot(bridge.git, cwd, state["base"], state["branch"]) != tree:
+        if workspace.snapshot(process.git, cwd, state["base"], state["branch"]) != tree:
             raise Blocked("Audit modified checkout")
         try:
             status, issues, observations = read_audit(result, tree, *audit_references(state))
         except ValueError as exc:
             # Keep the refused answer: the provider call is spent and may not be saved elsewhere.
             tries = refused["tries"] + 1 if repair else 1
-            bridge.progress(task, audit_refused=dict(tree=tree, tries=tries, reason=str(exc), answer=result[-12000:]))
+            store.progress(task, audit_refused=dict(tree=tree, tries=tries, reason=str(exc), answer=result[-12000:]))
             message = "Incomplete or inconsistent technical audit: " + str(exc)
             if tries % 2 == 0:  # One repair for each run.
                 raise Blocked(message) from None
@@ -405,8 +360,8 @@ def review(task, roles, objective):
         outcome = dict(phase="failed", feedback="Technical audit failed", findings=issues[:4000]) if issues else dict(
             findings=None)
         audit = dict(tree=tree, status=status, reviewer=reviewer, independent=independent, evidence=observations)
-        audit["proof"] = receipt_proof(state, audit)
-        bridge.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, review=verdict, **outcome)
+        audit["proof"] = validation.receipt_proof(state, audit)
+        store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, review=verdict, **outcome)
         return issues
 
 
@@ -428,7 +383,7 @@ def ci_verdict(pr, sha, branch, base, required):
 
 def pull_request(root, branch, publish):
     def gh(*args):
-        code, out, _ = bridge.run_local(["gh", *args], root, 30, None, None, separate=True)
+        code, out, _ = process.run_local(["gh", *args], root, 30, None, None, separate=True)
         if code:
             raise Blocked("GitHub access failed; check network and permissions")
         return json.loads(out)
@@ -459,46 +414,46 @@ def pull_request(root, branch, publish):
 def recheck(root, task, policy):
     """Prove again an interrupted integration that is not committed yet. No provider call."""
     raw = os.environ["ORCHESTRATOR_POLICY"]
-    with bridge.developer_lock(root):
-        state = bridge.progress(task)
-        if (bridge.git(root, "rev-parse", "HEAD").strip() != state["base"]
+    with workspace.developer_lock(root):
+        state = store.progress(task)
+        if (process.git(root, "rev-parse", "HEAD").strip() != state["base"]
                 or not policy.get("commit") and state.get("delivery") == "STAGED"):
             return
         try:
-            return bridge.require_proof(state, raw)
-        except bridge.StaleProof:
+            return workspace.require_proof(state, raw)
+        except workspace.StaleProof:
             pass
         early = validation.run(state["worktree"], validation.freeze(raw), [], "before")
-        _, _, report, proof = bridge.run_checks(bridge.git, task, state, raw, state["tree"], early,
+        _, _, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early,
                                                 state.get("index", 0) + 1 < len(policy.get("batches", [])))
         if not proof:
             raise Blocked("The approved checks no longer pass. Nothing was committed: " + report[-500:])
         # The tree is the audited one, so only the inputs of its tests are renewed.
         audit = dict(state["audit"])
-        audit["proof"] = receipt_proof(dict(state, **proof), audit)
-        bridge.progress(task, audit=audit, **proof)
+        audit["proof"] = validation.receipt_proof(dict(state, **proof), audit)
+        store.progress(task, audit=audit, **proof)
 
 
 @metrics.span("delivery")
 def deliver(root, task, policy, checked):
-    state = bridge.progress(task)
-    if not audit_passed(state, policy):
+    state = store.progress(task)
+    if not validation.audit_passed(state, policy):
         raise Blocked("Missing approval")
     if state["phase"] in ("integrated", "integrating") and not checked:
         recheck(root, task, policy)
-        state = bridge.progress(task)
+        state = store.progress(task)
     if state["phase"] != "integrated":
-        state = bridge.finish_task(root, task, "integrate", checked)
+        state = engine.finish_task(root, task, "integrate", checked)
     def git(*args):
-        return bridge.git(root, *args).strip()
+        return process.git(root, *args).strip()
 
-    with bridge.developer_lock(root):
+    with workspace.developer_lock(root):
         branch = policy["branch"]
-        head, tree = bridge.staged_tree(bridge.git, root, branch)
+        head, tree = workspace.staged_tree(process.git, root, branch)
         if tree != state["tree"]:
             raise Blocked("Checkout changed before delivery")
         if not policy.get("commit"):
-            return bridge.progress(task, delivery="STAGED")
+            return store.progress(task, delivery="STAGED")
         if head == state["base"]:
             git("commit", "-m", "Implement validated batch " + task)
         sha, tree, parent = git("rev-parse", "HEAD", "HEAD^{tree}", "HEAD^").split()
@@ -509,9 +464,9 @@ def deliver(root, task, policy, checked):
         if tree != state["tree"] or parent != state["base"] or git("status", "--porcelain"):
             raise Blocked("Unexpected commit")
         if state.get("delivery") != "PUSHED":
-            state = bridge.progress(task, sha=sha, delivery="COMMITTED")
+            state = store.progress(task, sha=sha, delivery="COMMITTED")
         try:
-            bridge.cleanup_locked(root, state)
+            workspace.cleanup_locked(root, state)
         except RuntimeError:
             print("Worktree retained for manual inspection")
         publish = policy.get("publish")
@@ -535,7 +490,7 @@ def deliver(root, task, policy, checked):
             if state.get("delivery") == "PUSHED":
                 raise Blocked("Previously pushed branch moved")
             git("push", "origin", sha + ":" + ref)
-        bridge.progress(task, delivery="PUSHED", pr_number=before["number"])
+        store.progress(task, delivery="PUSHED", pr_number=before["number"])
 
     deadline = time.monotonic() + policy.get("ci_wait_seconds", 165)
     while True:
@@ -548,8 +503,8 @@ def deliver(root, task, policy, checked):
             break
         time.sleep(min(15, remaining))
 
-    with bridge.developer_lock(root):
-        current = bridge.progress(task)
+    with workspace.developer_lock(root):
+        current = store.progress(task)
         if (current.get("sha") != sha or git("rev-parse", "HEAD") != sha
                 or git("symbolic-ref", "--short", "HEAD") != branch):
             raise Blocked("Local branch moved while waiting for CI")
@@ -557,13 +512,13 @@ def deliver(root, task, policy, checked):
             raise Blocked("Remote branch moved")
         failures = [check["name"] for check in pr.get("statusCheckRollup") or []
                     if check.get("conclusion") == "FAILURE" and check.get("name") in publish["checks"]]
-        return bridge.progress(task, delivery="PUSHED", ci=status, failed_checks=failures)
+        return store.progress(task, delivery="PUSHED", ci=status, failed_checks=failures)
 
 
 def wait_for_quota(task, state, retry_at, reason, remaining):
     delay = max(0, retry_at - time.time()) if retry_at is not None else None
     wait = delay is not None and 0 < remaining and delay <= remaining
-    bridge.progress(task, provider_wait=dict(phase=state.get("phase", "preflight"),
+    store.progress(task, provider_wait=dict(phase=state.get("phase", "preflight"),
                     reason=reason, retry_at=retry_at, automatic=wait))
     if not wait:
         pending = routing.unverified("claude")
@@ -576,12 +531,12 @@ def wait_for_quota(task, state, retry_at, reason, remaining):
     try:
         time.sleep(delay)
     finally:
-        bridge.progress(task, quota_wait_seconds=state.get("quota_wait_seconds", 0)
+        store.progress(task, quota_wait_seconds=state.get("quota_wait_seconds", 0)
                         + round(time.monotonic() - started, 3))
 
 
 def review_provider(state, roles, independent):
-    authors, last = contributors(state), state["agent"]
+    authors, last = validation.contributors(state), state["agent"]
     eligible = [agent for agent, reason in roles["availability"].items()
                 if reason == "ready" and (not independent or agent not in authors)]
     # Prefer an outsider, then a provider that did not write the latest version.
@@ -599,30 +554,30 @@ def open_workflow(root, task, objective, located):
     """Bind the task to one request and one policy. The launch checks the approval again at its own boundary."""
     if os.environ.get("ORCHESTRATOR_CHILD"):
         raise Blocked("Nested controller refused")
-    policy = bridge.trusted_policy()
+    policy = settings.trusted_policy()
     if not objective.strip() or not policy.get("paths"):
         raise Blocked("Require objective, candidate paths and full final profile")
-    key = bridge.fingerprint([root, policy, objective])
-    state = bridge.progress(task)
+    key = workspace.fingerprint([root, policy, objective])
+    state = store.progress(task)
     if state.get("workflow", key) != key:
         raise Blocked("Changed objective or policy; replan explicitly")
     # A later commit can move the names, so the first answer stays the one of this task.
-    bridge.progress(task, workflow=key, located=state.get("located", located))
+    store.progress(task, workflow=key, located=state.get("located", located))
     return policy
 
 
 def current_state(task, validated_here):
     """Return the saved state. A validation of an earlier run counts only while its inputs are the same."""
-    state = bridge.progress(task)
+    state = store.progress(task)
     if state.get("phase") in ("blocked", "abandoned"):
         raise Blocked("Task is %s. Worktree preserved: %s. Start a new task to try again" % (
             state["phase"], state.get("worktree")))
     if state.get("phase") == "validated" and not validated_here:
         try:
-            bridge.require_proof(state, os.environ["ORCHESTRATOR_POLICY"])
-        except bridge.StaleProof:
+            workspace.require_proof(state, os.environ["ORCHESTRATOR_POLICY"])
+        except workspace.StaleProof:
             expire_validation(task, state)
-            return bridge.progress(task)
+            return store.progress(task)
     return state
 
 
@@ -637,24 +592,24 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     phase = None if validating else roles["phases"]["implement"]
     mark = {"correction": "corrected", "escalation": "escalated"}.get(phase)
     if mark:
-        bridge.progress(task, **{mark: state["feedback"]})
-    report, ok = bridge.implement(
-        state["agent"] if validating else roles["worker"], prompt, root, bridge.work_profile(policy), task, task,
+        store.progress(task, **{mark: state["feedback"]})
+    report, ok = engine.implement(
+        state["agent"] if validating else roles["worker"], prompt, root, settings.work_profile(policy), task, task,
         acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase)
     if ok:
         if validating:
             renew_audit(task)
         refused = state.get("audit") or {}
-        if state.get("findings") and refused.get("tree") == bridge.progress(task)["tree"]:
+        if state.get("findings") and refused.get("tree") == store.progress(task)["tree"]:
             # The same code would only buy the same refusal. A resume must correct it, not audit it.
-            bridge.progress(task, phase="failed", audit=refused)
+            store.progress(task, phase="failed", audit=refused)
             raise Blocked("The correction changed nothing in the refused code. Worktree preserved. Finding: "
                           + state["findings"][:1000])
         return True, ""
-    failed = bridge.progress(task)
+    failed = store.progress(task)
     unfinished = failed.get("phase") == "quota_wait" or failed.get("exit_code")
     if mark and unfinished:
-        bridge.progress(task, **{mark: state.get(mark)})  # A call that did not finish is not a failed correction.
+        store.progress(task, **{mark: state.get(mark)})  # A call that did not finish is not a failed correction.
     if failed.get("phase") == "quota_wait":
         return False, detail
     if failed.get("exit_code") == 130:
@@ -670,7 +625,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     # Persist actionable check names, not raw test output.
     failures = [r["name"] for r in failed.get("checks", []) if r["status"] != "PASS"]
     failures.extend(r["command"] for r in failed["validation"] if r["exit_code"])
-    bridge.progress(task, feedback="Failed checks: " + ", ".join(failures))
+    store.progress(task, feedback="Failed checks: " + ", ".join(failures))
     return False, report[-1500:]
 
 
@@ -683,13 +638,13 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
     detail, validated_here = "", False
     wait_seconds = policy.get("quota_wait_seconds", 0)
     # Short waits before a new account reading must not use up the attempts.
-    for _ in range(2 * bridge.MAX_SESSION_AGENT_CALLS + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
+    for _ in range(2 * settings.MAX_SESSION_AGENT_CALLS + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
         state = current_state(task, validated_here)
         reviewing = state.get("phase") == "validated"
-        if state.get("phase") in ("integrated", "integrating") or reviewing and audit_passed(state):
+        if state.get("phase") in ("integrated", "integrating") or reviewing and validation.audit_passed(state):
             return deliver(root, task, policy, validated_here)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
-        independent, authors = needs_independence(state, policy), contributors(state)
+        independent, authors = validation.needs_independence(state, policy), validation.contributors(state)
         if independent and not validating and set(routing.AGENTS) <= set(authors):
             raise Blocked("No independent reviewer remains: every provider contributed or provenance is "
                           "unknown. Worktree preserved for human review")
@@ -700,7 +655,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
             phases = dict(research=audit_phase(policy, state, objective)) if reviewing else dict(
                 implement=work_phase(state, policy), research="plan")
             roles = routing.choose(root, task, independent and not reviewing, authors=authors, unable=lacking,
-                                   profile=bridge.work_profile(policy), phases=phases,
+                                   profile=settings.work_profile(policy), phases=phases,
                                    audit=None if reviewing else audit_phase(policy))
             retry_at = roles.get("retry_at")
             if reviewing:
@@ -717,7 +672,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
             wait_for_quota(task, state, retry_at, reason + ("; " + capability_reason(lacking) if lacking else ""),
                            wait_seconds - (state.get("quota_wait_seconds", 0) - initial_wait))
             continue
-        bridge.progress(task, roles=roles, provider_wait=None)
+        store.progress(task, roles=roles, provider_wait=None)
         try:
             if reviewing:
                 if not review(task, roles, objective):
@@ -730,22 +685,22 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=()):
                 validated_here = validated_here or valid
         except (ProviderUnavailable, AuditRefused):
             continue
-        except bridge.StaleProof:
+        except workspace.StaleProof:
             validated_here = False
     raise Blocked("Retry limit reached")
 
 
 def advance(root, task, state, index):
-    with bridge.developer_lock(root):
-        if (bridge.git(root, "rev-parse", "HEAD").strip() != state["sha"] or
-                bridge.git(root, "status", "--porcelain").strip()):
+    with workspace.developer_lock(root):
+        if (process.git(root, "rev-parse", "HEAD").strip() != state["sha"] or
+                process.git(root, "status", "--porcelain").strip()):
             raise Blocked("Moved HEAD or uncommitted changes")
         history = state.get("history", []) + [
             {k: state.get(k) for k in ("sha", "tree", "worktree", "review", "ci")}]
         next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))
-        with bridge.transaction() as db:
+        with store.transaction() as db:
             if db.execute("UPDATE progress SET state=? WHERE task_id=? AND state=?",
                           (json.dumps(next_state), task, json.dumps(state))).rowcount != 1:
                 raise Blocked("Another controller advanced this task")
@@ -756,9 +711,9 @@ def request_text(policy, objective):
 
 
 def run(root, task, objective, located=None):
-    bridge.required_task_id({"task_id": task})
+    store.required_task_id({"task_id": task})
     root = os.path.realpath(root)
-    policy = bridge.trusted_policy()
+    policy = settings.trusted_policy()
     for key in ("quota_wait_seconds", "ci_wait_seconds"):
         seconds = policy.get(key, 0)
         if type(seconds) is not int or not 0 <= seconds <= 3600:
@@ -768,7 +723,7 @@ def run(root, task, objective, located=None):
         raise Blocked("Invalid batch list")
     if len(batches) > 1 and not policy.get("commit"):
         raise Blocked("Multiple batches require authorized local commits")
-    saved = bridge.progress(task)
+    saved = store.progress(task)
     if policy.get("paths"):
         if saved:
             located = saved.get("located") or ()
@@ -777,7 +732,7 @@ def run(root, task, objective, located=None):
         check_budget(task, policy, located)
     initial_wait = saved.get("quota_wait_seconds", 0)
     while True:
-        index = bridge.progress(task).get("index", 0)
+        index = store.progress(task).get("index", 0)
         final = index == len(batches) - 1
         state = run_batch(root, task, objective, batches[index], final, initial_wait, located)
         if not final:

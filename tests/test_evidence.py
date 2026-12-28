@@ -5,17 +5,18 @@ import unittest
 from unittest.mock import patch
 
 from scripts import native_evidence as report
+from src import store
 
 
 class EvidenceTests(unittest.TestCase):
     def test_absence_partial_and_redaction(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "ledger.db")
-            with patch.object(report.bridge, "USAGE_DB", str(path)):
+            with patch.object(store, "USAGE_DB", str(path)):
                 self.assertEqual(report.evidence("example")["status"], "NOT_RUN")
                 self.assertFalse(path.exists())
-                report.bridge.progress("example", session="private", feedback="private", phase="failed")
-                report.bridge.store_usage("example", "codex", "native", "research", 1,
+                store.progress("example", session="private", feedback="private", phase="failed")
+                store.store_usage("example", "codex", "native", "research", 1,
                                           False, 2, {"input_tokens": 14}, session_id="private")
                 state = report.evidence("example")
                 self.assertNotIn("private", json.dumps(state))

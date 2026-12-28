@@ -7,8 +7,7 @@ import re
 import time
 import subprocess
 
-from . import agent_orchestrator as bridge
-from . import metrics, quota_sources, quota_state
+from . import cli_events, metrics, process, quota_sources, quota_state, settings, store, workspace
 
 AGENTS = ("codex", "claude")
 FRESH_SECONDS = 300
@@ -66,14 +65,14 @@ def preflight(agent):
         return "billing"
     args = ["login", "status"] if agent == "codex" else ["auth", "status", "--json"]
     try:
-        binary = bridge.agent_binary(agent)
+        binary = settings.agent_binary(agent)
         files = _login_files(agent, binary)
         known, until = _LOGINS.pop(agent, (None, 0))
         if files and files == known and time.monotonic() < until:
             _LOGINS[agent] = known, until
             return "ready"
         with metrics.span("login"):
-            code, output, _ = bridge.run_local([binary, *args], None, 10, None, None)
+            code, output, _ = process.run_local([binary, *args], None, 10, None, None)
         if code:
             reason = classify(output)
             return reason if reason != "cli" else "auth"
@@ -164,7 +163,7 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
     # Without a date in the event, a permission counts from the start of the call and a
     # refusal from its end. If another stream overlapped, the refusal therefore wins.
     seen = now if started is None else started
-    events = bridge.json_events(output) if events is None else events
+    events = cli_events.json_events(output) if events is None else events
     windows = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
                for row in quota_sources.latest(quota_sources.events(agent, events, seen))]
     if agent == "claude" and quota_sources.paid(events):
@@ -190,11 +189,11 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
 
 
 def _failures(agent, now):
-    if not os.path.isfile(bridge.USAGE_DB):
+    if not os.path.isfile(store.USAGE_DB):
         return None, None
-    with bridge.open_db() as db:
+    with store.open_db() as db:
         failures = db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (
-            quota_state.storage_scope(agent),)).fetchall() if bridge.has_table(db, "provider_health") else []
+            quota_state.storage_scope(agent),)).fetchall() if store.has_table(db, "provider_health") else []
     recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
     recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "unrecognized_limit", "cli")
                           if reason in recent), None)
@@ -353,7 +352,7 @@ def snapshot(agent):
 
 def measure(agent):
     """Date the counters after a call. The next routing reuses this Codex reading instead of its own."""
-    if agent == "codex" and os.path.isfile(bridge.USAGE_DB) and quota_state.claimed(agent) is not None:
+    if agent == "codex" and os.path.isfile(store.USAGE_DB) and quota_state.claimed(agent) is not None:
         _read_account(time.time(), RESET_PROBE_SECONDS)
     return snapshot(agent)
 
@@ -432,8 +431,8 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=(), pr
     phases = phases or {}
     models = {}
     probe_at = time.time() if now is None else now
-    with bridge.developer_lock(root):
-        previous = bridge.progress(task_id).get("roles", {})
+    with workspace.developer_lock(root):
+        previous = store.progress(task_id).get("roles", {})
     health = {agent: _probe(agent, probe_at) for agent in AGENTS}
     now = time.time() if now is None else now
     by_role = {}
@@ -442,12 +441,12 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=(), pr
             by_role.update({(agent, mode): ("capability", None, None, False) for mode in ("implement", "research")})
             continue
         for mode in ("implement", "research"):
-            model, effort = usable(agent, bridge.model_options(agent, profile, mode, phases.get(mode)), rows, now)
+            model, effort = usable(agent, settings.model_options(agent, profile, mode, phases.get(mode)), rows, now)
             models[agent + " " + mode] = " ".join(filter(None, (model or "CLI default", effort)))
             reason, retry, used, warning = (_windows(agent, model, now, rows) if technical == "ready"
                                             else (technical, None, None, False))
             if audit and mode == "research" and reason == "ready":
-                model, effort = usable(agent, bridge.model_options(agent, profile, mode, audit), rows, now)
+                model, effort = usable(agent, settings.model_options(agent, profile, mode, audit), rows, now)
                 models[agent + " audit"] = " ".join(filter(None, (model or "CLI default", effort)))
                 reason, retry, _, _ = _windows(agent, model, now, rows)
                 enough, reset = _keeps_reserve(agent, model, now, rows)
@@ -497,5 +496,5 @@ def choose(root, task_id, independent=False, now=None, authors=(), unable=(), pr
                  availability={a: by_role[a, "research"][0] for a in AGENTS},
                  retry_at=min(wake, default=None) if mode == "blocked" else None,
                  retry_by_agent={a: by_role[a, "research"][1] for a in AGENTS})
-    bridge.progress(task_id, roles=roles)
+    store.progress(task_id, roles=roles)
     return roles

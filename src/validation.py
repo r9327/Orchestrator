@@ -7,7 +7,7 @@ import re
 import subprocess
 import time
 
-from . import agent_orchestrator as bridge, metrics
+from . import metrics, process, routing, settings, workspace
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
@@ -39,7 +39,7 @@ def rules_for(root, data, paths):
     folders = [p for p in paths if p.endswith("/")]
     if folders:
         # Any file below these folders can change, so every rule below them can apply.
-        rules.extend((name, name) for name in bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+        rules.extend((name, name) for name in process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
                      if Path(name).name == "AGENTS.md")
     found = {}
     for name, label in rules:
@@ -53,8 +53,8 @@ def rules_for(root, data, paths):
 def preloaded(root, agent):
     """The root rules, when this CLI surely puts them whole in its own context. Claude gives no such certainty."""
     rules = Path(root, "AGENTS.md")
-    whole = (agent == "codex" and rules.is_file() and rules.stat().st_size <= bridge.CODEX_RULES
-             and all("project_doc_max_bytes=%d" % bridge.CODEX_RULES in args for args in bridge.AGENTS[agent]["args"].values())
+    whole = (agent == "codex" and rules.is_file() and rules.stat().st_size <= settings.CODEX_RULES
+             and all("project_doc_max_bytes=%d" % settings.CODEX_RULES in args for args in settings.AGENTS[agent]["args"].values())
              and not os.path.lexists(Path(root, "AGENTS.override.md")))
     return {"AGENTS.md"} if whole else set()
 
@@ -95,7 +95,7 @@ def mentions(root, words, *paths):
     """Tracked files that contain one of these words, from the Git index."""
     if not words:
         return set()
-    code, output, _ = bridge.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
+    code, output, _ = process.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
         part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
     return set(filter(None, output.split("\0"))) if not code else set()
 
@@ -113,7 +113,7 @@ def locate(root, paths, objective):
     names = set(re.findall(r"[^\W\d]\w{2,}", objective)) - UNSPECIFIC
     code = {name for name in names if re.search(r"\w_\w|[a-z][A-Z]", name)
             or re.search(r"`%s`|\b%s\(" % (name, name), objective)}
-    tracked = bridge.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+    tracked = process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
     found = {name for name in tracked if Path(name).stem in names} | mentions(root, code, *folders)
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 
@@ -146,7 +146,7 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
     """
     root, sized = Path(root).resolve(), []
     names = [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
-    entries = bridge.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names).split("\0") if names else []
+    entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names).split("\0") if names else []
     tracked = {entry.partition("\t")[2] for entry in entries if entry.startswith("100")}
     for name in [*rules, *(name for name in names if name in tracked)]:
         path = (root / name).resolve()
@@ -158,7 +158,7 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
             break
         try:
             if name not in rules:
-                bridge.check_paths([name], {})
+                workspace.check_paths([name], {})
             found[name] = path.read_bytes().decode("utf-8")
         except (RuntimeError, ValueError):
             continue
@@ -208,16 +208,16 @@ def freeze(policy):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
     efforts = data.get("efforts", [])
-    if not isinstance(efforts, list) or set(map(str, efforts)) - set(bridge.EFFORTS):
-        raise ValueError("efforts must be a list among " + ", ".join(bridge.EFFORTS))
-    if data.get("profile") is not None and data["profile"] not in bridge.PROFILES:
+    if not isinstance(efforts, list) or set(map(str, efforts)) - set(settings.EFFORTS):
+        raise ValueError("efforts must be a list among " + ", ".join(settings.EFFORTS))
+    if data.get("profile") is not None and data["profile"] not in settings.PROFILES:
         raise ValueError("unknown model profile: " + str(data["profile"]))
     checks = data.get("checks", [])
     seen = {}
     commands = {tuple(argv) for argv in data.get("commands", [])}
     for check in checks:
-        bridge.validate_acceptance([check["argv"]])
-        bridge.validate_acceptance_timeout(check.get("timeout"))
+        settings.validate_acceptance([check["argv"]])
+        settings.validate_acceptance_timeout(check.get("timeout"))
         if check.get("cwd", ".") == "." and tuple(check["argv"]) in commands:
             raise ValueError("Duplicate mandatory command in supplemental checks")
         needs = set(check.get("needs", ()))
@@ -267,7 +267,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 and not (cancel and cancel.is_set())):
             try:
                 with metrics.span("graphify" if name == "Graphify" else "tests"):
-                    code, output, _ = bridge.run_local(check["argv"], str(cwd),
+                    code, output, _ = process.run_local(check["argv"], str(cwd),
                         check.get("timeout", 900), request, cancel)
                 status = "FAIL" if code else "PASS"
                 if not code and check.get("json"):
@@ -324,7 +324,7 @@ def graph_sources(root, tree, patterns):
     """Without declared paths the whole tree matters. Otherwise only the matching files do."""
     if not patterns:
         return tree
-    return [entry for entry in bridge.git(root, "ls-tree", "-r", "-z", tree).split("\0")
+    return [entry for entry in process.git(root, "ls-tree", "-r", "-z", tree).split("\0")
             if any(fnmatchcase(entry.partition("\t")[2], pattern) for pattern in patterns)]
 
 
@@ -343,4 +343,48 @@ def graph_key(root, tree, checks):
     digest = hashlib.sha256(raw).hexdigest()
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
-    return bridge.fingerprint([sources, generator, digest, bridge.tools_key([c["argv"] for c in generator])])
+    return workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator])])
+
+
+AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplication",
+               "complexity", "performance")
+
+
+def contributors(state):
+    """Providers whose work is in the lot. Unknown provenance counts as all of them."""
+    if "agent" not in state:
+        return []
+    authors = state.get("authors")
+    return list(routing.AGENTS) if authors is None else authors
+
+
+def valid_observations(observations):
+    if not isinstance(observations, dict) or set(observations) != set(AUDIT_AREAS):
+        return False
+    facts = {v.strip() for v in observations.values() if isinstance(v, str)}
+    return len(facts) == len(AUDIT_AREAS) and all(12 <= len(f) <= 800 for f in facts)
+
+
+def audit_passed(state, policy=None):
+    receipt = state.get("audit") or {}
+    return ((not needs_independence(state, policy) or receipt.get("reviewer") not in contributors(state))
+            and valid_observations(receipt.get("evidence")) and state.get("tree")
+            and receipt.get("tree") == state["tree"]
+            and receipt.get("proof") == receipt_proof(state, receipt)
+            and receipt.get("status") == "PASS" and bool(receipt.get("reviewer")))
+
+
+def needs_independence(state, policy=None):
+    """A lot planned by its own author, or an independent profile, needs an outside reviewer."""
+    return bool((policy or {}).get("independent")) or state.get("planning") == "inline"
+
+
+def receipt_proof(state, receipt):
+    """Bind the verdict to the reviewer that was really called and to what it reported."""
+    return workspace.fingerprint([audit_key(state), {k: v for k, v in receipt.items() if k != "proof"}])
+
+
+def audit_key(state):
+    return workspace.fingerprint([
+        state["workflow"], state["base"], state["tree"], state.get("index", 0), state["environment"],
+        state["validation"], state.get("checks", []), state.get("authors"), state.get("ecc"), state.get("ecc_review")])

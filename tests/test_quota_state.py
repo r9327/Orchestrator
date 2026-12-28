@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from unittest.mock import patch
 
-from src import quota_state
+from src import quota_state, store
 
 
 def observation(window, observed, *, group="subscription", status="allowed", used=None,
@@ -22,10 +22,10 @@ class QuotaStateTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ))
         for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
             os.environ.pop(variable, None)
-        self.enterContext(patch.object(quota_state.bridge, "USAGE_DB", os.path.join(temp.name, "usage.db")))
+        self.enterContext(patch.object(store, "USAGE_DB", os.path.join(temp.name, "usage.db")))
 
     def test_a_database_that_only_holds_technical_refusals_gets_the_quota_tables(self):
-        with closing(sqlite3.connect(quota_state.bridge.USAGE_DB)) as db, db:
+        with closing(sqlite3.connect(store.USAGE_DB)) as db, db:
             db.execute("CREATE TABLE provider_health(agent TEXT, reason TEXT, observed REAL, PRIMARY KEY(agent, reason))")
             db.execute("INSERT INTO provider_health VALUES('codex', 'network', 5)")
         self.assertTrue(quota_state.claim("codex", 100, 30))
@@ -87,7 +87,7 @@ class QuotaStateTests(unittest.TestCase):
         self.assertTrue(quota_state.claim("claude", 2, 30))
 
     def test_provider_profiles_isolate_state_and_share_canonical_claims(self):
-        primary = os.path.join(os.path.dirname(quota_state.bridge.USAGE_DB), "primary")
+        primary = os.path.join(os.path.dirname(store.USAGE_DB), "primary")
         alternate = os.path.join(os.path.dirname(primary), "alternate")
         quota_state.save("codex", [observation("week", 10, status="rejected")])
         quota_state.save("claude", [observation("week", 10)])
@@ -107,14 +107,14 @@ class QuotaStateTests(unittest.TestCase):
 
     def test_fresh_claim_is_read_only_even_during_another_write(self):
         quota_state.claim("codex", 100, 30)
-        path = quota_state.bridge.USAGE_DB
+        path = store.USAGE_DB
 
         def open_without_wait(path_override=None):
             return closing(sqlite3.connect(path_override or path, timeout=0))
 
-        with quota_state.bridge.open_db() as writer, writer:
+        with store.open_db() as writer, writer:
             writer.execute("BEGIN IMMEDIATE")
-            with patch.object(quota_state.bridge, "open_db", side_effect=open_without_wait):
+            with patch.object(store, "open_db", side_effect=open_without_wait):
                 self.assertFalse(quota_state.claim("codex", 101, 30))
 
     def test_account_races_and_unknown_account_events(self):
@@ -146,18 +146,18 @@ class QuotaStateTests(unittest.TestCase):
 
     def test_every_first_write_makes_the_database_private(self):
         from src import routing
-        database = quota_state.bridge.USAGE_DB
+        database = store.USAGE_DB
         for write in (lambda: quota_state.save("codex", [observation("5h", 10)]),
                       lambda: quota_state.claim("codex", 100, 30), lambda: routing.record("codex", "network", now=100)):
-            with patch.object(quota_state.bridge.os, "chmod") as chmod:
+            with patch.object(quota_state.store.os, "chmod") as chmod:
                 write()
             chmod.assert_called_once_with(database, 0o600)
             os.remove(database)
 
     def test_reading_the_last_claim_writes_nothing(self):
-        quota_state.bridge.progress("ticket")
+        store.progress("ticket")
         self.assertIsNone(quota_state.claimed("codex"))
-        self.assertFalse(os.path.exists(quota_state.bridge.USAGE_DB))
+        self.assertFalse(os.path.exists(store.USAGE_DB))
 
     def test_authorized_read_does_not_clear_undated_or_newer_rejection(self):
         quota_state.save("codex", [observation("unscoped", 20, reset=18, status="rejected")])

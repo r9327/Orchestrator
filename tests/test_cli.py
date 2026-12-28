@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from test_routing import NO_CREDITS
-from src import capabilities, cli, routing, agent_orchestrator as bridge
+from src import capabilities, cli, engine, process, routing, settings, store
 
 
 class CliTests(unittest.TestCase):
@@ -44,7 +44,7 @@ class CliTests(unittest.TestCase):
     def test_dry(self):
         repo = self.root / "example folder"
         subprocess.run(["git", "init", "-q", "-b", "work/demo", str(repo)], check=True)
-        bridge.git(str(repo), "-c", "user.name=Test", "-c", "user.email=t@example.org",
+        process.git(str(repo), "-c", "user.name=Test", "-c", "user.email=t@example.org",
                        "commit", "--allow-empty", "-m", "seed")
         policy = dict(repo=str(repo), branch="work/demo", commands=[[sys.executable, "--version"]],
                       paths=["app.py"])
@@ -53,7 +53,7 @@ class CliTests(unittest.TestCase):
             return {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
         before = snapshot()
         args = ["--repo", str(repo), "--branch", "work/demo", "--dry-run"]
-        with patch.object(bridge, "execute") as execute, patch.object(routing, "preflight") as probe, \
+        with patch.object(engine, "execute") as execute, patch.object(routing, "preflight") as probe, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(args), 0)
             self.assertEqual(json.loads(out.getvalue())["authentication"], "NOT_RUN")
@@ -66,18 +66,18 @@ class CliTests(unittest.TestCase):
     def test_native_process_loop(self):
         repo = self.root / "isolated"
         subprocess.run(["git", "init", "-q", "-b", "work/demo", str(repo)], check=True)
-        bridge.git(str(repo), "-c", "user.name=Test", "-c", "user.email=t@example.org",
+        process.git(str(repo), "-c", "user.name=Test", "-c", "user.email=t@example.org",
                    "commit", "--allow-empty", "-m", "seed")
         policy = dict(repo=str(repo), branch="work/demo", paths=["answer"],
                       commands=[[sys.executable, "-c", "assert open('answer').read() == 'yes'"]])
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy)
-        self.enterContext(patch.object(bridge, "HOME", str(self.root)))
-        self.enterContext(patch.object(bridge, "USAGE_DB", str(self.root / "usage.db")))
+        self.enterContext(patch.object(settings, "HOME", str(self.root)))
+        self.enterContext(patch.object(store, "USAGE_DB", str(self.root / "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
         self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         def fixture(agent, prompt, mode, *_):
             if mode == "research":
-                from src.controller import AUDIT_AREAS
+                from src.validation import AUDIT_AREAS
                 result = "Write answer"
                 if prompt.startswith("Read-only technical audit"):
                     result = json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"],
@@ -89,7 +89,7 @@ class CliTests(unittest.TestCase):
                         """print('{"type":"result","subtype":"success","session_id":"fixture","result":"ok"}')""")
             return [sys.executable, "-c", code, "--", prompt]
         args = ["--repo", str(repo), "--branch", "work/demo", "--prompt", "write answer"]
-        with patch.object(bridge, "cli_command", side_effect=fixture) as calls, \
+        with patch.object(engine, "cli_command", side_effect=fixture) as calls, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(args), 0)
             last = json.loads(out.getvalue().splitlines()[-1])

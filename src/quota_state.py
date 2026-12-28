@@ -5,7 +5,7 @@ import os
 import sqlite3
 import time
 
-from . import agent_orchestrator as bridge
+from . import store
 
 
 _STATUSES = ("unknown", "allowed", "allowed_warning", "rejected")
@@ -29,7 +29,7 @@ def storage_scope(agent):
 @contextlib.contextmanager
 def transaction():
     """One atomic change of the evidence. Technical refusals stay apart from the quota windows."""
-    with bridge.transaction() as db:
+    with store.transaction() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS quota_account(
             agent TEXT PRIMARY KEY, account TEXT NOT NULL DEFAULT '',
             identity_seen REAL NOT NULL DEFAULT -1, identity_since REAL NOT NULL DEFAULT -1,
@@ -134,13 +134,13 @@ def save(agent, observations, account=None, snapshot_started=None, verified_grou
 
 def read(agent=None):
     """Return only the windows for each provider's currently observed account."""
-    if not os.path.isfile(bridge.USAGE_DB):
+    if not os.path.isfile(store.USAGE_DB):
         return []
     providers = {storage_scope(name): name for name in (PROFILES if agent is None else (agent,))}
     placeholders = ",".join("?" for _ in providers)
-    with bridge.open_db() as db:
+    with store.open_db() as db:
         db.row_factory = sqlite3.Row
-        if not bridge.has_table(db, "quota_windows"):
+        if not store.has_table(db, "quota_windows"):
             return []
         rows = db.execute(f"""SELECT w.agent, w.quota_group AS "group", w.window,
             NULLIF(w.model, '') AS model, w.minutes, w.status, w.used, w.reset, w.observed, w.source
@@ -165,10 +165,10 @@ def forget(agent, rows):
 
 def claimed(agent):
     """Return the time of the last reserved refresh."""
-    if not os.path.isfile(bridge.USAGE_DB):
+    if not os.path.isfile(store.USAGE_DB):
         return None
-    with bridge.open_db() as db:
-        row = bridge.has_table(db, "quota_account") and db.execute(
+    with store.open_db() as db:
+        row = store.has_table(db, "quota_account") and db.execute(
             "SELECT claimed FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone()
         return row[0] if row else None
 

@@ -7,10 +7,10 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 import uuid
-
 
 
 def cause(exc):
@@ -51,14 +51,14 @@ def stopped(task, opts, **details):
 
 def summary(task):
     """Read the saved state without changing it."""
-    from . import agent_orchestrator as bridge, routing
-    data = bridge.progress(task)
+    from . import routing, store
+    data = store.progress(task)
     if not data:
         return {}
     fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning",
               "call_details", "provider_wait", "provider_issue", "quota_wait_seconds")
     report = {key: data[key] for key in fields if key in data}
-    report.update(calls_reserved=bridge.used_slots(task)[0], quotas=routing.status())
+    report.update(calls_reserved=store.used_slots(task)[0], quotas=routing.status())
     if data.get("audit"):
         report["audit"] = {key: data["audit"].get(key) for key in ("status", "reviewer", "tree")}
     return report
@@ -71,13 +71,12 @@ def main(args=None):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
-    from . import agent_orchestrator as bridge
-    from . import capabilities, controller, metrics, routing, validation
+    from . import (capabilities, controller, metrics, process, routing, settings, store, validation, workspace)
     metrics.start()
     started = False
     task = opts.status or opts.resume or uuid.uuid4().hex
     try:
-        bridge.required_task_id({"task_id": task})
+        store.required_task_id({"task_id": task})
         if opts.confirm_quota:
             if os.environ.get("ORCHESTRATOR_CHILD"):
                 raise controller.Blocked("Only the operator can confirm a quota")
@@ -102,22 +101,22 @@ def main(args=None):
         policy = json.loads(raw)
         root = os.path.realpath(opts.repo or policy["repo"])
         if "perimeter" in policy:
-            policy["paths"] = bridge.scope_paths(policy, controller.request_text(policy, opts.prompt or ""))
+            policy["paths"] = workspace.scope_paths(policy, controller.request_text(policy, opts.prompt or ""))
         policy["report_progress"] = True
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy, sort_keys=True)
         os.environ["ORCHESTRATOR_REPO"] = root
         os.environ["GIT_OPTIONAL_LOCKS"] = "0"
-        branch, _ = bridge.approved_policy(root, bridge.validate_acceptance(policy["commands"]))
-        if branch != (opts.branch or policy["branch"]) or not os.path.samefile(root, bridge.git(root, "rev-parse", "--show-toplevel").strip()):
+        branch, _ = workspace.approved_policy(root, settings.validate_acceptance(policy["commands"]))
+        if branch != (opts.branch or policy["branch"]) or not os.path.samefile(root, process.git(root, "rev-parse", "--show-toplevel").strip()):
             raise controller.Blocked("Checkout or authorized branch mismatch")
-        head, changes = bridge.checkout_status(bridge.git, root, branch)
+        head, changes = workspace.checkout_status(process.git, root, branch)
         if not policy["commands"] or not policy.get("paths"):
             raise controller.Blocked("Missing approved paths or commands")
         validation.freeze(raw)
         ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
             validation.context(root, raw)
-            bridge.check_ignored(bridge.git, root, policy["paths"])
+            workspace.check_ignored(process.git, root, policy["paths"])
             ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
         found = capabilities.describe(root, routing.AGENTS, policy)
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
@@ -126,7 +125,7 @@ def main(args=None):
 
         def available(name):
             try:
-                binary = bridge.agent_binary(name)
+                binary = settings.agent_binary(name)
                 return os.name != "nt" or binary.lower().endswith(".exe")
             except RuntimeError:
                 return False
@@ -136,7 +135,7 @@ def main(args=None):
         print(json.dumps(dict(task=task, head=head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
                               cli=installed, ecc=ecc,
-                              authentication="NOT_RUN", budget=bridge.MAX_SESSION_AGENT_CALLS,
+                              authentication="NOT_RUN", budget=settings.MAX_SESSION_AGENT_CALLS,
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, paths=policy["paths"], located=located,
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
@@ -152,21 +151,21 @@ def main(args=None):
         print(json.dumps(dict(task=task, status=summary(task), seconds=round(time.monotonic() - start, 3))))
         if state.get("ci") == "FAIL":
             return 1
-        if not controller.audit_passed(state):
+        if not validation.audit_passed(state):
             return 3
         return 0 if not policy.get("publish") or state.get("ci") == "PASS" else 3
     except KeyboardInterrupt:
-        bridge.stop_active_children()
+        process.stop_active_children()
         stopped(task, opts, reason="Interrupted")
         return 130
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error,
-            bridge.subprocess.TimeoutExpired) as exc:
+            subprocess.TimeoutExpired) as exc:
         stopped(task, opts, error=type(exc).__name__, reason=cause(exc))
         return 3
     finally:
         if started:
             try:
-                bridge.save_run(task, metrics.report())
+                store.save_run(task, metrics.report())
             except (OSError, sqlite3.Error):
                 print("Unable to save the costs of this run", file=sys.stderr)
 

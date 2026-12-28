@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import essai_reel as essai
+from src import engine, process, routing, settings, store, validation
 
 SOLUTIONS = {
     "calcul.py": '''from decimal import Decimal, ROUND_HALF_UP
@@ -107,26 +108,25 @@ class RealTrial(unittest.TestCase):
 
     def test_planted_defect_is_reported_only_when_the_reviewer_finds_it(self):
         from test_routing import NO_CREDITS
-        from src import agent_orchestrator as bridge, controller, routing
         for strict, code, light in ((True, 0, True), (False, 3, False)):
             seen = []
 
             def reviewer(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
                 self.assertEqual(mode, "research")  # The planted developer never reaches a provider.
-                bridge.reserve_agent_calls(task_id, [agent])
+                store.reserve_agent_calls(task_id, [agent])
                 refused = strict and "str(v)" in Path(cwd, "export.py").read_text(encoding="utf-8")
                 seen.append(refused)
                 answer = dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if refused else "PASS",
                               findings="export.py : None est écrit au lieu d'une cellule vide" if refused else "",
-                              evidence={area: "export.py checked for " + area for area in controller.AUDIT_AREAS})
+                              evidence={area: "export.py checked for " + area for area in validation.AUDIT_AREAS})
                 return 0, json.dumps(answer), False, {}, True
             with self.subTest(strict=strict), patch.object(essai, "confirm_billing", return_value=True), \
-                    patch.object(essai, "isolate", return_value=(bridge, routing)), patch.dict(essai.os.environ), \
-                    patch.object(bridge, "HOME", str(self.home)), \
-                    patch.object(bridge, "USAGE_DB", str(self.home / (str(code) + ".db"))), \
+                    patch.object(essai, "isolate"), patch.dict(essai.os.environ), \
+                    patch.object(settings, "HOME", str(self.home)), \
+                    patch.object(store, "USAGE_DB", str(self.home / (str(code) + ".db"))), \
                     patch.object(routing, "preflight", return_value="ready"), \
                     patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
-                    patch.object(bridge, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
+                    patch.object(engine, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.defect(self.home, light), code)
             result = json.loads(essai.paths(self.home, "2", "defaut")[2].read_text(encoding="utf-8"))
             self.assertEqual((result["detecte"], result["controle"]["visibles"], result["controle"]["caches"]),
@@ -135,7 +135,6 @@ class RealTrial(unittest.TestCase):
             self.assertIs(result["leger"], light)  # Observed on the call, not copied from the request.
 
     def test_cut_review_resumes_without_asking_for_the_code_again(self):
-        from src import agent_orchestrator as bridge
         base, driver = self.home / "u.db", self.home / "driver.py"
         # The providers are local Python programs. The first review never answers.
         essai.write(driver, f'''import json, sys
@@ -143,8 +142,8 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path[:0] = [{str(essai.SOURCE)!r}, {str(essai.SOURCE / "tests")!r}]
 from test_routing import NO_CREDITS
-from src import agent_orchestrator as b, cli, controller, routing
-b.HOME, b.USAGE_DB = {str(self.home)!r}, {str(base)!r}
+from src import cli, engine, routing, settings, store, validation
+settings.HOME, store.USAGE_DB = {str(self.home)!r}, {str(base)!r}
 cut = Path({str(self.home / "cut")!r})
 
 
@@ -156,18 +155,18 @@ def provider(agent, prompt, mode, *_):
         code = "import time; from pathlib import Path; Path(" + repr(str(cut)) + ").touch(); time.sleep(30)"
     else:
         text = json.dumps(dict(tree=json.loads(prompt.split(chr(10), 1)[1])["tree"], status="PASS", findings="",
-                               evidence={{a: "duree.py checked for " + a for a in controller.AUDIT_AREAS}}))
+                               evidence={{a: "duree.py checked for " + a for a in validation.AUDIT_AREAS}}))
         code = "print(" + repr(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=text)))) + ")"
         code += ";print(" + repr(json.dumps(dict(type="turn.completed"))) + ")"
     return [sys.executable, "-c", code, "--", prompt]
 
 
-with patch.object(b, "cli_command", side_effect=provider), patch.object(routing, "preflight", return_value="ready"), \\
+with patch.object(engine, "cli_command", side_effect=provider), patch.object(routing, "preflight", return_value="ready"), \\
         patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())):
     sys.exit(cli.main(sys.argv[1:]))
 ''')
         with patch.object(essai, "CLI", ("-B", str(driver))), patch.object(essai, "CUT_AFTER", 3), \
-                patch.object(bridge, "USAGE_DB", str(base)), contextlib.redirect_stdout(io.StringIO()) as out:
+                patch.object(store, "USAGE_DB", str(base)), contextlib.redirect_stdout(io.StringIO()) as out:
             entry = essai.run_orchestrator(self.home, "3", {}, cut=True)
         log = essai.paths(self.home, "3", "orchestrator")[2].with_suffix(".log").read_text(encoding="utf-8")
         self.assertTrue((self.home / "cut").exists(), log)
@@ -180,8 +179,7 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
     def direct(self, mode, answers, light=False):
         """Run one strategy with scripted providers. Return its entry and the launched commands."""
         from test_routing import NO_CREDITS
-        from src import agent_orchestrator as bridge, routing
-        launched, local = [], bridge.run_local
+        launched, local = [], process.run_local
 
         def provider(argv, cwd, *args, observe=None, **kwargs):
             if argv[0] != "cli":
@@ -190,11 +188,11 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
             output = "\n".join(map(json.dumps, answers.pop(0)(Path(cwd), argv[-1]))) + "\n"
             observe(output.encode())
             return 0, output, ""
-        with patch.object(bridge, "USAGE_DB", str(self.home / "u.db")), patch.object(bridge, "agent_binary", return_value="cli"), \
-                patch.object(routing, "preflight", return_value="ready"), patch.object(bridge, "MAX_SESSION_AGENT_CALLS", 6), \
+        with patch.object(store, "USAGE_DB", str(self.home / "u.db")), patch.object(settings, "agent_binary", return_value="cli"), \
+                patch.object(routing, "preflight", return_value="ready"), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6), \
                 patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
-                patch.object(bridge, "run_local", side_effect=provider), patch.dict(essai.os.environ):
-            return essai.run_direct(self.home, "3", mode, bridge, light), launched
+                patch.object(process, "run_local", side_effect=provider), patch.dict(essai.os.environ):
+            return essai.run_direct(self.home, "3", mode, light), launched
 
     @staticmethod
     def writer(**files):
@@ -208,10 +206,9 @@ with patch.object(b, "cli_command", side_effect=provider), patch.object(routing,
     @staticmethod
     def reviewer(issue=""):
         def answer(repo, prompt):
-            from src import controller
             tree = json.loads(prompt.split("\n", 1)[1])["tree"]
             text = json.dumps(dict(tree=tree, status="FAIL" if issue else "PASS", findings=issue,
-                                   evidence={area: "duree.py checked for " + area for area in controller.AUDIT_AREAS}))
+                                   evidence={area: "duree.py checked for " + area for area in validation.AUDIT_AREAS}))
             return [dict(type="item.completed", item=dict(type="agent_message", text=text)),
                     dict(type="turn.completed", usage=dict(input_tokens=9, cached_input_tokens=5, output_tokens=1))]
         return answer

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src import routing as r
+from src import process, routing as r, settings, store, workspace
 
 
 def window(name, *, status="allowed", used=None, reset=None, seen=100, model=None):
@@ -20,8 +20,8 @@ class RoutingTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = tmp.name
-        r.bridge.git(self.root, "init", "-q")
-        self.enterContext(patch.object(r.bridge, "USAGE_DB", os.path.join(self.root, "usage.db")))
+        process.git(self.root, "init", "-q")
+        self.enterContext(patch.object(store, "USAGE_DB", os.path.join(self.root, "usage.db")))
         self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         self.auth = r.preflight
         self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
@@ -31,7 +31,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_batch_boundaries_and_continuity(self):
         self.assertEqual(self.choose()["worker"], "claude")
-        with r.bridge.developer_lock(self.root), self.assertRaises(RuntimeError):
+        with workspace.developer_lock(self.root), self.assertRaises(RuntimeError):
             self.choose(102)
         r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
         self.assertEqual(self.choose(103)["worker"], "codex")
@@ -70,7 +70,7 @@ class RoutingTests(unittest.TestCase):
         r.quota_state.save("claude", [window("seven_day_opus", status="rejected", reset=150, model="opus")])
         def model(agent, _profile, mode):
             return "sonnet" if mode == "implement" else "claude-opus-4-7"
-        with patch.object(r.bridge, "agent_model", side_effect=model):
+        with patch.object(settings, "agent_model", side_effect=model):
             roles = self.choose()
         self.assertEqual(roles["availability"]["claude"], "quota")
         self.assertEqual((roles["worker"], roles["lead"]), ("claude", "codex"))
@@ -116,8 +116,8 @@ class RoutingTests(unittest.TestCase):
         for message, reason in (("token could not be refreshed", "auth"), ("connection reset", "network"),
                                 ("quota exceeded", "quota"), ("rate_limit_error", "rate_limit")):
             self.assertEqual(r.classify(message), reason)
-        with patch.dict(os.environ, {}, clear=True), patch.object(r.bridge, "agent_binary", return_value="cli"), \
-                patch.object(r.bridge, "run_local") as run:
+        with patch.dict(os.environ, {}, clear=True), patch.object(settings, "agent_binary", return_value="cli"), \
+                patch.object(process, "run_local") as run:
             self.assertEqual(self.auth("codex"), "billing")
             os.environ["ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED"] = "1"
             run.return_value = (0, "Logged in using ChatGPT", "")

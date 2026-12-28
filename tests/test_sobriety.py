@@ -4,10 +4,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, validation
+from src import cli_events, controller as c, engine, process, settings, store, validation, workspace
 import test_audit_cost
 
-b = c.bridge
 
 
 class Review(test_audit_cost.Audit):
@@ -33,9 +32,9 @@ class Review(test_audit_cost.Audit):
 
     def test_a_diff_without_the_text_of_a_file_is_not_called_complete(self):
         def whole():
-            b.git(self.repo, "add", "-A")
-            tree = b.git(self.repo, "write-tree").strip()
-            files = b.changed_files(self.repo, self.base, tree)
+            process.git(self.repo, "add", "-A")
+            tree = process.git(self.repo, "write-tree").strip()
+            files = workspace.changed_files(self.repo, self.base, tree)
             return c.change_evidence(self.repo, self.base, tree, files, self.policy, "codex").get("whole_files")
         Path(self.repo, "answer").write_text("text")
         self.assertTrue(whole())
@@ -44,10 +43,10 @@ class Review(test_audit_cost.Audit):
 
     def test_the_diff_is_the_one_of_the_validated_tree(self):
         Path(self.repo, "answer").write_text("validated")
-        b.git(self.repo, "add", "answer")
-        tree = b.git(self.repo, "write-tree").strip()
+        process.git(self.repo, "add", "answer")
+        tree = process.git(self.repo, "write-tree").strip()
         Path(self.repo, "answer").write_text("later")
-        b.git(self.repo, "add", "answer")
+        process.git(self.repo, "add", "answer")
         diff = c.change_evidence(self.repo, self.base, tree, ["answer"], self.policy, "codex")["diff"]
         self.assertIn("+validated", diff)
         self.assertNotIn("later", diff)
@@ -63,7 +62,7 @@ class Review(test_audit_cost.Audit):
 
 class Context(test_audit_cost.Audit):
     def developer(self):
-        return next(call.args[1] for call in b.execute.call_args_list if call.args[2] == "implement")
+        return next(call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement")
 
     def test_the_developer_gets_each_fact_once(self):
         self.sync(criteria=["write answer"])
@@ -96,14 +95,14 @@ class Context(test_audit_cost.Audit):
 
     def test_the_rules_are_sent_when_the_arguments_of_codex_do_not_set_the_limit(self):
         self.assertEqual(validation.preloaded(self.repo, "codex"), {"AGENTS.md"})
-        custom = dict(b.AGENTS["codex"], args=dict(b.AGENTS["codex"]["args"], research=["exec", "--json"]))
-        with patch.dict(b.AGENTS, codex=custom):
+        custom = dict(settings.AGENTS["codex"], args=dict(settings.AGENTS["codex"]["args"], research=["exec", "--json"]))
+        with patch.dict(settings.AGENTS, codex=custom):
             self.assertEqual(validation.preloaded(self.repo, "codex"), set())
 
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
-        b.progress("ticket", identity="i")
+        store.progress("ticket", identity="i")
         c.plan("ticket", dict(lead="claude", worker="codex", mode="pair"), "write answer")(self.repo, [])
-        [call] = b.execute.call_args_list
+        [call] = engine.execute.call_args_list
         self.assertEqual((call.args[0], call.args[1].count("exact test rule")), ("claude", 1))
 
 
@@ -115,8 +114,8 @@ class Criteria(test_audit_cost.Audit):
         self.assertEqual(validation.other_criteria(dict(criteria=None), "x"), [])
 
     def test_a_finding_that_quotes_a_criterion_does_not_remove_it(self):
-        with patch.object(b, "implement", return_value=("", True)) as implement, \
-                patch.object(b, "progress", return_value=dict(tree="new")):
+        with patch.object(engine, "implement", return_value=("", True)) as implement, \
+                patch.object(store, "progress", return_value=dict(tree="new")):
             c.develop(self.repo, "ticket", self.policy, dict(feedback="Audit", findings="Broken:\nExact line\nFix it"), dict(
                 worker="claude", lead="codex", mode="pair", phases=dict(implement="correction")), "Write notes", "", False)
         prompt = implement.call_args.args[1]
@@ -129,14 +128,14 @@ class Criteria(test_audit_cost.Audit):
 
 class Counters(unittest.TestCase):
     def test_a_malformed_nested_counter_keeps_the_flat_one(self):
-        self.assertEqual(b.normalized_usage(dict(cached_input_tokens=5, cache=dict(read="x", write=7))),
+        self.assertEqual(cli_events.normalized_usage(dict(cached_input_tokens=5, cache=dict(read="x", write=7))),
                          dict(cached_input_tokens=5, cache_write_tokens=7))
-        self.assertEqual(b.normalized_usage(dict(cached_input_tokens=5, cache=dict(read=9))), dict(cached_input_tokens=9))
+        self.assertEqual(cli_events.normalized_usage(dict(cached_input_tokens=5, cache=dict(read=9))), dict(cached_input_tokens=9))
 
 
 class Git(test_audit_cost.Audit):
     def commands(self):
-        with patch.object(b, "run_local", wraps=b.run_local) as run:
+        with patch.object(process, "run_local", wraps=process.run_local) as run:
             self.go()
         return [call.args[0][3:] for call in run.call_args_list if call.args[0][0] == "git"]
 
@@ -151,25 +150,25 @@ class Git(test_audit_cost.Audit):
         def stage(text):
             Path(self.repo, "answer").write_text(text)
             real(self.repo, "add", "answer")
-        real = b.git
+        real = process.git
         stage("first")
         first = real(self.repo, "write-tree").strip()
         def raced(root, *args, **options):
             if args[0] == "write-tree":
                 stage("second")
             return real(root, *args, **options)
-        with patch.object(b, "git", raced):
-            b.staged_tree(raced, self.repo, "work/demo")
+        with patch.object(process, "git", raced):
+            workspace.staged_tree(raced, self.repo, "work/demo")
         stage("first")
-        self.assertEqual(b.staged_tree(b.git, self.repo, "work/demo")[1], first)
+        self.assertEqual(workspace.staged_tree(process.git, self.repo, "work/demo")[1], first)
 
     def test_every_observation_still_reads_the_checkout(self):
         self.go()
-        state = b.progress("ticket")
+        state = store.progress("ticket")
         Path(self.repo, "answer").write_text("changed")
-        self.assertIsNone(b.staged_tree(b.git, self.repo, "work/demo")[1])
-        b.git(self.repo, "add", "answer")
-        self.assertNotEqual(b.staged_tree(b.git, self.repo, "work/demo")[1], state["tree"])
+        self.assertIsNone(workspace.staged_tree(process.git, self.repo, "work/demo")[1])
+        process.git(self.repo, "add", "answer")
+        self.assertNotEqual(workspace.staged_tree(process.git, self.repo, "work/demo")[1], state["tree"])
 
 
 if __name__ == "__main__":

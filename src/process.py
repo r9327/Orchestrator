@@ -1,0 +1,255 @@
+"""Child processes: launch, bounded output, cancellation and cleanup of whole process trees."""
+from collections import deque
+import os
+import shutil
+import signal
+import subprocess
+import threading
+import time
+
+from . import metrics
+
+MAX_RAW_OUTPUT = 2 * 1024 * 1024
+SHUTDOWN_GRACE_SECONDS = 5.0
+MAX_ACCEPTANCE_OUTPUT = 8000
+ACTIVE_CHILD_GROUPS = set()
+ACTIVE_CHILDREN_BY_REQUEST = {}
+MCP_REQUESTS = {}
+MCP_STATE_LOCK = threading.RLock()
+
+
+class NotLaunched(OSError):
+    """The process could not be started."""
+
+
+CANCELLED = "Cancelled before agent launch."
+
+
+def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
+    if cancel_event and cancel_event.is_set():
+        return 130, CANCELLED, ""
+    env = (env or os.environ).copy()
+    env.pop("ORCHESTRATOR_POLICY", None)
+    for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        if env.get(variable):
+            env[variable] = os.path.realpath(os.path.expanduser(env[variable]))
+    env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
+               ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
+    try:
+        proc = launch(argv, cwd, env, request_id, separate)
+    except OSError as exc:
+        raise NotLaunched(str(exc)) from exc
+    def watch(chunk):
+        if observe(chunk):
+            signal_child_group(proc.pid, KILL_SIGNAL)
+
+    readers = []
+    for stream in (proc.stdout, proc.stderr):
+        if stream:
+            collect, result_text = read_bounded_stream(stream, observe=watch if observe else None)
+            thread = threading.Thread(target=collect, daemon=True)
+            thread.start()
+            readers.append((thread, stream, result_text))
+    try:
+        if cancel_event and cancel_event.is_set():
+            return 130, "", "Cancelled"
+        code = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        exc.output = readers[0][2]().encode("utf-8")
+        raise
+    finally:
+        signal_child_group(proc.pid, KILL_SIGNAL)
+        proc.wait()
+        for thread, stream, _ in readers:
+            drain_reader(thread, proc.pid)
+            if not thread.is_alive():
+                stream.close()
+        unregister_child(request_id, proc.pid)
+    if cancel_event and cancel_event.is_set():
+        return 130, "", "Cancelled"
+    return code, readers[0][2](), readers[1][2]() if separate else ""
+
+
+@metrics.span("tests")
+def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_event=None):
+    """Запускает команды приёмки по порядку в workdir до первой неудачи.
+
+    Возвращает (records, passed, output): records годны для журнала исходов
+    (argv, exit code, длительность — без вывода), output — хвост для ответа
+    ведущему. Пропущенные после сбоя команды помечаются skipped, а не
+    запускаются: дорогой прогон тестов ради уже проваленной приёмки ни к
+    чему, но состав проверки в журнале должен остаться полным.
+    """
+    records, output, passed = [], "", bool(commands)
+    for argv in commands:
+        record = dict(argv=list(argv), exit_code=None, duration_seconds=0.0, timed_out=False, skipped=not passed)
+        records.append(record)
+        if not passed:
+            continue
+        started = time.monotonic()
+        try:
+            code, text, _ = run_local(argv, workdir, timeout, request_id, cancel_event)
+        except subprocess.TimeoutExpired as exc:
+            code, text = 124, (exc.output or b"").decode("utf-8", errors="replace")
+            record["timed_out"] = True
+        except OSError as exc:
+            code, text = 127, "{}: {}".format(argv[0], exc)
+        record.update(exit_code=code, duration_seconds=round(time.monotonic() - started, 3))
+        output += "$ {}\n{}".format(" ".join(argv), text)
+        passed = code == 0
+    return records, passed, output[-MAX_ACCEPTANCE_OUTPUT:]
+
+
+def register_child(request_id, pid):
+    with MCP_STATE_LOCK:
+        ACTIVE_CHILD_GROUPS.add(pid)
+        if request_id is not None:
+            ACTIVE_CHILDREN_BY_REQUEST.setdefault(request_id, set()).add(pid)
+
+
+def unregister_child(request_id, pid):
+    with MCP_STATE_LOCK:
+        ACTIVE_CHILD_GROUPS.discard(pid)
+        job = WINDOWS_JOBS.pop(pid, None)
+        if job:
+            metrics.child(*job.usage())
+            job.close()
+        children = ACTIVE_CHILDREN_BY_REQUEST.get(request_id, set())
+        children.discard(pid)
+        if not children:
+            ACTIVE_CHILDREN_BY_REQUEST.pop(request_id, None)
+
+KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
+WINDOWS_JOBS = {}
+
+
+def launch(argv, cwd, env, request_id, separate=False, pipe_input=False):
+    options = dict(cwd=cwd, env=env, stdin=subprocess.PIPE if pipe_input else subprocess.DEVNULL,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT)
+    if os.name == "nt":
+        from .windows_job import Job
+        binary = shutil.which(argv[0])
+        if not binary:
+            raise FileNotFoundError(argv[0])
+        if binary.lower().endswith((".cmd", ".bat", ".ps1")):
+            raise OSError("Use a native executable instead of a shell wrapper: " + binary)
+        job = Job([binary, *argv[1:]], **options)
+        proc = job.proc
+        WINDOWS_JOBS[proc.pid] = job
+    else:
+        proc = subprocess.Popen(argv, start_new_session=True, **options)
+    register_child(request_id, proc.pid)
+    return proc
+
+
+def signal_child_group(pid, signum):
+    if os.name == "nt":
+        with MCP_STATE_LOCK:  # A handle closed meanwhile could already name something else.
+            job = WINDOWS_JOBS.get(pid)
+            if job:
+                job.stop()
+        return
+    try:
+        os.killpg(pid, signum)
+    except OSError:
+        pass
+
+
+def escalate_child_group(pid):
+    with MCP_STATE_LOCK:
+        active = pid in ACTIVE_CHILD_GROUPS
+    if active:
+        signal_child_group(pid, KILL_SIGNAL)
+
+
+def cancel_request(request_id):
+    with MCP_STATE_LOCK:
+        cancel_event = MCP_REQUESTS.get(request_id)
+        if cancel_event is None:
+            return False
+        cancel_event.set()
+        pids = list(ACTIVE_CHILDREN_BY_REQUEST.get(request_id, ()))
+    for pid in pids:
+        signal_child_group(pid, signal.SIGTERM)
+        escalation = threading.Timer(5, escalate_child_group, args=(pid,))
+        escalation.daemon = True
+        escalation.start()
+    return True
+
+
+def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
+    """Читает поток в кольцевой буфер, не позволяя бесконечному выводу исчерпать память."""
+    chunks = deque()
+    total, truncated = 0, False
+    lock = threading.Lock()
+    # read() waits for a full block, so an event would only be seen long after it was written.
+    read = getattr(stream, "read1", stream.read)
+
+    def collect():
+        nonlocal total, truncated
+        try:
+            while chunk := read(65536):
+                if observe:
+                    observe(chunk)
+                with lock:
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    while total > max_bytes:
+                        truncated = True
+                        head = chunks.popleft()
+                        rest = head[total - max_bytes:]
+                        total -= len(head) - len(rest)
+                        if rest:
+                            chunks.appendleft(rest)
+        except OSError:
+            pass
+
+    def text():
+        with lock:
+            return ("...[earlier output truncated]\n" if truncated else "") + b"".join(chunks).decode("utf-8", errors="replace")
+
+    return collect, text
+
+
+def drain_reader(reader, pid):
+    """Дожидается закрытия stdout и принудительно останавливает потомков, удерживающих канал."""
+    reader.join(timeout=1)
+    if reader.is_alive():
+        signal_child_group(pid, signal.SIGTERM)
+        reader.join(timeout=1)
+        if reader.is_alive():
+            signal_child_group(pid, KILL_SIGNAL)
+            reader.join(timeout=0.5)
+
+
+@metrics.span("git")
+def git(path, *args, request_id=None, cancel_event=None):
+    code, stdout, stderr = run_local(["git", "-C", path, *args], None, 30,
+                                     request_id, cancel_event, separate=True)
+    if code or stdout.startswith("...[earlier output truncated]"):
+        raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))
+    return stdout
+
+
+def stop_active_children(grace_seconds=SHUTDOWN_GRACE_SECONDS):
+    """Останавливает активные группы дочерних процессов с эскалацией до SIGKILL."""
+    with MCP_STATE_LOCK:
+        for event in MCP_REQUESTS.values():
+            event.set()
+        signalled = set()
+    deadline = time.monotonic() + grace_seconds
+    while True:
+        with MCP_STATE_LOCK:
+            current = set(ACTIVE_CHILD_GROUPS)
+        if not current:
+            return
+        for pid in current - signalled:
+            signal_child_group(pid, signal.SIGTERM)
+            signalled.add(pid)
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    with MCP_STATE_LOCK:
+        remaining = list(ACTIVE_CHILD_GROUPS)
+    for pid in remaining:
+        signal_child_group(pid, KILL_SIGNAL)

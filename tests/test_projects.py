@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from test_routing import NO_CREDITS
-from src import cli, controller, routing, agent_orchestrator as bridge
+from src import cli, controller, engine, process, routing, settings, store, validation
 
 
 class ProjectTests(unittest.TestCase):
@@ -46,8 +46,8 @@ class ProjectTests(unittest.TestCase):
         Path(repo, "AGENTS.md").write_text("Mandatory convention")
         Path(repo, "python.md").write_text("Python convention")
         Path(repo, "js.md").write_text("JavaScript convention")
-        bridge.git(repo, "add", ".")
-        bridge.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
+        process.git(repo, "add", ".")
+        process.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
                    "-c", "commit.gpgsign=false", "commit", "-qm", "seed")
         policy = dict(repo=repo, branch=branch, paths=[target], commands=[command], ecc="auto",
                       scoped_rules={"*.py": "python.md", "*.js": "js.md"},
@@ -56,14 +56,14 @@ class ProjectTests(unittest.TestCase):
         if bounded:
             policy["criteria"] = ["Export the constant 42 and satisfy the approved assertion"]
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(policy)))
-        self.enterContext(patch.object(bridge, "HOME", str(home)))
-        self.enterContext(patch.object(bridge, "USAGE_DB", str(home / "usage.db")))
+        self.enterContext(patch.object(settings, "HOME", str(home)))
+        self.enterContext(patch.object(store, "USAGE_DB", str(home / "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
         self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
 
         def provider(agent, prompt, mode, cwd, *args, **kwargs):
             if kwargs.get("reserve"):
-                bridge.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
+                store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
             result = "Implement the requested constant"
             if mode == "implement":
                 self.assertNotEqual(cwd, repo)
@@ -76,10 +76,10 @@ class ProjectTests(unittest.TestCase):
                 else:
                     self.assertNotIn("advisory", evidence)
                 result = json.dumps(dict(tree=evidence["tree"], status="PASS", findings="",
-                    evidence={area: target + " checked for " + area for area in controller.AUDIT_AREAS}))
+                    evidence={area: target + " checked for " + area for area in validation.AUDIT_AREAS}))
             return 0, result, False, {}, True
 
-        with patch.object(bridge, "execute", side_effect=provider) as calls, \
+        with patch.object(engine, "execute", side_effect=provider) as calls, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(["--prompt", objective]), 0)
         state = json.loads(out.getvalue().splitlines()[-1])["status"]
@@ -94,8 +94,8 @@ class ProjectTests(unittest.TestCase):
             self.assertIn("security", state["ecc_review"]["selected"])
         self.assertEqual(state["checks"][0]["status"], "NOT_RUN")
         self.assertEqual(state["delivery"], "STAGED")
-        self.assertEqual(bridge.git(repo, "branch", "--show-current").strip(), branch)
-        self.assertEqual(bridge.git(repo, "show", ":" + target).strip(), content)
+        self.assertEqual(process.git(repo, "branch", "--show-current").strip(), branch)
+        self.assertEqual(process.git(repo, "show", ":" + target).strip(), content)
 
     def test_two_prompts_with_one_approved_repository_profile(self):
         import test_controller as fixture
@@ -105,7 +105,7 @@ class ProjectTests(unittest.TestCase):
         case.setUp()
         case.policy["paths"].append("other.txt")
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(case.policy)
-        provider = bridge.execute.side_effect
+        provider = engine.execute.side_effect
 
         def second(agent, prompt, mode, cwd, *args, **kwargs):
             if mode != "implement":
@@ -117,9 +117,9 @@ class ProjectTests(unittest.TestCase):
             return 0, "done", False, {}, True
 
         first = controller.run(case.repo, "first", "Create the answer")
-        with patch.object(bridge, "execute", side_effect=second):
+        with patch.object(engine, "execute", side_effect=second):
             result = controller.run(case.repo, "second", "Add the second file")
         self.assertNotEqual(first["sha"], result["sha"])
-        self.assertTrue(controller.audit_passed(result))
+        self.assertTrue(validation.audit_passed(result))
         self.assertEqual(Path(case.repo, "answer").read_text(), "yes")
         self.assertEqual(Path(case.repo, "other.txt").read_text(), "second")

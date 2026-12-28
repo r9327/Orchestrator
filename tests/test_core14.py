@@ -1,7 +1,7 @@
 import io
 import json
 import unittest
-from src import agent_orchestrator as bridge
+from src import cli_events, process
 
 
 class CoreParityTests(unittest.TestCase):
@@ -9,10 +9,10 @@ class CoreParityTests(unittest.TestCase):
         for size in (1, 7, 65536, 100000):
             with self.subTest(size=size):
                 raw = bytes(range(128)) * 1200
-                collect, text = bridge.read_bounded_stream(io.BytesIO(raw), size)
+                collect, text = process.read_bounded_stream(io.BytesIO(raw), size)
                 collect()
                 self.assertEqual(text(), "...[earlier output truncated]\n" + raw[-size:].decode("utf-8"))
-        collect, text = bridge.read_bounded_stream(io.BytesIO(b"exact"), 5)
+        collect, text = process.read_bounded_stream(io.BytesIO(b"exact"), 5)
         collect()
         self.assertEqual(text(), "exact")
 
@@ -22,5 +22,5 @@ class CoreParityTests(unittest.TestCase):
                   dict(type="text", part=dict(text="result")),
                   dict(type="text", part=12)]
         raw = "\n".join(json.dumps(e) for e in events)
-        self.assertEqual(bridge.extract_usage("opencode", raw, events),
+        self.assertEqual(cli_events.extract_usage("opencode", raw, events),
                          ("result", dict(input_tokens=3, output_tokens=5)))

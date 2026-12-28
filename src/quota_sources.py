@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 
-from . import agent_orchestrator as bridge, metrics
+from . import metrics, process, settings
 
 
 READ_TIMEOUT = 10
@@ -319,13 +319,13 @@ def read_codex():
     env = os.environ.copy()
     env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1")
     try:
-        proc = bridge.launch([bridge.agent_binary("codex"), "app-server"], None, env,
+        proc = process.launch([settings.agent_binary("codex"), "app-server"], None, env,
                              None, separate=True, pipe_input=True)
     except (OSError, RuntimeError):
         raise NativeReadError("Codex app-server is unavailable") from None
     inbox = queue.Queue(maxsize=16)
     stdout = threading.Thread(target=read_packets, args=(proc.stdout, inbox), daemon=True)
-    drain, _ = bridge.read_bounded_stream(proc.stderr, max_bytes=0)
+    drain, _ = process.read_bounded_stream(proc.stderr, max_bytes=0)
     stderr = threading.Thread(target=drain, daemon=True)
     stdout.start()
     stderr.start()
@@ -359,11 +359,11 @@ def read_codex():
             proc.stdin.close()
             proc.wait(timeout=1)
         except (OSError, subprocess.TimeoutExpired):
-            bridge.signal_child_group(proc.pid, bridge.KILL_SIGNAL)
+            process.signal_child_group(proc.pid, process.KILL_SIGNAL)
             proc.wait()
         finally:
             for worker, stream in ((stdout, proc.stdout), (stderr, proc.stderr)):
-                bridge.drain_reader(worker, proc.pid)
+                process.drain_reader(worker, proc.pid)
                 if not worker.is_alive():
                     stream.close()
-            bridge.unregister_child(None, proc.pid)
+            process.unregister_child(None, proc.pid)

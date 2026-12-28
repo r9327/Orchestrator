@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src import capabilities, validation, agent_orchestrator as bridge
+from src import capabilities, validation, workspace
 
 
 class ChecklistTests(unittest.TestCase):
@@ -44,7 +44,7 @@ class ChecklistTests(unittest.TestCase):
                           scoped_rules={"*.foo": "rules.md", "*.bar": "unused.md"})
             self.assertEqual(validation.context(repo, json.dumps(policy)).count("only once"), 1)
             with self.assertRaises(RuntimeError):
-                bridge.check_paths(["unused.md"], policy)
+                workspace.check_paths(["unused.md"], policy)
             policy["scoped_rules"]["*.foo"] = "../outside.md"
             with self.assertRaises(ValueError):
                 validation.context(repo, json.dumps(policy))
