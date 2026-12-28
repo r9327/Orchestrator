@@ -2,6 +2,7 @@
 from fnmatch import fnmatchcase
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import subprocess
@@ -245,6 +246,8 @@ def check_lots(data):
     if data.get("pipeline"):
         if not data.get("commit"):
             raise ValueError("pipeline requires authorized local commits")
+        # Two spellings can name one file: a disk of Windows or macOS ignores the case.
+        lots = [[posixpath.normpath(path).casefold() + "/" * path.endswith("/") for path in lot] for lot in lots]
         for index, lot in enumerate(lots):
             for other in lots[index + 1:]:
                 if any(workspace.in_scope(path, other) for path in lot) or any(workspace.in_scope(path, lot) for path in other):

@@ -1,3 +1,13 @@
 # Tests
 
-Unit tests cover MCP request handling, CLI argument construction, and executable lookup. They do not contact provider services or require agent logins.
+The tests use temporary Git repositories, a real SQLite database and simulated providers. They do not contact provider services or require agent logins.
+
+| File | Subject |
+|---|---|
+| test_controller, test_cli, test_projects | Whole runs, from the prompt to the commit |
+| test_faults | A crash after each write of the state, a bad reviewer, a cut prompt |
+| test_pipeline | A lot written during the review of the previous one |
+| test_boundaries, test_stops | Untrusted values, damaged state, named stops |
+| test_quota_*, test_routing, test_signals17 | Subscription windows and roles |
+| test_context14, test_sobriety, test_audit_cost | What each agent receives |
+| test_agent_orchestrator | MCP tools and protocol |

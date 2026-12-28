@@ -30,6 +30,23 @@ Trois dépôts distincts et une copie de #15 ont été préparés dans un réper
 | [Project Orchestrator, 95621e3](https://github.com/this-rs/project-orchestrator/tree/95621e3b4a2f210bd87c3567e441b01918f47c4f) (MIT + BUSL-1.1) | Binaire Windows portable v0.0.21, checksum SHA-256 publié vérifié, `orchestrator.exe --help` et `orch.exe --help` code 0. Moteur complet NOT_RUN : Neo4j et Meilisearch absents ; NATS optionnel selon configuration. CI amont du commit source verte, pas une preuve locale de la version binaire. | Idées : séparer quota compte/famille/fenêtre, fraîcheur/reset et données partagées ciblées. Notre #15 possède déjà des protections multi-fenêtres. **Rejeter** la pile Rust/serveurs/graphes obligatoire pour la V1 et tout comportement tolérant dépenses additionnelles ou autorisant sur données périmées. |
 | Orchestrator #15, 11f1a59 | 12/12 `test_quota_state.py` et 14/14 `test_blockers16.py` ; simulations. | Préserver compte, modèle, réserves, provenance, fail-closed, exactitude de l'arbre et droits Windows. Reprendre le plus simple, pas remplacer une protection déjà supérieure. |
 
+### Décision par fonction (lecture du code aux commits figés)
+
+Aucun code tiers copié. Les tests des trois projets n'ont pas été rejoués sur ce candidat (NOT_RUN) : la décision vient de la lecture de leur code et des essais préliminaires ci-dessus.
+
+| Fonction | Chez les autres | Décision | Propriétaire chez nous et raison |
+|---|---|---|---|
+| Preuve que les tests lisent le bon code | Orkestra `verify/runner.py`, `verify/binding.py` (Apache-2.0) : une installation Python « editable » fait tester le dépôt principal à la place du worktree | **ADAPT** | `process.tree_environment`. Lacune reproduite chez nous, faux PASS possible. Écriture originale, sans la phase qui casse un fichier exprès |
+| Graphe de tâches | Orkestra `kernel/dag.py`, `scheduler.py` (1 360 lignes) | REJECT | `controller` et `pipeline`. Deux lots déclarés disjoints suffisent ; un ordonnanceur général est exclu de la V1 |
+| Quotas | Orkestra `kernel/quota.py` : budget de tokens et délai croissant ; Project Orchestrator (MIT) : quota par compte et fenêtre, saisie manuelle | KEEP le nôtre | `quota_state`. Il couvre déjà compte, modèle, fenêtre, fraîcheur et reset, et bloque en cas de doute |
+| Indépendance de la relecture | Orca `engine.js` (ISC) : intègre sans relecture ou avec un modèle du même fournisseur ; Orkestra `policy/engine.py` : compare des noms d'agents | REJECT | `validation.audit_passed` et `contributors` : fournisseur différent de tous les auteurs de la livraison |
+| Reprise de session | Orca : par identifiant, nouvelle session si perdue | KEEP le nôtre | `engine.develop`. Ajoute la vérification des règles et de l'arbre |
+| Environnement des commandes | Orkestra : liste blanche | KEEP le nôtre | `engine.agent_environment` retire les secrets ; une liste blanche casse Windows (`SYSTEMROOT`, vu dans l'essai préliminaire) |
+| Copie des fichiers non commités dans le worktree | Orca `workspaces.js` | REJECT | `workspace.clean_head` exige un dépôt propre, sinon la base de l'audit n'est pas exacte |
+| Droits du relecteur | Orca : `--dangerously-skip-permissions` avec un shell | REJECT | `settings` : lecture seule |
+| Serveurs, graphe, routage neuronal | Project Orchestrator : Neo4j, Meilisearch, crates BUSL-1.1 | REJECT | Services exclus de la V1, licence incompatible |
+| Interface de suivi | Orca (Electron), Project Orchestrator | DEFERRED | Hors V1 |
+
 ### Méthode de sélection et comparatif reproductible
 
 - Avant d'écrire le nouveau moteur, cartographier les fonctions réellement utiles de **chacun des quatre** : cycle de décision, contexte, reprises, revue, Git, quota, erreurs/annulations, sécurité, métriques, dépendances et coût. Pour chaque écart indiquer `KEEP / ADAPT / REJECT / DEFERRED`, propriétaire existant à modifier ou supprimer, source figée et raison/preuve. Réutiliser la table de suivi de ce cahier pour le verdict ; pas de nouveau framework de benchmark, ni rapport concurrent permanent.
@@ -157,18 +174,43 @@ ECC, Graphify, Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, autres
 
 Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les docs/code concernés par chaque lot, consulter les archives seulement pour vérifier un fait ou reprendre un correctif. Dev intensif autonome, gros lots selon dépendances, pas de GO intermédiaire. Pas de nouveaux appels d'IA depuis le programme pendant le développement. Ne pas changer les réglages personnels. Tenir cette table à jour, pas créer un rapport concurrent. Statuts DONE/PARTIAL/NOT_DONE/BLOCKED/NOT_RUN/FAIL/DEFERRED avec preuve, motif et reste.
 
-| Porte | État initial | Critère incontournable |
+État au 28/12/2026. Le résultat de la CI et le SHA vérifié sont dans la description de la PR.
+
+| Porte | État | Preuve | Ce qui manque |
+|---|---|---|---|
+| P-1 comparatif externe et choix des mécanismes | PARTIAL | Table par fonction ci-dessus, licences lues, un seul mécanisme retenu et testé (`test_boundaries.CheckedTree`) | Scénarios communs rejoués sur les trois moteurs : NOT_RUN |
+| P0 fiabilité native, tours, limites | PARTIAL | Arrêts nommés (`test_stops`), arrêt après chaque écriture d'état et relecteur défaillant (`test_faults`), valeurs non fiables (`test_boundaries`) ; bac à sable Codex interrogé sans modèle | Un développement Codex réel sous Windows depuis la correction |
+| P1 socle/contextes/isolement | PARTIAL | Règles AGENTS, CLAUDE, overrides et imports (`test_context14`), session liée aux règles et à l'arbre (`test_controller`) | Vérification sur de vraies sessions |
+| P2 route A unifiée | DONE en simulation | Deux appels, audit de l'arbre exact, relecteur différent de tous les auteurs, dans les deux sens (`test_controller`, `test_routing`) | Mesure native : dernière ligne |
+| P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 21,3 s contre 25,3 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
+| P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
+| P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
+| P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Le cœur grossit au lieu de réduire |
+| P4 tests/contre-audit/CI | BLOCKED | Suite complète, compilation, lanceur et clone propre vérifiés en local | Audit indépendant par l'autre IA : demande une autorisation |
+| P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
+
+### Mesures locales face à #15
+
+Windows, trois passages alternés, médianes. Fournisseurs simulés, Git, SQLite et commandes réels. Le prompt mesuré est celui que nous écrivons : Codex lit lui-même le `AGENTS.md` racine, donc sa baisse n'est **pas** une baisse de tokens du même montant.
+
+| Scénario | Durée #15 | Durée #16 | Commandes Git | Prompt envoyé (caractères) |
+|---|---|---|---|---|
+| Lot simple | 3,24 s | 3,01 s | 46 puis 44 | 11 245 puis 10 396 |
+| Deux fichiers | 3,24 s | 3,05 s | 46 puis 44 | 19 608 puis 10 667 |
+| Avec une correction | 4,32 s | 4,06 s | 59 puis 57 | 19 673 puis 10 848 |
+| Avec reprise | 3,49 s | 3,52 s | 51 puis 49 | 19 120 puis 10 293 |
+| Prévol | 0,41 s | 0,25 s | 5 puis 3 | - |
+
+Les écarts de durée hors prévol restent dans la dispersion. Pic mémoire du contrôleur : environ 36,5 puis 34,4 Mio.
+
+| Structure | #15 | #16 |
 |---|---|---|
-| P-1 comparatif externe et choix des mécanismes | PARTIAL | Essais Windows préliminaires acquis ; matrice commune, contrôle de licences et comparatif natif admissible à compléter ; aucun mécanisme non prouvé intégré |
-| P0 fiabilité native, tours, limites | NOT_DONE | Blocage correctement classé, aucun redéveloppement pour panne de revue, accès et facturation vérifiés avant campagne |
-| P1 socle/contextes/isolement | NOT_DONE | Règles et droits intacts, revue de provenance, contexte ciblé et reprise sûre |
-| P2 route A unifiée | NOT_DONE | Deux appels nominalement, audit exact et indépendant dans les deux sens |
-| P2 route B pipeline comparative | NOT_DONE | Vraie concurrence inter-lots, indépendant final, pas d'appel préparatoire imposé, bénéfice réellement démontré ; sinon retirer ou laisser non actif avec motif |
-| P2 B-prep | DEFERRED | Uniquement cas complexe et valeur attendue spécifique, test borné si justifié |
-| P2 route C | DEFERRED | Condition d'indépendance globale, pas de promesse de support |
-| P3 simplification/architecture/métrologie | NOT_DONE | Bilan net avant/après, responsabilités uniques, couplages et doublons réduits, code maintenable, compteurs fiables, aucune complexité compensatoire |
-| P4 tests/contre-audit/CI | NOT_RUN | Tests locaux, audit final et une CI finale sur même candidat |
-| P4 usage natif/économie | NOT_RUN | Résultat et qualité comparables, autorisation bornée, pas de certification fictive |
+| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 461 / 320 / 1 855 |
+| Lignes / fonctions / décisions de `scripts` | 981 / 42 / 305 | 1 020 / 45 / 303 |
+| Imports circulaires | oui, autour de `agent_orchestrator` | 0 |
+| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 767 lignes |
+
+La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes et de la route B (environ 100 lignes). La relecture de secours, deux migrations jamais publiées et les options associées ont été retirées.
 
 ### Règle de vérité du suivi (non négociable)
 

@@ -64,6 +64,10 @@ A choice is skipped only when its model is refused or out of quota. If no approv
 
 Delegated Codex and Claude calls do not load optional extensions. Repository rules and the tools that read, edit and test remain. Your personal settings are never changed. Codex receives `-c` settings that turn off plugins, apps, skills, hooks, memories and sub-agents. Claude receives `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands` and `--disallowedTools Agent`. To load something again, set the complete `args` lists of that agent in `config.json`.
 
+A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. For both, the same action that fails six times without any file change stops the call. A stop is named, keeps the session and the worktree, and never restarts a call by itself.
+
+An agent does not receive the variables of the host that hold a billing setting or whose name ends with TOKEN, SECRET, PASSWORD, CREDENTIALS, API_KEY or PRIVATE_KEY. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
+
 MCP servers written in your personal Codex `config.toml` are turned off by name for each call. Those of a repository's own `.codex/config.toml` are still loaded.
 
 A Claude call is stopped when a model other than the approved one answers. Codex does not report which model answered, so a substitution cannot be detected there.
@@ -202,8 +206,9 @@ Claude window reported as allowed with a full counter also blocks calls until
 its reset. Claude billing remains based on the operator assertion and the
 events of earlier calls, because no reading is available before the first one.
 
-With independent review, every provider that changed the lot is excluded from
-its audit, and a second provider cannot continue the work of the first. Lots
+Every provider that changed any batch of the delivery is excluded from
+its audit, and a second provider cannot continue the work of the first. The policy
+cannot turn this off: `"independent": false` is refused. Lots
 saved before this rule have unknown provenance and need a human review. Each
 audit observation must name an existing file or an executed check. This checks
 the reference, not the truth of the statement.
@@ -257,8 +262,11 @@ produce NOT_RUN. A required non-PASS prevents acceptance.
 ### Windows example
 
 Set paths to the exact candidate files, rules to extra mandatory UTF-8 files,
-and checks to the approved native commands of the project. Root and nested
-AGENTS.md files are included automatically. Use a before check named Graphify
+and checks to the approved native commands of the project. The rules that apply to
+the paths are included automatically: AGENTS.md, or AGENTS.override.md beside it,
+CLAUDE.md and .claude/CLAUDE.md, at the root and in each folder. The `@file` imports of a
+CLAUDE.md are followed inside the project. A missing, linked or outside import is named
+to the agent, never read. No agent can change these files, `.claude` or `.codex`. Use a before check named Graphify
 with an approved code-only argv. A valid graphify-out/graph.json with nodes
 is required for PASS. Set refresh_graph=true for structural changes.
 The generator must write the graph during its run. If it leaves an older graph
@@ -269,6 +277,14 @@ No graph tool is installed automatically. For a Python project use
 ["py","-3.13","-X","utf8","-m","unittest","discover","-s","tests"]
 after verifying the project's interpreter and entry points. Project-specific
 requirements, including Doctor where mandatory, remain in the host policy.
+
+### Python packages installed in editable mode
+
+An editable install points to the main checkout, so the tests of a worktree could
+import the old code. When the root holds a pyproject.toml or a setup.py, the approved
+commands receive a `PYTHONPATH` that starts with `src`, or with the root if there is no
+`src` folder. Your own `PYTHONPATH` follows. In a repository of several packages, name the
+right folder in the command itself.
 
 ### Inputs outside Git
 
@@ -313,9 +329,9 @@ is sent, as before. This lookup costs no call and never changes what may be
 written. The dry run shows it as `located`.
 
  The optional batches list contains ordered
-instructions for one objective. The default is one batch. Set independent=true
-to block if an independent reviewer cannot run. A paired green batch normally
-needs three calls (plan, implementation, review). Configure max_session_calls
+instructions for one objective. The default is one batch. A paired green batch
+needs two calls (development with a short plan, review), or three with a separate plan:
+see [Planning](#planning-and-acceptance-criteria). Configure max_session_calls
 for the whole task in advance. Correction and retry consume that same budget.
 A fresh run, or its dry run, is refused when the limit is below the calls needed
 without any correction. The message gives that number, the number with one
@@ -328,6 +344,24 @@ atomic call reservations enforce the configured limit at launch. Corrective
 iterations can require additional approved capacity.
 The controller stores compact plans, findings and phase transitions locally.
 Keep secrets out of objectives, commands, plans and diagnostics.
+
+`batch_paths` gives each batch its own part of the paths, one list per batch. A batch
+of one to three files then needs no separate plan.
+
+```json
+{
+  "batches": ["Fix the rounding", "Fix the export"],
+  "batch_paths": [["src/price.py"], ["src/export.py"]],
+  "commit": true,
+  "pipeline": true
+}
+```
+
+`pipeline` states that these batches do not depend on each other. The developer then
+writes the next batch while the other provider reviews the current one. The calls are the
+same, only the waiting is shorter. The paths must not overlap and commits must be
+allowed, otherwise the policy is refused. It is off by default: the gain is
+measured on simulated calls only. When in doubt about a dependency, leave it off.
 
 The default outcome is STAGED. commit=true permits local commits and is required
 for multiple batches. The optional publish object requires url (exact origin
@@ -372,9 +406,8 @@ The existing task budget applies. A red audit followed by a successful repair
 normally requires five calls including planning. Set max_task_calls accordingly
 before starting. No budget is automatically raised.
 
-The second provider audits whenever available. In rescue mode the sole provider
-must still audit in a separate read-only call. Set independent=true to disallow
-self-review. Only an unchanged validation receipt and tree can be reused.
+The provider that did not write the change audits it. If it is unavailable, the
+validated work waits: nobody approves their own change. Only an unchanged validation receipt and tree can be reused.
 SQLite retains observations. A receipt proves which evidence the reviewer
 reported, not the truth of a claim or performance of an unexecuted test.
 
@@ -450,8 +483,8 @@ context and in the audit evidence. Empty or malformed criteria block before
 provider calls.
 
 The files are known when paths lists them, or when the objective locates them inside
-an open folder. Without criteria, with a folder and no located file, with more files, several batches, `complex`, publication
-or rescue, a separate planning call remains. Use planning=full for a complex or high-risk task even if
+an open folder. Without criteria, with a folder and no located file, with more files, several batches without `batch_paths`, `complex`
+or publication, a separate planning call remains. Use planning=full for a complex or high-risk task even if
 few files are involved. The route checks the approved contract and availability,
 not semantic difficulty. No model is called to classify a task. Status exposes
 planning as inline or separate. Corrections reuse the observed session when the
@@ -462,8 +495,6 @@ If the second provider becomes unavailable after an inline worker succeeds,
 the validated worktree is preserved and delivery waits for independent review.
 The original developer can stay unavailable during this review. A provider call
 that already started consumes its reserved slot.
-The full route retains the existing permitted rescue review unless the policy
-requires independence.
 
 Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
 of automatic waiting across a run (0 by default, maximum 3600). A route must

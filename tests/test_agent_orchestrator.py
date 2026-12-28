@@ -624,10 +624,10 @@ class ImplementAcceptanceTests(unittest.TestCase):
                     self.assertEqual(state["phase"], "integrated")
                     apply.assert_not_called()
                 with self.assertRaises(RuntimeError):
-                    workspace.cleanup_locked(repo, store.progress("task-acc"))
+                    engine.cleanup_task(repo, "task-acc")
                 process.git(repo, "commit", "-m", "validated")
                 process.git(state["worktree"], "commit", "-m", "retained")
-                workspace.cleanup_locked(repo, store.progress("task-acc"))
+                engine.cleanup_task(repo, "task-acc")
                 self.assertFalse(os.path.exists(state["worktree"]))
                 detail = bridge.usage_report({"task_id": "task-acc"})
             self.assertIn("verdict accepted", detail)

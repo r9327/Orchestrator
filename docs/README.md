@@ -4,7 +4,7 @@ Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les au
 
 ## Chantier actif : PR #16 (28 décembre 2026)
 
-[Le cahier V1 unifiée Claude + Codex](roadmap/16-v1-performance-simplicity.md) est le contrat de développement actif sur cette branche. Repartir du moteur #15, reprendre sélectivement les corrections justifiées de [l'ancien candidat](https://github.com/r9327/Orchestrator/tree/archive/pr16-performance-51fe919) et vérifier chaque invariant. Le comparatif P-1 documente les trois candidats externes et les premiers essais Windows : conserver notre moteur, sélectionner seulement les mécanismes supérieurs démontrés, sans empiler les applications. Cette préparation ne contient pas encore d'implémentation V1 unifiée. Les états ci-dessous décrivent la référence #15, pas un résultat du nouveau chantier.
+[Le cahier V1 unifiée Claude + Codex](roadmap/16-v1-performance-simplicity.md) est le contrat de développement actif sur cette branche. Repartir du moteur #15, reprendre sélectivement les corrections justifiées de [l'ancien candidat](https://github.com/r9327/Orchestrator/tree/archive/pr16-performance-51fe919) et vérifier chaque invariant. Le comparatif P-1 documente les trois candidats externes et les premiers essais Windows : conserver notre moteur, sélectionner seulement les mécanismes supérieurs démontrés, sans empiler les applications. Le moteur unifié est développé et testé avec des fournisseurs simulés. **La V1 n'est pas certifiée** : la campagne réelle et l'audit indépendant final demandent une autorisation. Le [tableau de suivi](roadmap/16-v1-performance-simplicity.md#suivi-et-ordre-de-travail-pour-claude) donne l'état de chaque priorité. Les états ci-dessous décrivent les essais réels de #15.
 
 ## État au 27 décembre 2026
 
@@ -21,7 +21,7 @@ Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les au
 
 ## Décisions en vigueur
 
-- Référence #15 : un développeur, puis une relecture par l'autre IA. #16 doit tester la collaboration complémentaire parallèle sans sacrifier `independent: true` ni l'audit final de l'arbre exact. Le mode sobre séquentiel reste le défaut tant qu'un bénéfice n'est pas prouvé.
+- Référence #15 : un développeur, puis une relecture par l'autre IA. #16 rend cette relecture obligatoire, sans option pour l'enlever. L'écriture d'un lot pendant la relecture du précédent (`pipeline`) est disponible mais inactive : le mode séquentiel reste le défaut tant qu'un bénéfice réel n'est pas prouvé.
 - Medium par défaut. High seulement avec `efforts` dans la politique.
 - Aucun appel réel sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
 - ECC, Graphify, plugins, skills, MCP et sous-agents supplémentaires attendent la V2.
@@ -33,10 +33,11 @@ python -m unittest discover -s tests
 python -m compileall -q src scripts
 .\scripts\test-launcher.ps1
 python -B scripts/benchmark.py --bounded
+python -B scripts/benchmark.py --lots pipeline
 python -B scripts/native_evidence.py ID --bilan
 ```
 
-Les deux dernières mesurent un lot simulé et un lot déjà exécuté. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
+Les trois dernières mesurent un lot simulé, deux lots simulés et un lot déjà exécuté. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
 
 ## Guides
 

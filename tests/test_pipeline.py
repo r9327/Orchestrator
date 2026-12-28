@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -189,6 +190,18 @@ class TwoLots(unittest.TestCase):
             self.go()
         self.assertEqual(Path(store.progress("ticket#1")["worktree"], "y.py").read_text(), "someone else")
 
+    def test_another_program_cannot_work_on_the_repository_meanwhile(self):
+        """The review and the next development run under one lock, seen by a second real process."""
+        seen = []
+
+        def try_lock():
+            code = "import sys; from src import workspace\nwith workspace.developer_lock(sys.argv[1]): pass"
+            seen.append(subprocess.run([sys.executable, "-c", code, self.repo], capture_output=True, text=True,
+                                       cwd=Path(__file__).parents[1]).stderr)
+        self.during["write y"] = try_lock
+        self.delivered(self.go())
+        self.assertIn("Developer lock unavailable", seen[0])
+
     def test_the_budget_holds_the_whole_delivery_first(self):
         with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 3), self.assertRaisesRegex(c.Blocked, "needs 4"):
             self.go()
@@ -197,6 +210,9 @@ class TwoLots(unittest.TestCase):
     def test_only_separate_lots_can_overlap_in_time(self):
         for change, reason in ((dict(batch_paths=[["x.py"], ["x.py"]]), "overlap"),
                                (dict(paths=["src/"], batch_paths=[["src/"], ["src/a.py"]]), "overlap"),
+                               (dict(paths=["x.py", "X.py"], batch_paths=[["x.py"], ["X.py"]]), "overlap"),
+                               (dict(paths=["x.py", "./x.py"], batch_paths=[["x.py"], ["./x.py"]]), "overlap"),
+                               (dict(paths=["src/", "SRC/a.py"], batch_paths=[["src/"], ["SRC/a.py"]]), "overlap"),
                                (dict(batch_paths=[["x.py"], ["z.py"]]), "approved"),
                                (dict(batch_paths=[["x.py"]]), "each batch"), (dict(batch_paths=None), "batch_paths"),
                                (dict(commit=False), "commit"), (dict(pipeline="yes"), "true or false")):

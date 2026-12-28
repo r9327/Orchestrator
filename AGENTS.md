@@ -15,7 +15,8 @@ python3 -m compileall -q src
 
 | Путь | Содержимое |
 | --- | --- |
-| `src/agent_orchestrator.py` | MCP-сервер и запуск дочерних CLI. |
+| `src/agent_orchestrator.py` | MCP-сервер. |
+| `src/engine.py` | Запуск дочерних CLI и реализация в рабочей копии. Остальные модули: `docs/architecture.md`. |
 | `tests/` | Проверки протокола, сборки команд и валидации. |
 | `docs/` | Начни с `docs/README.md`: состояние, решения, команды. `docs/archive/` — история, открывай только для проверки факта. |
 | `.github/workflows/` | Проверки проекта и контроль house-style. |

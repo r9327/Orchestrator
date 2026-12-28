@@ -359,6 +359,12 @@ def finish_task(root, task_id, action, checked=False):
         return store.progress(task_id, phase="integrated")
 
 
+def cleanup_task(root, task_id):
+    """Documented for hosts: remove the clean worktree of an integrated task."""
+    with workspace.developer_lock(root):
+        workspace.cleanup_locked(root, store.progress(task_id))
+
+
 @metrics.span("worktree")
 def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, previous, origin):
     """Create the worktree of a new task, or find the saved one. The caller checks its branch and content.
