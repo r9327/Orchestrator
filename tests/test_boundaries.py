@@ -376,7 +376,7 @@ class Accounts(unittest.TestCase):
             self.assertEqual(routing.check("codex")[0], "quota")
             credentials.write_text("another")
             read.side_effect = reading(None, "allowed")
-            self.assertEqual(routing.check("codex")[0], "ready")
+            self.assertEqual(routing.check("codex")[0], "unverified")
             read.side_effect = reading("A", "rejected")
             credentials.write_text("a, a third time")
             self.assertEqual(routing.check("codex")[0], "quota")

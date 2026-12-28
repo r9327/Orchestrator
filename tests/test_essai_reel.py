@@ -127,7 +127,7 @@ class RealTrial(unittest.TestCase):
                     patch.object(settings, "HOME", str(self.home)), \
                     patch.object(store, "USAGE_DB", str(self.home / (str(code) + ".db"))), \
                     patch.object(routing, "preflight", return_value="ready"), \
-                    patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
+                    patch.object(routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())), \
                     patch.object(engine, "execute", side_effect=reviewer), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.defect(self.home, light), code)
             result = json.loads(essai.paths(self.home, "2", "defaut")[2].read_text(encoding="utf-8"))
@@ -164,7 +164,7 @@ def provider(agent, prompt, mode, *_):
 
 
 with patch.object(engine, "cli_command", side_effect=provider), patch.object(routing, "preflight", return_value="ready"), \\
-        patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())):
+        patch.object(routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())):
     sys.exit(cli.main(sys.argv[1:]))
 ''')
         with patch.object(essai, "CLI", ("-B", str(driver))), patch.object(essai, "CUT_AFTER", 3), \
@@ -210,7 +210,7 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
         with patch.object(store, "USAGE_DB", str(self.home / "u.db")), patch.object(settings, "agent_binary", return_value="cli"), \
                 patch.object(engine, "sandbox_starts", return_value=None), \
                 patch.object(routing, "preflight", return_value="ready"), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6), \
-                patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
+                patch.object(routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())), \
                 patch.object(process, "run_local", side_effect=provider), patch.dict(essai.os.environ):
             return essai.run_direct(self.home, "3", mode, light), launched
 

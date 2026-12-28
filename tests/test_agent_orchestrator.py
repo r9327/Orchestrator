@@ -708,7 +708,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
             command = [sys.executable, "-c", "print('session not found');exit(1)"]
             with mock.patch.object(store, "USAGE_DB", path), \
                     mock.patch("src.routing.preflight", return_value="ready"), \
-                    mock.patch("src.routing.quota_sources.read_codex", return_value=(None, [NO_CREDITS], ())), \
+                    mock.patch("src.routing.quota_sources.read_codex", return_value=("account", [NO_CREDITS], ())), \
                     mock.patch.object(engine, "cli_command", return_value=command + ["--", "task"]):
                 store.progress("ticket", session="expired")
                 engine.execute("codex", "task", "implement", tmp, 10, task_id="ticket",

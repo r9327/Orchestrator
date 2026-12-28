@@ -271,6 +271,37 @@ def unknown_changes(root, old, new, files):
     return sorted(unknown)
 
 
+def complete_update(root, base, tree):
+    """Finish a stopped update. An index of what the folder holds now lets Git refuse to replace a later edit."""
+    entries = changed_entries(root, base, tree)
+    moved = {name.casefold(): name for name, (_, after) in entries.items() if not after}
+    # Where the case is ignored, both names of a renamed file find it. The old one is enough, and Git then moves it.
+    twins = {name: moved[name.casefold()] for name, (before, _) in entries.items() if not before and name.casefold() in moved
+             and os.path.lexists(Path(root, moved[name.casefold()]))}
+    allowed = {name: {entry[1] for entry in found if entry} for name, found in entries.items()}
+    for name, old in twins.items():
+        allowed[old] |= allowed[name]
+    with tempfile.TemporaryDirectory() as folder:
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(folder, "index"))
+        process.git(root, "read-tree", base, env=env)
+        names = [name for name in entries if name not in twins]
+        there = {name for name in names if os.path.lexists(Path(root, name)) and not os.path.isdir(Path(root, name))}
+        for options, chosen in ((["--force-remove"], [name for name in names if name not in there]),
+                                (["--add", "--replace"], [name for name in names if name in there])):
+            for start in range(0, len(chosen), 50):  # A command of Windows has a limited length.
+                process.git(root, "update-index", *options, "--", *chosen[start:start + 50], env=env)
+        written = process.git(root, "write-tree", env=env).strip()
+        edited = [name for name, (_, now) in changed_entries(root, base, written).items() if now and now[1] not in allowed[name]]
+        if edited:
+            raise RuntimeError(EDITED + ", ".join(edited))
+        process.git(root, "read-tree", "-m", "-u", written, tree, env=env)
+    process.git(root, "read-tree", tree)
+    process.git(root, "update-index", "-q", "--refresh")
+
+
+EDITED = "Files changed since the integration was interrupted. Nothing was overwritten: "
+
+
 def integrate_tree(root, branch, base, tree, interrupted=False):
     """Caller owns developer_lock. Update only a clean authorized working branch, or complete an interrupted update."""
     if not branch.startswith(settings.WORK_BRANCHES):
@@ -281,10 +312,10 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
         raise RuntimeError("Integration requires unchanged HEAD")
     unknown = unknown_changes(root, base, tree, files) if interrupted else []
     if unknown:
-        raise RuntimeError("Files changed since the integration was interrupted. Nothing was overwritten: " + ", ".join(unknown))
+        raise RuntimeError(EDITED + ", ".join(unknown))
     print("Applying validated Git tree", file=sys.stderr)
     if interrupted:
-        process.git(root, "read-tree", "--reset", "-u", tree)
+        complete_update(root, base, tree)
     else:
         # A restored or touched file has another date but the same content. Without this, Git refuses to replace it.
         process.git(root, "update-index", "-q", "--refresh")
@@ -676,8 +707,8 @@ class StaleProof(RuntimeError):
 def require_proof(state, policy, checked=False, ignored=None):
     """Refuse a saved validation whose inputs changed, or cannot be proven unless just checked."""
     now = proof_inputs(state["worktree"], policy, ignored)
-    if (state["environment"] != now["environment"] or "outside" not in state or state["outside"] != now["outside"]
-            or (now["outside"] is None and not checked)):
+    if (state["environment"] != now["environment"] or "outside" not in state
+            or (not checked if state["outside"] is None else state["outside"] != now["outside"])):
         raise StaleProof("Validation environment changed or cannot be proven")
 
 

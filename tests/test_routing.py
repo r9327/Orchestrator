@@ -22,7 +22,7 @@ class RoutingTests(unittest.TestCase):
         self.root = tmp.name
         process.git(self.root, "init", "-q")
         self.enterContext(patch.object(store, "USAGE_DB", os.path.join(self.root, "usage.db")))
-        self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
+        self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
         self.auth = r.preflight
         self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
 
@@ -39,6 +39,13 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.choose(107, ["codex"])["worker"], "codex")
         self.assertEqual(self.choose(108)["reason"], "continuity")
         self.read.assert_called_once()
+
+    def test_an_account_that_codex_does_not_name_allows_nothing(self):
+        """Its credits are off, but nothing ties this answer to the account that will work."""
+        self.read.return_value = (None, [NO_CREDITS], ())
+        self.assertEqual(self.choose()["availability"]["codex"], "unverified")
+        self.read.return_value = ("account", [NO_CREDITS], ())
+        self.assertEqual(self.choose(101 + r.RESET_PROBE_SECONDS)["availability"]["codex"], "ready")
 
     def test_a_review_needs_only_a_ready_provider_that_wrote_nothing(self):
         def review(*authors):
@@ -143,7 +150,7 @@ class RoutingTests(unittest.TestCase):
         def answer(**bucket):
             payload = dict(ordinaryUsageAllowed=True, rateLimits=dict(
                 primary=dict(usedPercent=10), secondary=dict(usedPercent=20), **bucket))
-            return (None, *r.quota_sources.codex_snapshot(payload, now))
+            return ("account", *r.quota_sources.codex_snapshot(payload, now))
         off = dict(hasCredits=False, unlimited=False)
         for now, bucket, expected in (
                 (1000, {}, "billing_unverified"), (2000, dict(spendControlReached=False), "billing_unverified"),

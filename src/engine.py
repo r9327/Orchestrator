@@ -422,6 +422,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     checks = config.get("checks", [])  # The caller already refused an invalid profile.
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
     environment, results = workspace.environment_key(worktree, policy), list(prior)
+    named = workspace.outside_key(worktree, policy, ignored=())  # The checks may write their own ignored files.
     commands = settings.validate_acceptance(config["commands"])
     records, passed, output = process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
@@ -436,6 +437,8 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(worktree, policy))
     if proof["environment"] != environment:
         raise RuntimeError("Environment changed during validation")
+    if passed and workspace.outside_key(worktree, policy, ignored=()) != named:
+        proof["outside"] = None  # Nobody knows which version the checks read.
     return records, results, output, proof if passed else None
 
 

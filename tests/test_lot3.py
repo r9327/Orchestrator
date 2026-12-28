@@ -369,6 +369,39 @@ class Models(test_lot2.Repository):
             self.go()
         self.assertEqual([row[1] for row in self.launches()], ["plan", "implement", "correction", "escalation"])
 
+    def test_an_interrupted_attempt_is_made_again(self):
+        """Stopped before its launch or during its call, it proved nothing about the finding."""
+        self.sync(escalate=True)
+        develop, normal = engine.implement, engine.execute.side_effect
+        for number, (phase, launched) in enumerate((("correction", False), ("correction", True),
+                                                    ("escalation", False), ("escalation", True))):
+            stops = [phase]
+
+            def before(*args, **kwargs):
+                if not launched and [kwargs.get("phase")] == stops:
+                    stops.clear()
+                    raise KeyboardInterrupt
+                return develop(*args, **kwargs)
+
+            def during(*args, **kwargs):
+                if launched and [kwargs["phase"]] == stops:
+                    stops.clear()
+                    raise KeyboardInterrupt
+                return normal(*args, **kwargs)
+            self.answers = ["no", *(["nope"] if phase == "escalation" else []), "yes"]
+            engine.execute.reset_mock()
+            with self.subTest(phase=phase, launched=launched), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 9), \
+                    patch.object(engine, "implement", side_effect=before):
+                engine.execute.side_effect = during
+                task = "stopped%d" % number
+                with self.assertRaises(KeyboardInterrupt):
+                    c.run(self.repo, task, "write answer")
+                before_resume = len(self.launches())
+                with patch.object(c, "deliver", side_effect=lambda root, task, *_: store.progress(task)):
+                    c.run(self.repo, task, "write answer")
+                self.assertEqual([row[1] for row in self.launches()][before_resume:], [phase, "audit"])
+                engine.execute.side_effect = normal
+
     def test_provider_failure_is_not_a_failed_correction(self):
         self.sync(escalate=True)
         self.answers = ["no", "yes"]
@@ -433,7 +466,7 @@ class Launch(unittest.TestCase):
         self.root = folder.name
         self.enterContext(patch.object(store, "USAGE_DB", os.path.join(self.root, "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
-        self.read = self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
+        self.read = self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
         self.options = []
 
     def run_cli(self, agent, *events, code=0, phase=None, pause=0):
@@ -581,7 +614,7 @@ class Reserve(unittest.TestCase):
 
     def test_margin_before_development_only(self):
         window = test_routing.window
-        routing.quota_state.save("codex", [window("week", used=96, reset=900)])
+        routing.quota_state.save("codex", [window("week", used=96, reset=900)], account="account")
         roles = routing.choose(None, 101, audit="audit")
         self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("audit_reserve", "codex"))
         self.assertEqual(routing.choose(None, 102)["availability"]["codex"], "ready")

@@ -1,3 +1,4 @@
+import itertools
 import os
 from pathlib import Path
 import signal
@@ -107,6 +108,48 @@ class LockTests(unittest.TestCase):
                     workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
                     self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
                     self.assertEqual(Path(repo, "late.py").read_text(), "new\n")
+
+    def test_a_file_that_becomes_a_folder_is_completed_from_every_step(self):
+        for first, last in (("a", "a/b"), ("a/b", "a")):
+            for written in (False, True):
+                with self.subTest(last=last, written=written), tempfile.TemporaryDirectory() as folder:
+                    repo = seed_repository(folder, "work/demo", {first: "old\n", "kept.py": "old\n"})
+                    base = process.git(repo, "rev-parse", "HEAD").strip()
+                    process.git(repo, "rm", "-q", first)
+                    Path(repo, last).parent.mkdir(exist_ok=True)
+                    Path(repo, last).write_text("new\n")
+                    process.git(repo, "add", "-A")
+                    tree = process.git(repo, "write-tree").strip()
+                    if written:
+                        process.git(repo, "read-tree", base)
+                    else:
+                        process.git(repo, "reset", "-q", "--hard")
+                    workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+                    self.assertEqual(Path(repo, last).read_text(), "new\n")
+
+    def test_an_edit_made_during_the_recovery_is_kept(self):
+        """An editor can save between the last reading of the folder and the update."""
+        for name, moment in itertools.product(("late.py", "gone.py", "new.py"), ("--add", "-u")):
+            with self.subTest(name, moment=moment), tempfile.TemporaryDirectory() as folder:
+                repo = seed_repository(folder, "work/demo", {"late.py": "old\n", "gone.py": "old\n"})
+                base = process.git(repo, "rev-parse", "HEAD").strip()
+                Path(repo, "late.py").write_text("new\n")
+                Path(repo, "new.py").write_text("new\n")
+                Path(repo, "gone.py").unlink()
+                process.git(repo, "add", "-A")
+                tree = process.git(repo, "write-tree").strip()
+                process.git(repo, "reset", "-q", "--hard")
+                git = process.git
+
+                def edited(root, *args, **options):
+                    if moment in args:
+                        Path(repo, name).write_text("mine, and longer\n")
+                    return git(root, *args, **options)
+                with patch.object(process, "git", side_effect=edited), self.assertRaises(RuntimeError):
+                    workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+                self.assertEqual(Path(repo, name).read_text(), "mine, and longer\n")
+                with self.assertRaisesRegex(RuntimeError, name):  # And the next resume names it.
+                    workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
 
     def test_an_interrupted_deletion_keeps_an_edit_that_git_ignores(self):
         with tempfile.TemporaryDirectory() as folder:

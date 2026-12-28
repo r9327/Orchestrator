@@ -205,7 +205,7 @@ For Claude, a structured refusal of unknown type needs `--confirm-quota
 claude:unrecognized` after checking `/usage`. An unknown text error alone blocks
 for five minutes.
 
-If the Codex account cannot be read, the controller cannot tell included usage
+If the Codex account cannot be read, or if Codex does not name it, the controller cannot tell included usage
 from paid credits. Codex becomes `unverified` and stays unavailable until a
 reading succeeds. Reads are retried at intervals of at least 30 seconds. A
 Claude window reported as allowed with a full counter also blocks calls until
@@ -327,9 +327,12 @@ A saved validation also covers the content of the approved executables, the list
 packages beside an interpreter with the size and date of their records, the content of each file or folder named by an
 absolute path in a command, and the ignored files of the worktree. When one of
 them changes, the checks run again locally. A passed audit is kept if the tree
-and the check results stay the same, so no provider call is spent. Beyond 5,000
+and the check results stay the same, so no provider call is spent. If a check, even an
+optional one, gives another result once the work is integrated, nothing is committed: restore
+its input, then resume. An input named in a command that changes while the checks run is not
+proven either, since nobody knows which version they read. Beyond 5,000
 files or 64 MiB the content is not fingerprinted. The dependencies of a tool other
-than Python are not known either. In both cases the checks run again before reuse,
+than Python are not known either. In these cases the checks run again before reuse,
 for the controller and for the MCP bridge. Name every other external input by an absolute path:
 nothing else on the machine is inspected.
 

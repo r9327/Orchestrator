@@ -299,6 +299,30 @@ class OutsideProof(Repository):
         with patch.object(workspace, "MAX_OUTSIDE_FILES", 0):
             self.assertIsNone(key())
 
+    def test_an_input_changed_during_the_checks_is_not_proven(self):
+        """The tests read one version, and the proof would name the other."""
+        target = self.folder / "input"
+        self.script.write_text(self.script.read_text() + "; open(%r, 'a').write('x')" % str(target))
+        self.stop("deliver")
+        calls = list(self.calls)
+        self.assertIsNone(store.progress("ticket")["outside"])
+        self.assertEqual(self.go()["delivery"], "COMMITTED")  # A report that the tests write there forbids nothing.
+        self.assertEqual((self.calls, self.runs()), (calls, 2))
+
+    def test_an_optional_check_that_fails_after_the_review_stops_the_delivery(self):
+        optional = "import sys; sys.exit(open(sys.argv[1] + '/input').read() != 'one')"
+        self.sync(checks=[dict(name="extra", stage="final", required=False, argv=[sys.executable, "-c", optional, str(self.folder)])])
+        with patch.object(c, "commit_lot", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        calls, head = list(self.calls), process.git(self.repo, "rev-parse", "HEAD")
+        (self.folder / "input").write_text("two")
+        for _ in range(2):
+            with self.assertRaisesRegex(c.Blocked, "since the review.*extra"):
+                self.go()
+        self.assertEqual((self.calls, process.git(self.repo, "rev-parse", "HEAD")), (calls, head))
+        (self.folder / "input").write_text("one")
+        self.assertEqual((self.go()["delivery"], self.calls), ("COMMITTED", calls))
+
     def test_restored_input_is_accepted_again(self):
         self.stop("deliver")
         target = self.folder / "input"

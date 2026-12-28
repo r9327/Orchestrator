@@ -59,7 +59,7 @@ class ProjectTests(unittest.TestCase):
         self.enterContext(patch.object(settings, "HOME", str(home)))
         self.enterContext(patch.object(store, "USAGE_DB", str(home / "usage.db")))
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
-        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
+        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
 
         def provider(agent, prompt, mode, cwd, *args, **kwargs):
             if kwargs.get("reserve"):

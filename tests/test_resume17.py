@@ -45,7 +45,7 @@ class Recheck(unittest.TestCase):
         self.assertEqual(self.choose(105)["retry_at"], 110)
         self.assertEqual(self.choose(111)["retry_at"], 135)
         self.assertEqual(self.read.call_count, 1)
-        self.read.return_value = (None, [window("week", used=0, reset=900, seen=135), test_routing.NO_CREDITS], ("subscription",))
+        self.read.return_value = ("account", [window("week", used=0, reset=900, seen=135), test_routing.NO_CREDITS], ("subscription",))
         self.assertEqual(self.choose(135)["availability"]["codex"], "ready")
 
     def test_refusal_during_a_failed_reading_is_not_final(self):

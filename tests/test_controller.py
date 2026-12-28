@@ -33,7 +33,7 @@ class Workflow(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
         self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))  # Never the installed Codex.
-        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
+        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
         self.calls = []
         self.answers = ["yes"]
         self.defects = []

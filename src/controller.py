@@ -81,10 +81,13 @@ def work_phase(state, policy):
     cause = state.get("feedback")
     if not cause:
         return "complex" if policy.get("complex") else "implement"
-    if state.get("escalated") == cause:
+    # The mark is saved before the attempt. One that was stopped before its launch or during its call proved nothing.
+    tried = state.get("phase") != "running" and state.get("marked_from", "") != state.get("attempt_id")
+    escalated = state.get("escalated") == cause
+    if escalated and tried:
         raise Blocked("The stronger attempt did not solve this either: %s. Worktree preserved: %s" % (
             cause, state["worktree"]))
-    return "escalation" if policy.get("escalate") and state.get("corrected") == cause else "correction"
+    return "escalation" if policy.get("escalate") and state.get("corrected") == cause and (escalated or tried) else "correction"
 
 
 def audit_phase(policy, state=None, objective=""):
@@ -477,10 +480,16 @@ def recheck(root, task, policy):
         except workspace.StaleProof:
             pass
         early = validation.run(state["worktree"], validation.freeze(raw), [], "before")
-        _, _, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early,
+        _, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early,
                                                 state.get("index", 0) + 1 < len(policy.get("batches", [])))
         if not proof:
             raise Blocked("The approved checks no longer pass. Nothing was committed: " + report[-500:])
+        # The reviewer also judged the optional checks. The last result of each one counts.
+        seen, now = dict(check_statuses(state)), dict(check_statuses(dict(checks=results)))
+        changed = [name for name in {**seen, **now} if seen.get(name) != now.get(name)]
+        if changed:
+            raise Blocked("Checks gave another result since the review. Nothing was committed. Restore their inputs, then "
+                          "resume: " + ", ".join(changed))
         # The tree is the audited one, so only the inputs of its tests are renewed.
         audit = dict(state["audit"])
         audit["proof"] = validation.receipt_proof(dict(state, **proof), audit)
@@ -650,7 +659,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     phase = None if validating else roles["phases"]["implement"]
     mark = {"correction": "corrected", "escalation": "escalated"}.get(phase)
     if mark:
-        store.progress(task, **{mark: state["feedback"]})
+        store.progress(task, marked_from=state.get("attempt_id"), **{mark: state["feedback"]})
     report, ok = engine.implement(
         state["agent"] if validating else roles["worker"], prompt, root, settings.work_profile(policy), task, task,
         acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase,

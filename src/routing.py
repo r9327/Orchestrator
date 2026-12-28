@@ -349,7 +349,9 @@ def _read_account(now, interval):
         record("codex", "native_" + (reason if reason in ("auth", "billing") else "unverified"), now=now, claim=now)
     else:
         quota_state.save("codex", observations, account, snapshot_started=started, verified_groups=verified)
-        record("codex", "native_ready" if states_credits(observations) else "native_billing_unverified", now=now, claim=now)
+        # Without its name, nothing ties this answer to the account that will work.
+        record("codex", "native_billing_unverified" if not states_credits(observations) else
+               "native_ready" if account else "native_unverified", now=now, claim=now)
 
 
 def states_credits(rows):

@@ -34,7 +34,7 @@ class TwoLots(unittest.TestCase):
         self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))
         no_credits = dict(group="subscription", window="billing-credits", status="allowed", used=None, reset=None,
                           observed=100, model=None, source="fixture")
-        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [no_credits], ())))
+        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=("account", [no_credits], ())))
         self.log, self.lock = [], threading.Lock()
         self.writes = {"x": ["# x\n" + SEED["x.py"]], "y": ["# y\n" + SEED["y.py"]]}
         self.verdicts = []
