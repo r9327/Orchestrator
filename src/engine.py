@@ -1,4 +1,5 @@
 """One agent call, and one implementation in its worktree with its local proof."""
+import functools
 import hashlib
 import json
 import os
@@ -75,10 +76,46 @@ def cli_command(agent, task, mode, profile=None, option=None):
     return args
 
 
+# Exit code of a call that was stopped on purpose: nothing starts again by itself.
+STOPPED = 125
+SECRET = re.compile(r"(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|API_?KEY|PRIVATE_KEY)$", re.IGNORECASE)
+
+
+def agent_environment(agent, effort):
+    """The environment of an agent, without any secret nor any key that could pay, even for another provider."""
+    # CLAUDE_CODE_EFFORT_LEVEL would silently replace the approved effort.
+    hidden = {*(routing.BILLING if agent in routing.AGENTS else ()), *(["CLAUDE_CODE_EFFORT_LEVEL"] if effort else ())}
+    return {name: value for name, value in os.environ.items()
+            if name not in hidden and not (agent in routing.AGENTS and SECRET.search(name))}
+
+
+@functools.lru_cache(maxsize=16)
+def sandbox_starts(mode, folder, argv):
+    """Ask the sandbox of Codex, without any model, to run a command. None: this version cannot tell.
+
+    On Windows it uses another account, which cannot start a program installed for one user only.
+    """
+    try:
+        code, output, _ = process.run_local(
+            [settings.agent_binary("codex"), "sandbox", "-P", ":workspace" if mode == "implement" else ":read-only",
+             "-C", folder, "--", *argv], None, 20, None, None)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return None
+    return True if not code else False if "CreateProcess" in output else None
+
+
+def test_advice(agent, folder, commands):
+    """Who runs the approved checks. An agent that cannot start them must not spend its turns trying."""
+    able = agent != "claude" and not (agent == "codex" and os.name == "nt" and any(
+        sandbox_starts("implement", folder, (program, "--version")) is False for program in {argv[0] for argv in commands}))
+    return "The orchestrator runs the approved checks after you" + (
+        ": " + json.dumps(commands, ensure_ascii=False) if able else ": do not run them.")
+
+
 CAPABILITY_REFUSAL = "Required capability unavailable or unverified: "
 
 
-def launch_refusal(agent, cancel_event, cwd, model):
+def launch_refusal(agent, cancel_event, cwd, model, mode="research"):
     """Return the exit code and reason that forbid this launch, before any budget is used."""
     if cancel_event is not None and cancel_event.is_set():
         return 130, process.CANCELLED
@@ -90,6 +127,9 @@ def launch_refusal(agent, cancel_event, cwd, model):
     lacking = capabilities.missing(cwd, [agent], policy)
     if lacking:
         return 126, CAPABILITY_REFUSAL + ", ".join(lacking[agent])
+    if agent == "codex" and os.name == "nt" and sandbox_starts(mode, cwd, ("git", "rev-parse", "HEAD")) is False:
+        raise RuntimeError("The Codex sandbox cannot start any program in {}. No call was made. Run: codex sandbox "
+                           "-P :read-only -C <folder> -- git status".format(cwd))
 
 
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
@@ -110,7 +150,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     options = settings.model_options(agent, profile, mode, phase)
     # The last evidence decides here too, so the model that starts is the one that was checked.
     model, effort = option = admitted or routing.usable(agent, options)
-    refusal = None if admitted else launch_refusal(agent, cancel_event, cwd, model)
+    refusal = None if admitted else launch_refusal(agent, cancel_event, cwd, model, mode)
     if refusal:
         return (*refusal, False, {}, False)
     before = routing.snapshot(agent)
@@ -130,15 +170,12 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
 
     def observe(chunk):
         stream.feed(chunk)
-        return agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
-    # An agent never receives a key that could pay, even of another provider. The last variable
-    # would silently replace the approved effort.
-    hidden = {*(routing.BILLING if agent in routing.AGENTS else ()), *(["CLAUDE_CODE_EFFORT_LEVEL"] if effort else ())}
+        return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
     failure = None
     try:
         with metrics.span("provider"):
             code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
-                                               env={k: v for k, v in os.environ.items() if k not in hidden})
+                                               env=agent_environment(agent, effort))
         if (code, output) == (130, process.CANCELLED):
             if reserve or admitted:
                 store.release_agent_call(task_id, agent)
@@ -166,6 +203,11 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         failure = "Stopped: {} answered instead of the approved {}".format(other, model)
     elif stream.lost:
         failure = "Too many quota or final events to keep. The result cannot be trusted"
+    elif code != 130 and any(event.get("subtype") == "error_max_turns" for event in events if event.get("type") == "result"):
+        code, failure = STOPPED, "Stopped at the turn limit of one call. The session is kept"
+    elif code != 130 and stream.activity.stuck:
+        code, failure = STOPPED, "Stopped: the same action failed {} times without changing a file. The session is kept".format(
+            metrics.STERILE)
     if failure:
         code, output, events = code or 1, failure, [event for event in events if event.get("type") != "result"]
     expired = code and any(m in output.lower() for m in (
@@ -181,7 +223,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         session = cli_events.observed_session(agent, events) or checkpoint.get("session")
         if expired:
             session = None
-        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=provider_issue if code else None,
+        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
                  **(dict(call_details=details) if defer_store else {}))
     output, usage = cli_events.extract_usage(agent, output, events)
     output = failure or output
@@ -403,9 +445,8 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
     if "perimeter" in config and not config.get("paths"):
         config["paths"] = previous["scope"] if validate_only else workspace.scope_paths(config, task)
     workspace.check_ignored(run_git, root, config.get("paths", []))
-    prompt = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. Summarize edits. "
-                     "The orchestrator runs the approved checks after you" + (
-                         ": do not run them." if agent == "claude" else ": " + json.dumps(commands, ensure_ascii=False)))
+    prompt = task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
+                     "Summarize edits. ") + test_advice(agent, root, commands)
     identity = workspace.fingerprint([root, relative_path, source_branch, base, policy, session_id])
     if previous:
         if previous["identity"] != identity:
@@ -464,7 +505,11 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
             call = dict(code=0, output="Recovered completed CLI call. Review the saved worktree.", timed_out=False,
                         usage=metrics.get("usage"), duration=metrics.get("duration", 0.0), attempt_id=previous.get("attempt_id"))
         else:
-            resumed = previous.get("session") and context_hash == workspace.fingerprint(context)
+            # A session continues only from what it knows: the same rules, and the tree it left or was writing.
+            resumed = previous.get("session") and context_hash == workspace.fingerprint(context) and (
+                previous["phase"] == "running" or previous.get("tree") == start_tree)
+            if previous and not resumed:
+                previous["session"] = None
             context_hash = workspace.fingerprint(context)
             evidence = [(r["name"], r["status"]) for r in results]
             prompt += ("" if resumed else "\n" + context) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
@@ -476,7 +521,7 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                 store.ensure_agent_budget(task_id, [agent])
             authors, call = run_developer(agent, prompt, os.path.normpath(os.path.join(worktree, relative_path)), profile,
                                           task_id, previous, phase, request_id, cancel_event,
-                                          scope=config.get("paths"), request_hash=request_hash)
+                                          scope=config.get("paths"), request_hash=request_hash, context_hash=context_hash)
             if (call["code"], call["output"]) == (130, process.CANCELLED):
                 # Nothing ran: no usage, no contributor and no failed attempt to remember.
                 store.progress(task_id, phase="failed", exit_code=130, authors=authors)
@@ -491,7 +536,9 @@ def implement_locked(run_git, root, agent, task, path, profile, task_id, session
                          attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
         files = workspace.changed_files(worktree, base, tree)
         if not code and not files:
-            raise RuntimeError("Empty implementation")
+            activity = (state.get("call_details") or {}).get("activity") or {}
+            raise RuntimeError("Empty implementation: {} refused actions. The agent said: {}".format(
+                activity.get("refused") or 0, process.redacted(output[-300:].strip()) or "nothing"))
         if config.get("paths") and not all(workspace.in_scope(path, config["paths"]) for path in files):
             raise RuntimeError("Scope changed; replan before running checks")
         outcome["diff_hash"] = hashlib.sha256((base + ":" + tree).encode("ascii")).hexdigest()

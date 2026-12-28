@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src import capabilities, validation
+from src import capabilities, process, validation, workspace
 
 
 class ContextTests(unittest.TestCase):
@@ -30,12 +30,71 @@ class ContextTests(unittest.TestCase):
             with patch.object(Path, "read_bytes", observed_read), patch.object(Path, "is_file", observed_probe):
                 text = validation.context(repo, policy)
             self.assertEqual(len(reads), 2)
-            self.assertEqual(len(probes), 2)
+            self.assertLessEqual(len(probes), 2 * 6)  # Once for each folder, not for each of the 100 files.
             self.assertEqual(text.count("mandatory\r\nexact"), 1)
             self.assertIn("local", text)
             (root / "AGENTS.md").write_bytes(b"changed")
             self.assertIn("changed", validation.context(repo, policy))
             self.assertNotIn("mandatory", validation.context(repo, policy))
+
+    def rules(self, files, paths=("src/a.py",), links=()):
+        """The text that an agent gets for a project made of these files."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / "project"
+            for name, text in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            for name, target in links:
+                (root / name).symlink_to(target)
+            process.git(str(root), "init", "-q")
+            process.git(str(root), "add", ".")
+            return validation.context(str(root), json.dumps(dict(paths=list(paths))))
+
+    def test_rules_of_both_agents_reach_the_agent(self):
+        text = self.rules({"AGENTS.md": "root rule", "CLAUDE.md": "claude rule", "src/CLAUDE.md": "near rule",
+                           "docs/CLAUDE.md": "other rule"})
+        for rule in ("root rule", "claude rule", "near rule"):
+            self.assertEqual(text.count(rule), 1, rule)
+        self.assertNotIn("other rule", text)
+        self.assertIn("deep rule", self.rules({"src/deep/CLAUDE.md": "deep rule"}, ["src/"]))
+
+    def test_an_override_replaces_the_rules_beside_it(self):
+        text = self.rules({"AGENTS.md": "usual rule", "AGENTS.override.md": "special rule", "src/AGENTS.md": "near rule"})
+        self.assertNotIn("usual rule", text)
+        self.assertIn("special rule", text)
+        self.assertIn("near rule", text)
+
+    def test_the_same_text_is_sent_once(self):
+        self.assertEqual(self.rules({"AGENTS.md": "one rule", "CLAUDE.md": "one rule"}).count("one rule"), 1)
+
+    def test_imports_are_followed_inside_the_project_only(self):
+        text = self.rules({"CLAUDE.md": "See @docs/style.md, `@docs/example.md`, @~/private.md and @../out.md\n"
+                                        "```\n@docs/fenced.md\n```\nAsk @someone about @missing.md\n",
+                           "docs/style.md": "style rule @more.md", "docs/more.md": "more rule @style.md",
+                           "docs/example.md": "example", "docs/fenced.md": "fenced"})
+        self.assertEqual([text.count(rule) for rule in ("style rule", "more rule")], [1, 1])
+        self.assertNotIn("docs/example.md\n", text)
+        [unread] = [line for line in text.splitlines() if line.startswith("Rule imports that were not read")]
+        for name in ("~/private.md", "../out.md", "missing.md"):
+            self.assertIn(name, unread)
+        self.assertNotIn("someone", unread)
+
+    def test_a_link_is_named_and_never_followed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            secret = Path(folder, "secret.md")
+            secret.write_text("private text")
+            try:
+                text = self.rules({"CLAUDE.md": "@notes.md"}, links=[("notes.md", secret), ("AGENTS.md", secret)])
+            except OSError:
+                self.skipTest("This account cannot create links")
+        self.assertNotIn("private text", text)
+        self.assertIn("notes.md", text)
+
+    def test_no_agent_can_change_the_rules_or_its_own_settings(self):
+        for path in ("CLAUDE.md", "src/AGENTS.override.md", ".claude/settings.json", ".codex/config.toml"):
+            with self.subTest(path), self.assertRaisesRegex(RuntimeError, "Protected"):
+                workspace.check_paths([path], {})
 
     def test_skill_inventory_ignores_unrelated_settings(self):
         with tempfile.TemporaryDirectory() as repo:

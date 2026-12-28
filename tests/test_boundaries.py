@@ -134,13 +134,16 @@ class CallOutcome(unittest.TestCase):
         with store.open_db() as db:
             self.assertEqual(db.execute("SELECT exit_code FROM agent_calls").fetchall(), [(1,)])
 
-    def test_no_agent_receives_a_key_that_can_pay(self):
+    def test_no_agent_receives_a_secret_or_a_key_that_can_pay(self):
         script = ("import json, os; print(json.dumps(dict(type='result', subtype='success', "
                   "result=' '.join(sorted(os.environ)))))")
-        with patch.dict(os.environ, OPENAI_API_KEY="x", ANTHROPIC_BASE_URL="x", PLAIN="x"):
+        with patch.dict(os.environ, OPENAI_API_KEY="x", ANTHROPIC_BASE_URL="x", GITHUB_TOKEN="x",
+                        Db_Password="x", PLAIN="x"):
             names = self.call(script)[1].split()
-        self.assertFalse(set(routing.BILLING) & set(names))
+        self.assertFalse({*routing.BILLING, "GITHUB_TOKEN", "DB_PASSWORD"} & {name.upper() for name in names})
         self.assertIn("PLAIN", names)
+        if os.name == "nt":
+            self.assertIn("SYSTEMROOT", names)
 
     def test_lost_final_events_are_a_failure(self):
         script = "import json; print(json.dumps(dict(type='result', subtype='success', result='PASS')))"

@@ -35,6 +35,8 @@ def research(agent, prompt, cwd, task, phase="plan"):
         raise Blocked(str(exc)) from exc
     if code == 130:
         raise KeyboardInterrupt
+    if code == engine.STOPPED:
+        raise Blocked(text + ". Progress preserved")
     if code or expired:
         raise ProviderUnavailable(agent)
     return text.strip()
@@ -610,6 +612,9 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
         return False, detail
     if failed.get("exit_code") == 130:
         raise KeyboardInterrupt
+    if failed.get("exit_code") == engine.STOPPED:
+        raise Blocked("%s. Worktree preserved: %s. Resume to continue, or narrow the request" % (
+            failed.get("provider_issue"), failed["worktree"]))
     if failed.get("phase") == "blocked":
         raise Blocked("The same failure happened three times. Worktree preserved: " + failed["worktree"])
     if failed.get("phase") != "failed":

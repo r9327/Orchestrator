@@ -7,6 +7,7 @@ import time
 
 MAX_NAMES = 64  # Distinct tools kept for one call.
 MAX_FILES = 1000
+STERILE = 6  # Identical failures without any change to a file: a legitimate long work never looks like that.
 MAX_COUNT = 2**63 - 1  # What SQLite can store.
 
 _LOCK = threading.Lock()
@@ -115,6 +116,17 @@ class Activity:
         self.claude = self.broken = False
         self.steps = self.refused = self.read_chars = self.tool_chars = 0
         self.step = self.first = self.last = None
+        self.pending, self.failures = {}, Counter()
+
+    @property
+    def stuck(self):
+        return any(count >= STERILE for count in self.failures.values())
+
+    def _ran(self, what, failed):
+        """Count the failures of one same action. A change to a file makes the next attempt a new one."""
+        if failed and len(self.failures) < MAX_FILES:
+            self.failures[what] += 1
+
 
     def _use(self, name):
         name = str(name)[:80]
@@ -135,6 +147,12 @@ class Activity:
             if item.get("type") not in ("agent_message", "reasoning", None):
                 self._use(item["type"])
                 self.tool_chars += len(str(item.get("aggregated_output") or ""))
+            if item.get("type") == "file_change":
+                self.failures.clear()
+            elif item.get("type") == "command_execution":
+                declined = item.get("status") == "declined"
+                self.refused += declined
+                self._ran(hash(str(item.get("command"))), declined or item.get("exit_code") not in (0, None))
         elif kind in ("assistant", "user") and isinstance(message, dict):
             self.claude = True
             if kind == "assistant" and message.get("id") != self.step:  # One answer is sent in several events.
@@ -157,11 +175,18 @@ class Activity:
         if block.get("type") == "tool_use":
             self._use(block.get("name"))
             data = block.get("input")
+            if len(self.pending) < MAX_FILES:
+                self.pending[str(block.get("id"))] = str(block.get("name")), hash(str(data))
             if block.get("name") == "Read" and isinstance(data, dict) and len(self.reads) < MAX_FILES:
                 self.files[hash(str(data.get("file_path")))] += 1
                 self.reads.add(str(block.get("id")))
         elif block.get("type") == "tool_result":
             content = block.get("content")
+            action = self.pending.pop(str(block.get("tool_use_id")), None)
+            if action and block.get("is_error") is not True and action[0] in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+                self.failures.clear()
+            elif action:
+                self._ran(action, block.get("is_error") is True)
             size = sum(len(str(part.get("text") or "")) for part in content if isinstance(part, dict)) if isinstance(
                 content, list) else len(str(content or ""))
             self.tool_chars += size
@@ -174,5 +199,7 @@ class Activity:
         # Codex reads files through shell commands: their number cannot be told apart.
         known = dict(steps=self.steps, refused=self.refused, files_read=len(self.files),
                      files_reread=sum(count > 1 for count in self.files.values()), read_chars=self.read_chars)
-        return dict(known if self.claude else dict.fromkeys(known), tools=dict(self.tools), tool_chars=self.tool_chars,
+        if not self.claude:
+            known = dict(dict.fromkeys(known), refused=self.refused if self.tools else None)
+        return dict(known, tools=dict(self.tools), tool_chars=self.tool_chars,
                     context_first=self.first, context_last=self.last)

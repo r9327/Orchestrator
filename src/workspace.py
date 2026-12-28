@@ -70,11 +70,11 @@ def check_paths(paths, policy):
                      for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
     for path in paths:
         parts = path.casefold().split("/")
-        if (set(parts) & {".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build"}
+        if (set(parts) & {".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build", ".claude", ".codex"}
                 or parts[-1].startswith((".env", "conftest.", "credentials", "id_rsa"))
                 or parts[-1].endswith((".pem", ".key", ".pfx", ".pyc"))
                 or path.casefold() in protected
-                or parts[-1] in {"agents.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore"}):
+                or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore"}):
             raise RuntimeError("Protected validation path, secret or artifact changed")
 
 

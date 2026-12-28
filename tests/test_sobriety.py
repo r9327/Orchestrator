@@ -86,7 +86,7 @@ class Context(test_audit_cost.Audit):
         self.add(CLAUDE_md="```\n@AGENTS.md\n```\n")
         self.assertIn("exact test rule", text("claude"))
         Path(self.repo, "AGENTS.override.md").write_text("other rule")  # Codex reads it instead of AGENTS.md.
-        self.assertIn("exact test rule", text("codex"))
+        self.assertIn("other rule", text("codex"))
         Path(self.repo, "AGENTS.override.md").unlink()
         self.add(AGENTS_md="long rule " * 4000)  # 40 KB: the default limit of Codex would cut it.
         self.assertNotIn("long rule", text("codex"))

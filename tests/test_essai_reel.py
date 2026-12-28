@@ -189,6 +189,7 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
             observe(output.encode())
             return 0, output, ""
         with patch.object(store, "USAGE_DB", str(self.home / "u.db")), patch.object(settings, "agent_binary", return_value="cli"), \
+                patch.object(engine, "sandbox_starts", return_value=None), \
                 patch.object(routing, "preflight", return_value="ready"), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6), \
                 patch.object(routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())), \
                 patch.object(process, "run_local", side_effect=provider), patch.dict(essai.os.environ):

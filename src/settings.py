@@ -27,6 +27,7 @@ CODEX_MINIMAL = [part for setting in (
 CLAUDE_MINIMAL = ["--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
                   "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false}',
                   "--disallowedTools", "Agent"]
+MAX_TURNS = ["--max-turns", "80"]  # Far above a normal lot. The session is kept. Codex has no such option.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 FREE_EFFORTS = ("low", "medium")  # A higher one needs "efforts" in the trusted policy.
 
@@ -68,8 +69,8 @@ DEFAULT_AGENTS = {
         "env": "CLAUDE_BIN", "command": "claude", "label": "Claude Code",
         "model_args": ["--model", "{model}"], "effort_args": ["--effort", "{effort}"],
         "args": {
-            "research": [*CLAUDE_MINIMAL, "--permission-mode", "plan", "--print", "--output-format", "stream-json", "--verbose"],
-            "implement": [*CLAUDE_MINIMAL, "--permission-mode", "acceptEdits", "--print", "--output-format", "stream-json", "--verbose"],
+            "research": [*CLAUDE_MINIMAL, "--permission-mode", "plan", "--print", "--output-format", "stream-json", "--verbose", *MAX_TURNS],
+            "implement": [*CLAUDE_MINIMAL, "--permission-mode", "acceptEdits", "--print", "--output-format", "stream-json", "--verbose", *MAX_TURNS],
         },
         "task_args": {"research": ["--", "{task}"], "implement": ["--", "{task}"]},
     },

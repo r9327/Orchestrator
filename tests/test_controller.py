@@ -32,6 +32,7 @@ class ControllerTests(unittest.TestCase):
                            commands=[[sys.executable, "-c", "assert open('answer').read().strip() == 'yes'"]])
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
+        self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))  # Never the installed Codex.
         self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
         self.calls = []
         self.answers = ["yes"]
@@ -384,6 +385,34 @@ class ControllerTests(unittest.TestCase):
             self.go()
         self.assertIn("exact test rule", prompts[0])
         self.assertNotIn("exact test rule", prompts[1])
+
+    def resumed_session(self, change):
+        """The session that the second attempt continues, after a change made while no agent was running."""
+        sessions = []
+        original = engine.execute.side_effect
+
+        def capture(agent, prompt, mode, cwd, *args, **kwargs):
+            if mode == "implement":
+                sessions.append((store.progress("ticket").get("session"), "exact test rule" in prompt))
+                store.progress("ticket", session="observed")
+            return original(agent, prompt, mode, cwd, *args, **kwargs)
+        self.answers = ["no", "yes"]
+        with patch.object(engine, "execute", side_effect=capture):
+            real = c.develop
+
+            def interrupted(*args):
+                if len(sessions) == 1:
+                    change(Path(store.progress("ticket")["worktree"]))
+                return real(*args)
+            with patch.object(c, "develop", side_effect=interrupted):
+                self.go()
+        return sessions[1]
+
+    def test_a_session_continues_only_on_the_tree_it_knows(self):
+        self.assertEqual(self.resumed_session(lambda folder: None), ("observed", False))
+
+    def test_a_tree_changed_by_someone_else_starts_a_new_session(self):
+        self.assertEqual(self.resumed_session(lambda folder: Path(folder, "answer").write_text("edited")), (None, True))
 
     def test_receipt_without_provenance_authorizes_nothing(self):
         """A01/A14: a receipt that does not name its reviewer is audited again."""

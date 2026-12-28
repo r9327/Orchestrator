@@ -14,39 +14,73 @@ MAX_SOURCES = 12000
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
+def inside(root, folder, name):
+    """A regular file of the project, reached without any link. Anything else is not read."""
+    path = Path(os.path.normpath(folder / name))
+    return path if path.is_relative_to(root) and path.is_file() and path.resolve() == path else None
+
+
+def folder_rules(root, folder):
+    """Rules that this folder gives to either agent. For Codex an override replaces the usual file."""
+    agents = inside(root, folder, "AGENTS.override.md") or inside(root, folder, "AGENTS.md")
+    found = [agents] if agents else []
+    for name in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        path = inside(root, folder, name)
+        if path and not (agents and path.read_bytes() == agents.read_bytes()):
+            found.append(path)
+    return found
+
+
+def imports(root, path):
+    """Files that a CLAUDE.md includes: those of the project, and the names of those that are not read."""
+    text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1|`[^`\n]*`", "", path.read_bytes().decode("utf-8"))
+    found, unread = [], []
+    for name in re.findall(r"(?<!\S)@([^\s@]*[^\s@.,;:!?)])", text):
+        target = None if name.startswith("~") or Path(name).anchor else inside(root, path.parent, name)
+        if target:
+            found.append(target)
+        elif "/" in name or name.endswith(".md"):  # Otherwise an ordinary mention.
+            unread.append(name)
+    return found, unread
+
+
 @metrics.span("rules")
 def rules_for(root, data, paths):
     """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
     root = Path(root).resolve()
-    rules = [(rule, rule) for rule in data.get("rules", [])]
+    found = {}
+
+    def declare(rule, label):
+        path = (root / rule).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("Rule outside repository")
+        found.setdefault(path, (rule, label))
+    for rule in data.get("rules", []):
+        declare(rule, rule)
     for pattern, rule in data.get("scoped_rules", {}).items():
         literal = re.split(r"[*?\[]", pattern)[0]
         if any(fnmatchcase(p.replace("\\", "/"), pattern) or (
                 p.endswith("/") and (literal.startswith(p) or p.startswith(literal))) for p in paths):
-            rules.append((rule, "%s (for %s)" % (rule, pattern)))
-    parents = set()
-    for candidate in ["AGENTS.md", *paths]:
+            declare(rule, "%s (for %s)" % (rule, pattern))
+    folders = [p for p in paths if p.endswith("/")]
+    # Any file below an open folder can change, so every rule below it can apply.
+    below = [name for name in process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
+             if Path(name).name in ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md")] if folders else []
+    parents, expanded = set(), set()
+    for candidate in [".", *paths, *below]:
         path = (root / candidate).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Candidate outside repository")
         parent = path if path.is_dir() else path.parent
         while parent.is_relative_to(root) and parent not in parents:
             parents.add(parent)
-            if (parent / "AGENTS.md").is_file():
-                name = (parent / "AGENTS.md").relative_to(root).as_posix()
-                rules.append((name, name))
+            queue = folder_rules(root, parent)
+            for rule in queue:  # Imports join the queue. A cycle ends, since each file is expanded once.
+                found.setdefault(rule, (rule.relative_to(root).as_posix(),) * 2)
+                if rule not in expanded and not rule.name.startswith("AGENTS"):
+                    expanded.add(rule)
+                    queue.extend(imports(root, rule)[0])
             parent = parent.parent
-    folders = [p for p in paths if p.endswith("/")]
-    if folders:
-        # Any file below these folders can change, so every rule below them can apply.
-        rules.extend((name, name) for name in process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
-                     if Path(name).name == "AGENTS.md")
-    found = {}
-    for name, label in rules:
-        path = (root / name).resolve()
-        if not path.is_relative_to(root):
-            raise ValueError("Rule outside repository")
-        found.setdefault(path, (name, label))
     return found
 
 
@@ -83,6 +117,11 @@ def context(root, policy, located=(), agent=None, objective=""):
         sections.append("Files that use the names of this request: " + json.dumps(list(located)))
     known = preloaded(root, agent)
     sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items() if name not in known)
+    unread = sorted({name for path in near if not path.name.startswith("AGENTS") for name in imports(
+        Path(root).resolve(), path)[1]})
+    if unread:
+        sections.append("Rule imports that were not read, since they are missing, linked or outside the project: "
+                        + ", ".join(unread))
     others = [label for path, (_, label) in rules.items() if path not in near]
     if others:
         sections.append("Mandatory rules of the rest of the scope. Read a rule before you edit a file that it governs: "
