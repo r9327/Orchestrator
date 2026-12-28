@@ -194,7 +194,7 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 | P-1 comparatif externe et choix des mécanismes | PARTIAL | Table par fonction ci-dessus, licences lues, un seul mécanisme retenu et testé (`test_boundaries.CheckedTree`), conflit sémantique rejoué avec le code de fusion d'Orca et d'Orkestra | Moteurs complets sur les scénarios communs, et Project Orchestrator : NOT_RUN |
 | P0 fiabilité native, tours, limites | PARTIAL | Arrêts nommés (`test_stops`), arrêt après chaque écriture d'état et relecteur défaillant (`test_faults`), valeurs non fiables (`test_boundaries`) ; bac à sable Codex interrogé sans modèle | Un développement Codex réel sous Windows depuis la correction |
 | P1 socle/contextes/isolement | PARTIAL | Règles AGENTS, CLAUDE, overrides et imports (`test_context14`), session liée aux règles et à l'arbre (`test_controller`) | Vérification sur de vraies sessions |
-| P2 route A unifiée | DONE en simulation | Deux appels, audit de l'arbre exact, relecteur différent de tous les auteurs, dans les deux sens (`test_controller`, `test_routing`) | Mesure native : dernière ligne |
+| P2 route A unifiée | PARTIAL : complète en simulation, sans preuve réelle | Deux appels, audit de l'arbre exact, relecteur différent de tous les auteurs, dans les deux sens (`test_controller`, `test_routing`) | Mesure native : dernière ligne |
 | P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 19,0 s contre 23,4 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
@@ -239,7 +239,7 @@ Un appel Codex en lecture seule, effort Medium, sur `e0d382c` : 387 120 tokens e
 
 La relecture de ces corrections a aussi montré qu'un fichier `json.py` du projet rendait muette la détection des installations : corrigé et testé.
 
-Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu ; un fichier que Git ignore, ou marqué `assume-unchanged`, peut changer pendant les tests sans être vu.
+Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu ; un fichier que Git ignore, ou marqué `assume-unchanged`, peut changer pendant les tests sans être vu. Le comparer avant et après ne convient pas : les caches normaux des outils de test changent aussi, et les vérifications recommenceraient sans fin.
 
 ### Troisième audit, candidat intégré
 
