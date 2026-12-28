@@ -585,11 +585,21 @@ class CheckedTree(unittest.TestCase):
                 Path(place, "check").write_text("#!/bin/echo %s python3\n" % python)
                 os.chmod(place + "/check", 0o755)
             os.symlink("tools/check", folder + "/check")
+            os.mkdir(elsewhere + "/deep")
+            os.symlink(elsewhere + "/deep", folder + "/tools/link")  # So "tools/link/.." is not tools.
             for command, path in (("./check", elsewhere), ("tools/check", elsewhere), ("check", "tools:" + elsewhere),
-                                  ("check", ":" + elsewhere), ("check", elsewhere + ":tools")):
+                                  ("check", ":" + elsewhere), ("check", elsewhere + ":tools"), ("tools/link/../check", "tools")):
                 with self.subTest(command, path=path), patch.dict(os.environ, PATH=path):
                     ran = process.run_local([command], folder, 20, None, None)[1].split()  # What the system really chose.
                     self.assertEqual(list(workspace.interpreter([command], folder)[0][1:]), ran[:2])
+
+    def test_the_path_of_a_program_is_not_simplified(self):
+        """A link before ".." leads elsewhere on Linux."""
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(Path(folder, "link"))
+            Path(folder, "check").touch()
+            os.chmod(Path(folder, "check"), 0o755)
+            self.assertIn("..", workspace.program(os.path.join(folder, "link", "..", "check"), folder).parts)
 
     def test_a_program_that_is_not_found_is_not_read_elsewhere(self):
         """The command then says itself that it is missing."""

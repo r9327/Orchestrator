@@ -414,7 +414,8 @@ def program(name, folder):
         places = os.pathsep.join(os.path.join(folder, place) for place in os.get_exec_path())
         name = os.path.join(folder, name) if os.path.dirname(name) else name
     found = shutil.which(name, path=places) or os.path.dirname(name) and name
-    return Path(os.path.abspath(found) if found else name)  # Not absolute: it is nowhere, so there is no file to read.
+    # Not absolute: it is nowhere, so there is no file to read. A ".." stays, since a link before it leads elsewhere.
+    return Path(found).absolute() if found else Path(name)
 
 
 def first_line(script, folder):
