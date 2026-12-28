@@ -32,7 +32,7 @@ Trois dépôts distincts et une copie de #15 ont été préparés dans un réper
 
 ### Décision par fonction (lecture du code aux commits figés)
 
-Aucun code tiers copié. Les tests des trois projets n'ont pas été rejoués sur ce candidat (NOT_RUN) : la décision vient de la lecture de leur code et des essais préliminaires ci-dessus.
+Aucun code tiers copié. La décision vient de la lecture de leur code, des essais préliminaires ci-dessus et du scénario commun ci-dessous.
 
 | Fonction | Chez les autres | Décision | Propriétaire chez nous et raison |
 |---|---|---|---|
@@ -42,10 +42,23 @@ Aucun code tiers copié. Les tests des trois projets n'ont pas été rejoués su
 | Indépendance de la relecture | Orca `engine.js` (ISC) : intègre sans relecture ou avec un modèle du même fournisseur ; Orkestra `policy/engine.py` : compare des noms d'agents | REJECT | `validation.audit_passed` et `contributors` : fournisseur différent de tous les auteurs de la livraison |
 | Reprise de session | Orca : par identifiant, nouvelle session si perdue | KEEP le nôtre | `engine.develop`. Ajoute la vérification des règles et de l'arbre |
 | Environnement des commandes | Orkestra : liste blanche | KEEP le nôtre | `settings.clean_environment` retire les secrets ; une liste blanche casse Windows (`SYSTEMROOT`, vu dans l'essai préliminaire) |
-| Copie des fichiers non commités dans le worktree | Orca `workspaces.js` | REJECT | `workspace.clean_head` exige un dépôt propre, sinon la base de l'audit n'est pas exacte |
+| Copie des fichiers non commités dans le worktree | Orca `workspaces.js` | REJECT | `Checkout.clean` exige un dépôt propre, sinon la base de l'audit n'est pas exacte |
 | Droits du relecteur | Orca : `--dangerously-skip-permissions` avec un shell | REJECT | `settings` : lecture seule |
 | Serveurs, graphe, routage neuronal | Project Orchestrator : Neo4j, Meilisearch, crates BUSL-1.1 | REJECT | Services exclus de la V1, licence incompatible |
 | Interface de suivi | Orca (Electron), Project Orchestrator | DEFERRED | Hors V1 |
+
+### Scénario commun : deux lots justes séparément, faux ensemble
+
+Seul mécanisme encore utile à notre route B et jamais vérifié chez les autres. Deux lots modifient chacun son fichier. Chacun passe le contrôle seul, Git les fusionne sans conflit, mais l'ensemble échoue. Rejoué le 28/12/2026 sous Windows avec les modules d'origine aux commits figés, sans modèle.
+
+| Moteur | Code exécuté | Fusion | Ensemble | Conséquence |
+|---|---|---|---|---|
+| Orca | `main/workspaces.js` | acceptée | cassé | `engine.js` ne lance aucun contrôle après `mergeBack` |
+| Orkestra | `workspace/worktrees.py`, avec le nom `PolicyEngine` remplacé car pydantic est absent | acceptée | cassé | Par lecture : `scheduler.py` contrôle chaque tâche avant la fusion, puis déclare la livraison terminée |
+| Project Orchestrator | aucun | NOT_RUN | NOT_RUN | Exige Neo4j et Meilisearch, services exclus de la V1 |
+| Le nôtre | `test_a_semantic_conflict_is_found_by_the_tests_of_the_whole` | acceptée | défaut trouvé, corrigé puis relu | KEEP : contrôles et relecture portent sur l'arbre fusionné |
+
+Les moteurs complets d'Orca et d'Orkestra n'ont pas été rejoués sur ce scénario : seul leur code de fusion l'a été.
 
 ### Méthode de sélection et comparatif reproductible
 
@@ -178,14 +191,14 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 
 | Porte | État | Preuve | Ce qui manque |
 |---|---|---|---|
-| P-1 comparatif externe et choix des mécanismes | PARTIAL | Table par fonction ci-dessus, licences lues, un seul mécanisme retenu et testé (`test_boundaries.CheckedTree`) | Scénarios communs rejoués sur les trois moteurs : NOT_RUN |
+| P-1 comparatif externe et choix des mécanismes | PARTIAL | Table par fonction ci-dessus, licences lues, un seul mécanisme retenu et testé (`test_boundaries.CheckedTree`), conflit sémantique rejoué avec le code de fusion d'Orca et d'Orkestra | Moteurs complets sur les scénarios communs, et Project Orchestrator : NOT_RUN |
 | P0 fiabilité native, tours, limites | PARTIAL | Arrêts nommés (`test_stops`), arrêt après chaque écriture d'état et relecteur défaillant (`test_faults`), valeurs non fiables (`test_boundaries`) ; bac à sable Codex interrogé sans modèle | Un développement Codex réel sous Windows depuis la correction |
 | P1 socle/contextes/isolement | PARTIAL | Règles AGENTS, CLAUDE, overrides et imports (`test_context14`), session liée aux règles et à l'arbre (`test_controller`) | Vérification sur de vraies sessions |
 | P2 route A unifiée | DONE en simulation | Deux appels, audit de l'arbre exact, relecteur différent de tous les auteurs, dans les deux sens (`test_controller`, `test_routing`) | Mesure native : dernière ligne |
-| P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 20,5 s contre 24,7 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
+| P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 18,7 s contre 23,3 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
-| P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Le cœur grossit au lieu de réduire |
+| P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Plus rapide que #15 sur chaque scénario simulé, mais le cœur reste plus gros |
 | P4 tests/contre-audit/CI | PARTIAL | Deux audits Codex : FAIL sur `018f4b0` (11 constats), puis FAIL sur ses corrections `e0d382c` (12 constats). Tous corrigés et testés (listes ci-dessous) | Aucun audit indépendant ne porte sur les dernières corrections : demande une autorisation |
 | P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
 
@@ -234,22 +247,22 @@ Windows, trois passages alternés, médianes. Fournisseurs simulés, Git, SQLite
 
 | Scénario | Durée #15 | Durée #16 | Commandes Git | Prompt envoyé (caractères) |
 |---|---|---|---|---|
-| Lot simple | 2,30 s | 2,44 s | 46 puis 46 | 11 245 puis 10 396 |
-| Deux fichiers | 2,34 s | 2,55 s | 46 puis 47 | 19 607 puis 10 667 |
-| Avec une correction | 3,01 s | 3,37 s | 59 puis 62 | 19 674 puis 10 848 |
-| Avec reprise | 2,56 s | 2,67 s | 51 puis 52 | 19 120 puis 10 293 |
-| Prévol | 0,28 s | 0,22 s | 5 puis 4 | - |
+| Lot simple | 2,26 s | 1,67 s | 46 puis 29 | 11 245 puis 10 396 |
+| Deux fichiers | 2,32 s | 1,73 s | 46 puis 30 | 19 608 puis 10 667 |
+| Avec une correction | 2,97 s | 2,43 s | 59 puis 42 | 19 674 puis 10 848 |
+| Avec reprise | 2,52 s | 1,91 s | 51 puis 35 | 19 120 puis 10 293 |
+| Prévol | 0,29 s | 0,14 s | 5 puis 2 | - |
 
-Hors prévol, #16 est plus lent de 0,1 à 0,4 s par lot. L'essentiel vient de la question posée à chaque Python sur ce qu'il importe. Sa réponse n'est pas gardée : une réponse ancienne pourrait valider le mauvais code. Pic mémoire du contrôleur : environ 36,8 puis 34,4 Mio.
+Une première version de #16 était plus lente que #15 de 0,1 à 0,4 s par lot. Le même état Git était demandé plusieurs fois : il est maintenant observé une fois (`workspace.observe`), et les fichiers changés entre deux arbres sont listés une fois. Pic mémoire du contrôleur : environ 36,0 puis 35,3 Mio.
 
 | Structure | #15 | #16 |
 |---|---|---|
-| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 765 / 339 / 1 977 |
+| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 732 / 337 / 1 961 |
 | Lignes / fonctions / décisions de `scripts` | 981 / 42 / 305 | 1 034 / 46 / 306 |
 | Imports circulaires | oui, autour de `agent_orchestrator` | 0 |
-| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 778 lignes |
+| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 760 lignes |
 
-La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes, de la route B (environ 120 lignes) et des corrections des deux audits (environ 300 lignes). La relecture de secours, deux migrations jamais publiées et les options associées ont été retirées.
+La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes, de la route B (environ 120 lignes) et des corrections des audits. Retirés : la relecture de secours, deux migrations jamais publiées, la décision de relecture en double (`controller.review_provider`), et la comparaison des fichiers écrite à la main, que Git fait maintenant lui-même.
 
 ### Règle de vérité du suivi (non négociable)
 

@@ -19,7 +19,7 @@ MCP bridge also supports configured providers.
 | capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
 | metrics | Own time of each local operation, CPU and memory of the engine and its commands, activity seen in Claude events. Names and numbers only, one row per run in the same database |
 | quota_sources / quota_state | Reading of the subscription windows, and what they still allow |
-| routing | Subscription preflight, observed availability, role selection between batches |
+| routing | Subscription preflight, observed availability, one choice of the writer and the reviewer |
 | controller | Plan when needed, worker, checks, seven-area audit, corrections and authorized publication |
 | cli / Orchestrator.ps1 | Host configuration, prompt, resume, status and installation relay |
 | agent_orchestrator | The stdio MCP server: tools, reports and protocol errors |

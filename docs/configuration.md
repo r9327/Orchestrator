@@ -293,8 +293,8 @@ the same folders in the worktree. When the root holds a pyproject.toml or a setu
 root if there is no `src` folder, then your own `PYTHONPATH`.
 
 Some installs cannot be moved this way: a package installed under another name than its folder,
-a package that the work removed or renamed, or a command with `-E` or `-I`. The task then stops, before
-any call when possible, and keeps the work. Install the project without `--editable` for that Python, then
+a package that the work removed or renamed, or a command with `-E` or `-I`. The task then stops when
+the checks start, and keeps the work. Install the project without `--editable` for that Python, then
 resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, and other tools
 with their own import hook are not recognized: name the right folder in the command itself.
 
