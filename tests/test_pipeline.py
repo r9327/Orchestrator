@@ -38,14 +38,25 @@ class TwoLots(unittest.TestCase):
         self.writes = {"x": ["# x\n" + SEED["x.py"]], "y": ["# y\n" + SEED["y.py"]]}
         self.verdicts = []
         self.during = {}  # What happens inside a call, by its name.
-        self.enterContext(patch.object(engine, "execute", side_effect=self.call))
+        # Only the process of the provider is simulated: the launcher, its refusals and its budget are the real ones.
+        self.enterContext(patch.object(engine, "cli_command", side_effect=lambda agent, prompt, mode, *_: [
+            "simulated-agent", agent, mode, "--", prompt]))
+        local = process.run_local
+
+        def run_local(argv, cwd, *args, **kwargs):
+            if argv[0] != "simulated-agent":
+                return local(argv, cwd, *args, **kwargs)
+            answer = self.call(argv[1], argv[-1], argv[2], cwd)
+            events = [dict(type="result", subtype="success", result=answer)] if argv[1] == "claude" else [
+                dict(type="item.completed", item=dict(type="agent_message", text=answer)), dict(type="turn.completed", usage={})]
+            return 0, "\n".join(map(json.dumps, events)), ""
+        self.enterContext(patch.object(process, "run_local", side_effect=run_local))
 
     def sync(self, **changes):
         self.policy.update(changes)
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
 
-    def call(self, agent, prompt, mode, cwd, *args, **kwargs):
-        store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
+    def call(self, agent, prompt, mode, cwd):
         lot = "x" if "batch: change x" in prompt else "y"
         name = ("write " if mode == "implement" else "review " if "technical audit" in prompt else "plan ") + lot
         with self.lock:
@@ -55,11 +66,11 @@ class TwoLots(unittest.TestCase):
             text = self.writes[lot].pop(0)
             if text is not None:
                 Path(cwd, lot + ".py").write_text(text)
-            return 0, "done", False, {}, False
+            return "done"
         issue = self.verdicts.pop(0) if self.verdicts else ""
-        return 0, json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if issue else "PASS",
+        return json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if issue else "PASS",
                                   findings=issue, evidence={area: "%s.py checked for %s" % (lot, area)
-                                                            for area in validation.AUDIT_AREAS})), False, {}, True
+                                                            for area in validation.AUDIT_AREAS}))
 
     def go(self):
         return c.run(self.repo, "ticket", "two changes")
@@ -201,6 +212,92 @@ class TwoLots(unittest.TestCase):
         self.during["write y"] = try_lock
         self.delivered(self.go())
         self.assertIn("Developer lock unavailable", seen[0])
+
+    def test_a_verdict_is_saved_before_the_writer_ends(self):
+        seen = []
+
+        def slow():
+            for _ in range(100):
+                if store.progress("ticket").get("audit"):
+                    break
+                threading.Event().wait(.1)
+            seen.append(store.progress("ticket").get("audit"))
+        self.during["write y"] = slow
+        self.delivered(self.go())
+        self.assertEqual(seen[0]["status"], "PASS")
+
+    def test_a_lot_written_just_before_a_crash_is_not_bought_again(self):
+        original = store.progress
+
+        def killed(task, *args, **changes):
+            state = original(task, *args, **changes)
+            if task == "ticket#1" and changes.get("phase") == "checking":
+                raise SystemExit  # The state is saved, and nothing after it.
+            return state
+        with patch.object(store, "progress", side_effect=killed):
+            self.delivered(self.go())
+        self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+
+    def test_an_edit_during_an_interrupted_adoption_is_kept(self):
+        original = store.progress
+
+        def killed(task, *args, **changes):
+            state = original(task, *args, **changes)
+            if changes.get("phase") == "merging":
+                raise KeyboardInterrupt
+            return state
+        with patch.object(store, "progress", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        edited = Path(store.progress("ticket#1")["worktree"], "y.py")
+        edited.write_text("someone else")
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            self.go()
+        self.assertEqual(edited.read_text(), "someone else")
+
+    def test_a_replaced_commit_is_not_the_base_of_the_next_lot(self):
+        for ahead in (False, True):
+            with self.subTest(pipeline=ahead):
+                self.log.clear()
+                self.doCleanups()
+                self.setUp()
+                self.sync(pipeline=ahead)
+                advance = c.advance
+
+                def leave(*args):
+                    advance(*args)
+                    raise KeyboardInterrupt
+                with patch.object(c, "advance", side_effect=leave), self.assertRaises(KeyboardInterrupt):
+                    self.go()
+                Path(self.repo, "x.py").write_text("# never reviewed\n" + SEED["x.py"])
+                process.git(self.repo, "commit", "-q", "--amend", "-a", "-m", "replaced")
+                with self.assertRaisesRegex(RuntimeError, "approved commit"):
+                    self.go()
+
+    def test_a_late_controller_never_works_on_the_next_lot(self):
+        """It chose its work for the first lot, and another one delivered that lot before it took the lock."""
+        for owner, name in ((engine, "implement"), (c, "review"), (c, "deliver")):
+            with self.subTest(name):
+                self.log.clear()
+                self.doCleanups()
+                self.setUp()
+                self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 12))
+                self.sync(pipeline=False)
+                original, advance, late = getattr(owner, name), c.advance, [True]
+
+                def leave(*args):
+                    advance(*args)
+                    raise KeyboardInterrupt
+
+                def overtaken(*args, **kwargs):
+                    if late and late.pop():
+                        with patch.object(c, "advance", side_effect=leave), self.assertRaises(KeyboardInterrupt):
+                            self.go()
+                    return original(*args, **kwargs)
+                with patch.object(owner, name, side_effect=overtaken), self.assertRaisesRegex(RuntimeError, "Another controller"):
+                    self.go()
+                self.assertNotIn("write y", self.names())
+                self.assertEqual(process.git(self.repo, "rev-list", "--count", self.base + "..HEAD").strip(), "1")
+                self.delivered(self.go())
 
     def test_the_budget_holds_the_whole_delivery_first(self):
         with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 3), self.assertRaisesRegex(c.Blocked, "needs 4"):

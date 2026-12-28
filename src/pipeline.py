@@ -19,9 +19,14 @@ def lot_id(task, index):
     return "%s#%d" % (task, index)
 
 
+def ready(lot):
+    """Whether this lot is developed. A crash can come after its result and before its last phase."""
+    return lot.get("phase") in ("ahead", "merging") or lot.get("phase") == "checking" and lot.get("exit_code") == 0
+
+
 def written(task, index):
     """Whether the development of this lot is already paid."""
-    return store.progress(lot_id(task, index)).get("phase") in ("ahead", "merging")
+    return ready(store.progress(lot_id(task, index)))
 
 
 @contextlib.contextmanager
@@ -71,18 +76,24 @@ def adopt(root, task, index):
     name = lot_id(task, index)
     with workspace.developer_lock(root):
         state, lot = store.progress(task), store.progress(name)
-        if state.get("agent") or lot.get("phase") not in ("ahead", "merging"):
+        if state.get("agent") or not ready(lot):
             return
         raw = os.environ["ORCHESTRATOR_POLICY"]
         source = json.loads(raw)["branch"]
         head, folder = workspace.clean_head(process.git, root, source), lot["worktree"]
-        if process.git(root, "rev-parse", head + "^").strip() != lot["base"]:
-            raise RuntimeError("The approved commit does not follow the base of the next lot. Worktree preserved: " + folder)
-        if lot["phase"] == "ahead":
-            if workspace.snapshot(process.git, folder, lot["base"], lot["branch"]) != lot["tree"]:
-                raise RuntimeError("The next lot changed after its development. Worktree preserved: " + folder)
-            lot = store.progress(name, phase="merging")
-        if process.git(folder, "rev-parse", "HEAD").strip() == lot["base"]:
+        if head != state["history"][-1]["sha"] or process.git(root, "rev-parse", head + "^").strip() != lot["base"]:
+            raise RuntimeError("HEAD is not the approved commit that follows the base of the next lot. Worktree preserved: " + folder)
+        files = workspace.changed_files(folder, lot["base"], lot["tree"])
+        if lot["phase"] == "checking" and not (files and all(workspace.in_scope(path, lot["scope"]) for path in files)):
+            store.progress(name, phase="failed")
+            return
+        merged = process.git(folder, "rev-parse", "HEAD").strip() != lot["base"]
+        if (workspace.snapshot(process.git, folder, lot["base"], lot["branch"]) != lot["tree"] if lot["phase"] != "merging"
+                else not merged and workspace.unknown_changes(folder, lot["branch"], lot["tree"], head, workspace.changed_files(
+                    folder, lot["base"], head))):
+            raise RuntimeError("The next lot changed after its development. Worktree preserved: " + folder)
+        lot = store.progress(name, phase="merging")
+        if not merged:
             # Starting again from the saved tree makes an interrupted merge harmless.
             process.git(folder, "read-tree", "--reset", "-u", lot["tree"])
             process.git(folder, "read-tree", "-m", "-u", "--aggressive", lot["base"], lot["tree"], head)

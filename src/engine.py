@@ -81,15 +81,10 @@ def cli_command(agent, task, mode, profile=None, option=None):
 
 # Exit code of a call that was stopped on purpose: nothing starts again by itself.
 STOPPED = 125
-SECRET = re.compile(r"(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|API_?KEY|PRIVATE_KEY)$", re.IGNORECASE)
-
-
 def agent_environment(agent, effort):
-    """The environment of an agent, without any secret nor any key that could pay, even for another provider."""
     # CLAUDE_CODE_EFFORT_LEVEL would silently replace the approved effort.
-    hidden = {*(routing.BILLING if agent in routing.AGENTS else ()), *(["CLAUDE_CODE_EFFORT_LEVEL"] if effort else ())}
-    return {name: value for name, value in os.environ.items()
-            if name not in hidden and not (agent in routing.AGENTS and SECRET.search(name))}
+    return {name: value for name, value in (settings.clean_environment() if agent in routing.AGENTS else os.environ).items()
+            if not (effort and name == "CLAUDE_CODE_EFFORT_LEVEL")}
 
 
 @functools.lru_cache(maxsize=16)
@@ -101,7 +96,7 @@ def sandbox_starts(mode, folder, argv):
     try:
         code, output, _ = process.run_local(
             [settings.agent_binary("codex"), "sandbox", "-P", ":workspace" if mode == "implement" else ":read-only",
-             "-C", folder, "--", *argv], None, 20, None, None)
+             "-C", folder, "--", *argv], None, 20, None, None, env=settings.clean_environment())
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         return None
     return True if not code else False if "CreateProcess" in output else None
@@ -149,7 +144,8 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     admitted is the choice with which a group passed the refusals and took its slots.
     """
     started = time.monotonic()
-    task_id = store.resolve_task_id(task_id)
+    # A lot written ahead has a name that only the pipeline can give. The entry points refuse it.
+    task_id = task_id if task_id and store.resolve_task_id(store.owner(task_id)) else store.resolve_task_id()
     options = settings.model_options(agent, profile, mode, phase)
     # The last evidence decides here too, so the model that starts is the one that was checked.
     model, effort = option = admitted or routing.usable(agent, options)
@@ -260,6 +256,7 @@ class Request:
     phase: str | None = None
     scope: list | None = None  # Narrows the approved paths to those of this lot.
     develop_only: bool = False  # Leaves the checks for the tree that will really be delivered.
+    lot: tuple | None = None  # What the controller believes to be the current lot.
 
     def git(self, *args):
         # A lot written ahead is stopped with its agent. Reading what the agent left must still succeed: it is paid.
@@ -268,7 +265,7 @@ class Request:
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
-              planner=None, validate_only=False, phase=None, scope=None):
+              planner=None, validate_only=False, phase=None, scope=None, lot=None):
     task_id = store.resolve_task_id(task_id)
     session_id = store.resolve_task_id(session_id)
     acceptance_commands = settings.validate_acceptance(acceptance_commands)
@@ -286,7 +283,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with workspace.developer_lock(root):
             report, ok = implement_locked(Request(
                 root, agent, task, path, task_id, session_id, acceptance_commands, acceptance_timeout, profile,
-                request_id, cancel_event, planner, validate_only, phase, scope))
+                request_id, cancel_event, planner, validate_only, phase, scope, lot=lot))
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -321,13 +318,14 @@ def revalidate(root, task_id, state, policy):
     return store.progress(task_id)
 
 
-def finish_task(root, task_id, action, checked=False):
+def finish_task(root, task_id, action, checked=False, lot=None):
     """Host only. Never remove modified worktrees, including after a crash.
 
     checked means that the local checks already ran in this process.
     """
     with workspace.developer_lock(root):
         state = store.progress(task_id)
+        store.require_lot(state, lot)
         if not state or state["root"] != root:
             raise ValueError("Unknown task for this checkout")
         if action == "abandon" and state["phase"] not in ("integrated", "integrating"):
@@ -355,7 +353,7 @@ def finish_task(root, task_id, action, checked=False):
             raise RuntimeError("HEAD or validated tree changed")
         if state["phase"] == "validated" or workspace.staged_tree(process.git, root, branch) != (base, tree):
             store.progress(task_id, phase="integrating")
-            workspace.integrate_tree(root, branch, base, tree)
+            workspace.integrate_tree(root, branch, base, tree, interrupted=state["phase"] == "integrating")
         return store.progress(task_id, phase="integrated")
 
 
@@ -413,8 +411,9 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     checks = config.get("checks", [])  # The caller already refused an invalid profile.
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
     environment, results = workspace.environment_key(policy), list(prior)
+    commands = settings.validate_acceptance(config["commands"])
     records, passed, output = process.run_acceptance_commands(
-        worktree, settings.validate_acceptance(config["commands"]), state["timeout"], request_id, cancel_event)
+        worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
     if checks and passed:
         passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
                                               workspace.changed_files(worktree, base, tree), config, intermediate,
@@ -496,6 +495,10 @@ def open_lot(request):
     base = workspace.clean_head(request.git, root, source_branch)
     config, checks = json.loads(policy), validation.freeze(policy)
     previous = store.progress(task_id)
+    store.require_lot(previous, request.lot)
+    delivered = previous.get("history")
+    if delivered and base != delivered[-1]["sha"]:
+        raise RuntimeError("HEAD is not the approved commit of the previous lot. Restore it, then resume: " + delivered[-1]["sha"])
     located = previous.get("located") or []
     if "identity" not in previous:
         previous = {}
@@ -515,6 +518,9 @@ def open_lot(request):
         raise RuntimeError("No completed implementation to validate")
     branch, worktree, base_tree = prepare_checkout(request.git, root, task_id, request.agent, base, policy, identity,
                                                    previous, dict(path=relative_path, session=request.session_id))
+    # Refused here, these two cost no call.
+    workspace.tree_environment(worktree, request.commands)
+    validation.check_rules(worktree, config, [path for path in config.get("paths", []) if not path.endswith("/")])
     return Lot(policy, config, checks, source_branch, relative_path, base, located, previous, branch, worktree, base_tree, base_tree)
 
 
@@ -592,6 +598,7 @@ def judge_call(request, lot):
             activity.get("refused") or 0, process.redacted(output[-300:].strip()) or "nothing"))
     if paths and not all(workspace.in_scope(path, paths) for path in files):
         raise RuntimeError("Scope changed; replan before running checks")
+    validation.check_rules(lot.worktree, lot.config, files)
     lot.outcome["diff_hash"] = hashlib.sha256((lot.base + ":" + tree).encode("ascii")).hexdigest()
     issue = provider_refusal(task_id, request.agent, code, output)
     if issue:

@@ -161,7 +161,11 @@ Host functions progress(task_id), finish_task(root, task_id, "abandon") and
 cleanup_task(root, task_id) inspect, preserve or remove temporary checkouts.
 Cleanup requires a clean worktree and a matching committed source tree.
 An interrupted integration can be retried with finish_task(root, task_id,
-"integrate") under the original policy. It stages the validated tree only.
+"integrate") under the original policy. It stages the validated tree only. If Git was
+killed while it wrote the files, the retry completes them, unless one of them holds
+something else than its old or its new content: it then names the file and changes nothing.
+A killed Git can also leave `.git/index.lock`. Orchestrator never removes it, since another
+Git could own it. Check that no Git runs, delete it, then retry.
 
 ## Subscription routing
 
@@ -225,11 +229,12 @@ when fresh margins differ by less than ten percentage points. The comparison
 uses the tightest applicable window, without adding quotas or estimating task
 consumption. A rejected applicable window remains blocking until newer
 evidence for the same scope or a verified account change. Signing in again
-alone cannot clear an unknown quota rejection.
+with the same account cannot clear an unknown quota rejection.
 
 The subscription state is local and can lag consumption from outside
-Orchestrator. Where a CLI does not reliably supply an account ID, switching
-accounts cannot safely be inferred from its login status. Resume with the
+Orchestrator. The evidence of each account is kept apart, under a fingerprint and
+never its address. A new Codex login makes the account be read again at once. If the login status
+of Claude names no account, its last refusal stays valid after a switch. Resume with the
 original `--resume TASK --prompt ...` command to check current availability.
 An unverifiable refusal remains paused and the saved worktree is retained.
 
@@ -265,8 +270,9 @@ Set paths to the exact candidate files, rules to extra mandatory UTF-8 files,
 and checks to the approved native commands of the project. The rules that apply to
 the paths are included automatically: AGENTS.md, or AGENTS.override.md beside it,
 CLAUDE.md and .claude/CLAUDE.md, at the root and in each folder. The `@file` imports of a
-CLAUDE.md are followed inside the project. A missing, linked or outside import is named
-to the agent, never read. No agent can change these files, `.claude` or `.codex`. Use a before check named Graphify
+CLAUDE.md are followed inside the project. A missing, linked, ignored or outside import is named
+to the agent, never read. No agent can change these files, their imports, `.claude` or `.codex`.
+A rule of `rules` that is a link or that Git ignores is refused. Use a before check named Graphify
 with an approved code-only argv. A valid graphify-out/graph.json with nodes
 is required for PASS. Set refresh_graph=true for structural changes.
 The generator must write the graph during its run. If it leaves an older graph
@@ -281,10 +287,12 @@ requirements, including Doctor where mandatory, remain in the host policy.
 ### Python packages installed in editable mode
 
 An editable install points to the main checkout, so the tests of a worktree could
-import the old code. When the root holds a pyproject.toml or a setup.py, the approved
-commands receive a `PYTHONPATH` that starts with `src`, or with the root if there is no
-`src` folder. Your own `PYTHONPATH` follows. In a repository of several packages, name the
-right folder in the command itself.
+import the old code. The approved commands therefore receive a `PYTHONPATH` that starts with
+the same folders in the worktree. They are read from the `.pth` files and the setuptools finders beside
+the interpreter of each command. When the root holds a pyproject.toml or a setup.py, `src` follows, or the
+root if there is no `src` folder, then your own `PYTHONPATH`. A package installed under another
+name than its folder cannot be moved this way: the task is refused before any call. Other tools
+with their own import hook are not recognized: name the right folder in the command itself.
 
 ### Inputs outside Git
 

@@ -308,11 +308,14 @@ def audit_prompt(evidence):
             + "\n" + json.dumps(evidence, separators=(",", ":"), ensure_ascii=False))
 
 
-def review(task, roles, objective, meanwhile=contextlib.nullcontext):
+def review(task, roles, objective, meanwhile=contextlib.nullcontext, lot=None):
     """Ask the other provider about the exact tree. meanwhile is an independent work that waits for nothing here."""
-    root = store.progress(task)["root"]
+    state = store.progress(task)
+    store.require_lot(state, lot)
+    root = state["root"]
     with workspace.developer_lock(root):
         state = store.progress(task)
+        store.require_lot(state, lot)
         cwd, tree = state["worktree"], state["tree"]
         if state["phase"] != "validated" or not state.get("validation"):
             raise Blocked("Missing validation evidence")
@@ -355,31 +358,35 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
         # Also keeps this lot uncommitted when the following ones could not be finished.
         hold_budget(task, policy, [reviewer])
+        message = issues = None
         with meanwhile(state):
             result = research(reviewer, audit_prompt(evidence), cwd, task, roles["phases"]["research"])
-        if workspace.snapshot(process.git, cwd, state["base"], state["branch"]) != tree:
-            raise Blocked("Audit modified checkout")
-        try:
-            status, issues, observations = read_audit(result, tree, *audit_references(state))
-        except ValueError as exc:
-            # Keep the refused answer: the provider call is spent and may not be saved elsewhere.
-            tries = refused["tries"] + 1 if repair else 1
-            store.progress(task, audit_refused=dict(tree=tree, tries=tries, reason=str(exc), answer=result[-12000:]))
-            message = "Incomplete or inconsistent technical audit: " + str(exc)
-            if tries % 2 == 0:  # One repair for each run.
-                raise Blocked(message) from None
+            # Saved before the other work ends: an interruption of that work must not lose a paid verdict.
+            if workspace.snapshot(process.git, cwd, state["base"], state["branch"]) != tree:
+                raise Blocked("Audit modified checkout")
             try:
-                hold_budget(task, policy, [reviewer])
-            except Blocked as full:
-                raise Blocked(message + ". " + str(full)) from None
-            raise AuditRefused(message) from None
-        # One write: an interruption can lose neither the findings nor the need for a correction.
-        outcome = dict(phase="failed", feedback="Technical audit failed", findings=issues[:4000]) if issues else dict(
-            findings=None)
-        audit = dict(tree=tree, status=status, reviewer=reviewer, evidence=observations)
-        audit["proof"] = validation.receipt_proof(state, audit)
-        store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, review="independent", **outcome)
-        return issues
+                status, issues, observations = read_audit(result, tree, *audit_references(state))
+            except ValueError as exc:
+                # Keep the refused answer: the provider call is spent and may not be saved elsewhere.
+                tries = refused["tries"] + 1 if repair else 1
+                store.progress(task, audit_refused=dict(tree=tree, tries=tries, reason=str(exc), answer=result[-12000:]))
+                message = "Incomplete or inconsistent technical audit: " + str(exc)
+            else:
+                # One write: an interruption can lose neither the findings nor the need for a correction.
+                outcome = dict(phase="failed", feedback="Technical audit failed", findings=issues[:4000]) if issues else dict(
+                    findings=None)
+                audit = dict(tree=tree, status=status, reviewer=reviewer, evidence=observations)
+                audit["proof"] = validation.receipt_proof(state, audit)
+                store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, review="independent", **outcome)
+        if message is None:
+            return issues
+        if tries % 2 == 0:  # One repair for each run.
+            raise Blocked(message)
+        try:
+            hold_budget(task, policy, [reviewer])
+        except Blocked as full:
+            raise Blocked(message + ". " + str(full)) from None
+        raise AuditRefused(message)
 
 
 def ci_verdict(pr, sha, branch, base, required):
@@ -452,19 +459,21 @@ def recheck(root, task, policy):
 
 
 @metrics.span("delivery")
-def deliver(root, task, policy, checked):
+def deliver(root, task, policy, checked, lot=None):
     state = store.progress(task)
+    store.require_lot(state, lot)
     if not validation.audit_passed(state):
         raise Blocked("Missing approval")
     if state["phase"] in ("integrated", "integrating") and not checked:
         recheck(root, task, policy)
         state = store.progress(task)
     if state["phase"] != "integrated":
-        state = engine.finish_task(root, task, "integrate", checked)
+        state = engine.finish_task(root, task, "integrate", checked, lot)
     def git(*args):
         return process.git(root, *args).strip()
 
     with workspace.developer_lock(root):
+        store.require_lot(store.progress(task), lot)
         branch = policy["branch"]
         head, tree = workspace.staged_tree(process.git, root, branch)
         if tree != state["tree"]:
@@ -596,7 +605,7 @@ def current_state(task, validated_here):
     return state
 
 
-def develop(root, task, policy, state, roles, objective, detail, validating):
+def develop(root, task, policy, state, roles, objective, detail, validating, lot=None):
     """Run one development attempt, or only its checks. Return whether it is valid, and what failed."""
     prompt = objective
     # Quoted on one line, a finding cannot pass for a line of the objective.
@@ -611,7 +620,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     report, ok = engine.implement(
         state["agent"] if validating else roles["worker"], prompt, root, settings.work_profile(policy), task, task,
         acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase,
-        scope=lot_paths(policy, state.get("index", 0)))
+        scope=lot_paths(policy, state.get("index", 0)), lot=lot)
     if ok:
         if validating:
             renew_audit(task)
@@ -652,8 +661,9 @@ def lot_request(objective, batch):
     return objective + ("\nCurrent authorized batch: " + batch if batch else "")
 
 
-def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext):
+def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext, index=0):
     policy = open_workflow(root, task, objective, located)
+    lot = store.progress(task)["workflow"], index
     objective = lot_request(objective, batch)
     if not final:
         policy.pop("publish", None)
@@ -662,9 +672,10 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
     # Short waits before a new account reading must not use up the attempts.
     for _ in range(2 * settings.MAX_SESSION_AGENT_CALLS + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
         state = current_state(task, validated_here)
+        store.require_lot(state, lot)
         reviewing = state.get("phase") == "validated"
         if state.get("phase") in ("integrated", "integrating") or reviewing and validation.audit_passed(state):
-            return deliver(root, task, policy, validated_here)
+            return deliver(root, task, policy, validated_here, lot)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
         authors = validation.contributors(state)
         if not validating and set(routing.AGENTS) <= set(authors):
@@ -697,13 +708,13 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
         store.progress(task, roles=roles, provider_wait=None)
         try:
             if reviewing:
-                if not review(task, roles, objective, meanwhile):
-                    return deliver(root, task, policy, validated_here)
+                if not review(task, roles, objective, meanwhile, lot):
+                    return deliver(root, task, policy, validated_here, lot)
                 detail = ""
             else:
                 if not validating and policy.get("ecc") == "required":
                     capabilities.review_checks(policy, objective, [roles["lead"], roles["worker"]])
-                valid, detail = develop(root, task, policy, state, roles, objective, detail, validating)
+                valid, detail = develop(root, task, policy, state, roles, objective, detail, validating, lot)
                 validated_here = validated_here or valid
         except (ProviderUnavailable, AuditRefused):
             continue
@@ -760,7 +771,7 @@ def run(root, task, objective, located=None):
         # Only a lot that needs no plan starts ahead: this route never adds a call.
         meanwhile = functools.partial(pipeline.ahead, root, task, lot_request(objective, batches[index + 1]), index + 1) if (
             policy.get("pipeline") and not final and short_plan(policy, (), index + 1)) else contextlib.nullcontext
-        state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile)
+        state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile, index)
         if not final:
             advance(root, task, state, index + 1)
         else:

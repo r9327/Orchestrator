@@ -2,7 +2,6 @@
 from datetime import datetime
 import hashlib
 import json
-import os
 import queue
 import re
 import subprocess
@@ -316,7 +315,7 @@ def read_codex():
     """Return the active subscription key, observed windows and verified bucket IDs."""
     observed = time.time()
     deadline = time.monotonic() + READ_TIMEOUT
-    env = os.environ.copy()
+    env = settings.clean_environment()
     env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1")
     try:
         proc = process.launch([settings.agent_binary("codex"), "app-server"], None, env,

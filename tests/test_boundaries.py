@@ -16,7 +16,8 @@ import venv
 from unittest.mock import patch
 
 from src import agent_orchestrator as mcp
-from src import cli_events, engine, metrics, process, routing, store
+from src import cli_events, engine, metrics, process, quota_sources, routing, settings, store, workspace
+from tests.fixtures import seed_repository
 
 
 def line(**event):
@@ -142,7 +143,7 @@ class CallOutcome(unittest.TestCase):
         with patch.dict(os.environ, OPENAI_API_KEY="x", ANTHROPIC_BASE_URL="x", GITHUB_TOKEN="x",
                         Db_Password="x", PLAIN="x"):
             names = self.call(script)[1].split()
-        self.assertFalse({*routing.BILLING, "GITHUB_TOKEN", "DB_PASSWORD"} & {name.upper() for name in names})
+        self.assertFalse({*settings.BILLING, "GITHUB_TOKEN", "DB_PASSWORD"} & {name.upper() for name in names})
         self.assertIn("PLAIN", names)
         if os.name == "nt":
             self.assertIn("SYSTEMROOT", names)
@@ -270,35 +271,114 @@ class ConcurrentTime(unittest.TestCase):
 
 
 
+class Probes(unittest.TestCase):
+    def test_no_question_to_a_provider_carries_a_key_that_can_pay(self):
+        """Login, account and sandbox are asked without any model, but by the same programs."""
+        seen, launch = [], process.launch
+
+        def record(argv, cwd, env, *args, **kwargs):
+            seen.append({name.upper() for name in env})
+            return launch([sys.executable, "-c", ""], cwd, env, *args, **kwargs)
+        engine.sandbox_starts.cache_clear()
+        self.addCleanup(engine.sandbox_starts.cache_clear)
+        with patch.dict(os.environ, {name: "x" for name in settings.BILLING if name.startswith("ANTHROPIC")},
+                        GITHUB_TOKEN="x", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"), \
+                patch.object(settings, "agent_binary", return_value=sys.executable), \
+                patch.dict(routing._LOGINS, clear=True), patch.object(process, "launch", side_effect=record):
+            routing.preflight("codex")
+            with self.assertRaises(RuntimeError):
+                quota_sources.read_codex()
+            engine.sandbox_starts("research", os.getcwd(), ("git", "--version"))
+        self.assertEqual(len(seen), 3)
+        for names in seen:
+            self.assertFalse({*settings.BILLING, "GITHUB_TOKEN"} & names)
+
+
+class Accounts(unittest.TestCase):
+    """What one account was refused says nothing about another one used from the same folder."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(store, "USAGE_DB", str(self.folder / "u.db")))
+        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.folder), CODEX_HOME=str(self.folder),
+                                     ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED="1", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
+        for name in settings.BILLING:
+            os.environ.pop(name, None)
+        self.enterContext(patch.object(settings, "agent_binary", return_value=sys.executable))
+        self.enterContext(patch.dict(routing._LOGINS, clear=True))
+
+    def login(self, email):
+        (self.folder / ".credentials.json").write_text(email * 2)
+        answer = dict(loggedIn=True, authMethod="claude.ai", subscriptionType="max", email=email, orgId="org")
+        return patch.object(process, "run_local", return_value=(0, json.dumps(answer), ""))
+
+    def test_a_refusal_of_claude_belongs_to_its_account(self):
+        with self.login("a"):
+            self.assertEqual(routing.check("claude")[0], "ready")
+            routing.record("claude", "quota", time.time() + 3600)
+            self.assertEqual(routing.check("claude")[0], "quota")
+        with self.login("other"):
+            self.assertEqual(routing.check("claude")[0], "ready")
+        with self.login("a"):  # The first one is still refused.
+            self.assertEqual(routing.check("claude")[0], "quota")
+        self.assertNotIn(b"other", Path(store.USAGE_DB).read_bytes())
+
+    def test_a_new_login_of_codex_is_read_at_once(self):
+        credentials = self.folder / "auth.json"
+        credentials.write_text("a")
+        allowed = dict(group="subscription", window="billing-credits", status="allowed", used=None, reset=None,
+                       observed=time.time(), model=None, source="codex_account_read")
+        with patch.object(process, "run_local", return_value=(0, "Logged in using ChatGPT", "")), \
+                patch.object(quota_sources, "read_codex", side_effect=lambda: ("key", [allowed], ())) as read:
+            os.utime(credentials, (time.time() - 60,) * 2)
+            routing.check("codex")
+            routing.check("codex")
+            self.assertEqual(read.call_count, 1)
+            os.utime(credentials, (time.time() + 1,) * 2)
+            time.sleep(1.1)
+            routing.check("codex")
+            self.assertEqual(read.call_count, 2)
+            routing.check("codex")
+            self.assertEqual(read.call_count, 2)
+
+
 class CheckedTree(unittest.TestCase):
     """An exit code proves something about the lot only if the command reads the files of the lot."""
 
-    def imported(self, layout, marker="pyproject.toml"):
+    def imported(self, layout, files=("pyproject.toml",), finder=False):
         """What a check of the worktree imports when the main checkout is installed in editable mode."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             venv.create(root / "env")
             python = root / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-            for name in ("main", "worktree"):
-                (root / name / layout / "pkg").mkdir(parents=True)
-                (root / name / layout / "pkg/__init__.py").write_text("where = %r" % name)
-                (root / name / marker).touch()
+            package = (Path(layout) / "pkg/__init__.py").as_posix()
+            main = seed_repository(root / "main", "main", {package: "where = 'main'", **dict.fromkeys(files, "")})
+            process.git(main, "worktree", "add", "-q", "-b", "other", str(root / "worktree"))
+            (root / "worktree" / package).write_text("where = 'worktree'")
             (root / "check.py").write_text("import pkg; print('read ' + pkg.where)")
             packages = subprocess.run([python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
                                       check=True, capture_output=True, text=True).stdout.strip()
-            Path(packages, "editable.pth").write_text(str(root / "main" / layout))
+            source = os.path.normpath(root / "main" / layout)
+            if finder:  # What setuptools writes when the packages have no common folder.
+                Path(packages, "__editable___pkg_finder.py").write_text(
+                    "import sys\nMAPPING: dict[str, str] = %r\nsys.path.append(%r)\n" % (
+                        {"pkg": os.path.join(source, "pkg")}, source))
+                Path(packages, "editable.pth").write_text("import __editable___pkg_finder")
+            else:
+                Path(packages, "editable.pth").write_text(source)
+            commands = [[str(python), str(root / "check.py")]]
             _, passed, output = process.run_acceptance_commands(
-                str(root / "worktree"), [[str(python), str(root / "check.py")]], 60)
+                str(root / "worktree"), commands, 60, env=workspace.tree_environment(str(root / "worktree"), commands))
             self.assertTrue(passed, output)
             return output.rsplit("read ", 1)[1].strip()
 
     def test_an_editable_install_does_not_answer_for_the_worktree(self):
-        for layout in ("src", "."):
-            with self.subTest(layout):
-                self.assertEqual(self.imported(layout), "worktree")
+        for layout, options in (("src", {}), (".", {}), ("lib", {}), ("python/core", dict(finder=True)), ("lib", dict(files=()))):
+            with self.subTest(layout, **options):
+                self.assertEqual(self.imported(layout, **options), "worktree")
 
     def test_the_path_of_the_user_is_kept_after_the_tree(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, PYTHONPATH="mine"):
-            self.assertIsNone(process.tree_environment(folder))  # Not a Python project: nothing changes.
+            self.assertIsNone(workspace.tree_environment(folder, []))  # Not a Python project: nothing changes.
             Path(folder, "pyproject.toml").touch()
-            self.assertEqual(process.tree_environment(folder)["PYTHONPATH"], folder + os.pathsep + "mine")
+            self.assertEqual(workspace.tree_environment(folder, [])["PYTHONPATH"], folder + os.pathsep + "mine")

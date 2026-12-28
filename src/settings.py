@@ -93,6 +93,19 @@ CONFIG_PATH = os.path.join(CONFIG_ROOT, "agent-orchestrator", "config.json")
 DATA_ROOT = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
 
 
+# Variables that can make a CLI pay, or answer from another service than the subscription.
+BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+           "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
+           "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+           "CLAUDE_CODE_OAUTH_TOKEN")
+SECRET = re.compile(r"(?:TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|API_?KEY|PRIVATE_KEY)$", re.IGNORECASE)
+
+
+def clean_environment():
+    """The environment of every provider program: no secret, nor any key that could pay, even for another provider."""
+    return {name: value for name, value in os.environ.items() if name not in BILLING and not SECRET.search(name)}
+
+
 def _texts(value):
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 

@@ -1,4 +1,5 @@
 """Git checkouts of a task: lock, scope, trees, and what a validation of them depends on."""
+import ast
 import contextlib
 import functools
 import hashlib
@@ -43,8 +44,18 @@ def developer_lock(root):
                 import fcntl
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise RuntimeError("Developer lock unavailable for this repository") from exc
-        yield
+            raise RuntimeError("Developer lock unavailable for this repository: another run, or an agent that it "
+                               "left behind, still works there") from exc
+        if os.name == "nt":
+            yield
+            return
+        process.LOCK_FILES.add(handle.fileno())
+        try:
+            yield
+        finally:
+            with process.MCP_STATE_LOCK:
+                process.LOCK_FILES.discard(handle.fileno())
+            fcntl.flock(handle, fcntl.LOCK_UN)  # A child that inherited the file cannot keep it after a normal end.
 
 
 def approved_policy(root, commands):
@@ -127,17 +138,47 @@ def check_ignored(run_git, root, paths):
                 raise RuntimeError("Ignored file conflicts with requested change")
 
 
-def integrate_tree(root, branch, base, tree):
-    """Caller owns developer_lock. Update only a clean authorized working branch."""
+def unknown_changes(root, branch, old, new, files):
+    """Name what a stopped update cannot explain: it leaves each file as in old or, for these files, as in new."""
+    head, changes = checkout_status(process.git, root, branch)
+    found = {name: set() for name in changed_files(root, head, old)}
+    for line in changes:
+        fields = line.split(" ", {"?": 1, "u": 10}.get(line[0], 8))
+        # The staged content counts too: only the index may hold it.
+        found.setdefault(fields[-1], set()).update([fields[7]] if line[0] == "1" and line[2] not in ".D" else [])
+    names = sorted(found)
+    if not names:
+        return []
+
+    def blobs(tree):
+        entries = process.git(root, "ls-tree", "-r", "-z", tree, "--", *names).split("\0")
+        return {entry.partition("\t")[2]: entry.split()[2] for entry in entries if entry}
+    before, after = blobs(old), blobs(new)
+    regular = [name for name in names if os.path.isfile(os.path.join(root, name)) and not os.path.islink(os.path.join(root, name))]
+    current = dict(zip(regular, process.git(root, "hash-object", "--", *regular).split(), strict=True)) if regular else {}
+    for name in names:
+        found[name].add(current.get(name, "unknown" if os.path.lexists(os.path.join(root, name)) else None))
+    return [name for name in names if not found[name] <= {before.get(name), after.get(name) if name in files else before.get(name)}]
+
+
+def integrate_tree(root, branch, base, tree, interrupted=False):
+    """Caller owns developer_lock. Update only a clean authorized working branch, or complete an interrupted update."""
     if not branch.startswith(settings.WORK_BRANCHES):
         raise RuntimeError("Protected branch")
-    check_ignored(process.git, root, changed_files(root, base, tree))
-    if clean_head(process.git, root, branch) != base:
+    files = changed_files(root, base, tree)
+    check_ignored(process.git, root, files)
+    if (checkout_status(process.git, root, branch)[0] if interrupted else clean_head(process.git, root, branch)) != base:
         raise RuntimeError("Integration requires unchanged HEAD")
+    unknown = unknown_changes(root, branch, base, tree, files) if interrupted else []
+    if unknown:
+        raise RuntimeError("Files changed since the integration was interrupted. Nothing was overwritten: " + ", ".join(unknown))
     print("Applying validated Git tree", file=sys.stderr)
-    # A restored or touched file has another date but the same content. Without this, Git refuses to replace it.
-    process.git(root, "update-index", "-q", "--refresh")
-    process.git(root, "read-tree", "-m", "-u", base, tree)
+    if interrupted:
+        process.git(root, "read-tree", "--reset", "-u", tree)
+    else:
+        # A restored or touched file has another date but the same content. Without this, Git refuses to replace it.
+        process.git(root, "update-index", "-q", "--refresh")
+        process.git(root, "read-tree", "-m", "-u", base, tree)
     if staged_tree(process.git, root, branch) != (base, tree):
         raise RuntimeError("Integrated tree differs from validated tree")
 
@@ -202,12 +243,67 @@ def file_digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def python_packages(binary):
-    """List the packages installed beside an interpreter, without reading their code. None: not an interpreter."""
+def package_folders(binary):
     prefix = Path(binary).parent
-    folders = [folder for folder in (
+    return [folder for folder in (
         prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
         *prefix.parent.glob("lib/python*/*-packages")) if folder.is_dir()]
+
+
+def checkout_of(path):
+    """The checkout that holds this path, and its Git folder shared by all worktrees. No Git process: tests ask often."""
+    for top in (path, *path.parents):
+        entry = top / ".git"
+        if entry.is_dir():
+            return top, entry.resolve()
+        if entry.is_file():  # A linked worktree names .git/worktrees/NAME.
+            return top, Path(top, entry.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve().parents[1]
+    return None, None
+
+
+def editable_folders(folder, commands):
+    """Where this tree holds the folders that an editable install makes these programs read in another checkout of it."""
+    found, (here, shared) = [], checkout_of(Path(folder).resolve())
+    for binary in {shutil.which(argv[0]) or argv[0] for argv in commands}:
+        for entry in [entry for folder in package_folders(binary) for pattern in ("*.pth", "__editable__*.py")
+                      for entry in sorted(folder.glob(pattern))]:
+            text = entry.read_text(encoding="utf-8", errors="replace")
+            if entry.suffix == ".pth":
+                sources = [(line.strip(), None) for line in text.splitlines()]
+            else:  # The finder of setuptools names each package and its folder.
+                mapping = re.search(r"(?m)^MAPPING\b[^=]*=\s*(\{.*\})\s*$", text)
+                sources = [(path, name) for name, path in ast.literal_eval(mapping[1]).items()] if mapping else []
+            for path, name in sources:
+                top, common = checkout_of(Path(path).resolve()) if os.path.isabs(path) else (None, None)
+                if not common or common != shared or top == here:
+                    continue
+                parts = Path(path).parts
+                depth = len(name.split(".")) if name else 0
+                if name and list(parts[-depth:]) != name.split("."):
+                    raise RuntimeError("The editable install of {} reads {} under another name, so the tests would check "
+                                       "that checkout. Install it without --editable".format(name, path))
+                found.append(str(here / Path(*parts[:len(parts) - depth]).resolve().relative_to(top)))
+    return list(dict.fromkeys(found))
+
+
+def tree_environment(folder, commands):
+    """The variables that make Python import the checked files first, or None when nothing asks for it.
+
+    An editable install writes the path of the main checkout for every program that uses this Python. Without
+    this, the checks of a worktree would test, and approve, the code of another folder.
+    """
+    paths = editable_folders(folder, commands)
+    if any(os.path.exists(os.path.join(folder, name)) for name in ("pyproject.toml", "setup.py")):
+        source = os.path.join(folder, "src")
+        paths.append(source if os.path.isdir(source) else folder)
+    if not paths:
+        return None
+    return dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [*dict.fromkeys(paths), os.environ.get("PYTHONPATH")])))
+
+
+def python_packages(binary):
+    """List the packages installed beside an interpreter, without reading their code. None: not an interpreter."""
+    folders = package_folders(binary)
     if not folders or not re.match(r"python[\d.]*(\.exe)?$", Path(binary).name.lower()):
         return None
     found = []

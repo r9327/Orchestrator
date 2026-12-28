@@ -250,7 +250,7 @@ class Technical(unittest.TestCase):
             path.write_text("one")
         self.enterContext(patch.dict(routing._LOGINS, clear=True))
         self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home), ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
-        for name in routing.BILLING:
+        for name in settings.BILLING:
             os.environ.pop(name, None)
         self.enterContext(patch.object(store, "USAGE_DB", str(self.home / "db")))
         self.enterContext(patch.object(settings, "agent_binary", return_value=str(self.binary)))

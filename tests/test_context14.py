@@ -5,12 +5,14 @@ import unittest
 from unittest.mock import patch
 
 from src import capabilities, process, validation, workspace
+from tests.fixtures import seed_repository
 
 
 class ContextTests(unittest.TestCase):
     def test_shared_ancestors_and_alias_rules_read_once(self):
         with tempfile.TemporaryDirectory() as repo:
             root = Path(repo).resolve()
+            process.git(repo, "init", "-q")
             (root / "src").mkdir()
             (root / "AGENTS.md").write_bytes(b"mandatory\r\nexact")
             (root / "src/AGENTS.md").write_text("local")
@@ -37,7 +39,7 @@ class ContextTests(unittest.TestCase):
             self.assertIn("changed", validation.context(repo, json.loads(policy)))
             self.assertNotIn("mandatory", validation.context(repo, json.loads(policy)))
 
-    def rules(self, files, paths=("src/a.py",), links=()):
+    def rules(self, files, paths=("src/a.py",), links=(), declared=()):
         """The text that an agent gets for a project made of these files."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve() / "project"
@@ -49,7 +51,7 @@ class ContextTests(unittest.TestCase):
                 (root / name).symlink_to(target)
             process.git(str(root), "init", "-q")
             process.git(str(root), "add", ".")
-            return validation.context(str(root), dict(paths=list(paths)))
+            return validation.context(str(root), dict(paths=list(paths), rules=list(declared)))
 
     def test_rules_of_both_agents_reach_the_agent(self):
         text = self.rules({"AGENTS.md": "root rule", "CLAUDE.md": "claude rule", "src/CLAUDE.md": "near rule",
@@ -90,6 +92,35 @@ class ContextTests(unittest.TestCase):
                 self.skipTest("This account cannot create links")
         self.assertNotIn("private text", text)
         self.assertIn("notes.md", text)
+
+    def test_an_ignored_file_is_never_sent(self):
+        files = {".gitignore": "private.md", "private.md": "local secret", "CLAUDE.md": "See @private.md"}
+        text = self.rules(files)
+        self.assertNotIn("local secret", text)
+        self.assertIn("not read, since they are missing, linked, ignored or outside the project: private.md", text)
+        with self.assertRaisesRegex(ValueError, "ignored"):
+            self.rules(files, declared=["private.md"])
+        try:
+            self.rules({"a.md": "x"}, links=[("b.md", "a.md")])
+        except OSError:
+            self.skipTest("Links need a privilege on this Windows")
+        with self.assertRaisesRegex(ValueError, "link"):
+            self.rules(files, links=[("rule.md", "private.md")], declared=["rule.md"])
+
+    def test_the_files_that_a_rule_imports_are_rules(self):
+        """Changed, deleted or created, they would change what the next agent must obey."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(seed_repository(folder, "work/demo", {
+                "CLAUDE.md": "Follow @docs/style.md and @docs/later.md", "docs/style.md": "See @deep.md",
+                "docs/deep.md": "x", "docs/free.md": "y"}))
+            policy = dict(paths=["docs/"])
+            for name in ("docs/style.md", "docs/deep.md", "docs/later.md"):
+                with self.subTest(name), self.assertRaisesRegex(RuntimeError, "rule"):
+                    validation.check_rules(root, policy, ["docs/free.md", name])
+            validation.check_rules(root, policy, ["docs/free.md"])
+            (root / "docs/style.md").unlink()
+            with self.assertRaisesRegex(RuntimeError, "rule"):
+                validation.check_rules(root, policy, ["docs/style.md"])
 
     def test_no_agent_can_change_the_rules_or_its_own_settings(self):
         for path in ("CLAUDE.md", "src/AGENTS.override.md", ".claude/settings.json", ".codex/config.toml"):

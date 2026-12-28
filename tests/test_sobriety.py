@@ -144,7 +144,8 @@ class Git(test_audit_cost.Audit):
         commands = self.commands()
         # Once in the worktree, once in the checkout that receives the change.
         self.assertEqual(sum(args[:3] == ["diff", "--no-renames", "--name-only"] for args in commands), 2)
-        self.assertLessEqual(len(commands), 44)
+        # One of them makes sure that no rule sent to an agent is a private file that Git ignores.
+        self.assertLessEqual(len(commands), 45)
 
     def test_a_tree_changed_during_one_observation_is_not_kept(self):
         def stage(text):

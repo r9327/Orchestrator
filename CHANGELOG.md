@@ -23,13 +23,19 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - The engine is split into modules without import cycle. `agent_orchestrator.py` keeps the MCP server only, so code that imported its internal functions must use `engine`, `store`, `process`, `workspace` or `settings`.
 - Agents no longer receive the variables of the host that look like secrets.
 - The review and development prompts hold each fact once: no root rules that the CLI already loads, no empty item, no repeated criterion.
-- The files changed between two Git trees are listed once per run: 44 Git commands instead of 46 on the simulated batch.
+- The files changed between two Git trees are listed once per run: 45 Git commands instead of 46 on the simulated batch, with one more check.
 - The cost report has one row per phase, agent, model and effort. It counts failed calls and separates zero, unknown and partial counters.
 - Removed the migration of the `availability` table and of audit receipts without provenance. Development versions wrote them, no numbered version did. An older receipt is audited again.
 
 ### Fixed
 
-- The checks of a worktree import its own files, even when the main checkout is installed in editable mode.
+- The checks of a worktree import its own files, even when the main checkout is installed in editable mode, whatever its layout.
+- A controller overtaken by another one, or a delivered commit replaced between two batches, stops the task instead of mixing two batches.
+- A verdict is saved as soon as it arrives, and an integration interrupted while Git writes the files can be completed. Files edited meanwhile are kept.
+- Outside Windows, no run starts while an agent of a killed controller still works.
+- The files imported by a project rule are protected like the rule, and a file that Git ignores is never sent to an agent.
+- The login, account and sandbox questions no longer receive the keys that can pay.
+- A quota refusal belongs to its account: another account used from the same folder is not blocked by it.
 - A review prompt cut in transit cannot give a verdict: the tree to copy is its last field.
 - Invalid counters, malformed native events and malformed MCP requests no longer lose a result, a record or the server. A damaged state is refused and kept.
 - A late result cannot overwrite the next attempt.

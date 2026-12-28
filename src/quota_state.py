@@ -173,6 +173,22 @@ def claimed(agent):
         return row[0] if row else None
 
 
+def unclaim(agent):
+    """Forget the last refresh: another account may be connected since."""
+    with transaction() as db:
+        db.execute("UPDATE quota_account SET claimed=NULL WHERE agent=?", (storage_scope(agent),))
+
+
+def identify(agent, account, started):
+    """Name the connected account. The evidence of the others stays, and counts again when they return."""
+    if os.path.isfile(store.USAGE_DB):
+        with store.open_db() as db:
+            if store.has_table(db, "quota_account") and db.execute(
+                    "SELECT account FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone() == (account,):
+                return
+    save(agent, [], account, started)
+
+
 def claim(agent, now, interval):
     """Reserve one short refresh interval without holding a database lock during I/O."""
     scope, last = storage_scope(agent), claimed(agent)

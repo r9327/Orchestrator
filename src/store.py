@@ -199,6 +199,12 @@ def progress(task_id, attempt=None, **changes):
         return state
 
 
+def require_lot(state, lot):
+    """Refuse the work of a controller that another one overtook. lot is the workflow and the index that it works on."""
+    if lot and (state.get("workflow"), state.get("index", 0)) != tuple(lot):
+        raise RuntimeError("Another controller advanced this task. Nothing was changed: resume it")
+
+
 def swap(*changes):
     """Replace several states at once, each given as (task, expected, new). False: one of them moved, nothing changed."""
     with transaction() as db:

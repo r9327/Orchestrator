@@ -46,6 +46,11 @@ the same. Once the first lot is approved and committed, the second is merged on 
 commit by Git, then checked and reviewed as part of the whole tree. A conflict, a path
 outside the lot or a worktree changed meanwhile stops the merge and keeps the work.
 
+A controller names the lot that it works on at each step. If another one delivered that
+lot first, it stops without writing. The next lot starts only on the commit that was approved.
+Outside Windows, an agent that outlives a killed controller still holds the repository lock.
+On Windows it ends with its controller.
+
 The MCP tools call the same execution, budget and worktree functions. They return
 results to their host, which owns the review. The autonomous controller enforces
 the review itself. The MCP outcome ledger and autonomous proof receipts serve

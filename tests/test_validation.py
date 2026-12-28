@@ -50,6 +50,7 @@ class ValidationTests(unittest.TestCase):
     def test_preflight_order_and_cache(self):
         with tempfile.TemporaryDirectory() as repo:
             path = v.Path(repo)
+            v.process.git(repo, "init", "-q")
             (path / "AGENTS.md").write_bytes(b"exact\r\nrule")
             build = ("import pathlib; p=pathlib.Path('graphify-out'); p.mkdir(exist_ok=True);"
                      " (p/'graph.json').write_text('{           \"nodes\":[1]}')")

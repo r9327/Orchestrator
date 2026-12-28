@@ -608,8 +608,8 @@ class ImplementAcceptanceTests(unittest.TestCase):
                     {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
                 self.assertIn("accepted", recorded)
                 original = workspace.integrate_tree
-                def crash(*args):
-                    original(*args)
+                def crash(*args, **kwargs):
+                    original(*args, **kwargs)
                     raise KeyboardInterrupt
                 changed = mock.patch.dict(os.environ, CHANGED_VALIDATION_INPUT="yes")
                 with changed, mock.patch.object(workspace, "integrate_tree", side_effect=crash), mock.patch.object(

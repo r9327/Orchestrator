@@ -1,5 +1,6 @@
 """Subscription-only routing for the local controller, using independent quota and technical signals."""
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -22,10 +23,6 @@ TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit", "unrecognized_li
 NATIVE_DENIALS = ("native_billing", "native_auth", "native_billing_unverified", "native_unverified", "native_pending")
 UNPROVEN = ("billing_unverified", "unverified")
 PENDING_SECONDS = 10
-BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-           "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
-           "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-           "CLAUDE_CODE_OAUTH_TOKEN")
 
 
 QUOTA_TEXT = re.compile(
@@ -49,16 +46,28 @@ def _login_files(agent, binary):
     variable, default = quota_state.PROFILES[agent]
     folder = os.environ.get(variable) or os.path.join(os.path.expanduser("~"), default)
     try:
-        found = [(path, os.stat(path)) for path in (
-            binary, os.path.join(folder, "auth.json" if agent == "codex" else ".credentials.json"))]
+        return [(path, stat.st_size, max(stat.st_mtime, stat.st_ctime)) for path in (
+            binary, os.path.join(folder, "auth.json" if agent == "codex" else ".credentials.json")) for stat in [os.stat(path)]]
     except OSError:
         return None
-    return [(path, stat.st_size, stat.st_mtime_ns) for path, stat in found]
+
+
+def _bind_account(agent, answer, files, known, started):
+    """Keep the evidence of each account apart. Codex names its account only when its limits are read again."""
+    if agent == "claude":
+        if isinstance(answer.get("email"), str):
+            quota_state.identify(agent, hashlib.sha256(json.dumps(
+                [agent, answer.get("orgId"), answer["email"]]).encode()).hexdigest(), started)
+        return
+    last = quota_state.claimed(agent)
+    # Without a readable login file, only a recent reading can be trusted.
+    if last is not None and (known and files != known or (files[1][2] > last if files else last + RESET_PROBE_SECONDS < started)):
+        quota_state.unclaim(agent)
 
 
 def preflight(agent):
     """Check billing at every call, and ask the CLI again only when its login may have changed."""
-    if agent not in AGENTS or any(os.environ.get(k) for k in BILLING
+    if agent not in AGENTS or any(os.environ.get(k) for k in settings.BILLING
                                   if k.startswith(("ANTHROPIC", "CLAUDE")) == (agent == "claude")):
         return "billing"
     if os.environ.get(f"ORCHESTRATOR_{agent.upper()}_EXTRA_USAGE_DISABLED") != "1":
@@ -71,11 +80,13 @@ def preflight(agent):
         if files and files == known and time.monotonic() < until:
             _LOGINS[agent] = known, until
             return "ready"
+        started = time.time()
         with metrics.span("login"):
-            code, output, _ = process.run_local([binary, *args], None, 10, None, None)
+            code, output, _ = process.run_local([binary, *args], None, 10, None, None, env=settings.clean_environment())
         if code:
             reason = classify(output)
             return reason if reason != "cli" else "auth"
+        data = {}
         if agent == "codex":
             ready = output.strip().splitlines()[-1:] == ["Logged in using ChatGPT"]
         else:
@@ -86,6 +97,7 @@ def preflight(agent):
                      and data.get("apiProvider", "firstParty") == "firstParty")
         if not ready:
             return "auth"
+        _bind_account(agent, data, files, known, started)
         _LOGINS[agent] = files, time.monotonic() + FRESH_SECONDS
         return "ready"
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):

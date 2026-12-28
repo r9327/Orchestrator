@@ -1,5 +1,6 @@
 """Deterministic local checks. Only trusted host configuration supplies argv."""
 from fnmatch import fnmatchcase
+import functools
 import json
 import os
 import posixpath
@@ -18,7 +19,8 @@ UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about 
 def inside(root, folder, name):
     """A regular file of the project, reached without any link. Anything else is not read."""
     path = Path(os.path.normpath(folder / name))
-    return path if path.is_relative_to(root) and path.is_file() and path.resolve() == path else None
+    return path if (path.is_relative_to(root) and ".git" not in path.relative_to(root).parts
+                    and path.is_file() and path.resolve() == path) else None
 
 
 def folder_rules(root, folder):
@@ -33,29 +35,39 @@ def folder_rules(root, folder):
 
 
 def imports(root, path):
-    """Files that a CLAUDE.md includes: those of the project, and the names of those that are not read."""
+    """Files that a CLAUDE.md includes: the name of each, its path in the project if any, and whether it can be read."""
     text = re.sub(r"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1|`[^`\n]*`", "", path.read_bytes().decode("utf-8"))
-    found, unread = [], []
+    found = []
     for name in re.findall(r"(?<!\S)@([^\s@]*[^\s@.,;:!?)])", text):
-        target = None if name.startswith("~") or Path(name).anchor else inside(root, path.parent, name)
-        if target:
-            found.append(target)
-        elif "/" in name or name.endswith(".md"):  # Otherwise an ordinary mention.
-            unread.append(name)
-    return found, unread
+        target = None if name.startswith("~") or Path(name).anchor else Path(os.path.normpath(path.parent / name))
+        target = target if target and target.is_relative_to(root) else None
+        readable = target is not None and inside(root, path.parent, name) is not None
+        if readable or "/" in name or name.endswith(".md"):  # Otherwise an ordinary mention.
+            found.append((name, target, readable))
+    return found
+
+
+@functools.lru_cache(maxsize=32)
+def ignored(root, *names):
+    """Those of these rules that Git ignores. No agent can change .gitignore, so one answer serves the whole run."""
+    return process.git(root, "--icase-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                       "--", *names).split("\0")[:-1] if names else []
 
 
 @metrics.span("rules")
 def rules_for(root, data, paths):
     """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
     root = Path(root).resolve()
-    found = {}
+    found, declared = {}, set()
 
     def declare(rule, label):
         path = (root / rule).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Rule outside repository")
+        if path != Path(os.path.normpath(root / rule)):
+            raise ValueError("Rule reached through a link: " + rule)
         found.setdefault(path, (rule, label))
+        declared.add(path)
     for rule in data.get("rules", []):
         declare(rule, rule)
     for pattern, rule in data.get("scoped_rules", {}).items():
@@ -80,9 +92,27 @@ def rules_for(root, data, paths):
                 found.setdefault(rule, (rule.relative_to(root).as_posix(),) * 2)
                 if rule not in expanded and not rule.name.startswith("AGENTS"):
                     expanded.add(rule)
-                    queue.extend(imports(root, rule)[0])
+                    queue.extend(target for _, target, readable in imports(root, rule) if readable)
             parent = parent.parent
+    # What Git ignores is private to this computer: no agent receives it.
+    names = {path.relative_to(root).as_posix().casefold(): path for path in found}
+    for name in ignored(str(root), *names):
+        path = names.get(name.casefold())
+        if path in declared:
+            raise ValueError("Rule ignored by Git: " + name)
+        found.pop(path, None)
     return found
+
+
+def check_rules(root, data, files):
+    """Refuse a change of a file that the rules of this scope include, even a missing one: it would become a rule."""
+    root = Path(root).resolve()
+    rules = rules_for(root, data, data.get("paths", []))
+    protected = {*rules, *(target for rule in rules if not rule.name.startswith("AGENTS")
+                           for _, target, _ in imports(root, rule) if target)}
+    changed = {path.relative_to(root).as_posix().casefold() for path in protected} & {name.casefold() for name in files}
+    if changed:
+        raise RuntimeError("Protected project rule changed: " + ", ".join(sorted(changed)))
 
 
 def preloaded(root, agent):
@@ -117,10 +147,10 @@ def context(root, data, located=(), agent=None, objective=""):
         sections.append("Files that use the names of this request: " + json.dumps(list(located)))
     known = preloaded(root, agent)
     sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items() if name not in known)
-    unread = sorted({name for path in near if not path.name.startswith("AGENTS") for name in imports(
-        Path(root).resolve(), path)[1]})
+    unread = sorted({name for path in near if not path.name.startswith("AGENTS") for name, target, _ in imports(
+        Path(root).resolve(), path) if target not in rules})
     if unread:
-        sections.append("Rule imports that were not read, since they are missing, linked or outside the project: "
+        sections.append("Rule imports that were not read, since they are missing, linked, ignored or outside the project: "
                         + ", ".join(unread))
     others = [label for path, (_, label) in rules.items() if path not in near]
     if others:
@@ -332,7 +362,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
             try:
                 with metrics.span("graphify" if name == "Graphify" else "tests"):
                     code, output, _ = process.run_local(check["argv"], str(cwd),
-                        check.get("timeout", 900), request, cancel, env=process.tree_environment(root))
+                        check.get("timeout", 900), request, cancel, env=workspace.tree_environment(root, [check["argv"]]))
                 status = "FAIL" if code else "PASS"
                 if not code and check.get("json"):
                     status = "FAIL"
