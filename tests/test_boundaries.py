@@ -499,20 +499,41 @@ class Isolation(unittest.TestCase):
                     os.unlink(os.path.join(folder, "src", "far"))
         self.assertEqual(answers, {True, False})
 
-    @unittest.skipIf(os.name == "nt", "Windows has no program that runs without being readable")
+    @unittest.skipUnless(os.name == "nt", "Only Windows has junctions")
+    def test_a_link_through_a_junction_is_followed_too(self):
+        """A junction leads elsewhere like a link, but Python does not call it a link."""
+        for name in ("outside", os.path.join("repo", "lib")):
+            os.makedirs(os.path.join(self.folder, name))
+        link = Path(self.repo, "src", "far")
+        for target, refused in ("outside", True), (os.path.join("repo", "lib"), False):
+            place = os.path.join(self.repo, "deps")
+            subprocess.run(["cmd", "/c", "mklink", "/J", place, os.path.join(self.folder, target)], check=True, capture_output=True)
+            self.addCleanup(lambda: os.path.lexists(place) and os.rmdir(place))
+            # Creating the link itself needs a privilege: only this one is simulated.
+            with self.subTest(target=target), patch.object(Path, "is_symlink", lambda path: path == link), \
+                    patch.object(os, "readlink", lambda path: os.path.join("..", "deps", "config.json")):
+                self.assertEqual(workspace.leaves(self.repo, "src/far"), refused)
+            os.rmdir(place)
+
     def test_a_program_that_cannot_be_read_runs_without_a_lasting_proof(self):
-        tool = Path(self.folder, "bin", "python3")
+        tool = Path(self.folder, "bin", "python3.exe" if os.name == "nt" else "python3")
         tool.parent.mkdir()
         tool.write_text("x")
+        tool.chmod(0o755)
         os.makedirs(os.path.join(self.folder, "lib", "python3", "site-packages"))
         policy = json.dumps(dict(commands=[[str(tool)]]))
-        for mode, proven in ((0o755, True), (0o111, False)):
-            tool.chmod(mode)
-            with self.subTest(mode=oct(mode)):
-                if not proven and os.access(tool, os.R_OK):
-                    self.skipTest("This user can read everything")
-                self.assertTrue(workspace.tools_key([[str(tool)]], self.repo))
-                self.assertEqual(workspace.outside_key(self.repo, policy) is not None, proven)
+        self.assertIsNotNone(workspace.outside_key(self.repo, policy))
+        if os.name == "nt":  # Everyone loses the right to read the content.
+            subprocess.run(["icacls", str(tool), "/deny", "*S-1-1-0:(RD)"], check=True, capture_output=True)
+        else:
+            tool.chmod(0o111)
+        try:
+            tool.read_bytes()
+        except PermissionError:
+            self.assertTrue(workspace.tools_key([[str(tool)]], self.repo))
+            self.assertIsNone(workspace.outside_key(self.repo, policy))
+        else:
+            self.skipTest("This user can read everything")
 
     def test_an_edit_that_keeps_size_and_date_is_captured(self):
         path = Path(self.repo, "src", "a.py")

@@ -336,7 +336,7 @@ def leaves(worktree, name):
                 return True
             place = place.parent
             steps.extend(reversed(target.parts))
-    return False
+    return not place.resolve().is_relative_to(top.resolve())  # A junction of Windows is not a link for Python.
 
 
 def check_kinds(worktree, entries):
@@ -558,9 +558,18 @@ def tree_environment(folder, commands):
     return dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [*dict.fromkeys(paths), os.environ.get("PYTHONPATH")])))
 
 
+def readable(path):
+    """Ask by opening the file: on Windows, os.access does not know the permissions."""
+    try:
+        with open(path, "rb"):
+            return True
+    except PermissionError:
+        return False
+
+
 def python_packages(binary):
     """List the packages installed beside an interpreter, without reading their code. None: not a known interpreter."""
-    if os.path.exists(binary) and not os.access(binary, os.R_OK):
+    if os.path.isfile(binary) and not readable(binary):
         return None  # It can run, but nothing proves which program it is.
     prefix = Path(binary).parent
     folders = [folder for folder in (
@@ -596,7 +605,7 @@ def tools_key(commands, folder, packages=None):
     for argv in commands:
         path = program(argv[0], folder)
         if path.is_absolute() and path.is_file():
-            found.append([os.path.realpath(path), os.access(path, os.R_OK) and file_digest(path), (packages or python_packages)(path)])
+            found.append([os.path.realpath(path), readable(path) and file_digest(path), (packages or python_packages)(path)])
         else:
             found.append(None)
         found.extend([arg, file_digest(arg)] for arg in argv[1:] if os.path.isabs(arg) and os.path.isfile(arg))
