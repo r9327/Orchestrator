@@ -352,6 +352,9 @@ for finder in sys.meta_path:
 print(json.dumps([sys.flags.ignore_environment, sys.prefix, sys.path, known, " ".join(others)]))"""
 
 
+PYTHONS = r"(?:python|pypy|graalpy)"
+
+
 def python_options(args):
     """The options before the program, and the script. None only when Python surely prints its version or its help.
 
@@ -381,35 +384,49 @@ def interpreter(argv, folder):
 
     None: it imports nothing, or it is another program, or one that hides its Python.
     """
-    # Windows finds a relative program from the folder of the controller, and the others from the one of the command.
-    path = Path("" if os.name == "nt" else folder, shutil.which(argv[0]) or argv[0])
-    if re.match(r"((python|pypy)w?[\d.]*t?(_d)?|pyw?)(\.exe)?$", path.name.lower()):
+    path = program(argv[0], folder)
+    if re.match(r"(" + PYTHONS + r"w?[\d.]*t?(_d)?|pyw?)(\.exe)?$", path.name.lower()):
         found = python_options(argv[1:])
         if not found:
             return None
         options, script = found
-        first = first_line(Path(folder, script)) if script else b""
-        return (argv[0], *options), first if re.match(b"(\xef\xbb\xbf)?#!", first) else b""
+        return (argv[0], *options), first_line(script, folder) if script else b""
+    # The programs of a Python of Windows, such as those of conda, or those of a folder that can be moved.
+    beside = next((((str(python),), b"") for python in (path.parent / "python.exe", path.parent.parent / "python.exe")
+                   if path.parent.name.lower() == "scripts" and python.is_file()), None)
     if path.is_file() and path.stat().st_size < 1_000_000:  # pip, pipx and uv write small programs.
         content = path.read_bytes()
         # Their .exe holds the first line that their script has elsewhere. A long path is given to a shell instead.
-        found = re.search(rb"(?:#!|'''exec' )([^\r\n]*python[^\r\n]*)", content if content.startswith(b"MZ") else
+        found = re.search(rb"(?:#!|'''exec' )([^\r\n]*" + PYTHONS.encode() + rb"[^\r\n]*)", content if content.startswith(b"MZ") else
                           b"\n".join(content.split(b"\n", 2)[:2]) if content.startswith(b"#!") else b"")
         if found:
             words = os.fsdecode(found[1]).partition(' "$0"')[0]
-            return tuple(quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', words)), b""
-    if path.parent.name.lower() == "scripts":  # The other programs of a Python of Windows, such as those of conda.
-        return next((((str(python),), b"") for python in (path.parent / "python.exe", path.parent.parent / "python.exe")
-                     if python.is_file()), None)
-    return None
+            python = tuple(quoted or word for quoted, word in re.findall(r'"([^"]+)"|(\S+)', words)), b""
+            if os.path.isabs(python[0][0]) or not beside:
+                return python
+    return beside
 
 
-def first_line(path):
+def program(name, folder):
+    """The file that this name starts for a command that runs in this folder."""
+    if os.name == "nt":  # Found by the controller, from its own folder: see process.launch.
+        return Path(shutil.which(name) or name)
+    places = os.pathsep.join(os.path.join(folder, place) for place in os.get_exec_path())
+    return Path(shutil.which(os.path.join(folder, name) if os.path.dirname(name) else name, path=places) or name)
+
+
+def first_line(script, folder):
+    """The line that names a Python for the launcher of Windows, which reads it the same way from any other folder."""
     try:
-        with open(path, "rb") as script:
-            return script.readline(300).rstrip()
+        with open(os.path.join(folder, script), "rb") as source:
+            line = source.readline(300).rstrip()
     except OSError:
         return b""  # The command cannot read it either, and will say why.
+    if not re.match(b"(\xef\xbb\xbf)?#!", line):
+        return b""
+    # A relative path starts from the folder of the script. The launcher only sees that folder before a "\\".
+    place = os.fsencode(os.path.join(folder, script[:script.rfind("\\") + 1]))
+    return re.sub(rb'#!\s*(?:"(?=[^"]*[\\/])|(?=[^\s"]*[\\/]))(?![\\/]|[A-Za-z]:)', lambda start: start[0] + place, line, count=1)
 
 
 def imports(python, first, folder):
@@ -423,8 +440,7 @@ def imports(python, first, folder):
                                                 separate=True)
             closed, prefix, paths, packages, others = json.loads(output.splitlines()[-1])
         except (subprocess.TimeoutExpired, ValueError, IndexError) as exc:
-            raise Unprovable("{} did not say where it imports from, so its checks prove nothing. Correct it, then "
-                             "resume".format(" ".join(python))) from exc
+            raise unanswered(python) from exc
     return closed, prefix, paths, packages, others
 
 
@@ -454,6 +470,11 @@ def shown(path):
     return re.sub(r"[\\/]+", "/", str(path)).casefold()
 
 
+def unanswered(python):
+    return Unprovable("{} did not say where it imports from, so its checks prove nothing. Correct it, then "
+                      "resume".format(" ".join(python)))
+
+
 def unredirected(source, python, names=()):
     return Unprovable("The editable install of this Python makes the checks read {}{}. Nothing they say proves this "
                       "work. Install the project without --editable for {}, then resume".format(
@@ -466,8 +487,10 @@ def editable_folders(folder, commands):
     for python, first in dict.fromkeys(filter(None, (interpreter(argv, folder) for argv in commands if shared))):
         try:
             closed, prefix, paths, packages, others = imports(python, first, folder)
-        except process.NotLaunched:
-            continue  # The command cannot start either, and will say why.
+        except process.NotLaunched as exc:
+            if any(python[0] == argv[0] for argv in commands):
+                continue  # The command cannot start either, and will say why.
+            raise unanswered(python) from exc
         # Such a finder answers before the path, or completes it. Only its settings tell which checkout it reads.
         if shown(shared.parent) + "/" in shown(others).replace(shown(prefix), ""):
             raise unredirected(shared.parent, python)

@@ -563,24 +563,67 @@ class CheckedTree(unittest.TestCase):
                     ("c", b"#!/env/bin/python3 -sE\nimport a", ("/env/bin/python3", "-sE")),
                     ("d", b"#!/usr/bin/env python3\n", ("/usr/bin/env", "python3")),
                     ("e", b"#!/bin/sh\n'''exec' \"/my env/bin/python\" \"$0\" \"$@\"\n' '''\n", ("/my env/bin/python",)),
+                    ("i", b"#!/opt/pypy/bin/pypy3\n", ("/opt/pypy/bin/pypy3",)), ("j", b"#!/opt/bin/graalpy -I\n", ("/opt/bin/graalpy", "-I")),
                     ("f.exe", b"MZ\0 another program", None), ("g", b"#!/bin/sh\nexec python a.py\n", None), ("h", b"", None)):
                 with self.subTest(name):
                     Path(folder, name).write_bytes(content)
                     self.assertEqual(workspace.interpreter([os.path.join(folder, name)], folder), python and (python, b""))
 
     def test_every_python_is_recognized_by_its_name(self):
-        for name in ("python", "python3", "python3.13t", "python3.13.exe", "pythonw.exe", "pythonw3.14.exe", "python_d.exe", "pypy3", "pypy3.11.exe", "py", "pyw.exe"):
+        for name in ("python", "python3", "python3.13t", "python3.13.exe", "pythonw.exe", "pythonw3.14.exe", "python_d.exe", "pypy3", "pypy3.11.exe", "graalpy", "py", "pyw.exe"):
             with self.subTest(name):
                 self.assertEqual(workspace.interpreter([name, "-B", "-m", "a"], ""), ((name, "-B"), b""))
         for name in ("node", "pytest", "python-config", "pythonize", "pyright"):
             with self.subTest(name):
                 self.assertIsNone(workspace.interpreter([name + "-absent"], ""))
 
-    @unittest.skipIf(os.name == "nt", "Windows finds a relative program from the folder of the controller")
-    def test_a_program_of_the_tree_is_read_in_the_tree(self):
+    @unittest.skipIf(os.name == "nt", "Windows finds a program from the folder of the controller")
+    def test_a_program_is_found_from_the_folder_of_its_command(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as elsewhere:
+            for place, python in ((folder + "/tools", "mine"), (elsewhere, "other")):
+                os.makedirs(place, exist_ok=True)
+                Path(place, "check").write_text("#!/bin/echo %s python3\n" % python)
+                os.chmod(place + "/check", 0o755)
+            os.symlink("tools/check", folder + "/check")
+            for command, path in (("./check", elsewhere), ("tools/check", elsewhere), ("check", "tools:" + elsewhere),
+                                  ("check", ":" + elsewhere), ("check", elsewhere + ":tools")):
+                with self.subTest(command, path=path), patch.dict(os.environ, PATH=path):
+                    ran = process.run_local([command], folder, 20, None, None)[1].split()  # What the system really chose.
+                    self.assertEqual(list(workspace.interpreter([command], folder)[0][1:]), ran[:2])
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("py"), "Only the launcher of Windows reads this line itself")
+    def test_the_launcher_chooses_the_same_python_for_the_question(self):
+        """A relative path in the first line starts from a folder that depends on how the script is written."""
         with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "check").write_text("#!/usr/bin/env python3\n")
-            self.assertEqual(workspace.interpreter(["./check"], folder), (("/usr/bin/env", "python3"), b""))
+            folder = os.path.realpath(folder)
+            for place in ("my env", "sub/my env"):
+                venv.create(Path(folder, place), with_pip=False)
+            script, found = Path(folder, "sub", "a.py"), set()
+
+            def ask(argv):
+                return process.run_local(argv, folder, 20, None, None, separate=True)[1].strip()
+            for line in ('"my env\\Scripts\\python.exe" -B', '"./my env/Scripts/python.exe"', '"..\\my env\\Scripts\\python.exe"',
+                         '"%s\\my env\\Scripts\\python.exe"' % folder, "/usr/bin/env python", "python3"):
+                script.write_text("#!%s\nimport sys; print(sys.prefix)" % line)
+                for name in ("sub\\a.py", "sub/a.py", str(script)):
+                    with self.subTest(line, name=name):
+                        ran = ask(["py", name])
+                        try:
+                            asked = workspace.imports(*workspace.interpreter(["py", name], folder), folder)[1]
+                        except workspace.Unprovable:
+                            asked = ""  # The command itself does not start.
+                        self.assertEqual(asked, ran)
+                        found.add(ran)
+            self.assertLessEqual({"", os.path.join(folder, "my env"), os.path.join(folder, "sub", "my env")}, found)
+
+    def test_the_python_beside_a_program_answers_for_a_relative_one(self):
+        """A folder that can be moved holds no full path: "<launcher_dir>" then stands for the folder of the program."""
+        with tempfile.TemporaryDirectory() as folder:
+            scripts = Path(folder, "Scripts")
+            scripts.mkdir()
+            (scripts / "tool.exe").write_bytes(b"MZ\0#!<launcher_dir>\\python.exe\nPK")
+            (scripts / "python.exe").touch()
+            self.assertEqual(workspace.interpreter([str(scripts / "tool.exe")], folder), ((str(scripts / "python.exe"),), b""))
 
     def test_the_launcher_is_asked_with_the_first_line_of_the_script(self):
         """py runs the version that this line names, so the default one would answer for another Python."""
@@ -602,6 +645,10 @@ class CheckedTree(unittest.TestCase):
             repo, commands = seed_repository(folder, "main", {"a.py": ""}), [[sys.executable, "a.py"]]
             with patch.object(process, "run_local", side_effect=process.NotLaunched("absent")):
                 self.assertEqual(workspace.editable_folders(repo, commands), [])
+                tool = Path(folder, "tool")  # This one starts, but not the Python that was read in it.
+                tool.write_text("#!/absent/python3\n")
+                with self.assertRaisesRegex(workspace.Unprovable, "did not say"):
+                    workspace.editable_folders(repo, [[str(tool)]])
             with patch.object(tempfile, "TemporaryDirectory", side_effect=OSError("disk full")), self.assertRaises(OSError):
                 workspace.editable_folders(repo, commands)
 
