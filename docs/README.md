@@ -6,6 +6,8 @@
 
 [Le cahier #17](roadmap/17-code-quality-foundations.md) reprend le moteur hybride de #16 et toutes ses exigences V1 non prouvées. Priorité aux défauts confirmés de validation, puis à l'audit de chaque fichier, à la simplification, à la sobriété et à la certification. Le [contrat #16](roadmap/16-v1-performance-simplicity.md) conserve les preuves et limites du candidat précédent : ne pas relire les archives sans besoin. **V1 non certifiée** ; aucune fusion ou simulation ne constitue une certification. La campagne native exige toujours une autorisation explicite.
 
+Windows est l'unique plateforme de livraison et de certification actuelle ; la CI Ubuntu est retirée. Les preuves Linux historiques sont conservées et ne constituent pas une certification actuelle.
+
 ## Roadmap des versions
 
 | Version | Périmètre | Condition de livraison |

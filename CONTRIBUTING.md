@@ -30,7 +30,7 @@ python3 -m compileall -q src scripts
 ```
 
 On Windows, also run `./scripts/test-launcher.ps1` with PowerShell 7. CI runs the
-same checks on Ubuntu and Windows for every pull request.
+same checks on Windows for every pull request. Windows is the only certified target.
 
 ## Commit messages
 
