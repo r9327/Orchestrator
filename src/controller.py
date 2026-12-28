@@ -378,8 +378,12 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         if repair:
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
         prompt = audit_prompt(evidence)
+        paid = paid_answer(reviewer, prompt, task) is not None
+        if state.get("answer") and not paid:
+            store.progress(task, answer=None)
+            raise AuditRefused("The saved answer is about another question")
         # Also keeps this lot uncommitted when the following ones could not be finished.
-        hold_budget(task, policy, [reviewer], paid=paid_answer(reviewer, prompt, task) is not None)
+        hold_budget(task, policy, [reviewer], paid=paid)
         message = issues = None
         with meanwhile(state):
             result = research(reviewer, prompt, cwd, task, roles["phases"]["research"])
@@ -732,7 +736,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
             raise Blocked("No independent reviewer remains: every provider contributed or provenance is "
                           "unknown. Worktree preserved for human review")
         roles, reason = state.get("roles", {}), None
-        if not validating:
+        # A verdict that a stop left unused needs no quota: only its reviewer must be the same.
+        if not validating and not (reviewing and state.get("answer")):
             # The checkout that the next agent will use decides, not the profile or an earlier call.
             lacking = capabilities.missing(state.get("worktree") or root, routing.AGENTS, policy)
             phases = dict(research=audit_phase(policy, state, objective)) if reviewing else dict(

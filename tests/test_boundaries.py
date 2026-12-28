@@ -512,6 +512,15 @@ class CheckedTree(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "No module named"):  # Python itself never loads it.
             self.imported("lib", finder="other", flags=["-S"])
 
+    def test_the_options_of_python_end_where_its_program_starts(self):
+        for options, kept in (("-m unittest -v", ""), ("-mcompileall -q src", ""), ("-Bmunittest", "-B"), ("-Ic1", "-I"),
+                              ("-X utf8 -Werror -m a", "-X utf8 -Werror"), ("-BXutf8 a.py -m", "-BXutf8"), ("-W error a.py", "-W error"),
+                              ("--check-hash-based-pycs always -m a", "--check-hash-based-pycs always"), ("- -B", "")):
+            with self.subTest(options):
+                self.assertEqual(workspace.interpreter([sys.executable, *options.split()]), (sys.executable, *kept.split()))
+        for options in (["--version"], ["-VV"], ["-B", "-V"], ["--help-all"]):
+            self.assertIsNone(workspace.interpreter([sys.executable, *options]), "Such a command imports nothing")
+
     def test_a_python_that_does_not_say_what_it_imports_proves_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = seed_repository(folder, "main", {"a.py": ""})

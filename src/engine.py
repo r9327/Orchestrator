@@ -459,7 +459,10 @@ def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request
 
 
 def developed(state):
-    """Whether the developer finished, so that only the checks are missing. A stop can come just after its answer."""
+    """Whether the developer finished, so that only the checks are missing. A stop can come just after its answer.
+
+    Only a complete answer has attempt_metrics: execute saves them, and each launch clears them.
+    """
     return state.get("phase") == "checking" and state.get("exit_code") == 0 or (
         state.get("phase") == "running" and bool(state.get("attempt_metrics")))
 
@@ -605,8 +608,7 @@ def judge_call(request, lot):
     call, task_id = lot.call, request.task_id
     code, output, tree = call["code"], call["output"], lot.tree
     state = store.progress(task_id, call["attempt_id"], phase="checking", tree=tree, timeout=request.timeout,
-                           exit_code=124 if call["timed_out"] else code,
-                           attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
+                           exit_code=124 if call["timed_out"] else code)
     files, paths = workspace.changed_files(lot.worktree, lot.base, tree), lot.config.get("paths")
     if not code and not files:
         activity = (state.get("call_details") or {}).get("activity") or {}

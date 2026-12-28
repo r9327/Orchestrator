@@ -3,6 +3,7 @@ import contextlib
 from dataclasses import dataclass
 import functools
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -355,19 +356,20 @@ def interpreter(argv):
     """The Python that runs this command, with its own options. None: another program, or a launcher that hides it."""
     path = Path(shutil.which(argv[0]) or argv[0])
     if re.match(r"(python[\d.]*|pyw?)(\.exe)?$", path.name.lower()):
-        options = []
-        if len(argv) == 2 and argv[1].startswith(("-V", "--version", "-h", "--help")):
-            return None  # Such a command imports nothing.
-        for arg in argv[1:]:
-            if options and options[-1] in ("-X", "-W"):
-                options.append(arg)
-            elif not arg.startswith("-") or arg == "-":
+        options, rest = [], iter(argv[1:])
+        for arg in rest:
+            if not arg.startswith("-") or arg == "-":
                 break
-            elif re.match(r"-[A-Za-z]*[mc]$", arg):  # The program follows: "-m unittest", or "-Im unittest".
-                options.extend([arg[:-1]] if len(arg) > 2 else [])
+            # Letters can share one dash, and the last one can hold its value: "-Im unittest", "-munittest", "-Xutf8".
+            letters, last, value = re.match(r"-([^-mcXW]*)([mcXW]?)(.*)", arg, re.DOTALL).groups()
+            if re.search("[Vh?]", letters) or arg.startswith(("--version", "--help")):
+                return None  # Such a command imports nothing.
+            if last and last in "mc":  # The program follows.
+                options.extend(["-" + letters] if letters else [])
                 break
-            else:
-                options.append(arg)
+            options.append(arg)
+            if last and not value or arg == "--check-hash-based-pycs":
+                options.extend(itertools.islice(rest, 1))
         return (argv[0], *options)
     if path.parent.name.lower() == "scripts":  # Where pip writes the programs of a Python of Windows.
         return next(((str(python),) for python in (path.parent / "python.exe", path.parent.parent / "python.exe")

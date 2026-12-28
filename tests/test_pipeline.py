@@ -271,6 +271,48 @@ class TwoLots(unittest.TestCase):
                     answered = [name for name, agent in self.log if agent == seen[number - 1]]
                     self.assertEqual(len(answered), len(set(answered)), self.log)
 
+    def test_a_paid_verdict_is_used_even_when_it_took_the_last_quota(self):
+        def killed(agent):
+            if self.names() == ["review x", "write x"]:
+                routing.observe(agent, 1, "quota exceeded")
+                raise KeyboardInterrupt
+        self.sync(pipeline=False, batches=["change x"], batch_paths=[["x.py", "y.py"]])
+        with patch.object(routing, "measure", side_effect=killed), patch.object(routing, "consumption", return_value=[]), \
+                self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual((self.go()["delivery"], self.names()), ("COMMITTED", ["review x", "write x"]))
+
+    def test_a_kept_answer_never_replaces_the_check_of_the_next_call(self):
+        """The question changed after the stop: the answer is dropped, and the usual route decides who is asked."""
+        self.sync(pipeline=False, batches=["change x"], batch_paths=[["x.py", "y.py"]])
+        with patch.object(routing, "measure", side_effect=lambda agent: self.stop_after("review x")), \
+                patch.object(routing, "consumption", return_value=[]), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        store.progress("ticket", answer=dict(store.progress("ticket")["answer"], asked="another question"))
+        self.assertEqual((self.go()["delivery"], self.names()), ("COMMITTED", ["review x", "review x", "write x"]))
+        self.assertIsNone(store.progress("ticket")["answer"])
+
+    def stop_after(self, name):
+        if name in self.names():
+            raise KeyboardInterrupt
+
+    def test_an_interrupted_writer_is_not_taken_for_a_finished_one(self):
+        local, stopped = process.run_local.side_effect, []
+
+        def run_local(argv, cwd, *args, **kwargs):
+            result = local(argv, cwd, *args, **kwargs)
+            if argv[:3] == ["simulated-agent", argv[1], "implement"] and "batch: change y" in argv[-1] and not stopped:
+                stopped.append(True)
+                return 130, "", ""
+            return result
+        self.writes["y"].insert(0, "# half\n" + SEED["y.py"])
+        with patch.object(process, "run_local", side_effect=run_local), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6):
+            with patch.object(c, "deliver", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.go()
+            self.assertEqual(store.progress("ticket#1")["phase"], "running")
+            self.delivered(self.go())
+        self.assertEqual(self.names(), ["review x", "review y", "write x", "write y", "write y"])
+
     def test_an_edit_during_an_interrupted_adoption_is_kept(self):
         original = store.progress
 
