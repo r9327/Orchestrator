@@ -55,9 +55,10 @@ def short_plan(policy, located=(), index=0):
     """
     paths = lot_paths(policy, index)
     files = located if any(path.endswith("/") for path in paths) and not policy.get("batch_paths") else paths
+    published = policy.get("publish") and index == len(policy.get("batches", [""])) - 1  # Only the whole is published.
     return (policy.get("planning", "auto") != "full" and not policy.get("complex")
             and 0 < len(files) <= validation.SHORT_PLAN_FILES and not any(path.endswith("/") for path in files)
-            and (len(policy.get("batches", [""])) == 1 or bool(policy.get("batch_paths"))) and not policy.get("publish")
+            and (len(policy.get("batches", [""])) == 1 or bool(policy.get("batch_paths"))) and not published
             and bool(policy.get("criteria")))
 
 
@@ -649,6 +650,24 @@ def lot_request(objective, batch):
     return objective + ("\nCurrent authorized batch: " + batch if batch else "")
 
 
+def finish_ahead(root, task, policy, state, meanwhile):
+    """An earlier run was stopped after the verdict, maybe while the next lot was written: its writer then continues.
+
+    Not when the approved lot changed, or when no call would remain for the review: the delivery comes first and says why.
+    """
+    following = state.get("index", 0) + 1
+    if store.progress(pipeline.lot_id(task, following)).get("phase") != "running":
+        return
+    try:
+        store.ensure_agent_budget(task, [state["agent"]] * lots_calls(policy, first=following))
+    except ValueError:
+        return
+    with workspace.developer_lock(root):
+        if workspace.observe(process.git, state["worktree"], state["branch"]).holds(state["base"], state["tree"]):
+            with meanwhile(state):
+                pass
+
+
 def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext):
     policy = open_workflow(root, task, objective, located)
     objective = lot_request(objective, batch)
@@ -661,9 +680,8 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
         state = current_state(task, validated_here)
         reviewing = state.get("phase") == "validated"
         if state.get("phase") in ("integrated", "integrating") or reviewing and validation.audit_passed(state):
-            if reviewing:  # An earlier run was stopped after the verdict, maybe while the next lot was written.
-                with workspace.developer_lock(root), meanwhile(state):
-                    pass
+            if reviewing:
+                finish_ahead(root, task, policy, state, meanwhile)
             return deliver(root, task, policy, validated_here)
         validating = state.get("phase") == "checking" and state.get("exit_code") == 0
         authors = validation.contributors(state)

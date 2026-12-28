@@ -7,8 +7,9 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
-from src import process, workspace
+from src import controller, process, store, workspace
 from tests.fixtures import seed_repository
 
 
@@ -106,6 +107,50 @@ class LockTests(unittest.TestCase):
                     workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
                     self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
                     self.assertEqual(Path(repo, "late.py").read_text(), "new\n")
+
+    def test_an_interrupted_deletion_keeps_an_edit_that_git_ignores(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "work/demo", {"local.cfg": "old\n", "kept.py": "old\n"})
+            base = process.git(repo, "rev-parse", "HEAD").strip()
+            process.git(repo, "rm", "-q", "local.cfg")
+            tree = process.git(repo, "write-tree").strip()
+            process.git(repo, "reset", "-q", "--hard")
+            with open(Path(repo, ".git/info/exclude"), "a") as exclude:
+                exclude.write("\nlocal.cfg\n")
+            Path(repo, "local.cfg").write_text("mine\n")
+            with self.assertRaisesRegex(RuntimeError, "local.cfg"):
+                workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+            self.assertEqual(Path(repo, "local.cfg").read_text(), "mine\n")
+            Path(repo, "local.cfg").write_text("old\n")
+            workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+            self.assertFalse(Path(repo, "local.cfg").exists())
+
+    def test_an_edit_hidden_from_git_enters_the_tree(self):
+        """The checks run the file of the folder, so the reviewer must see this one."""
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "work/demo", {"a.py": "old\n"})
+            base = process.git(repo, "rev-parse", "HEAD").strip()
+            process.git(repo, "update-index", "--assume-unchanged", "a.py")
+            Path(repo, "a.py").write_text("hidden\n")
+            with patch.dict(os.environ, ORCHESTRATOR_POLICY='{"commands": []}'):
+                tree = workspace.snapshot(process.git, repo, base, "work/demo")
+            self.assertEqual(process.git(repo, "show", tree + ":a.py"), "hidden\n")
+
+    def test_a_task_excludes_another_program_until_its_crash(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(store, "USAGE_DB", str(Path(folder, "db"))):
+            script = ("from src import store, workspace\nimport sys, time\nstore.USAGE_DB = sys.argv[1]\n"
+                      "with workspace.file_lock(store.task_file('ticket'), 'x'):\n print('locked', flush=True)\n time.sleep(20)")
+            with subprocess.Popen([sys.executable, "-c", script, store.USAGE_DB], stdout=subprocess.PIPE, text=True) as proc:
+                try:
+                    self.assertEqual(proc.stdout.readline().strip(), "locked")
+                    with self.assertRaisesRegex(RuntimeError, "already runs"):
+                        controller.run(folder, "ticket", "x")
+                    with workspace.file_lock(store.task_file("Ticket"), "Another task, although Windows ignores the case"):
+                        pass
+                finally:
+                    proc.kill()
+            with workspace.file_lock(store.task_file("ticket"), "The crash released it"):
+                pass
 
     def test_an_interrupted_integration_compares_whole_entries(self):
         """A mode, a link or a staged deletion is an edit too, even when the bytes are the same."""

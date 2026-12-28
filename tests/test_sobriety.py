@@ -144,7 +144,8 @@ class Git(test_audit_cost.Audit):
         commands = self.commands()
         # The objects are the same in the worktree and in the checkout that receives the change.
         self.assertEqual(sum(args[:3] == ["diff", "--raw", "--no-abbrev"] for args in commands), 1)
-        self.assertLessEqual(len(commands), 30)
+        # One of them reveals the edits that a file marked as unchanged would hide from the reviewer.
+        self.assertLessEqual(len(commands), 31)
 
     def test_a_checkout_holds_a_tree_only_when_index_and_folder_are_exactly_this_tree(self):
         git = process.git

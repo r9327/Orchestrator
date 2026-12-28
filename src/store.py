@@ -1,6 +1,7 @@
 """The one SQLite database: task state, call budget and usage records."""
 from collections import Counter
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -57,9 +58,9 @@ def transaction():
 
 
 def task_file(task_id):
-    """The file that the only controller of this task holds. Its name keeps no character that a file name refuses."""
+    """The file that the only controller of this task holds. Its name suits any system, even one that ignores the case."""
     os.makedirs(os.path.dirname(USAGE_DB), mode=0o700, exist_ok=True)
-    return "{}.{}.lock".format(USAGE_DB, task_id.replace(":", "+"))
+    return "{}.{}.lock".format(USAGE_DB, hashlib.sha256(task_id.encode()).hexdigest()[:32])
 
 
 def has_table(database, name):

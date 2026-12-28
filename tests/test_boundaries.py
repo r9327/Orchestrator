@@ -363,6 +363,22 @@ class Accounts(unittest.TestCase):
         routing.quota_state.save("codex", [row], account="B", snapshot_started=time.time())
         self.assertEqual(routing.quota_state.account("codex"), "B")
 
+    def test_a_reading_of_the_previous_account_does_not_end_the_wait_for_the_new_one(self):
+        """The new account must be read first: its credits are unknown."""
+        row = dict(group="subscription", window="billing-credits", status="allowed", observed=time.time(), source="codex_account_read")
+        for failure, another in ((None, True), (None, False), (RuntimeError("late"), True), (RuntimeError("late"), False)):
+            def reading():
+                routing.quota_state.unbind("codex")
+                if another:  # Another program already reads the new one.
+                    self.assertTrue(routing.quota_state.claim("codex", time.time(), 30))
+                if failure:
+                    raise failure
+                return "A", [row], ()
+            with self.subTest(failure=failure, another=another), patch.object(quota_sources, "read_codex", side_effect=reading):
+                routing.quota_state.unbind("codex")
+                routing._read_account(time.time() - 1, 30)
+                self.assertEqual(routing._failures("codex", time.time())[1], "pending")
+
     def test_a_new_login_of_codex_is_read_at_once(self):
         credentials = self.folder / "auth.json"
         credentials.write_text("a")

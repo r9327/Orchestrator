@@ -223,8 +223,11 @@ def unknown_changes(root, old, new, files):
             process.git(root, "add", "-A", "--", ".", env=env)
             return process.git(root, "write-tree", env=env).strip()
     index, unknown = process.git(root, "write-tree").strip(), set()
-    for seen_from_old, seen_from_new in ((index, index), (folder_tree(old), folder_tree(new))):
-        updated = set(files) - set(changed_files(root, new, seen_from_new))
+    # The new index does not know a file to delete, so Git can ignore it, even edited. Only its absence shows the update.
+    left = {name for name, (_, after) in changed_entries(root, old, new).items()
+            if after is None and (Path(root, name).is_file() or Path(root, name).is_symlink())}
+    for seen_from_old, seen_from_new, present in ((index, index, set()), (folder_tree(old), folder_tree(new), left)):
+        updated = set(files) - set(changed_files(root, new, seen_from_new)) - present
         unknown |= set(changed_files(root, old, seen_from_old)) - updated
     return sorted(unknown)
 
@@ -254,6 +257,8 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
 
 def snapshot(run_git, worktree, base, branch):
     """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds."""
+    # A file marked as unchanged would hide its edit: the checks would run it, and the reviewer would not see it.
+    run_git(worktree, "update-index", "-q", "--really-refresh")
     checkout = observe(run_git, worktree, branch)
     if checkout.head != base:
         raise RuntimeError("Developer moved HEAD")

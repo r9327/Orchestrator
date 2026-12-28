@@ -139,7 +139,8 @@ def provider_errors(output, events):
     return "\n".join(found)
 
 
-def record(agent, reason, reset=None, now=None):
+def record(agent, reason, reset=None, now=None, claim=None):
+    """Save what stops this agent, or that it answers. claim: only if this account reading is still the expected one."""
     if agent not in AGENTS or reason not in (*TECHNICAL, *NATIVE_DENIALS, "native_ready", "ready", "quota"):
         raise ValueError("Invalid availability signal")
     now = time.time() if now is None else now
@@ -155,6 +156,9 @@ def record(agent, reason, reset=None, now=None):
         _LOGINS.pop(agent, None)
     scope = quota_state.health_scope(agent)
     with quota_state.transaction() as db:
+        if claim is not None and not db.execute("SELECT 1 FROM quota_account WHERE agent=? AND claimed=?", (
+                quota_state.storage_scope(agent), claim)).fetchone():
+            return
         if reason in ("ready", "native_ready"):
             db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND (reason GLOB 'native_*')=?",
                        (scope, now, reason == "native_ready"))
@@ -359,10 +363,10 @@ def _read_account(now, interval):
     except RuntimeError as error:
         # Without a reading, included usage and paid credits are indistinguishable.
         reason = getattr(error, "reason", None)
-        record("codex", "native_" + (reason if reason in ("auth", "billing") else "unverified"), now=now)
+        record("codex", "native_" + (reason if reason in ("auth", "billing") else "unverified"), now=now, claim=now)
     else:
         quota_state.save("codex", observations, account, snapshot_started=started, verified_groups=verified)
-        record("codex", "native_ready" if states_credits(observations) else "native_billing_unverified", now=now)
+        record("codex", "native_ready" if states_credits(observations) else "native_billing_unverified", now=now, claim=now)
     return True
 
 

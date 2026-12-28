@@ -318,10 +318,11 @@ class TwoLots(unittest.TestCase):
         self.during["write x"] = lambda: Path(store.progress("ticket")["worktree"], "local.cfg").unlink()
         mine = self.interrupted_adoption(before=True) / "local.cfg"
         self.assertFalse(mine.exists())
-        mine.write_text("mine")
-        with self.assertRaisesRegex(RuntimeError, "Ignored file"):
-            self.go()
-        self.assertEqual(mine.read_text(), "mine")
+        for text, refusal in (("mine", "changed"), ("theirs", "Ignored file")):
+            mine.write_text(text)
+            with self.assertRaisesRegex(RuntimeError, refusal):
+                self.go()
+            self.assertEqual(mine.read_text(), text)
 
     def test_what_the_user_staged_after_the_branch_moved_is_kept(self):
         folder = self.interrupted_adoption(before=False)
@@ -348,6 +349,31 @@ class TwoLots(unittest.TestCase):
         self.delivered(state)
         self.assertEqual(state["worktree"], stopped["worktree"])
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y", "write y"])
+
+    def test_a_stopped_lot_waits_when_the_approved_one_cannot_be_delivered_or_reviewed(self):
+        def killed():
+            raise SystemExit
+        for name, calls in (("changed", 6), ("budget", 4)):
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.during["write y"] = killed
+                with patch.object(c, "deliver", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    self.go()
+                self.during = {}
+                if name == "changed":
+                    Path(store.progress("ticket")["worktree"], "x.py").write_text("later")
+                with patch.object(settings, "MAX_SESSION_AGENT_CALLS", calls), self.assertRaises(RuntimeError):
+                    self.go()
+                self.assertEqual(self.names(), ["review x", "write x", "write y"])
+                delivered = process.git(self.repo, "rev-list", "--count", self.base + "..HEAD").strip()
+                self.assertEqual(delivered, "0" if name == "changed" else "1")
+
+    def test_only_the_last_lot_is_published(self):
+        """The route and the plan must agree on it, or a lot waits for a model that nobody calls."""
+        policy = dict(self.policy, publish=dict(url="x"))
+        self.assertEqual([c.short_plan(policy, (), index) for index in (0, 1)], [True, False])
+        self.assertEqual(c.lots_calls(policy), 5)
 
     def test_an_edit_after_the_branch_moved_is_not_taken_for_the_work_of_the_agent(self):
         git = process.git
