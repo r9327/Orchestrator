@@ -49,16 +49,150 @@ Pour le développement du dépôt : Claude développe par lots cohérents, aprè
 - Reprendre P-1/P0/P1/P2/P3/P4 de #16 : comparatif externe encore partiel, sessions natives et modes A/B, coût réel et indépendance non certifiés. Comparatif externe complet si admissible sans pile lourde, sinon expliquer NOT_RUN/BLOCKED ; B reste inactif si non prouvé. Campagne native uniquement après autorisation explicite, plafonds et facturation vérifiés (aucune API payante, aucun appel hors abonnement). Si elle manque, économie/autonomie native NOT_RUN et V1 non certifiée.
 - Aucune fusion automatique ; livrer un verdict argumenté et les preuves, pas une déclaration de perfection. 10/10 est l'objectif de qualité sur chaque axe, évalué selon des critères explicites et réfutables : aucun défaut bloquant/important connu, aucune non-conformité non traitée, aucun code mort/doublon confirmé, pas de cycle, performances et sobriété justifiées, couverture des invariants et documentation exacte. Une note n'est pas une preuve. Justifier séparément les axes architecture, simplicité, maintenabilité, fiabilité, sécurité/isolation, performances, sobriété IA, couverture des invariants, documentation et facilité de développement, avec mesures ou critères et preuves. Toute limite, décision ou test manquant reste visible. Ne pas déclarer un fichier, une priorité ou la V1 DONE si partiel, mal implémenté ou non testé.
 
-## Suivi initial (aucun développement déclaré fait)
+## Inventaire et audit des fichiers suivis
+
+Chaque fichier de `git ls-files` appartient à une ligne. « Lu » : contenu lu en entier pour ce chantier. « Rôle vérifié » : usage et liens contrôlés, contenu non réécrit (archive, licence, source tierce). Consommateurs confirmés par recherche Git et AST, le graphe n'ayant servi qu'à orienter.
+
+### Moteur (`src`), lu
+
+| Fichier | Rôle et consommateurs | Constat | Action et preuve | État |
+|---|---|---|---|---|
+| `workspace.py` | Verrou, lecture du dossier, capture, intégration ; tous les flux | Trois défauts P0. `observe` contournable par une marque Git, imports du dépôt principal | Une seule lecture qui refuse, index reconstruit à la capture, `lost_modules`, sonde d'import qui refuse sans réponse ; `test_lock`, `test_boundaries` | PARTIAL : `interpreter` corrigé après le contre-audit |
+| `controller.py` | Lots, revue, livraison ; `cli` | `deliver` portait commit, push et CI. Deux lectures directes de `git status`. Contrôle de la PR jamais testé | `commit_lot`, `push`, `remote_head`, `await_ci`, `audit_evidence`, `paid_answer` ; `test_publication`, `test_pipeline` | PARTIAL : reprise d'un verdict corrigée après le contre-audit |
+| `engine.py` | Appel d'un fournisseur, contrôles ; `controller`, `agent_orchestrator` | `execute` mélangeait réservation et processus. Une réponse payée était perdue si l'arrêt venait pendant la lecture du quota | `run_cli` extrait, réponse sauvée avant cette lecture, `developed` ; `test_pipeline`, `test_stops` | PARTIAL : `developed` corrigé après le contre-audit |
+| `routing.py` | Rôles et quotas ; `controller`, `engine`, `cli` | Tuple anonyme à quatre champs, valeur de retour inutilisée | `Signal` nommé ; `test_routing`, `test_signals17` | DONE |
+| `validation.py` | Contrôles, reçu, règles ; `controller`, `engine` | Dense mais une règle par fonction, aucune duplication trouvée | Aucune modification : un découpage déplacerait la complexité | DONE |
+| `process.py` | Processus et Git ; tous | Lire un dossier pouvait écrire l'index ou interroger un moniteur | Options Git fixées à un seul endroit ; `test_lock` | DONE |
+| `cli_events.py` | Flux des CLI ; `engine` | Quatre branches répétées | `_answer` commun ; `test_agent_orchestrator` | DONE |
+| `cli.py` | Ligne de commande ; `Orchestrator.ps1` | `main` portait cinq commandes | `read_policy`, `confirm_quota`, `installed` ; `test_cli` | DONE |
+| `settings.py` | Configuration, commandes ; `engine`, `routing` | Deux constantes mortes, `effort_args` non documenté | Supprimées, documenté | DONE |
+| `agent_orchestrator.py` | Serveur MCP ; hôtes, `codex_plugin_mcp.py` | Deux formes de la même phrase | Une forme ; `test_agent_orchestrator` | DONE |
+| `store.py` | État SQLite ; tous | Aucun défaut trouvé | Espacement seulement | DONE |
+| `quota_state.py`, `quota_sources.py` | Fenêtres et lecture Codex ; `routing` | Aucun défaut trouvé | Aucune | DONE |
+| `capabilities.py`, `metrics.py`, `pipeline.py`, `windows_job.py` | Capacités, coûts, lot en avance, job Windows | `pipeline`, inactif par défaut, recomptait un lot déjà payé | `written` corrigé ; `test_pipeline` | DONE |
+| `ecc/architecture.md`, `ecc/queries.md`, `ecc/security.md`, `ecc/LICENSE` | Listes de revue ; `capabilities` | SHA-256 et licence contrôlés par `test_ecc` | Aucune | DONE |
+| `README.md` | Chemin d'une demande | Exact | Aucune | DONE |
+
+### Tests
+
+| Fichiers | Constat | État |
+|---|---|---|
+| `test_lock`, `test_boundaries`, `test_controller`, `test_pipeline`, `test_sobriety`, `test_audit_cost`, `test_blockers16`, `test_stops`, `test_simplification` | Cas P0 et constats d'audit ajoutés, vus en échec avant correction | DONE |
+| `test_publication` (nouveau) | 14 refus de publication : chacun retiré à son tour, chaque retrait est détecté | DONE |
+| `test_agent_orchestrator`, `test_bilan`, `test_cli`, `test_context14`, `test_core14`, `test_ecc`, `test_entrypoints`, `test_essai_reel`, `test_evidence`, `test_faults`, `test_lot2`, `test_lot3`, `test_metrics`, `test_planning14`, `test_process_tree`, `test_projects`, `test_quota_sources`, `test_quota_state`, `test_resume17`, `test_routing`, `test_signals17`, `test_validation`, `fixtures`, `README.md` | Rôle vérifié, exécutés. Recherche automatique : aucun test sans assertion propre ou par fonction commune, aucune fixture inutilisée | DONE |
+
+Couverture par ligne de `src` dans le processus de test et ses enfants Python : 94 % avant `test_publication`. Les lignes restantes sont surtout des refus de configuration et la sortie d'erreur de la ligne de commande. Elles ne sont pas couvertes : PARTIAL.
+
+### Scripts, lanceur, configuration et CI, lus
+
+| Fichiers | Constat | État |
+|---|---|---|
+| `scripts/essai_reel.py` | Construisait sa propre preuve d'audit : réutilise maintenant celle du contrôleur | DONE |
+| `scripts/native_evidence.py`, `scripts/benchmark.py`, `scripts/codex_plugin_mcp.py`, `scripts/test-launcher.ps1`, `Orchestrator.ps1` | Aucun défaut trouvé | DONE |
+| `scripts/README.md` | `comparer` manquait parmi les commandes qui appellent une IA : corrigé | DONE |
+| `.github/workflows/ci.yml`, `mcp.json`, `plugin.json`, `.agents/plugins/marketplace.json`, `.gitignore`, `.gitattributes`, `.graphifyignore`, `.editorconfig` | Cohérents avec le dépôt | DONE |
+
+### Documents, site et fichiers de communauté
+
+| Fichiers | Constat | État |
+|---|---|---|
+| `docs/configuration.md` | Limites P0 et `effort_args` ajoutés, phrase sur une ancienne réponse retirée | DONE |
+| `docs/architecture.md`, `docs/README.md`, `CHANGELOG.md`, `AGENTS.md` | Mis à jour | DONE |
+| `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md` | Demandaient `scripts/housecheck.py`, absent du dépôt : corrigé | DONE |
+| `SECURITY.md`, `PRODUCT.md` | Version 0.1.x et interface réseau inexistantes, Codex oublié : corrigé | DONE |
+| `README.md`, `docs/windows.md`, `docs/example-complex-task.ru.md`, `docs/screenshots/README.md`, `skills/agent-orchestration/SKILL.md`, `.github/ISSUE_TEMPLATE/bug_report.md`, `config.yml`, `feature_request.md` | Lus. `CLAUDE.md` retiré par `d64735b`. Aucun lien relatif mort dans le dépôt | DONE |
+| `DESIGN.md`, `.impeccable/config.json`, `design.json`, `design-full.md`, `surfaces/site-index-html.md`, `site/index.html`, `site/ru/index.html`, `site/assets/style.css` | Site amont, non publié ici. Aucune classe CSS inutilisée. Version russe et fiches de design : rôle vérifié seulement | DONE |
+| `LICENSE`, `CODE_OF_CONDUCT.md`, `UPSTREAM.md`, `docs/upstream/automation/dependabot.yml`, `workflows/house-style.yml`, `pages.yml`, `release.yml` | Licence et provenance, rôle vérifié, non modifiés | DONE |
+| `docs/archive/*.md`, `docs/archive/benchmarks/14-local.jsonl`, `15-local.jsonl`, `docs/archive/roadmap/*.md`, `docs/roadmap/16-v1-performance-simplicity.md` | Preuves historiques, rôle vérifié, non réécrites | DONE |
+| `docs/roadmap/17-code-quality-foundations.md` | Ce contrat | DONE |
+
+## Décisions sur les limites reprises de #16
+
+| Limite | Décision |
+|---|---|
+| Fichier ignoré changé pendant les tests | Limite documentée. Les caches normaux changent aussi : comparer refuserait des contrôles corrects. Le relecteur reçoit désormais le nom des fichiers ignorés, et un changement ultérieur invalide la preuve |
+| Dossier partiel (`sparse-checkout`) | Refusé : même marque Git qu'une modification cachée |
+| Lien, changement de mode, suppression ou renommage interrompu | Couverts par l'arbre Git et les tests de #16, conservés |
+| Index verrouillé après un arrêt | Retrait manuel documenté. Une lecture n'écrit plus l'index, ce qui réduit le cas |
+| Import personnalisé | Refusé s'il nomme le dépôt principal. `uv run`, lanceurs semblables et crochet qui calcule son dossier sans le garder : limite documentée |
+| Réservation, lecture tardive d'un compte | Règles de #16 conservées. Une réponse terminée est sauvée avant la lecture du quota ; seul l'instant qui précède cette sauvegarde reste une limite. Un refus tardif de Claude peut bloquer brièvement un nouveau compte, jamais l'inverse |
+
+## Mesures #15, #16 et #17
+
+Même machine Windows, fournisseurs simulés, Git réel, trois passages alternés. Médiane, puis minimum et maximum. CPU et RAM de tout l'arbre de processus, démarrage de Python compris. Aucune mesure de tokens réels.
+
+| Scénario | Temps (ms) #15 / #16 / #17 | CPU cumulé (ms) | RAM max (Mio) | Commandes Git | Caractères envoyés |
+|---|---|---|---|---|---|
+| Lot simple | 2 476 [2 414-2 555] / 1 856 [1 849-1 879] / 1 940 [1 915-2 069] | 3 094 / 2 438 / 2 391 | 30,8 / 31,4 / 31,7 | 46 / 31 / 32 | 11 245 / 10 396 / 10 396 |
+| Deux fichiers | 2 509 [2 504-2 517] / 1 962 [1 953-2 008] / 2 024 [2 013-2 033] | 3 219 / 2 484 / 2 531 | 30,3 / 31,4 / 31,2 | 46 / 32 / 33 | 19 608 / 10 667 / 10 667 |
+| Correction | 3 221 [3 179-3 271] / 2 834 [2 796-2 847] / 2 863 [2 826-2 867] | 3 812 / 3 359 / 3 453 | 32,8 / 34,2 / 33,8 | 59 / 47 / 47 | 19 674 / 10 848 / 10 848 |
+| Reprise | 2 729 [2 681-2 746] / 2 194 [2 173-2 292] / 2 232 [2 219-2 286] | 3 297 / 2 719 / 2 703 | 30,8 / 31,0 / 31,9 | 51 / 37 / 38 | 19 120 / 10 293 / 10 293 |
+| Prévol | 293 [293-297] / 149 [142-152] / 196 [188-200] | 656 / 562 / 562 | 21,7 / 23,2 / 23,3 | 5 / 2 / 3 | 0 |
+
+Mesuré sur `8ce1982`. #17 n'accélère pas #16 : 1 à 5 % de plus par lot et 47 ms de plus au prévol, soit la lecture des marques Git et une sauvegarde de plus par appel. Il reste 11 à 22 % plus rapide que #15. RAM : pic d'un job Windows, environ 1 Mio au-dessus de #15. Ubuntu : temps, CPU et RAM non mesurés, seule la CI y tourne. Opérations SQLite et latence par étape : non comparées.
+
+| Volume | #15 | #16 | #17 |
+|---|---|---|---|
+| Lignes de `src` | 4 946 | 5 784 | 5 924 |
+| Fonctions | 286 | 342 | 360 |
+| Décisions | 1 744 | 1 979 | 2 016 |
+| Lignes de `scripts` | 981 | 1 034 | 1 032 |
+| Tests | - | 488 | 506 |
+
+Les lignes ajoutées portent le refus des marques Git, la recherche des modules perdus et l'information du relecteur. Le découpage de `deliver`, `execute` et `main` ajoute des en-têtes de fonction. La sonde d'import et la sauvegarde des réponses payées viennent des constats d'audit. Le volume total n'a pas baissé.
+
+## Audit indépendant de Codex
+
+Codex CLI, abonnement, lecture seule, modèle `gpt-6.2-sol`, effort medium. Deux appels, sans autre relance.
+
+| Commit | Portée | Verdict | Tokens entrée / cache / sortie |
+|---|---|---|---|
+| `8c33733` | Diff de `src` et `scripts` depuis `1039167`, donc aussi `39f7e27` jamais relu | FAIL : 3 importants, 3 mineurs, 1 simplification | 383 148 / 320 926 / 5 485 |
+| `c43996c` | Corrections seulement | FAIL : 1 point resté ouvert, 2 nouveaux défauts importants | 282 469 / 241 041 / 3 170 |
+
+| Constat | Suite | Test |
+|---|---|---|
+| Module unique redirigé par setuptools. Voisins trouvés en corrigeant : `NAMESPACES`, mode strict | Fermé par Codex | `test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used` |
+| Sonde d'import muette ou expirée acceptée | Fermé par Codex | `test_a_python_that_does_not_say_what_it_imports_proves_nothing` |
+| Réponse payée perdue par un arrêt | Corrigé, puis complété : le verdict servait seulement avec du quota | `test_a_stop_while_the_quota_is_read_loses_no_answer`, `test_a_paid_verdict_is_used_even_when_it_took_the_last_quota` |
+| Édition locale pendant l'attente de la CI | Contesté, accepté par Codex : la CI juge le commit poussé | - |
+| Liste des fichiers ignorés coupée sans le dire | Fermé par Codex | `test_a_cut_list_says_how_many_files_are_missing` |
+| Type d'erreur changé | Fermé par Codex | `test_confirmation_command` |
+| Comparaison d'un chemin avec lui-même | Fermé par Codex | `test_lock` |
+| Contre-audit : écrivain interrompu pris pour terminé, introduit par la correction précédente | Corrigé, non relu | `test_an_interrupted_writer_is_not_taken_for_a_finished_one` |
+| Contre-audit : `python -mmodule` refusé | Corrigé, non relu | `test_the_options_of_python_end_where_its_program_starts` |
+
+Chaque test a été vu en échec avant sa correction, sauf la contestation. Les trois dernières corrections, dans `8ce1982`, n'ont pas été relues par Codex : aucun verdict indépendant PASS n'existe.
+
+## Notes par axe
+
+Notes de l'auteur du code, pas de l'auditeur. Critère de 10 : aucun défaut connu ni preuve manquante sur l'axe.
+
+| Axe | Note | Raison |
+|---|---|---|
+| Architecture | 8 | Aucun cycle, un propriétaire par décision. `controller.py` reste le plus gros module |
+| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 140 lignes de `src` de plus que #16 |
+| Maintenabilité | 8 | Fonctions découpées par responsabilité. Docstrings en trois langues |
+| Fiabilité | 7 | P0 corrigé et arrêts simulés après chaque réponse. Un défaut a encore été introduit entre deux audits |
+| Sécurité et isolation | 8 | Marques Git et imports étrangers refusés. Un worktree n'est pas un bac à sable, limites documentées |
+| Performances | 7 | Plus rapide que #15, un peu plus lent que #16. Ubuntu non mesuré |
+| Sobriété IA | 6 | Même contexte que #16, aucune réponse payée rachetée. Tokens réels non mesurés |
+| Couverture des invariants | 8 | Environ 94 % des lignes. Quelques refus de configuration sans test |
+| Documentation | 8 | Relue et corrigée. Documents en trois langues |
+| Facilité de développement | 7 | Règles et contrat courts. Suite complète : environ trois minutes en parallèle, bien plus en série |
+
+## Suivi
 
 | Porte | État | Preuve / reste |
 |---|---|---|
-| P0 arbre/proof et import exact | FAIL | 3 reproductions indépendantes ci-dessus, correction et tests attendus |
-| P0 autres invariants #16 | PARTIAL | Reprendre les limites et vérifications non prouvées |
-| P1 inventaire et audit intégral | NOT_DONE | Inventaire par fichier + preuve + nettoyage |
-| P1 simplification | PARTIAL | Architecture modulaire #16, encore +838 lignes src vs #15 |
-| P2 métriques | PARTIAL | Simulations #16, pas de gain réel confirmé |
-| P3 tests nouvel état / audit indépendant final / CI | NOT_RUN | Preuves sur le candidat #17 à produire |
-| P3 natif/économie et comparatif #16 | PARTIAL / NOT_RUN | Maintenir les portes du contrat #16, pas de certification |
+| P0 arbre, preuve et import exact | PARTIAL | Trois défauts corrigés et testés, constats P0 fermés par Codex. La lecture des options de Python, corrigée ensuite, n'a pas été relue |
+| P0 autres invariants #16 | DONE | Décisions ci-dessus, tests de #16 conservés |
+| P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
+| P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées. Le volume de `src` dépasse encore #15 et #16 |
+| P2 métriques | PARTIAL | Windows mesuré. Ubuntu, SQLite, latence par étape et tokens réels non mesurés |
+| P3 tests locaux | DONE | 506 tests, 6 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
+| P3 audit indépendant | FAIL | Un audit et un contre-audit, sans verdict PASS. Dernières corrections non relues |
+| P3 CI Ubuntu et Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
+| P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
 
 Le rapport final contient l'inventaire intégral, suppressions et corrections justifiées, comparaison avant/après, notes par axe argumentées, tests et CI sur SHA exact, verdict indépendant et liste des travaux restant ouverts. Statuts DONE/PARTIAL/FAIL/NOT_DONE/NOT_RUN/BLOCKED/DEFERRED : mêmes règles de vérité que #16. Mettre à jour ici au fil des travaux. Dev autonome, gros lots selon dépendances, pas de GO intermédiaire, ni micro-commits. Utiliser les rapports existants plutôt que créer une seconde source d'état. Conserver les preuves d'audit au SHA vérifié, jamais les logs bruts, sessions, identifiants ou données privées.
