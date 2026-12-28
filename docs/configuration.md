@@ -314,7 +314,7 @@ A sparse checkout uses the same mark, so it is refused as well. A file monitor i
 ### What cannot be delivered
 
 A capture is refused, and the work kept, when it holds another Git repository or a new link that is absolute or
-leads outside the worktree: the checks would read files that the delivery does not contain. A repository named by the environment, as in
+leads outside the worktree, or that goes through a Windows junction: the checks would read files that the delivery does not contain. A repository named by the environment, as in
 a Git hook or alias, is ignored: only the checkout of the task is used. Objects replaced by `git replace` are not followed.
 
 The Git configuration of the machine and of the repository is trusted, as are its hooks. A `clean` filter, such as the one of

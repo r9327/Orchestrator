@@ -15,7 +15,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | Lot | Besoin et périmètre | Condition de clôture | État initial |
 |---|---|---|---|
 | L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | DONE sur `d8345bc` : Codex PASS, CI Ubuntu et Windows verte. Voir [les preuves](#lot-l01--fiabilité) |
-| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | PARTIAL : développé et testé, dernières corrections (jonction et droits de Windows) non relues. Voir « Lot L02 ». |
+| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | PARTIAL : développé et testé, dernière correction (jonctions) non relue. Voir « Lot L02 ». |
 | L03 | Architecture : responsabilités et interfaces, notamment controller, engine, workspace, routing et store ; cycles, couplages, propriétaire des décisions et des états. | Architecture simple et vérifiée ; corriger seulement les problèmes concrets ; aucun cycle ni source de vérité concurrente. | PARTIAL |
 | L04 | Simplicité : code mort, doublons, branches, options, dépendances et abstractions ; vérifier les usages indirects avant retrait. | Aucun doublon/code mort confirmé restant ; chaque complexité conservée a une raison. Le nombre de lignes ou la taille d'un fichier ne constituent pas un défaut en soi. | PARTIAL |
 | L05 | Maintenabilité : noms, types, exceptions, contrats et commentaires du code actif ; conventions cohérentes (français ou anglais selon convention choisie, sans traduire les sources tierces). | Code clair et modifiable ; interfaces et erreurs cohérentes ; aucune refonte cosmétique sans bénéfice. | PARTIAL |
@@ -157,11 +157,11 @@ Mesuré sur `8ce1982`. #17 n'accélère pas #16 : 1 à 5 % de plus par lot et 47
 
 | Volume | #15 | #16 | #17 |
 |---|---|---|---|
-| Lignes de `src` | 4 946 | 5 784 | 6 042 |
+| Lignes de `src` | 4 946 | 5 784 | 6 041 |
 | Fonctions | 286 | 342 | 365 |
-| Décisions | 1 744 | 1 979 | 2 053 |
+| Décisions | 1 744 | 1 979 | 2 050 |
 | Lignes de `scripts` | 981 | 1 034 | 1 032 |
-| Tests | - | 488 | 528 |
+| Tests | - | 488 | 529 |
 
 Les lignes ajoutées portent le refus des marques Git, la recherche des modules perdus et l'information du relecteur. Le découpage de `deliver`, `execute` et `main` ajoute des en-têtes de fonction. La sonde d'import et la sauvegarde des réponses payées viennent des constats d'audit. Le volume total n'a pas baissé.
 
@@ -246,7 +246,7 @@ Méthode : attaquer chaque garantie sur de vrais dépôts temporaires, puis écr
 
 Preuves : 9 tests ajoutés ou étendus. Vus en échec sous Windows avant la correction, sauf les deux propres à Linux, que seule la CI Ubuntu exécute. 15 règles cassées une par une : 14 détectées ; la dernière révélait un test trop faible, corrigé puis vu en échec. 524 tests locaux, 9 ignorés, 0 échec ; 524 tests sur Ubuntu, dont les deux propres à Linux.
 
-Coût : 34 commandes Git par lot simulé au lieu de 32, plafond du test relevé d'autant. La relecture du contenu prend 1,1 s pour 5 000 fichiers sous Windows, une fois par capture. `src` : 49 lignes de plus, corrections de l'audit comprises. La preuve lit le contenu du programme : 0,4 ms pour `python`, 62 ms pour `node`.
+Coût : 34 commandes Git par lot simulé au lieu de 32, plafond du test relevé d'autant. La relecture du contenu prend 1,1 s pour 5 000 fichiers sous Windows, une fois par capture. `src` : 48 lignes de plus, corrections de l'audit comprises. La preuve lit le contenu du programme : 0,4 ms pour `python`, 62 ms pour `node`.
 
 Limites, écrites dans `docs/configuration.md` :
 - les réglages et crochets Git de la machine sont de confiance ; un filtre `clean` enregistre un autre contenu que celui que lisent les tests ;
@@ -287,7 +287,16 @@ Dernier contre-audit Codex Medium, lecture seule, `894916b` : FAIL, 45 802 token
 
 528 tests locaux, 10 ignorés, 0 échec ; de nouveau 9 330 liens simulés sans différence.
 
-Reste ouvert : la relecture de `32bc863`.
+Contre-audit suivant, autorisé à part, `62d7250` ([CI Windows](https://github.com/r9327/Orchestrator/actions/runs/52375143322) verte, 528 tests) : FAIL, 60 669 tokens en entrée dont 42 977 en cache, 1 164 en sortie. Droits de lecture fermés. Traités dans `f651459` :
+
+| Constat | Correction |
+|---|---|
+| Important : une jonction pouvait sortir du worktree, puis une autre y revenir | Cause racine : contrôler l'arrivée ne suffit pas. Une jonction vise toujours un chemin absolu et Git ne la livre pas : un lien ajouté qui la traverse est refusé, comme un lien absolu. Le contrôle final est supprimé |
+| Mineur : un Python supprimé pendant la lecture arrêtait les contrôles | Aucune preuve réutilisable, sans arrêt |
+
+529 tests locaux, 10 ignorés, 0 échec, avec de vraies jonctions enchaînées.
+
+Reste ouvert : la relecture de `f651459`.
 
 ## Notes par axe
 
@@ -296,7 +305,7 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 | Axe | Note | Raison |
 |---|---|---|
 | Architecture | 8 | Aucun cycle, un propriétaire par décision. `controller.py` reste le plus gros module |
-| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 258 lignes de `src` de plus que #16 |
+| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 257 lignes de `src` de plus que #16 |
 | Maintenabilité | 8 | Fonctions découpées par responsabilité. Docstrings en trois langues |
 | Fiabilité | 7 | P0 corrigé et arrêts simulés après chaque réponse. Deux corrections ont chacune introduit un défaut, trouvé par la relecture suivante |
 | Sécurité et isolation | 8 | Marques Git et imports étrangers refusés. Un worktree n'est pas un bac à sable, limites documentées |
@@ -315,8 +324,8 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
 | P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées ; L03/L04 doivent confirmer responsabilités et absence de complexité injustifiée, indépendamment du volume. |
 | P2 métriques | PARTIAL | Windows mesuré. SQLite, latence par étape et tokens réels non mesurés ; Ubuntu hors périmètre |
-| P3 tests locaux | DONE | 528 tests, 10 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
-| P3 audit indépendant | PARTIAL | Six FAIL, puis PASS limité au lot L01. L02 : trois FAIL, dernières corrections non relues. L'audit final du candidat complet est réservé à L11 |
+| P3 tests locaux | DONE | 529 tests, 10 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
+| P3 audit indépendant | PARTIAL | Six FAIL, puis PASS limité au lot L01. L02 : quatre FAIL, dernière correction non relue. L'audit final du candidat complet est réservé à L11 |
 | P3 CI Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
 | P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
 
