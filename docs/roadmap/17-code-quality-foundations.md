@@ -13,7 +13,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | Lot | Besoin et périmètre | Condition de clôture | État initial |
 |---|---|---|---|
 | L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | DONE sur `d8345bc` : Codex PASS, CI Ubuntu et Windows verte. Voir [les preuves](#lot-l01--fiabilité) |
-| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | PARTIAL |
+| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | PARTIAL : développé et testé, pas encore relu par Codex. Voir « Lot L02 ». |
 | L03 | Architecture : responsabilités et interfaces, notamment controller, engine, workspace, routing et store ; cycles, couplages, propriétaire des décisions et des états. | Architecture simple et vérifiée ; corriger seulement les problèmes concrets ; aucun cycle ni source de vérité concurrente. | PARTIAL |
 | L04 | Simplicité : code mort, doublons, branches, options, dépendances et abstractions ; vérifier les usages indirects avant retrait. | Aucun doublon/code mort confirmé restant ; chaque complexité conservée a une raison. Le nombre de lignes ou la taille d'un fichier ne constituent pas un défaut en soi. | PARTIAL |
 | L05 | Maintenabilité : noms, types, exceptions, contrats et commentaires du code actif ; conventions cohérentes (français ou anglais selon convention choisie, sans traduire les sources tierces). | Code clair et modifiable ; interfaces et erreurs cohérentes ; aucune refonte cosmétique sans bénéfice. | PARTIAL |
@@ -155,11 +155,11 @@ Mesuré sur `8ce1982`. #17 n'accélère pas #16 : 1 à 5 % de plus par lot et 47
 
 | Volume | #15 | #16 | #17 |
 |---|---|---|---|
-| Lignes de `src` | 4 946 | 5 784 | 5 993 |
+| Lignes de `src` | 4 946 | 5 784 | 6 011 |
 | Fonctions | 286 | 342 | 365 |
-| Décisions | 1 744 | 1 979 | 2 038 |
+| Décisions | 1 744 | 1 979 | 2 043 |
 | Lignes de `scripts` | 981 | 1 034 | 1 032 |
-| Tests | - | 488 | 516 |
+| Tests | - | 488 | 524 |
 
 Les lignes ajoutées portent le refus des marques Git, la recherche des modules perdus et l'information du relecteur. Le découpage de `deliver`, `execute` et `main` ajoute des en-têtes de fonction. La sonde d'import et la sauvegarde des réponses payées viennent des constats d'audit. Le volume total n'a pas baissé.
 
@@ -225,7 +225,34 @@ Le dernier constat est traité dans `4133b8e` : sous Linux, `lien/../programme` 
 
 [CI](https://github.com/r9327/Orchestrator/actions/runs/52361746018) de `d8345bc` : 516 tests sur Ubuntu et sur Windows, 0 échec. Le PASS de Codex porte sur le choix du Python interrogé, pas sur tout le candidat #17. Le balayage des arrêts et les 752 formes datent de `0a84398` ; `python_options`, le moteur et le contrôleur n'ont pas changé depuis.
 
-Reste pour L02 : `tools_key` cherche encore le programme depuis le dossier du contrôleur sous Linux quand le `PATH` est relatif.
+Reprise dans L02 : `tools_key` cherchait encore le programme depuis le dossier du contrôleur sous Linux.
+
+## Lot L02 — Sécurité et isolation
+
+Méthode : attaquer chaque garantie sur de vrais dépôts temporaires, puis écrire le test, le voir échouer et corriger. Code : `53adfcf`.
+
+| Garantie attaquée | Avant | Maintenant |
+|---|---|---|
+| Secrets reçus par un agent | `AWS_SECRET_ACCESS_KEY`, `SECRET_KEY`, `GITHUB_PAT`, `DB_PASS`, `DATABASE_URL` et d'autres passaient | Retirés, selon les mots du nom ou une adresse avec mot de passe |
+| Dépôt Git créé dans le travail | Testé, puis livré comme un simple numéro de commit, sans ses fichiers | Refusé, travail conservé |
+| Lien ajouté vers l'extérieur (Linux) | Accepté | Refusé, travail conservé |
+| Dépôt nommé par l'environnement (crochet ou alias Git) | `GIT_WORK_TREE` faisait capturer un autre dossier | Ignoré pour Git, les agents et les tests |
+| Modification de même taille et même date (Windows) | Non capturée | Capturée : Git relit le contenu de chaque fichier |
+| Objet masqué par `git replace` | Changement invisible | Ignoré |
+| Programme couvert par la preuve (Linux) | Cherché depuis le dossier du contrôleur | Cherché depuis le dossier de la commande |
+| Noms de fichiers de clés | `id_ed25519`, `id_ecdsa`, `.p12`, `.netrc`, `.pypirc`, `.gitmodules` modifiables | Protégés |
+
+Preuves : 9 tests ajoutés ou étendus. Vus en échec sous Windows avant la correction, sauf les deux propres à Linux, que seule la CI Ubuntu exécute. 15 règles cassées une par une : 14 détectées ; la dernière révélait un test trop faible, corrigé puis vu en échec. 524 tests locaux, 9 ignorés, 0 échec.
+
+Coût : 34 commandes Git par lot simulé au lieu de 32, plafond du test relevé d'autant. La relecture du contenu prend 1,1 s pour 5 000 fichiers sous Windows, une fois par capture. `src` : 18 lignes de plus.
+
+Limites, écrites dans `docs/configuration.md` :
+- les réglages et crochets Git de la machine sont de confiance ; un filtre `clean` enregistre un autre contenu que celui que lisent les tests ;
+- après la capture, une modification de même taille et même date reste invisible sous Windows ;
+- un secret sous un nom inhabituel n'est pas reconnu, et les tests approuvés gardent tout l'environnement ;
+- un worktree n'est pas un bac à sable du système.
+
+Reste ouvert : la relecture indépendante de Codex, non lancée faute d'autorisation.
 
 ## Notes par axe
 
@@ -234,7 +261,7 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 | Axe | Note | Raison |
 |---|---|---|
 | Architecture | 8 | Aucun cycle, un propriétaire par décision. `controller.py` reste le plus gros module |
-| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 209 lignes de `src` de plus que #16 |
+| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 227 lignes de `src` de plus que #16 |
 | Maintenabilité | 8 | Fonctions découpées par responsabilité. Docstrings en trois langues |
 | Fiabilité | 7 | P0 corrigé et arrêts simulés après chaque réponse. Deux corrections ont chacune introduit un défaut, trouvé par la relecture suivante |
 | Sécurité et isolation | 8 | Marques Git et imports étrangers refusés. Un worktree n'est pas un bac à sable, limites documentées |
@@ -253,7 +280,7 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
 | P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées ; L03/L04 doivent confirmer responsabilités et absence de complexité injustifiée, indépendamment du volume. |
 | P2 métriques | PARTIAL | Windows mesuré. Ubuntu, SQLite, latence par étape et tokens réels non mesurés |
-| P3 tests locaux | DONE | 516 tests, 7 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
+| P3 tests locaux | DONE | 524 tests, 9 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
 | P3 audit indépendant | PARTIAL | Six FAIL, puis PASS limité au lot L01. L'audit final du candidat complet est réservé à L11 |
 | P3 CI Ubuntu et Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
 | P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
