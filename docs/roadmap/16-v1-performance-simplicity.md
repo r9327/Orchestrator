@@ -199,8 +199,8 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
 | P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Plus rapide que #15 sur chaque scénario simulé, mais le cœur reste plus gros |
-| P4 tests/contre-audit/CI | PARTIAL | Trois audits Codex : FAIL sur `018f4b0` (11 constats), FAIL sur ses corrections `e0d382c` (12 constats), FAIL sur le candidat intégré `61f378d` (13), FAIL sur `03a30a2` (5 nouveaux), puis FAIL au contre-audit de `1039167` (4). Tous traités un par un ci-dessous | Aucun verdict indépendant PASS : les corrections qui suivent le contre-audit n'ont pas été relues par l'autre IA |
-| P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
+| P4 tests/contre-audit/CI | PARTIAL | Cinq audits Codex : FAIL sur `018f4b0` (11 constats), FAIL sur ses corrections `e0d382c` (12 constats), FAIL sur le candidat intégré `61f378d` (13), FAIL sur `03a30a2` (5 nouveaux), puis FAIL au contre-audit de `1039167` (4). Tous traités un par un ci-dessous | Aucun verdict indépendant PASS : les corrections qui suivent le contre-audit n'ont pas été relues par l'autre IA |
+| P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne à autoriser explicitement. Économie non démontrée |
 
 ### Premier audit indépendant du 28/12/2026
 
