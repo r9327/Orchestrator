@@ -199,7 +199,7 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
 | P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Plus rapide que #15 sur chaque scénario simulé, mais le cœur reste plus gros |
-| P4 tests/contre-audit/CI | PARTIAL | Trois audits Codex : FAIL sur `018f4b0` (11 constats), FAIL sur ses corrections `e0d382c` (12 constats), puis FAIL sur le candidat intégré `61f378d` (13 constats, traités un par un ci-dessous) | Aucun verdict indépendant PASS : les dernières corrections n'ont pas été relues par l'autre IA |
+| P4 tests/contre-audit/CI | PARTIAL | Trois audits Codex : FAIL sur `018f4b0` (11 constats), FAIL sur ses corrections `e0d382c` (12 constats), FAIL sur le candidat intégré `61f378d` (13), FAIL sur `03a30a2` (5 nouveaux), puis FAIL au contre-audit de `1039167` (4). Tous traités un par un ci-dessous | Aucun verdict indépendant PASS : les corrections qui suivent le contre-audit n'ont pas été relues par l'autre IA |
 | P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
 
 ### Premier audit indépendant du 28/12/2026
@@ -239,7 +239,7 @@ Un appel Codex en lecture seule, effort Medium, sur `e0d382c` : 387 120 tokens e
 
 La relecture de ces corrections a aussi montré qu'un fichier `json.py` du projet rendait muette la détection des installations : corrigé et testé.
 
-Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu ; un fichier que Git ignore, ou marqué `assume-unchanged`, peut changer pendant les tests sans être vu. Le comparer avant et après ne convient pas : les caches normaux des outils de test changent aussi, et les vérifications recommenceraient sans fin.
+Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu ; un fichier que Git ignore peut changer pendant les tests sans être vu. Le comparer avant et après ne convient pas : les caches normaux des outils de test changent aussi, et les vérifications recommenceraient sans fin.
 
 ### Troisième audit, candidat intégré
 
@@ -252,14 +252,34 @@ Un appel Codex en lecture seule, effort Medium, sur `61f378d` : 550 175 tokens e
 | 3. Version indexée par l'utilisateur perdue en refusant une adoption | important | Corrigé : comparaison sans écriture ; `test_what_the_user_staged_after_the_branch_moved_is_kept` |
 | 4. Deux contrôleurs sur le même lot | important | Corrigé à la racine : un seul contrôleur par tâche (`workspace.file_lock`). La vérification du lot à chaque écriture est retirée ; `test_a_task_has_one_controller_at_a_time` |
 | 5. Message du commit changé juste après un arrêt, avant l'enregistrement du SHA | important | Non retenu : l'arbre et le parent sont exactement ceux approuvés, seul l'utilisateur a changé son message |
-| 6. Lot écrit en avance, arrêté après le verdict, abandonné puis racheté | important | Corrigé ; `test_a_lot_stopped_while_written_ahead_continues_in_its_worktree` |
+| 6. Lot écrit en avance, arrêté après le verdict, abandonné puis racheté | important | Corrigé ; `test_a_lot_stopped_while_written_ahead_continues_in_its_worktree`. Un arrêt brutal juste entre la fin de l'IA et l'enregistrement rouvre la même session dans le même dossier : un appel de plus, aucun travail perdu |
 | 7. Fichier ignoré changé pendant les tests ou pendant la préparation de la revue | important | Limite restante |
-| 8. Fichier marqué `assume-unchanged` dans le worktree | important | Limite restante : Git lui-même ne montre plus ces changements |
+| 8. Fichier marqué `assume-unchanged` dans le worktree | important | Corrigé après l'audit final, pour une commande Git de plus ; `test_an_edit_hidden_from_git_enters_the_tree` |
 | 9. Règle ignorée qui masque la règle partagée, ou qui fait échouer un lot payé | important | Corrigé ; `test_a_private_rule_neither_hides_nor_breaks_a_shared_one` |
-| 10. Paquet Python sans `__init__.py` supprimé, encore lu dans le dossier principal | important | Corrigé ; `test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used`. Le refus d'un paquet déplacé reste : il garde le travail et dit quoi faire |
+| 10. Paquet Python sans `__init__.py` supprimé, encore lu dans le dossier principal | important | Corrigé ; `test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used`. Le refus d'un paquet déplacé reste : il garde le travail et dit quoi faire. Limite : si le paquet existe encore et qu'un seul de ses fichiers est supprimé, un test qui l'importe encore peut le lire dans le dossier principal. Refuser chaque fichier absent bloquerait aussi la suppression normale d'un script ou d'un test |
 | 11. Attente d'un modèle de plan jamais appelé | important | Corrigé ; `test_a_plan_that_no_call_makes_needs_no_model`. Un plan peut encore entamer la réserve de l'audit : la tâche attend alors avant la revue, sans perte |
 | 12. Attentes de quota de deux contrôleurs mal additionnées | important | Impossible depuis la correction 4 |
 | 13. Lecture tardive qui rétablit l'ancien compte Codex | important | Corrigé ; `test_a_late_reading_does_not_bring_back_the_previous_account`. Un échec Claude terminé après un changement de compte peut encore bloquer brièvement le nouveau |
+
+### Audit final et contre-audit ciblé
+
+Audit final, Codex en lecture seule, effort Medium, sur `03a30a2` : 548 855 tokens en entrée, dont 477 134 en cache, et 5 882 en sortie. Verdict FAIL. Il confirme 7 constats clos et 1 limite acceptée sur les 13 précédents, et ajoute les 5 premiers ci-dessous.
+
+Contre-audit limité aux corrections, sur `1039167` : 216 411 tokens en entrée, dont 179 140 en cache, et 3 609 en sortie. Verdict FAIL. Il juge closes 5 corrections sur 6, accepte les trois limites (constats 6, 7 et 10 du troisième audit) et trouve les 4 derniers défauts, tous nés des corrections. **Ils sont corrigés et testés, mais aucune IA indépendante n'a relu ces dernières corrections.**
+
+| Constat | Gravité | Correction et test |
+|---|---|---|
+| Fichier ignoré, modifié pendant une suppression interrompue, perdu à la reprise | bloquant | Une suppression n'est faite que si le fichier est absent ; `test_an_interrupted_deletion_keeps_an_edit_that_git_ignores` |
+| Lecture de l'ancien compte Codex qui autorisait un appel sans lire le nouveau | bloquant | Le résultat ne compte que si sa réservation est encore la bonne, dans la même transaction ; `test_a_reading_of_the_previous_account_does_not_end_the_wait_for_the_new_one` |
+| Lot en avance relancé alors que le lot approuvé a changé ou que sa relecture n'est plus payable | important | `controller.finish_ahead` ; `test_a_stopped_lot_waits_when_the_approved_one_cannot_be_delivered` |
+| Avec une publication, attente d'un modèle différent de celui du plan | important | Un seul calcul, par lot (`short_plan`) ; `test_only_the_last_lot_is_published` |
+| Deux tâches `Ticket` et `ticket` prises pour la même sous Windows | mineur | `test_a_task_excludes_another_program_until_its_crash`, avec deux vrais programmes |
+| Dossier source modifié : le lot arrêté était abandonné | important | Même test que le lot approuvé changé, cas `source` |
+| Budget de reprise qui oubliait le plan du lot publié | important | `test_the_budget_of_a_stopped_lot_counts_the_plan_of_the_published_one` |
+| Budget insuffisant : le lot arrêté était abandonné | important | Arrêt avant la livraison, puis reprise dans le même dossier ; `test_a_stopped_lot_whose_review_cannot_be_paid_waits_for_the_budget_in_its_worktree` |
+| Sous Windows, reprise refusée après un renommage qui ne change que la casse | important | `test_an_interrupted_change_of_case_is_completed_or_kept` |
+
+Graphify, en local et sans modèle, a servi à cibler cet audit. Aucun doublon ni import circulaire trouvé. `engine.cleanup_task` n'a pas d'appelant dans `src`, mais il est documenté pour les hôtes : il reste.
 
 ### Mesures locales face à #15
 
@@ -267,20 +287,20 @@ Windows, trois passages alternés, médianes. Fournisseurs simulés, Git, SQLite
 
 | Scénario | Durée #15 | Durée #16 | Commandes Git | Prompt envoyé (caractères) |
 |---|---|---|---|---|
-| Lot simple | 2,26 s | 1,67 s | 46 puis 30 | 11 245 puis 10 396 |
-| Deux fichiers | 2,27 s | 1,76 s | 46 puis 31 | 19 608 puis 10 667 |
-| Avec une correction | 2,97 s | 2,48 s | 59 puis 44 | 19 674 puis 10 848 |
-| Avec reprise | 2,45 s | 1,94 s | 51 puis 36 | 19 120 puis 10 293 |
-| Prévol | 0,28 s | 0,14 s | 5 puis 2 | - |
+| Lot simple | 2,44 s | 1,82 s | 46 puis 31 | 11 245 puis 10 396 |
+| Deux fichiers | 2,40 s | 1,89 s | 46 puis 32 | 19 608 puis 10 667 |
+| Avec une correction | 3,00 s | 2,68 s | 59 puis 47 | 19 674 puis 10 848 |
+| Avec reprise | 2,50 s | 2,04 s | 51 puis 37 | 19 120 puis 10 293 |
+| Prévol | 0,29 s | 0,14 s | 5 puis 2 | - |
 
-Une première version de #16 était plus lente que #15 de 0,1 à 0,4 s par lot. Le même état Git était demandé plusieurs fois : il est maintenant observé une fois (`workspace.observe`), et les fichiers changés entre deux arbres sont listés une fois. Pic mémoire du contrôleur : environ 35,2 puis 34,2 Mio.
+Une première version de #16 était plus lente que #15 de 0,1 à 0,4 s par lot. Le même état Git était demandé plusieurs fois : il est maintenant observé une fois (`workspace.observe`), et les fichiers changés entre deux arbres sont listés une fois. Pic mémoire du contrôleur : environ 35,9 puis 34,3 Mio. Contre la version précédente de #16, une à trois commandes Git de plus par lot : elles révèlent les changements qu'un fichier marqué cacherait au relecteur. La mesure des deux lots en parallèle (route B) date de `cf93b9e` et n'a pas été refaite.
 
 | Structure | #15 | #16 |
 |---|---|---|
-| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 747 / 341 / 1 962 |
+| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 784 / 342 / 1 979 |
 | Lignes / fonctions / décisions de `scripts` | 981 / 42 / 305 | 1 034 / 46 / 306 |
 | Imports circulaires | oui, autour de `agent_orchestrator` | 0 |
-| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 769 lignes |
+| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 789 lignes |
 
 La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes, de la route B (environ 120 lignes) et des corrections des audits. Retirés : la relecture de secours, deux migrations jamais publiées, la décision de relecture en double (`controller.review_provider`), et la comparaison des fichiers écrite à la main, que Git fait maintenant lui-même.
 
