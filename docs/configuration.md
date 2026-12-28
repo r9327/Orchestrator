@@ -313,8 +313,8 @@ A sparse checkout uses the same mark, so it is refused as well. A file monitor i
 
 ### What cannot be delivered
 
-A capture is refused, and the work kept, when it holds another Git repository or a new link that leads outside the
-worktree: the checks would read files that the delivery does not contain. A repository named by the environment, as in
+A capture is refused, and the work kept, when it holds another Git repository or a new link that is absolute or
+leads outside the worktree: the checks would read files that the delivery does not contain. A repository named by the environment, as in
 a Git hook or alias, is ignored: only the checkout of the task is used. Objects replaced by `git replace` are not followed.
 
 The Git configuration of the machine and of the repository is trusted, as are its hooks. A `clean` filter, such as the one of
@@ -323,8 +323,8 @@ the date of a file is not seen on Windows.
 
 ### Inputs outside Git
 
-A saved validation also covers the approved executables, the list of Python
-packages beside an interpreter, the content of each file or folder named by an
+A saved validation also covers the content of the approved executables, the list of Python
+packages beside an interpreter with the size and date of their records, the content of each file or folder named by an
 absolute path in a command, and the ignored files of the worktree. When one of
 them changes, the checks run again locally. A passed audit is kept if the tree
 and the check results stay the same, so no provider call is spent. Beyond 5,000

@@ -52,7 +52,8 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
     for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         if env.get(variable):
             env[variable] = os.path.realpath(os.path.expanduser(env[variable]))
-    env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
+    # git replace shows other objects, here only. Agents and checks must see the ones that are captured and delivered.
+    env.update(GIT_NO_REPLACE_OBJECTS="1", NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
                ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
     try:
         proc = launch(argv, cwd, env, request_id, separate)
@@ -256,8 +257,8 @@ def drain_reader(reader, pid):
 
 @metrics.span("git")
 def git(path, *args, request_id=None, cancel_event=None, env=None):
-    # Reading a checkout must not write in it. A file monitor, or a replaced object, could answer in place of the real one.
-    code, stdout, stderr = run_local(["git", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", path, *args], None, 30,
+    # Reading a checkout must not write in it, and a file monitor could answer in place of the folder.
+    code, stdout, stderr = run_local(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, *args], None, 30,
                                      request_id, cancel_event, env=env, separate=True)
     if code or stdout.startswith("...[earlier output truncated]"):
         raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))

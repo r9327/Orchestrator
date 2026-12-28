@@ -153,7 +153,7 @@ class CallOutcome(unittest.TestCase):
 
     def test_a_secret_is_known_by_the_words_of_its_name_or_by_its_address(self):
         secrets = ("AWS_SECRET_ACCESS_KEY AWS_ACCESS_KEY_ID DJANGO_SECRET_KEY SSH_KEY AZURE_STORAGE_KEY GITHUB_PAT DB_PASS "
-                   "MYSQL_PWD PGPASSWORD PASSPHRASE NPM_TOKEN MY_TOKEN_FILE APP_SECRETS githubToken").split()
+                   "MYSQL_PWD PGPASSWORD PASSPHRASE NPM_TOKEN MY_TOKEN_FILE APP_SECRETS githubToken DB_PASSWORD2 API_KEY_1 KEY3_ID").split()
         kept = "PATH PWD OLDPWD KEYBOARD CLAUDE_CODE_MAX_OUTPUT_TOKENS CODEX_HOME COMPASS PATTERN".split()
         addresses = dict(DATABASE_URL="postgres://user:x@host/db", REDIS="redis://:x@host")
         # A provider program needs its proxy to connect, even one with a password.
@@ -466,7 +466,9 @@ class Isolation(unittest.TestCase):
     def test_a_link_that_leaves_the_work_is_refused(self):
         Path(self.repo, "src", "near").symlink_to("a.py")
         self.assertTrue(self.captured())
-        for target in ("../../outside", self.folder, "near/../../../outside"):
+        # The last three lead back into this folder, but the delivered link would lead nowhere, or still here.
+        inside = (os.path.join(self.repo, "src", "a.py"), "../../repo/src/a.py", "../../repo")
+        for target in ("../../outside", self.folder, "near/../../../outside", *inside):
             with self.subTest(target=target):
                 link = Path(self.repo, "src", "far")
                 link.symlink_to(target)
@@ -499,6 +501,9 @@ class Isolation(unittest.TestCase):
         tree = self.captured()
         process.git(self.repo, "replace", tree + ":src/a.py", self.base + ":src/a.py")
         self.assertEqual(process.git(self.repo, "show", tree + ":src/a.py"), "A = 2\n")
+        # The approved checks and the agents see the same objects.
+        shown = process.run_local(["git", "show", tree + ":src/a.py"], self.repo, 20, None, None)
+        self.assertEqual(shown[1], "A = 2\n")
 
     @unittest.skipIf(os.name == "nt", "Windows finds a program from the folder of the controller")
     def test_a_proof_covers_the_program_of_its_own_folder(self):
@@ -511,8 +516,18 @@ class Isolation(unittest.TestCase):
                 tool.write_text(tool.read_text() + " more")
                 self.assertNotEqual(before, workspace.tools_key([[command]], self.repo))
 
+    def test_a_proof_covers_the_content_of_a_program(self):
+        tool = Path(self.folder, "tool.exe")
+        keys = set()
+        for content in (b"one", b"two"):
+            tool.write_bytes(content)
+            tool.chmod(0o755)
+            os.utime(tool, (10**9, 10**9))
+            keys.add(workspace.tools_key([[str(tool)]], self.repo))
+        self.assertEqual(len(keys), 2)
+
     def test_the_files_that_usually_hold_a_key_are_protected(self):
-        for name in ("id_ed25519", "deploy/id_ecdsa", "a.p12", ".netrc", ".pypirc", ".gitmodules"):
+        for name in (".npmrc", "web/.git-credentials", "id_ed25519", "deploy/id_ecdsa", "a.p12", ".netrc", ".pypirc", ".gitmodules"):
             with self.subTest(name), self.assertRaisesRegex(RuntimeError, "Protected"):
                 workspace.check_paths([name], {})
 

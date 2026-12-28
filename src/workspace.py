@@ -106,7 +106,7 @@ def check_paths(paths, policy):
                 or parts[-1].endswith((".pem", ".key", ".pfx", ".p12", ".pyc"))
                 or path.casefold() in protected
                 or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
-                                 ".gitmodules", ".netrc", ".pypirc"}):
+                                 ".gitmodules", ".netrc", ".npmrc", ".pypirc", ".git-credentials"}):
             raise RuntimeError("Protected validation path, secret or artifact changed")
 
 
@@ -318,14 +318,23 @@ def snapshot(run_git, worktree, base, branch):
     return tree
 
 
+def leaves(worktree, name):
+    """Whether this link leads outside, or comes back only through the place of this worktree, which the delivery has not."""
+    top, link = Path(worktree).resolve(), Path(worktree, name)
+    if not link.is_symlink():
+        return False  # Without links, Git writes a plain file.
+    target = os.readlink(link)
+    written = os.path.normpath(os.path.join(os.path.dirname(name), target))
+    return os.path.isabs(target) or written.split(os.sep)[0] == ".." or not link.resolve().is_relative_to(top)
+
+
 def check_kinds(worktree, entries):
     """Refuse what the checks can read here, but that the tree does not deliver."""
     kinds = {name: after[0] for name, (_, after) in entries.items() if after}
     nested = [name for name, mode in kinds.items() if mode == "160000"]
     if nested:
         raise RuntimeError("The work holds another Git repository, whose files would not be delivered: " + ", ".join(nested))
-    top = Path(worktree).resolve()
-    away = [name for name, mode in kinds.items() if mode == "120000" and not Path(top, name).resolve().is_relative_to(top)]
+    away = [name for name, mode in kinds.items() if mode == "120000" and leaves(worktree, name)]
     if away:
         raise RuntimeError("A link leads outside the work: " + ", ".join(away))
 
@@ -574,8 +583,7 @@ def tools_key(commands, folder, packages=None):
     for argv in commands:
         path = program(argv[0], folder)
         if path.is_absolute() and path.is_file():
-            stat = os.stat(path)
-            found.append([os.path.realpath(path), stat.st_size, stat.st_mtime_ns, (packages or python_packages)(path)])
+            found.append([os.path.realpath(path), file_digest(path), (packages or python_packages)(path)])
         else:
             found.append(None)
         found.extend([arg, file_digest(arg)] for arg in argv[1:] if os.path.isabs(arg) and os.path.isfile(arg))
