@@ -36,12 +36,12 @@ Aucun code tiers copié. Les tests des trois projets n'ont pas été rejoués su
 
 | Fonction | Chez les autres | Décision | Propriétaire chez nous et raison |
 |---|---|---|---|
-| Preuve que les tests lisent le bon code | Orkestra `verify/runner.py`, `verify/binding.py` (Apache-2.0) : une installation Python « editable » fait tester le dépôt principal à la place du worktree | **ADAPT** | `process.tree_environment`. Lacune reproduite chez nous, faux PASS possible. Écriture originale, sans la phase qui casse un fichier exprès |
+| Preuve que les tests lisent le bon code | Orkestra `verify/runner.py`, `verify/binding.py` (Apache-2.0) : une installation Python « editable » fait tester le dépôt principal à la place du worktree | **ADAPT** | `workspace.tree_environment`. Lacune reproduite chez nous, faux PASS possible. Écriture originale, sans la phase qui casse un fichier exprès |
 | Graphe de tâches | Orkestra `kernel/dag.py`, `scheduler.py` (1 360 lignes) | REJECT | `controller` et `pipeline`. Deux lots déclarés disjoints suffisent ; un ordonnanceur général est exclu de la V1 |
 | Quotas | Orkestra `kernel/quota.py` : budget de tokens et délai croissant ; Project Orchestrator (MIT) : quota par compte et fenêtre, saisie manuelle | KEEP le nôtre | `quota_state`. Il couvre déjà compte, modèle, fenêtre, fraîcheur et reset, et bloque en cas de doute |
 | Indépendance de la relecture | Orca `engine.js` (ISC) : intègre sans relecture ou avec un modèle du même fournisseur ; Orkestra `policy/engine.py` : compare des noms d'agents | REJECT | `validation.audit_passed` et `contributors` : fournisseur différent de tous les auteurs de la livraison |
 | Reprise de session | Orca : par identifiant, nouvelle session si perdue | KEEP le nôtre | `engine.develop`. Ajoute la vérification des règles et de l'arbre |
-| Environnement des commandes | Orkestra : liste blanche | KEEP le nôtre | `engine.agent_environment` retire les secrets ; une liste blanche casse Windows (`SYSTEMROOT`, vu dans l'essai préliminaire) |
+| Environnement des commandes | Orkestra : liste blanche | KEEP le nôtre | `settings.clean_environment` retire les secrets ; une liste blanche casse Windows (`SYSTEMROOT`, vu dans l'essai préliminaire) |
 | Copie des fichiers non commités dans le worktree | Orca `workspaces.js` | REJECT | `workspace.clean_head` exige un dépôt propre, sinon la base de l'audit n'est pas exacte |
 | Droits du relecteur | Orca : `--dangerously-skip-permissions` avec un shell | REJECT | `settings` : lecture seule |
 | Serveurs, graphe, routage neuronal | Project Orchestrator : Neo4j, Meilisearch, crates BUSL-1.1 | REJECT | Services exclus de la V1, licence incompatible |
@@ -182,12 +182,32 @@ Commencer par AGENTS.md, docs/README.md et ce cahier ; lire intégralement les d
 | P0 fiabilité native, tours, limites | PARTIAL | Arrêts nommés (`test_stops`), arrêt après chaque écriture d'état et relecteur défaillant (`test_faults`), valeurs non fiables (`test_boundaries`) ; bac à sable Codex interrogé sans modèle | Un développement Codex réel sous Windows depuis la correction |
 | P1 socle/contextes/isolement | PARTIAL | Règles AGENTS, CLAUDE, overrides et imports (`test_context14`), session liée aux règles et à l'arbre (`test_controller`) | Vérification sur de vraies sessions |
 | P2 route A unifiée | DONE en simulation | Deux appels, audit de l'arbre exact, relecteur différent de tous les auteurs, dans les deux sens (`test_controller`, `test_routing`) | Mesure native : dernière ligne |
-| P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 21,3 s contre 25,3 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
+| P2 route B pipeline comparative | PARTIAL, inactive par défaut | Simultanéité prouvée par barrières, mêmes 4 appels que A pour deux lots, 20,0 s contre 24,4 s avec des appels simulés de 5 s (`test_pipeline`, `benchmark.py --lots`) | Bénéfice sur de vrais appels |
 | P2 B-prep | DEFERRED | - | Aucun cas complexe ne le justifie à ce jour |
 | P2 route C | DEFERRED | - | Deux auteurs rendent la relecture indépendante impossible |
 | P3 simplification/architecture/métrologie | PARTIAL | Voir les mesures ci-dessous | Le cœur grossit au lieu de réduire |
-| P4 tests/contre-audit/CI | BLOCKED | Suite complète, compilation, lanceur et clone propre vérifiés en local | Audit indépendant par l'autre IA : demande une autorisation |
+| P4 tests/contre-audit/CI | PARTIAL | Audit Codex de `018f4b0` : FAIL, 11 constats, tous reproduits par un test puis corrigés (liste ci-dessous) | Aucun audit indépendant ne porte sur les corrections : demande une autorisation |
 | P4 usage natif/économie | NOT_RUN | Aucun appel réel sur ce candidat | Campagne autorisée. Économie non démontrée |
+
+### Audit indépendant du 28/12/2026
+
+Un appel Codex en lecture seule, effort Medium, sur `018f4b0` : 465 710 tokens en entrée, dont 364 580 en cache, et 5 704 en sortie. Verdict FAIL. Chaque constat a été vérifié dans le code, puis couvert par un test qui échouait avant la correction.
+
+| Constat | Gravité | Test |
+|---|---|---|
+| Le vrai lanceur refusait tout lot écrit en avance : les tests le remplaçaient | bloquant | `test_pipeline` ne simule plus que le processus du fournisseur |
+| Un contrôleur dépassé pouvait travailler sur le lot suivant | bloquant | `test_a_late_controller_never_works_on_the_next_lot` |
+| Commit livré remplacé entre deux lots | important | `test_a_replaced_commit_is_not_the_base_of_the_next_lot` |
+| Verdict ou lot terminé perdu par un arrêt | important | `test_a_verdict_is_saved_before_the_writer_ends`, `test_a_lot_written_just_before_a_crash_is_not_bought_again` |
+| Intégration interrompue impossible à terminer | important | `test_an_interrupted_integration_is_completed_or_kept` |
+| Modification de l'utilisateur écrasée à la reprise | important | `test_an_edit_during_an_interrupted_adoption_is_kept` |
+| Sous Linux, agent encore actif après la mort du contrôleur | important | `test_an_agent_that_outlives_its_controller_keeps_the_lock` |
+| Faux succès avec une installation editable hors de `src` | important | `test_an_editable_install_does_not_answer_for_the_worktree` |
+| Règles importées modifiables, fichier ignoré envoyé | important | `test_the_files_that_a_rule_imports_are_rules`, `test_an_ignored_file_is_never_sent` |
+| Clés payantes transmises aux questions de connexion | important | `test_no_question_to_a_provider_carries_a_key_that_can_pay` |
+| Refus de quota appliqué à un autre compte | important | `test_boundaries.Accounts` |
+
+Limites restantes : un `.git/index.lock` laissé par un Git tué se retire à la main ; si le CLI Claude ne nomme pas le compte, l'ancien refus reste appliqué ; un outil Python avec son propre crochet d'import n'est pas reconnu.
 
 ### Mesures locales face à #15
 
@@ -195,22 +215,22 @@ Windows, trois passages alternés, médianes. Fournisseurs simulés, Git, SQLite
 
 | Scénario | Durée #15 | Durée #16 | Commandes Git | Prompt envoyé (caractères) |
 |---|---|---|---|---|
-| Lot simple | 3,24 s | 3,01 s | 46 puis 44 | 11 245 puis 10 396 |
-| Deux fichiers | 3,24 s | 3,05 s | 46 puis 44 | 19 608 puis 10 667 |
-| Avec une correction | 4,32 s | 4,06 s | 59 puis 57 | 19 673 puis 10 848 |
-| Avec reprise | 3,49 s | 3,52 s | 51 puis 49 | 19 120 puis 10 293 |
-| Prévol | 0,41 s | 0,25 s | 5 puis 3 | - |
+| Lot simple | 2,18 s | 2,15 s | 46 puis 45 | 11 245 puis 10 396 |
+| Deux fichiers | 2,22 s | 2,20 s | 46 puis 45 | 19 607 puis 10 667 |
+| Avec une correction | 2,90 s | 2,85 s | 59 puis 58 | 19 674 puis 10 848 |
+| Avec reprise | 2,41 s | 2,44 s | 51 puis 50 | 19 120 puis 10 293 |
+| Prévol | 0,28 s | 0,22 s | 5 puis 4 | - |
 
-Les écarts de durée hors prévol restent dans la dispersion. Pic mémoire du contrôleur : environ 36,5 puis 34,4 Mio.
+Hors prévol, les durées sont équivalentes : aucun gain de temps démontré sur un lot. Pic mémoire du contrôleur : environ 36,5 puis 34,3 Mio.
 
 | Structure | #15 | #16 |
 |---|---|---|
-| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 461 / 320 / 1 855 |
+| Lignes / fonctions / décisions de `src` | 4 946 / 286 / 1 744 | 5 651 / 333 / 1 934 |
 | Lignes / fonctions / décisions de `scripts` | 981 / 42 / 305 | 1 020 / 45 / 303 |
 | Imports circulaires | oui, autour de `agent_orchestrator` | 0 |
-| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 767 lignes |
+| Plus gros module | `agent_orchestrator.py`, 2 192 lignes | `controller.py`, 778 lignes |
 
-La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes et de la route B (environ 100 lignes). La relecture de secours, deux migrations jamais publiées et les options associées ont été retirées.
+La hausse vient des arrêts nommés, des règles des deux IA, de la validation des données externes, de la route B (environ 120 lignes) et des corrections de l'audit (environ 190 lignes). La relecture de secours, deux migrations jamais publiées et les options associées ont été retirées.
 
 ### Règle de vérité du suivi (non négociable)
 
