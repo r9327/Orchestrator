@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +31,5 @@ jobs:
       - name: Compile
         run: python -m compileall -q src scripts
       - name: PowerShell launcher
-        if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-launcher.ps1

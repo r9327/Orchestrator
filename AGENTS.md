@@ -20,5 +20,5 @@
 
 ## Validation et livraison
 - Tester les changements et les invariants sur des dépôts temporaires, sans modèle. Vérifier les cas négatifs, les régressions et les limites de plateforme lorsque concernés.
-- Avant livraison, selon le périmètre : `python -m unittest discover -s tests`, `python -m compileall -q src scripts`, `.\scripts\test-launcher.ps1` (Windows), `git diff --check`. Regrouper la CI finale Ubuntu/Windows sur le candidat exact.
+- Avant livraison, selon le périmètre : `python -m unittest discover -s tests`, `python -m compileall -q src scripts`, `.\scripts\test-launcher.ps1` (Windows), `git diff --check`. Regrouper la CI finale Windows sur le candidat exact ; Windows est la seule plateforme certifiée. Ne pas lancer de CI Ubuntu.
 - Relire le diff et les preuves avec un regard critique. Actualiser le cahier actif, distinguer fait, partiel, non testé et bloqué. Aucun DONE ni certification sans preuve ; une simulation ne prouve pas une exécution native.
