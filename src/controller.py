@@ -73,6 +73,18 @@ def short_plan(policy, located=(), index=0):
             and bool(policy.get("criteria")))
 
 
+def attempts(state):
+    """The last finding that an ordinary correction, then a stronger attempt, failed or managed to solve.
+
+    The one under way counts once its call finished: a stop, a refusal or a missing quota proves nothing about the finding.
+    """
+    marks, trying = {name: state.get(name) for name in ("corrected", "escalated")}, state.get("trying")
+    if trying and state.get("attempt_id") != trying["before"] and state.get("phase") not in ("running", "quota_wait") and not (
+            state.get("exit_code")):
+        marks[trying["mark"]] = trying["cause"]
+    return marks
+
+
 def work_phase(state, policy):
     """The policy and the saved results choose the model. No call classifies the work.
 
@@ -81,13 +93,11 @@ def work_phase(state, policy):
     cause = state.get("feedback")
     if not cause:
         return "complex" if policy.get("complex") else "implement"
-    # The mark is saved before the attempt. One that was stopped before its launch or during its call proved nothing.
-    tried = state.get("phase") != "running" and state.get("marked_from", "") != state.get("attempt_id")
-    escalated = state.get("escalated") == cause
-    if escalated and tried:
+    marks = attempts(state)
+    if marks["escalated"] == cause:
         raise Blocked("The stronger attempt did not solve this either: %s. Worktree preserved: %s" % (
             cause, state["worktree"]))
-    return "escalation" if policy.get("escalate") and state.get("corrected") == cause and (escalated or tried) else "correction"
+    return "escalation" if policy.get("escalate") and marks["corrected"] == cause else "correction"
 
 
 def audit_phase(policy, state=None, objective=""):
@@ -99,7 +109,7 @@ def audit_phase(policy, state=None, objective=""):
     if policy.get("critical"):
         return "critical_audit"
     if (not state or not policy.get("light_audit") or policy.get("complex") or policy.get("publish") is not None
-            or len(policy.get("batches", [""])) > 1 or state.get("corrected") or state.get("audit_refused")
+            or len(policy.get("batches", [""])) > 1 or attempts(state)["corrected"] or state.get("audit_refused")
             or "light_audit" not in settings.PROFILES[settings.work_profile(policy)].get("phases", {})):
         return "audit"
     changes = [line.split("\t") for line in process.git(
@@ -479,14 +489,16 @@ def recheck(root, task, policy):
             return workspace.require_proof(state, raw)
         except workspace.StaleProof:
             pass
+        named = workspace.outside_key(state["worktree"], raw, ignored=())
         early = validation.run(state["worktree"], validation.freeze(raw), [], "before")
-        _, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early,
-                                                state.get("index", 0) + 1 < len(policy.get("batches", [])))
+        _, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early, named,
+                                                      state.get("index", 0) + 1 < len(policy.get("batches", [])))
         if not proof:
             raise Blocked("The approved checks no longer pass. Nothing was committed: " + report[-500:])
-        # The reviewer also judged the optional checks. The last result of each one counts.
+        # The reviewer also judged the optional checks. The last result of each one counts. A check made before the work
+        # says nothing about the finished one.
         seen, now = dict(check_statuses(state)), dict(check_statuses(dict(checks=results)))
-        changed = [name for name in {**seen, **now} if seen.get(name) != now.get(name)]
+        changed = [name for name in {**seen, **now} if seen.get(name) != now.get(name) and name not in early_checks(policy)]
         if changed:
             raise Blocked("Checks gave another result since the review. Nothing was committed. Restore their inputs, then "
                           "resume: " + ", ".join(changed))
@@ -659,7 +671,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     phase = None if validating else roles["phases"]["implement"]
     mark = {"correction": "corrected", "escalation": "escalated"}.get(phase)
     if mark:
-        store.progress(task, marked_from=state.get("attempt_id"), **{mark: state["feedback"]})
+        store.progress(task, trying=dict(mark=mark, cause=state["feedback"], before=state.get("attempt_id")), **attempts(state))
     report, ok = engine.implement(
         state["agent"] if validating else roles["worker"], prompt, root, settings.work_profile(policy), task, task,
         acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase,
@@ -676,8 +688,6 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
         return True, ""
     failed = store.progress(task)
     unfinished = failed.get("phase") == "quota_wait" or failed.get("exit_code")
-    if mark and unfinished:
-        store.progress(task, **{mark: state.get(mark)})  # A call that did not finish is not a failed correction.
     if failed.get("phase") == "quota_wait":
         return False, detail
     if failed.get("exit_code") == 130:

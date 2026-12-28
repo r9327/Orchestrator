@@ -285,7 +285,8 @@ def complete_update(root, base, tree):
         env = dict(os.environ, GIT_INDEX_FILE=os.path.join(folder, "index"))
         process.git(root, "read-tree", base, env=env)
         names = [name for name in entries if name not in twins]
-        there = {name for name in names if os.path.lexists(Path(root, name)) and not os.path.isdir(Path(root, name))}
+        there = {name for name in names if os.path.lexists(Path(root, name)) and (
+            os.path.islink(Path(root, name)) or not os.path.isdir(Path(root, name)))}
         for options, chosen in ((["--force-remove"], [name for name in names if name not in there]),
                                 (["--add", "--replace"], [name for name in names if name in there])):
             for start in range(0, len(chosen), 50):  # A command of Windows has a limited length.
@@ -294,6 +295,7 @@ def complete_update(root, base, tree):
         edited = [name for name, (_, now) in changed_entries(root, base, written).items() if now and now[1] not in allowed[name]]
         if edited:
             raise RuntimeError(EDITED + ", ".join(edited))
+        # Git accepts a missing file here as in an ordinary integration: a stopped update leaves the same state, and no content is lost.
         process.git(root, "read-tree", "-m", "-u", written, tree, env=env)
     process.git(root, "read-tree", tree)
     process.git(root, "update-index", "-q", "--refresh")

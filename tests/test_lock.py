@@ -360,6 +360,24 @@ class LockTests(unittest.TestCase):
             workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
             self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
 
+    def test_an_interrupted_deletion_of_a_link_to_a_folder_is_completed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "work/demo", {"kept/a.py": "old\n"})
+            process.git(repo, "config", "core.symlinks", "true")
+            try:
+                Path(repo, "link").symlink_to("kept", target_is_directory=True)
+            except OSError:
+                self.skipTest("Windows needs a privilege to create a link")
+            process.git(repo, "add", "-A")
+            process.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org", "commit", "-qm", "link")
+            base = process.git(repo, "rev-parse", "HEAD").strip()
+            process.git(repo, "rm", "-q", "--cached", "link")
+            tree = process.git(repo, "write-tree").strip()
+            process.git(repo, "read-tree", base)
+            workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
+            self.assertFalse(os.path.lexists(Path(repo, "link")))
+            self.assertEqual(Path(repo, "kept/a.py").read_text(), "old\n")
+
     @unittest.skipIf(sys.platform == "win32", "Windows ends every agent with its controller")
     def test_a_child_holds_only_the_lock_of_its_own_work(self):
         with tempfile.TemporaryDirectory() as folder:

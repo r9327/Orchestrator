@@ -309,6 +309,20 @@ class OutsideProof(Repository):
         self.assertEqual(self.go()["delivery"], "COMMITTED")  # A report that the tests write there forbids nothing.
         self.assertEqual((self.calls, self.runs()), (calls, 2))
 
+    def test_an_input_changed_by_an_early_check_is_not_proven(self):
+        touch = "import sys; open(sys.argv[1] + '/input', 'a').write('x')"
+        self.sync(checks=[dict(name="env", stage="before", argv=[sys.executable, "-c", touch, str(self.folder)])])
+        self.stop("deliver")
+        self.assertIsNone(store.progress("ticket")["outside"])
+
+    def test_an_early_check_is_not_compared_with_the_finished_work(self):
+        absent = "import os, sys; sys.exit(os.path.exists('answer'))"
+        self.sync(checks=[dict(name="env", stage="before", required=False, argv=[sys.executable, "-c", absent])])
+        with patch.object(c, "commit_lot", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        (self.folder / "input").write_text("two")
+        self.assertEqual(self.go()["delivery"], "COMMITTED")
+
     def test_an_optional_check_that_fails_after_the_review_stops_the_delivery(self):
         optional = "import sys; sys.exit(open(sys.argv[1] + '/input').read() != 'one')"
         self.sync(checks=[dict(name="extra", stage="final", required=False, argv=[sys.executable, "-c", optional, str(self.folder)])])

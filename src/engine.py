@@ -412,9 +412,10 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
 
 
 @metrics.span("validation")
-def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate, request_id=None, cancel_event=None):
+def run_checks(run_git, task_id, state, policy, start_tree, prior, named, intermediate, request_id=None, cancel_event=None):
     """Run the approved commands and checks on the saved tree, without any provider call.
 
+    named is the outside_key of the inputs that the commands name, taken before the first check.
     The tree and the environment must be the same before and after. Return the command records,
     every check result, the output, and on success what this validation depends on.
     """
@@ -422,7 +423,6 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     checks = config.get("checks", [])  # The caller already refused an invalid profile.
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
     environment, results = workspace.environment_key(worktree, policy), list(prior)
-    named = workspace.outside_key(worktree, policy, ignored=())  # The checks may write their own ignored files.
     commands = settings.validate_acceptance(config["commands"])
     records, passed, output = process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
@@ -437,7 +437,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(worktree, policy))
     if proof["environment"] != environment:
         raise RuntimeError("Environment changed during validation")
-    if passed and workspace.outside_key(worktree, policy, ignored=()) != named:
+    if passed and workspace.outside_key(worktree, policy, ignored=()) != named:  # The checks may write ignored files.
         proof["outside"] = None  # Nobody knows which version the checks read.
     return records, results, output, proof if passed else None
 
@@ -500,6 +500,7 @@ class Lot:
     start_tree: str
     tree: str  # The current one.
     results: list = field(default_factory=list)
+    named: str | None = None  # The inputs outside Git that the commands name, before the first check.
     call: dict | None = None
     outcome: dict = field(default_factory=lambda: dict(diff_hash=None, acceptance_status="not_run", acceptance=None))
 
@@ -643,7 +644,7 @@ def check_lot(request, lot, state):
         outcome["acceptance_status"] = "failed"
         intermediate = request.planner and state.get("index", 0) + 1 < len(lot.config.get("batches", []))
         records, results, report, proof = run_checks(request.git, task_id, state, lot.policy, lot.start_tree, lot.results,
-                                                     intermediate, request.request_id, request.cancel_event)
+                                                     lot.named, intermediate, request.request_id, request.cancel_event)
         store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
         if workspace.observe(request.git, request.root, lot.source_branch).clean() != lot.base:
             raise RuntimeError("Source repository changed during implementation")
@@ -688,6 +689,7 @@ def implement_locked(request):
         if not lot.checks and done and previous["phase"] == "validated" and previous.get("key") and (
                 previous["key"] == lot.key(request, workspace.proof_inputs(lot.worktree, lot.policy))):
             return "Reused validated tree {} in {}".format(lot.tree, lot.worktree), True
+        lot.named = workspace.outside_key(lot.worktree, lot.policy, ignored=())
         if lot.checks:
             preflight(request, lot)
         if not request.validate_only:

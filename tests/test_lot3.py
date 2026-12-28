@@ -402,6 +402,18 @@ class Models(test_lot2.Repository):
                 self.assertEqual([row[1] for row in self.launches()][before_resume:], [phase, "audit"])
                 engine.execute.side_effect = normal
 
+    def test_only_a_finished_attempt_counts(self):
+        """Wherever a stop falls, the saved state alone tells whether the attempt proved something."""
+        trying = dict(mark="escalated", cause="x", before="old")
+        state = dict(feedback="x", corrected="x", worktree="w", trying=trying, attempt_id="new", phase="failed", exit_code=0)
+        self.assertRaisesRegex(c.Blocked, "stronger attempt", c.work_phase, state, dict(escalate=True))
+        for cut in (dict(attempt_id="old"), dict(phase="running"), dict(phase="quota_wait"), dict(exit_code=1)):
+            with self.subTest(cut):
+                self.assertEqual(c.work_phase(dict(state, **cut), dict(escalate=True)), "escalation")
+                first = dict(state, corrected=None, trying=dict(trying, mark="corrected"))
+                self.assertEqual(c.work_phase(first, dict(escalate=True)), "escalation")
+                self.assertEqual(c.work_phase(dict(first, **cut), dict(escalate=True)), "correction")
+
     def test_provider_failure_is_not_a_failed_correction(self):
         self.sync(escalate=True)
         self.answers = ["no", "yes"]
