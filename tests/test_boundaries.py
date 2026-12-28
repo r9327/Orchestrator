@@ -500,20 +500,28 @@ class Isolation(unittest.TestCase):
         self.assertEqual(answers, {True, False})
 
     @unittest.skipUnless(os.name == "nt", "Only Windows has junctions")
-    def test_a_link_through_a_junction_is_followed_too(self):
-        """A junction leads elsewhere like a link, but Python does not call it a link."""
-        for name in ("outside", os.path.join("repo", "lib")):
-            os.makedirs(os.path.join(self.folder, name))
-        link = Path(self.repo, "src", "far")
-        for target, refused in ("outside", True), (os.path.join("repo", "lib"), False):
-            place = os.path.join(self.repo, "deps")
-            subprocess.run(["cmd", "/c", "mklink", "/J", place, os.path.join(self.folder, target)], check=True, capture_output=True)
+    def test_a_link_through_a_junction_is_refused(self):
+        """A junction always names an absolute place, and Git does not deliver it."""
+        link, outside, lib = Path(self.repo, "src", "far"), os.path.join(self.folder, "outside"), os.path.join(self.repo, "lib")
+        deps, back = os.path.join(self.repo, "deps"), os.path.join(outside, "back")
+        os.makedirs(outside)
+        os.makedirs(lib)
+        real = os.readlink
+
+        def junction(place, target):
+            subprocess.run(["cmd", "/c", "mklink", "/J", place, target], check=True, capture_output=True)
             self.addCleanup(lambda: os.path.lexists(place) and os.rmdir(place))
+        junction(back, lib)
+        for target, written, refused in ((outside, "deps/config.json", True), (outside, "deps/back/config.json", True),
+                                         (back, "deps/config.json", True), (lib, "deps/config.json", True),
+                                         (lib, "lib/config.json", False)):
+            junction(deps, target)
             # Creating the link itself needs a privilege: only this one is simulated.
-            with self.subTest(target=target), patch.object(Path, "is_symlink", lambda path: path == link), \
-                    patch.object(os, "readlink", lambda path: os.path.join("..", "deps", "config.json")):
+            with self.subTest(target=target, written=written), patch.object(
+                    os, "readlink", lambda path: "../" + written if path == link else real(path)), patch.object(
+                    Path, "is_symlink", lambda path: path == link):
                 self.assertEqual(workspace.leaves(self.repo, "src/far"), refused)
-            os.rmdir(place)
+            os.rmdir(deps)
 
     def test_a_program_that_cannot_be_read_runs_without_a_lasting_proof(self):
         tool = Path(self.folder, "bin", "python3.exe" if os.name == "nt" else "python3")
@@ -584,6 +592,17 @@ class Isolation(unittest.TestCase):
             os.utime(tool, (10**9, 10**9))
             keys.add(workspace.tools_key([[str(tool)]], self.repo))
         self.assertEqual(len(keys), 2)
+
+    def test_a_program_that_disappears_during_the_reading_has_no_lasting_proof(self):
+        """An update of the interpreter can remove it between two readings."""
+        tool = Path(self.folder, "bin", "python3.exe" if os.name == "nt" else "python3")
+        tool.parent.mkdir()
+        tool.write_text("x")
+        tool.chmod(0o755)
+        os.makedirs(os.path.join(self.folder, "lib", "python3", "site-packages"))
+        with patch("builtins.open", side_effect=FileNotFoundError):
+            self.assertIsNone(workspace.python_packages(tool))
+            self.assertTrue(workspace.tools_key([[str(tool)]], self.repo))
 
     def test_the_files_that_usually_hold_a_key_are_protected(self):
         for name in (".npmrc", "web/.git-credentials", "id_ed25519", "deploy/id_ecdsa", "a.p12", ".netrc", ".pypirc", ".gitmodules"):

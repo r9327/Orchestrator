@@ -330,13 +330,15 @@ def leaves(worktree, name):
             place = place.parent
             continue
         place /= step
-        if place.is_symlink():
+        try:
             target, links = Path(os.readlink(place)), links + 1
-            if target.anchor or links > 40:  # Absolute, or a loop: Linux gives up after 40 links.
-                return True
-            place = place.parent
-            steps.extend(reversed(target.parts))
-    return not place.resolve().is_relative_to(top.resolve())  # A junction of Windows is not a link for Python.
+        except (OSError, ValueError):
+            continue  # Not a link, or nothing there.
+        if target.anchor or links > 40:  # Absolute, as every junction of Windows, or a loop: Linux gives up after 40 links.
+            return True
+        place = place.parent
+        steps.extend(reversed(target.parts))
+    return False
 
 
 def check_kinds(worktree, entries):
@@ -558,24 +560,21 @@ def tree_environment(folder, commands):
     return dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [*dict.fromkeys(paths), os.environ.get("PYTHONPATH")])))
 
 
-def readable(path):
-    """Ask by opening the file: on Windows, os.access does not know the permissions."""
+def content_key(path):
+    """The fingerprint of a program, or None: it can run without being readable, and an update can remove it."""
     try:
-        with open(path, "rb"):
-            return True
-    except PermissionError:
-        return False
+        return file_digest(path)
+    except OSError:
+        return None
 
 
 def python_packages(binary):
     """List the packages installed beside an interpreter, without reading their code. None: not a known interpreter."""
-    if os.path.isfile(binary) and not readable(binary):
-        return None  # It can run, but nothing proves which program it is.
     prefix = Path(binary).parent
     folders = [folder for folder in (
         prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
         *prefix.parent.glob("lib/python*/*-packages")) if folder.is_dir()]
-    if not folders or not re.match(r"python[\d.]*(\.exe)?$", Path(binary).name.lower()):
+    if not folders or not re.match(r"python[\d.]*(\.exe)?$", Path(binary).name.lower()) or not content_key(binary):
         return None
     found = []
     for folder in folders:
@@ -605,7 +604,7 @@ def tools_key(commands, folder, packages=None):
     for argv in commands:
         path = program(argv[0], folder)
         if path.is_absolute() and path.is_file():
-            found.append([os.path.realpath(path), readable(path) and file_digest(path), (packages or python_packages)(path)])
+            found.append([os.path.realpath(path), content_key(path), (packages or python_packages)(path)])
         else:
             found.append(None)
         found.extend([arg, file_digest(arg)] for arg in argv[1:] if os.path.isabs(arg) and os.path.isfile(arg))

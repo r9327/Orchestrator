@@ -328,6 +328,8 @@ class OutsideProof(Repository):
         packages = Path(self.repo).parent / "venv/Lib/site-packages/tool-1.dist-info"
         packages.mkdir(parents=True)
         binary = Path(self.repo).parent / "venv/Scripts/python"
+        binary.parent.mkdir()
+        binary.write_text("x")
         (packages / "RECORD").write_text("a")
         before = workspace.python_packages(binary)
         (packages / "RECORD").write_text("ab")
