@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from . import metrics, process, settings
 
@@ -156,23 +157,13 @@ class Checkout:
             raise RuntimeError("Expected a clean checkout")
         return self.head
 
-    def entries(self):
-        """For each file that differs from the commit: its entry there, its entry in the index, its mode in the folder."""
-        found = {}
-        for line in self.changes:
-            if line[0] == "1":
-                fields = line.split(" ", 8)
-                found[fields[8]] = git_entry(fields[3], fields[6]), git_entry(fields[4], fields[7]), fields[5]
-        for line in self.changes:
-            if line[0] == "?":
-                found[line[2:]] = *found.get(line[2:], (None, None))[:2], None
-        return found
-
     def holds(self, commit, tree):
         """Whether HEAD is this commit, and index and folder exactly this tree. Git compared them with HEAD already."""
-        return (self.head == commit and all(line[0] == "1" and line[3] == "." for line in self.changes) and
-                {name: index for name, (_, index, _) in self.entries().items()}
-                == {name: new for name, (_, new) in changed_entries(self.root, self.head, tree).items()})
+        if self.head != commit or not all(line[0] == "1" and line[3] == "." for line in self.changes):
+            return False
+        fields = [line.split(" ", 8) for line in self.changes]
+        return {name: git_entry(mode, content) for *_, mode, _, _, content, name in fields} == {
+            name: after for name, (_, after) in changed_entries(self.root, commit, tree).items()}
 
 
 def observe(run_git, root, branch, ignored=False):
@@ -212,43 +203,20 @@ def changed_files(root, base, tree):
     return list(changed_entries(root, base, tree))
 
 
-def folder_entries(root, modes):
-    """Mode and object of these files as they are in the folder. A mode that the system does not keep is None."""
-    found, regular = {}, []
-    for name, mode in modes.items():
-        path = os.path.join(root, name)
-        if os.path.islink(path):
-            target = os.fsencode(os.readlink(path).replace(os.sep, "/"))
-            found[name] = "120000", hashlib.sha1(b"blob %d\0" % len(target) + target).hexdigest()
-        elif os.path.isfile(path):
-            regular.append(name)
-            found[name] = mode or (None if os.name == "nt" else "100755" if os.stat(path).st_mode & 0o100 else "100644")
-        else:
-            found[name] = ("folder", None) if os.path.lexists(path) else None
-    objects = process.git(root, "hash-object", "--", *regular).split() if regular else []
-    return dict(found, **{name: (found[name], content) for name, content in zip(regular, objects, strict=True)})
-
-
-def unknown_changes(checkout, old, new, files):
+def unknown_changes(root, old, new, files):
     """Name what a stopped update cannot explain, in the index or in the folder.
 
     It leaves each file as in old or, for these files, as in new: same mode, same content or both absent.
     """
-    conflicts = [line for line in checkout.changes if line[0] not in "1?"]
-    if conflicts:
-        return conflicts  # This update makes none.
-    seen = checkout.entries()
-    before, after = (changed_entries(checkout.root, checkout.head, tree) for tree in (old, new))
-    folder = folder_entries(checkout.root, {name: mode if mode != "000000" else None for name, (_, _, mode) in seen.items()})
-
-    def known(name, here, entry):
-        allowed = [found[name][1] if name in found else here for found in ((before, after) if name in files else (before,))]
-        return entry in allowed or entry and entry[0] is None and entry[1] in [found[1] for found in allowed if found]
-
-    def explained(name):
-        here = seen[name][0] if name in seen else before[name][0]
-        return all(known(name, here, entry) for entry in ((seen[name][1], folder[name]) if name in seen else (here,)))
-    return sorted(name for name in {*seen, *before} if not explained(name))
+    with tempfile.TemporaryDirectory() as folder:
+        # Another index records the folder as Git sees it. It starts from new, which knows the modes that Windows does not keep.
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(folder, "index"))
+        process.git(root, "read-tree", new, env=env)
+        process.git(root, "add", "-A", "--", ".", env=env)
+        trees = process.git(root, "write-tree", env=env).strip(), process.git(root, "write-tree").strip()
+    expected = {name: after for name, (_, after) in changed_entries(root, old, new).items() if name in files}
+    return sorted({name for tree in trees for name, (_, after) in changed_entries(root, old, tree).items()
+                   if name not in expected or after != expected[name]})
 
 
 def integrate_tree(root, branch, base, tree, interrupted=False):
@@ -259,7 +227,7 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
     check_ignored(before.ignored, files)
     if (before.head if interrupted else before.clean()) != base:
         raise RuntimeError("Integration requires unchanged HEAD")
-    unknown = unknown_changes(before, base, tree, files) if interrupted else []
+    unknown = unknown_changes(root, base, tree, files) if interrupted else []
     if unknown:
         raise RuntimeError("Files changed since the integration was interrupted. Nothing was overwritten: " + ", ".join(unknown))
     print("Applying validated Git tree", file=sys.stderr)
