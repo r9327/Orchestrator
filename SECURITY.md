@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes |
+| 0.4.x | Yes |
 
 ## Reporting a vulnerability
 
@@ -25,8 +25,11 @@ a fix and a release follow; if it is not, you will be told why.
 
 The security surface of this project is:
 
-- **the network interface, and the files it reads**
-- **the dependency tree**
+- **the local MCP server on standard input, and the files it reads**
+- **what an agent can change: scope, protected files, approval and publication**
+- **what an agent receives: no key that can pay, no file that Git ignores**
+
+There is no network listener and no dependency outside the Python standard library.
 
 A bug that makes the project misbehave in a way a user can trigger is a bug,
 and is welcome as an issue. A bug that lets someone who should not have

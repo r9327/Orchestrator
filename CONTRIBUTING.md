@@ -20,21 +20,17 @@ Thanks for looking at Agent Orchestrator.
 - `CHANGELOG.md` has an entry, if the change is visible to a user.
 - New behaviour comes with a test.
 - No new dependency without a reason written down next to it.
-- No emojis, in any file. The house style bans them and the checker fails
-  the build.
+- No emojis, in any file.
 
 ## Running the checks
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 -m compileall -q src
+python3 -m compileall -q src scripts
 ```
 
-The house-style check runs in CI on every pull request. To run it locally:
-
-```bash
-python3 scripts/housecheck.py --strict .
-```
+On Windows, also run `./scripts/test-launcher.ps1` with PowerShell 7. CI runs the
+same checks on Ubuntu and Windows for every pull request.
 
 ## Commit messages
 

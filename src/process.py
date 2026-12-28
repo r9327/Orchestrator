@@ -250,7 +250,8 @@ def drain_reader(reader, pid):
 
 @metrics.span("git")
 def git(path, *args, request_id=None, cancel_event=None, env=None):
-    code, stdout, stderr = run_local(["git", "-C", path, *args], None, 30,
+    # Reading a checkout must not write in it, and a file monitor could answer in place of the folder.
+    code, stdout, stderr = run_local(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, *args], None, 30,
                                      request_id, cancel_event, env=env, separate=True)
     if code or stdout.startswith("...[earlier output truncated]"):
         raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))

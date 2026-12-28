@@ -271,7 +271,6 @@ class ConcurrentTime(unittest.TestCase):
         self.assertEqual((row["child_cpu_s"], row["child_ram_mib"]), (None, None))
 
 
-
 class Probes(unittest.TestCase):
     def test_no_question_to_a_provider_carries_a_key_that_can_pay(self):
         """Login, account and sandbox are asked without any model, but by the same programs."""
@@ -419,10 +418,18 @@ class CheckedTree(unittest.TestCase):
                 check=True, capture_output=True, text=True).stdout.strip())
             packages.mkdir(parents=True, exist_ok=True)
             source = os.path.normpath(root / "main" / layout)
-            if finder:  # What setuptools writes when the packages have no common folder.
+            if finder == "hook":  # Another build tool, whose finder answers before the path.
+                (packages / "redirect.py").write_text(
+                    "import sys\nfrom importlib.util import spec_from_file_location\nclass Finder:\n    known = %r\n    @classmethod\n"
+                    "    def find_spec(cls, name, *args): return spec_from_file_location(name, cls.known[name]) if name in cls.known else None\n"
+                    "sys.meta_path.insert(0, Finder)\n" % {"pkg": os.path.join(source, "pkg", "__init__.py")})
+                (packages / "editable.pth").write_text("import redirect")
+            elif finder:  # What setuptools writes when the packages have no common folder.
                 (packages / "__editable___pkg_finder.py").write_text(
-                    "import sys\nMAPPING: dict[str, str] = %r\nclass _EditableFinder:\n    @classmethod\n"
-                    "    def find_spec(cls, *args): return None\ndef install():\n    sys.meta_path.append(_EditableFinder)\n"
+                    "import sys\nfrom importlib.machinery import PathFinder\nMAPPING: dict[str, str] = %r\n"
+                    "class _EditableFinder:\n    @classmethod\n    def find_spec(cls, name, *args):\n"
+                    "        parent = name.rpartition('.')[0]\n"
+                    "        return PathFinder.find_spec(name, [MAPPING[parent]]) if parent in MAPPING else None\ndef install():\n    sys.meta_path.append(_EditableFinder)\n"
                     "    sys.path.append(%r)\n" % ({"pkg": os.path.join(source, finder)}, source))
                 (packages / "editable.pth").write_text("import __editable___pkg_finder; __editable___pkg_finder.install()")
             else:
@@ -442,10 +449,25 @@ class CheckedTree(unittest.TestCase):
                 self.assertEqual(self.imported(layout, **options), "worktree")
 
     def test_an_install_that_cannot_be_redirected_is_refused_only_when_it_is_used(self):
-        for options in (dict(flags=["-I"]), dict(finder="other"), dict(change=shutil.rmtree), dict(change=shutil.rmtree, init="part.py"),
+        for options in (dict(flags=["-I"]), dict(finder="other"), dict(finder="hook"), dict(change=shutil.rmtree), dict(change=shutil.rmtree, init="part.py"),
                         dict(change=lambda folder: folder.rename(folder.with_name("renamed")))):
             with self.subTest(options), self.assertRaisesRegex(workspace.Unprovable, "editable"):
                 self.imported("lib", **options)
+        def gone(*names):
+            def change(folder):
+                for name in names:
+                    (folder / name).unlink()
+            return change
+        # The rest of the package stays, so Python completes it, or replaces it, with the one of the main checkout.
+        shared = "lib/pkg/other.py", "lib/pkg/__init__.py"
+        for options in (dict(files=shared[:1], change=gone("part.py"), init="part.py"),
+                        dict(files=shared[:1], change=gone("__init__.py")),
+                        dict(files=shared, change=gone("part.py"), init="part.py", finder="pkg")):
+            with self.subTest(options), self.assertRaisesRegex(workspace.Unprovable, "editable"):
+                self.imported("lib", **options)
+        # A package that has its own __init__.py is never completed by another folder of the path.
+        with self.assertRaisesRegex(AssertionError, "No module named"):
+            self.imported("lib", files=shared, change=gone("part.py"), init="part.py")
         with self.assertRaisesRegex(AssertionError, "No module named"):  # Python itself never loads it.
             self.imported("lib", finder="other", flags=["-S"])
 

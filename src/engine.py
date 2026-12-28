@@ -20,6 +20,8 @@ MAX_TASK = 20000
 MAX_OUTPUT = 18000
 DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
+# Exit code of a call that was stopped on purpose: nothing starts again by itself.
+STOPPED = 125
 
 
 def validate_args(args, task_required=True):
@@ -79,8 +81,6 @@ def cli_command(agent, task, mode, profile=None, option=None):
     return args
 
 
-# Exit code of a call that was stopped on purpose: nothing starts again by itself.
-STOPPED = 125
 def agent_environment(agent, effort):
     # CLAUDE_CODE_EFFORT_LEVEL would silently replace the approved effort.
     return {name: value for name, value in (settings.clean_environment() if agent in routing.AGENTS else os.environ).items()
@@ -146,6 +146,22 @@ def stop_reason(agent, code, model, stream, events):
     return code, None, None
 
 
+def run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel_event):
+    """Run one provider call. Return its exit code, its output, whether it was too long, and why the output has no value."""
+    def observe(chunk):
+        stream.feed(chunk)
+        return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
+    try:
+        with metrics.span("provider"):
+            code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
+                                               env=agent_environment(agent, effort))
+        return code, output, False, None
+    except subprocess.TimeoutExpired as exc:
+        return 124, (exc.output or b"").decode("utf-8", "replace") + "\nTimed out", True, None
+    except process.UnreadOutput as exc:
+        return 1, "", False, str(exc)
+
+
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
             reserve=False, admitted=None, phase=None):
@@ -179,18 +195,10 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         raise
     if reserve:
         store.reserve_agent_calls(task_id, [agent])
-    timed_out = False
     observation_started = time.time()
     stream = cli_events.EventStream()
-
-    def observe(chunk):
-        stream.feed(chunk)
-        return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
-    failure = None
     try:
-        with metrics.span("provider"):
-            code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
-                                               env=agent_environment(agent, effort))
+        code, output, timed_out, failure = run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel_event)
         if (code, output) == (130, process.CANCELLED):
             if reserve or admitted:
                 store.release_agent_call(task_id, agent)
@@ -199,12 +207,6 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         if reserve or admitted:
             store.release_agent_call(task_id, agent)
         raise
-    except subprocess.TimeoutExpired as exc:
-        code, timed_out = 124, True
-        output = (exc.output or b"").decode("utf-8", "replace") + "\nTimed out"
-    except process.UnreadOutput as exc:
-        code, output = 1, ""
-        failure = str(exc)
     except BaseException:
         session = checkpoint is not None and cli_events.observed_session(agent, stream.events())
         if session:
@@ -367,7 +369,7 @@ def finish_task(root, task_id, action, checked=False):
 def cleanup_task(root, task_id):
     """Documented for hosts: remove the clean worktree of an integrated task."""
     with workspace.developer_lock(root):
-        workspace.cleanup_locked(root, store.progress(task_id))
+        workspace.cleanup_locked(root, store.progress(task_id), *process.git(root, "rev-parse", "HEAD", "HEAD^{tree}").split())
 
 
 @metrics.span("worktree")

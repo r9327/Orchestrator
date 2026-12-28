@@ -18,14 +18,20 @@ MAX_OUTSIDE_FILES = 5000
 MAX_OUTSIDE_BYTES = 64 * 1024 * 1024
 
 
+def git_folder(top):
+    """The Git folder of this checkout, or None. A linked worktree, or a submodule, names its own in a file."""
+    entry = Path(top, ".git")
+    if entry.is_file():
+        entry = Path(top, entry.read_text(encoding="utf-8").removeprefix("gitdir:").strip())
+    return entry if entry.is_dir() else None
+
+
 def checkout_of(path):
     """The checkout that holds this path, and its Git folder shared by all worktrees. No Git process: this is asked often."""
     path = Path(path).resolve()
     for top in (path, *path.parents):
-        entry = top / ".git"
-        if entry.is_file():  # A linked worktree, or a submodule, names its own Git folder here.
-            entry = Path(top, entry.read_text(encoding="utf-8").removeprefix("gitdir:").strip())
-        if entry.is_dir():
+        entry = git_folder(top)
+        if entry:
             shared = entry / "commondir"
             return top, Path(entry, shared.read_text(encoding="utf-8").strip() if shared.is_file() else "").resolve()
     return None, None
@@ -173,7 +179,31 @@ class Checkout:
             name: after for name, (_, after) in changed_entries(self.root, commit, tree).items()}
 
 
+def index_entries(root):
+    """Name each file of the Git index, and whether Git is told to ignore its edits."""
+    index = Path(git_folder(root), "index")
+    return _index_entries(root, file_digest(index)) if index.is_file() else {}
+
+
+@functools.lru_cache(maxsize=8)
+def _index_entries(root, digest):
+    # The same index gives the same answer, so Git is asked again only after a change.
+    return {line[2:]: line[0] == "S" or line[0].islower()
+            for line in process.git(root, "ls-files", "-v", "-z").split("\0")[:-1]}
+
+
+def hidden_files(root):
+    """Files marked assume-unchanged or skip-worktree. With one of them, git status describes another folder."""
+    return [name for name, hidden in index_entries(root).items() if hidden]
+
+
 def observe(run_git, root, branch, ignored=False):
+    """The only reading of a checkout that a decision can use. It refuses the one that Git cannot describe."""
+    hidden = hidden_files(root)
+    if hidden:
+        raise Unprovable("Git ignores the edits of files marked assume-unchanged or skip-worktree, so nothing proves what the "
+                         "checks would read. Remove these marks with git update-index, or turn off the sparse checkout, "
+                         "then resume: " + ", ".join(hidden[:5]) + (", ..." if len(hidden) > 5 else ""))
     lines = run_git(root, "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all",
                     *(["--ignored"] if ignored else [])).split("\0")
     if len(lines) < 2 or not lines[0].startswith("# branch.oid ") or lines[1] != "# branch.head " + branch:
@@ -264,8 +294,8 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
 
 def snapshot(run_git, worktree, base, branch):
     """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds."""
-    # A file marked as unchanged would hide its edit: the checks would run it, and the reviewer would not see it.
-    run_git(worktree, "update-index", "-q", "--really-refresh")
+    if hidden_files(worktree):  # A mark of the developer. An index read again from its own tree has none, so the edit is seen.
+        run_git(worktree, "read-tree", run_git(worktree, "write-tree").strip())
     checkout = observe(run_git, worktree, branch)
     if checkout.head != base:
         raise RuntimeError("Developer moved HEAD")
@@ -303,11 +333,20 @@ class Unprovable(RuntimeError):
     """The checks would read another checkout. Nothing is wrong with the work, which is kept."""
 
 
-# What an interpreter really imports from, with the packages that the finder of setuptools redirects.
-# The current folder leaves the path first: a json.py of the project would answer instead of the library.
-IMPORTS = ("import sys; sys.path = [path for path in sys.path if path]; import json; print(json.dumps([sys.flags.ignore_environment, sys.prefix, sys.path, {name: str(path) "
-           "for finder in sys.meta_path for name, path in getattr(sys.modules.get(getattr(finder, '__module__', '')), "
-           "'MAPPING', {}).items()}]))")
+# What an interpreter really imports from: its path, the packages that the finder of setuptools redirects, and the
+# settings of any other finder. The current folder leaves the path first: a json.py of the project would answer
+# instead of the library.
+IMPORTS = """import sys
+sys.path = [path for path in sys.path if path]
+import json
+known, others = {}, ""
+for finder in sys.meta_path:
+    mapping = getattr(sys.modules.get(getattr(finder, "__module__", "")), "MAPPING", None)
+    if mapping is None:
+        others += str(getattr(finder, "__dict__", ""))
+    else:
+        known.update({name: str(path) for name, path in mapping.items()})
+print(json.dumps([sys.flags.ignore_environment, sys.prefix, sys.path, known, others]))"""
 
 
 def interpreter(argv):
@@ -337,10 +376,31 @@ def interpreter(argv):
     return None
 
 
-def modules(folder):
-    """What Python can import by name from this folder. A folder needs no __init__.py for that."""
-    return {path.stem if path.is_file() else path.name for path in folder.iterdir()
-            if path.suffix == ".py" or path.is_dir()} if folder.is_dir() else set()
+def lost_modules(origin, mine):
+    """Tracked modules below this folder that Python would still read there, since nothing in mine answers for them.
+
+    A folder without __init__.py is completed by the same one of the other checkout, or replaced by it.
+    """
+    found = set()
+    for entry in process.git(str(origin), "ls-files", "-z", "--", "*.py").split("\0")[:-1] if origin.is_dir() else ():
+        path = Path(entry)
+        parts = path.parts[:-1] if path.name == "__init__.py" else path.with_suffix("").parts
+        if not Path(mine, path).is_file() and not any(
+                step.with_name(step.name + ".py").is_file() or Path(step, "__init__.py").is_file()
+                for step in (Path(mine, *parts[:size]) for size in range(1, len(parts) + 1))):
+            found.add(".".join(parts))
+    return found
+
+
+def shown(path):
+    """A path as it can be found in a text, whatever the separators and the case."""
+    return re.sub(r"[\\/]+", "/", str(path)).casefold()
+
+
+def unredirected(source, python, names=()):
+    return Unprovable("The editable install of this Python makes the checks read {}{}. Nothing they say proves this "
+                      "work. Install the project without --editable for {}, then resume".format(
+                          source, " for " + ", ".join(sorted(names)) if names else "", " ".join(python)))
 
 
 def editable_folders(folder, commands):
@@ -349,26 +409,25 @@ def editable_folders(folder, commands):
     for python in dict.fromkeys(filter(None, map(interpreter, commands if shared else ()))):
         try:
             code, output, _ = process.run_local([*python, "-c", IMPORTS], folder, 20, None, None, separate=True)
-            closed, prefix, paths, packages = json.loads(output.splitlines()[-1])
+            closed, prefix, paths, packages, others = json.loads(output.splitlines()[-1])
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
             continue  # The command itself will say why.
+        # Such a finder answers before the path, or completes it. Only its settings tell which checkout it reads.
+        if shown(shared.parent) + "/" in shown(others).replace(shown(prefix), ""):
+            raise unredirected(shared.parent, python)
         for name, path in [*((None, path) for path in paths), *packages.items()]:
             source = Path(path).resolve()
             top, common = checkout_of(source) if os.path.isabs(path) and not source.is_relative_to(Path(prefix).resolve()) else (None, None)
             if not common or common != shared or top == here:
                 continue
             parts = tuple(name.split(".")) if name else ()
-            origin = source.parents[len(parts) - 1] if parts else source
-            mine = here / origin.relative_to(top)
-            lost = ({name} if not mine.joinpath(*parts).exists() else set()) if name else modules(origin) - modules(mine)
-            if lost and not name:  # Only what the project delivers: a file that Git ignores stays in its checkout.
-                lost = {Path(entry).parts[0].removesuffix(".py") for entry in process.git(
-                    str(origin), "ls-files", "-z", "--", "*.py").split("\0") if entry} & lost
-            if closed or lost or source.parts[len(source.parts) - len(parts):] != parts:
-                raise Unprovable("The editable install of this Python makes the checks read {}{}. Nothing they say proves this "
-                                 "work. Install the project without --editable for {}, then resume".format(
-                                     source, " for " + ", ".join(sorted(lost)) if lost else "", " ".join(python)))
-            found.append(str(mine))
+            moved = source.parts[len(source.parts) - len(parts):] != parts
+            # The finder of setuptools completes a redirected package itself, even when it has its own __init__.py.
+            lost = set() if closed or moved else {".".join(filter(None, (name, module))) for module in lost_modules(
+                source, here / source.relative_to(top))}
+            if closed or moved or lost:
+                raise unredirected(source, python, lost)
+            found.append(str(here / Path(*source.parts[:len(source.parts) - len(parts)]).relative_to(top)))
     return list(dict.fromkeys(found))
 
 
@@ -500,13 +559,12 @@ def validation_key(root, worktree, base, tree, policy, task, profile, timeout, e
                                     environment, outside])
 
 
-def cleanup_locked(root, state):
+def cleanup_locked(root, state, delivered, tree):
     if state.get("phase") != "integrated" or state["root"] != root:
         raise ValueError("Not integrated")
     path = state["worktree"]
     if not os.path.exists(path):
         return
-    delivered, tree = process.git(root, "rev-parse", "HEAD", "HEAD^{tree}").split()
     checkout = observe(process.git, path, state["branch"], ignored=True)
     if tree != state["tree"] or checkout.ignored or not checkout.holds(checkout.head, tree):
         raise RuntimeError("Preserving worktree until committed and clean")

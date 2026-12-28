@@ -151,14 +151,95 @@ class LockTests(unittest.TestCase):
 
     def test_an_edit_hidden_from_git_enters_the_tree(self):
         """The checks run the file of the folder, so the reviewer must see this one."""
+        for mark in ("--assume-unchanged", "--skip-worktree"):
+            for text in ("hidden\n", None):
+                with self.subTest(mark, text=text), tempfile.TemporaryDirectory() as folder:
+                    repo = seed_repository(folder, "work/demo", {"a.py": "old\n", "b.py": "old\n"})
+                    base = process.git(repo, "rev-parse", "HEAD").strip()
+                    process.git(repo, "update-index", mark, "a.py")
+                    Path(repo, "a.py").write_text(text) if text else Path(repo, "a.py").unlink()
+                    with patch.dict(os.environ, ORCHESTRATOR_POLICY='{"commands": []}'):
+                        tree = workspace.snapshot(process.git, repo, base, "work/demo")
+                    self.assertEqual(process.git(repo, "show", tree + ":a.py") if text else process.git(
+                        repo, "ls-tree", "--name-only", tree), text or "b.py\n")
+                    self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
+
+    def test_what_a_developer_cannot_leave_behind_is_refused(self):
+        def moved(repo):
+            process.git(repo, "commit", "--allow-empty", "-qm", "mine")
+
+        def switched(repo):
+            process.git(repo, "switch", "-q", "-c", "work/other")
+
+        def weakened(repo):
+            Path(repo, "test_a.py").write_text("")
+
+        def conflicting(repo):
+            blob = process.git(repo, "hash-object", "-w", "a.py").strip()
+            lines = "0 %s\ta.py\n" % ("0" * 40) + "".join("100644 %s %d\ta.py\n" % (blob, stage) for stage in (1, 2, 3))
+            subprocess.run(["git", "-C", repo, "update-index", "--index-info"], input=lines.encode(), check=True)
+
+        def orphan(repo):
+            process.git(repo, "switch", "-q", "--orphan", "work/demo2")
+            process.git(repo, "branch", "-D", "work/demo")
+            process.git(repo, "symbolic-ref", "HEAD", "refs/heads/work/demo")
+        for change, reason in ((moved, "Developer moved HEAD"), (switched, "Unexpected branch"), (orphan, "with a commit"),
+                               (weakened, "Existing validation changed"), (conflicting, "Unmerged")):
+            with self.subTest(reason), tempfile.TemporaryDirectory() as folder, \
+                    patch.dict(os.environ, ORCHESTRATOR_POLICY='{"commands": []}'):
+                repo = seed_repository(folder, "work/demo", {"a.py": "old\n", "test_a.py": "assert False\n"})
+                base = process.git(repo, "rev-parse", "HEAD").strip()
+                self.assertTrue(workspace.snapshot(process.git, repo, base, "work/demo"))
+                change(repo)
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    workspace.snapshot(process.git, repo, base, "work/demo")
+
+    def test_an_integration_starts_from_the_approved_base_and_ends_on_the_approved_tree(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = seed_repository(folder, "work/demo", {"a.py": "old\n"})
             base = process.git(repo, "rev-parse", "HEAD").strip()
-            process.git(repo, "update-index", "--assume-unchanged", "a.py")
-            Path(repo, "a.py").write_text("hidden\n")
-            with patch.dict(os.environ, ORCHESTRATOR_POLICY='{"commands": []}'):
-                tree = workspace.snapshot(process.git, repo, base, "work/demo")
-            self.assertEqual(process.git(repo, "show", tree + ":a.py"), "hidden\n")
+            Path(repo, "a.py").write_text("new\n")
+            process.git(repo, "commit", "-qam", "new")
+            tree = process.git(repo, "rev-parse", "HEAD^{tree}").strip()
+            with self.assertRaisesRegex(RuntimeError, "unchanged HEAD"):
+                workspace.integrate_tree(repo, "work/demo", base, tree)
+            process.git(repo, "reset", "-q", "--hard", base)
+            git = process.git
+
+            def disturbed(path, *args, **kwargs):
+                result = git(path, *args, **kwargs)
+                if args[0] == "read-tree":
+                    Path(repo, "a.py").write_text("someone else\n")
+                return result
+            with patch.object(process, "git", side_effect=disturbed), self.assertRaisesRegex(RuntimeError, "differs from validated"):
+                workspace.integrate_tree(repo, "work/demo", base, tree)
+
+    def test_no_decision_is_taken_on_a_checkout_that_hides_its_edits(self):
+        """Every later decision reads the checkout here: the mark can come after the capture."""
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "work/demo", {"a.py": "old\n", "b.py": "old\n"})
+            for mark in ("assume-unchanged", "skip-worktree"):
+                self.assertEqual(workspace.observe(process.git, repo, "work/demo").changes, [])
+                process.git(repo, "update-index", "--" + mark, "a.py")
+                Path(repo, "a.py").write_text("hidden\n")
+                with self.subTest(mark), self.assertRaisesRegex(workspace.Unprovable, "a.py"):
+                    workspace.observe(process.git, repo, "work/demo")
+                process.git(repo, "update-index", "--no-" + mark, "a.py")
+                self.assertEqual(len(workspace.observe(process.git, repo, "work/demo").changes), 1)
+                process.git(repo, "checkout", "--", "a.py")
+
+    def test_a_file_monitor_does_not_answer_for_the_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = seed_repository(folder, "work/demo", {"a.py": "old\n"})
+            hook = Path(repo, ".git", "quiet")  # It always says that nothing changed.
+            hook.write_text("#!/bin/sh\nprintf 'token\\0'\n", newline="\n")
+            hook.chmod(0o755)
+            process.git(repo, "config", "core.fsmonitor", ".git/quiet")
+            process.git(repo, "config", "core.fsmonitorHookVersion", "2")
+            for command in (["update-index", "--fsmonitor"], ["status", "--porcelain"], ["status", "--porcelain"]):
+                subprocess.run(["git", "-C", repo, *command], check=True, capture_output=True)
+            Path(repo, "a.py").write_text("new\n")
+            self.assertEqual(len(workspace.observe(process.git, repo, "work/demo").changes), 1)
 
     def test_a_task_excludes_another_program_until_its_crash(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(store, "USAGE_DB", str(Path(folder, "db"))):

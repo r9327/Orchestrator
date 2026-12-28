@@ -12,8 +12,6 @@ MAX_ACCEPTANCE_COMMANDS = 5
 MAX_ACCEPTANCE_ARGV = 32
 DEFAULT_MAX_SESSION_CALLS = 4
 DEFAULT_MAX_SESSION_PEERS = 3
-MAX_SESSION_AGENT_CALLS = DEFAULT_MAX_SESSION_CALLS
-MAX_SESSION_PEERS = DEFAULT_MAX_SESSION_PEERS
 
 CODEX_RULES = 1024 * 1024  # Codex cuts the project rules after 32 KiB, or a personal limit: no rule may be cut.
 # Optional extensions stay installed, but a delegated call does not load them. The personal

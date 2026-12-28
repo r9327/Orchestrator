@@ -358,7 +358,7 @@ def run_direct(home, lot, mode, light=False):
     writer, reviewer = DIRECT[mode]
     repo, goal, files = paths(home, lot, mode)[0], LOTS[lot]["objectif"], list(LOTS[lot]["fichiers"])
     task, base = mode + "-" + uuid.uuid4().hex, git(repo, "rev-parse", "HEAD").strip()
-    policy = dict(paths=files, criteria=[goal], light_audit=light)
+    policy = dict(paths=files, criteria=[goal], light_audit=light, commands=[test_command()])
     prompt = goal + " Fichiers autorisés : " + ", ".join(files) + (
         ". Les tests seront lancés après l'appel." if reviewer else
         ". Vérifier avec : python -B -m unittest discover -s tests")
@@ -389,10 +389,8 @@ def run_direct(home, lot, mode, light=False):
             if not problem:
                 tree = git(repo, "write-tree").strip()
                 changed = workspace.changed_files(str(repo), base, tree)
-                state = dict(tree=tree, worktree=str(repo), base=base, checks=[], corrected=phase == "correction", audit_refused=refused)
-                proof = dict(tree=tree, criteria=goal, tests=[
-                    dict(argv=test_command(), exit_code=0, version=workspace.tool_version(sys.executable, str(repo)))])
-                proof.update(controller.change_evidence(str(repo), base, tree, changed, policy, reviewer))
+                state = dict(tree=tree, worktree=str(repo), base=base, validation=[dict(exit_code=0)], corrected=phase == "correction", audit_refused=refused)
+                proof = controller.audit_evidence(state, policy, goal, reviewer, changed, ())
                 if refused:
                     proof["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"])
                 text = ask(reviewer, controller.audit_prompt(proof), "research", controller.audit_phase(policy, state, goal))

@@ -80,9 +80,7 @@ def tool(name, description, properties, required):
 
 
 def session_limit_phrase():
-    if (settings.MAX_SESSION_AGENT_CALLS, settings.MAX_SESSION_PEERS) == (settings.DEFAULT_MAX_SESSION_CALLS, settings.DEFAULT_MAX_SESSION_PEERS):
-        return "четыре запуска агента и не более трёх разных помощников"
-    return "{} запусков агента и не более {} разных помощников".format(settings.MAX_SESSION_AGENT_CALLS, settings.MAX_SESSION_PEERS)
+    return "не более {} запусков агента и {} разных помощников".format(settings.MAX_SESSION_AGENT_CALLS, settings.MAX_SESSION_PEERS)
 
 
 def tools_for_host():
@@ -136,6 +134,7 @@ def result(msg_id, value):
 
 def text_result(text, is_error=False):
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
+
 
 USAGE_LABELS = {"input_tokens": "input", "output_tokens": "output", "cached_input_tokens": "cached input",
                 "cache_write_tokens": "cache write", "reasoning_tokens": "reasoning", "total_tokens": "total"}

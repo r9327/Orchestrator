@@ -17,7 +17,6 @@ import test_lot2
 import test_routing
 
 
-
 def only_own_tests(case):
     """The inherited cases already run in test_lot2."""
     for name in dir(case):

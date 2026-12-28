@@ -12,7 +12,6 @@ import test_routing
 from test_routing import window
 
 
-
 class Interrupted(unittest.TestCase):
     setUp = test_controller.ControllerTests.setUp
     go = test_controller.ControllerTests.go

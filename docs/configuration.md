@@ -118,7 +118,7 @@ Add an entry under `agents`. The bridge builds a subprocess argument list direct
 }
 ```
 
-Required fields are `command`, `label`, `args`, and `task_args`. Both modes are required. `model_args` is optional and is added only when a model is configured. Optional `parser` (`codex`, `claude`, `agy`, `opencode`, or `plain`) reuses structured output and token-usage parsing from a built-in CLI. Supported placeholders are `{task}`, `{model}`, `{agent}`, and `{mode}`. Each array item becomes one command-line argument, so spaces in a task stay within its argument. To disable a built-in agent without removing its settings, set `"enabled": false`.
+Required fields are `command`, `label`, `args`, and `task_args`. Both modes are required. `model_args` is optional and is added only when a model is configured, and so is `effort_args` for the effort of a phase, with the placeholder `{effort}`. Optional `parser` (`codex`, `claude`, `agy`, `opencode`, or `plain`) reuses structured output and token-usage parsing from a built-in CLI. Supported placeholders are `{task}`, `{model}`, `{agent}`, and `{mode}`. Each array item becomes one command-line argument, so spaces in a task stay within its argument. To disable a built-in agent without removing its settings, set `"enabled": false`.
 
 For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `AGY_BIN`, `CLAUDE_BIN`, and `OPENCODE_BIN`.
 
@@ -293,10 +293,19 @@ the same folders in the worktree. When the root holds a pyproject.toml or a setu
 root if there is no `src` folder, then your own `PYTHONPATH`.
 
 Some installs cannot be moved this way: a package installed under another name than its folder,
-a package that the work removed or renamed, or a command with `-E` or `-I`. The task then stops when
+a command with `-E` or `-I`, or another tool whose import hook names the main checkout. A module that
+the work removed or renamed is refused too when Python would still find it there: a folder without
+`__init__.py` is completed by the one of the main checkout. The task then stops when
 the checks start, and keeps the work. Install the project without `--editable` for that Python, then
-resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, and other tools
-with their own import hook are not recognized: name the right folder in the command itself.
+resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, are not
+recognized: name the right folder in the command itself.
+
+### Edits hidden from Git
+
+`git update-index --assume-unchanged` and `--skip-worktree` tell Git to ignore the edits of a file, so the
+tests could read something else than what is reviewed. In the worktree, the content of the file enters the
+captured tree. After that, or in your own checkout, each step refuses such a mark and names the file.
+A sparse checkout uses the same mark, so it is refused as well. A file monitor is never asked.
 
 ### Inputs outside Git
 
@@ -309,6 +318,9 @@ files or 64 MiB the content is not fingerprinted. The dependencies of a tool oth
 than Python are not known either. In both cases the checks run again before reuse,
 for the controller and for the MCP bridge. Name every other external input by an absolute path:
 nothing else on the machine is inspected.
+
+Files that Git ignores can help a test and are never delivered: the reviewer gets their names, except caches.
+One that another program changes while a test runs is not noticed, since the normal caches of the tests change too.
 
 ### Required capabilities
 
@@ -340,7 +352,7 @@ one before editing what it governs. If nothing or too much is found, every rule
 is sent, as before. This lookup costs no call and never changes what may be
 written. The dry run shows it as `located`.
 
- The optional batches list contains ordered
+The optional batches list contains ordered
 instructions for one objective. The default is one batch. A paired green batch
 needs two calls (development with a short plan, review), or three with a separate plan:
 see [Planning](#planning-and-acceptance-criteria). Configure max_session_calls
@@ -392,7 +404,7 @@ resumes polling an unchanged push. A required failing job ends delivery with
 
 ## Mandatory technical audit
 
-The controller replaces the old ACCEPT reply with a structured read-only review
+The controller asks for a structured read-only review
 of the validated tree, original goal and local evidence. It requires separate
 findings on objective, compliance, regressions, dead code, duplication,
 complexity and performance. The reviewer receives the diff when it is under 12,000

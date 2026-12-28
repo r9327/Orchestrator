@@ -122,6 +122,7 @@ def _agent_budget(task_id, agents, *, reserve):
             database.execute("INSERT OR REPLACE INTO task_agent_budgets(task_id, calls_reserved, agents_json) VALUES (?, ?, ?)",
                              (owner(task_id), calls + len(agents), json.dumps(combined, sort_keys=True)))
 
+
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens")
 USAGE_COLUMNS = {
     **dict.fromkeys(("task_id", "agent", "model", "mode", "created_at"), "TEXT NOT NULL"),

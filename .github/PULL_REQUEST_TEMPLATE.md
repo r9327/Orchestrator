@@ -5,7 +5,7 @@
 
 ## Why
 
-<!-- The reason, not the mechanism. If a rule in the house style is being
+<!-- The reason, not the mechanism. If a rule of AGENTS.md is being
      broken here, say which one and why it had to be broken. A deliberate
      exception is fine, an unnoticed one is not. -->
 
@@ -16,7 +16,6 @@
 
 ## Checklist
 
-- [ ] `scripts/housecheck.py --strict .` passes.
 - [ ] Tests pass, and new behaviour comes with a test.
 - [ ] `README.md` describes its current behavior.
 - [ ] `CHANGELOG.md` has an entry, if the change is visible to a user.

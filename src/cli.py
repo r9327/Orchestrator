@@ -64,6 +64,32 @@ def summary(task):
     return report
 
 
+def confirm_quota(target):
+    from . import routing
+    if os.environ.get("ORCHESTRATOR_CHILD"):
+        raise RuntimeError("Only the operator can confirm a quota")
+    print(json.dumps(dict(confirmed=target, still_unverified=routing.confirm(target))))
+
+
+def read_policy(opts):
+    """Return the policy exactly as it was approved, or an empty text."""
+    if not opts.policy:
+        return os.environ.get("ORCHESTRATOR_POLICY", "")
+    data = Path(opts.policy).read_bytes()
+    if opts.policy_hash and hashlib.sha256(data).hexdigest() != opts.policy_hash.lower():
+        raise RuntimeError("Approved policy changed. Reinstall after review.")
+    return data.decode("utf-8-sig")
+
+
+def installed(agent):
+    from . import settings
+    try:
+        binary = settings.agent_binary(agent)
+    except RuntimeError:
+        return False
+    return os.name != "nt" or binary.lower().endswith(".exe")
+
+
 def main(args=None):
     start = time.monotonic()
     parser = argparse.ArgumentParser(description="Run an approved local development task")
@@ -78,24 +104,13 @@ def main(args=None):
     try:
         store.required_task_id({"task_id": task})
         if opts.confirm_quota:
-            if os.environ.get("ORCHESTRATOR_CHILD"):
-                raise controller.Blocked("Only the operator can confirm a quota")
-            try:
-                remaining = routing.confirm(opts.confirm_quota)
-            except ValueError as exc:
-                raise controller.Blocked(str(exc)) from exc
-            print(json.dumps(dict(confirmed=opts.confirm_quota, still_unverified=remaining)))
+            confirm_quota(opts.confirm_quota)
             return 0
         if opts.status:
             info = summary(task)
             print(json.dumps(dict(task=task, status=info or "NOT_RUN")))
             return 0 if info else 3
-        raw = os.environ.get("ORCHESTRATOR_POLICY", "")
-        if opts.policy:
-            data = Path(opts.policy).read_bytes()
-            if opts.policy_hash and hashlib.sha256(data).hexdigest() != opts.policy_hash.lower():
-                raise controller.Blocked("Approved policy changed. Reinstall after review.")
-            raw = data.decode("utf-8-sig")
+        raw = read_policy(opts)
         if not raw:
             parser.error("Provide --policy or ORCHESTRATOR_POLICY")
         policy = json.loads(raw)
@@ -105,7 +120,6 @@ def main(args=None):
         policy["report_progress"] = True
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy, sort_keys=True)
         os.environ["ORCHESTRATOR_REPO"] = root
-        os.environ["GIT_OPTIONAL_LOCKS"] = "0"
         branch, _ = workspace.approved_policy(root, settings.validate_acceptance(policy["commands"]))
         if branch != (opts.branch or policy["branch"]) or not os.path.samefile(root, workspace.top_folder(root)):
             raise controller.Blocked("Checkout or authorized branch mismatch")
@@ -122,19 +136,11 @@ def main(args=None):
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
         if lacking:  # One provider develops and the other reviews: both are needed.
             raise controller.Blocked(controller.capability_reason(lacking))
-
-        def available(name):
-            try:
-                binary = settings.agent_binary(name)
-                return os.name != "nt" or binary.lower().endswith(".exe")
-            except RuntimeError:
-                return False
         located = validation.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
-        installed = {a: available(a) for a in routing.AGENTS}
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
-                              cli=installed, ecc=ecc,
+                              cli={agent: installed(agent) for agent in routing.AGENTS}, ecc=ecc,
                               authentication="NOT_RUN", budget=settings.MAX_SESSION_AGENT_CALLS,
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, paths=policy["paths"], located=located,

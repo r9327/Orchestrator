@@ -8,7 +8,6 @@ from src import cli_events, controller as c, engine, process, settings, store, v
 import test_audit_cost
 
 
-
 class Review(test_audit_cost.Audit):
     def test_the_review_holds_only_what_it_needs(self):
         self.go()
@@ -137,15 +136,15 @@ class Git(test_audit_cost.Audit):
     def commands(self):
         with patch.object(process, "run_local", wraps=process.run_local) as run:
             self.go()
-        return [call.args[0][3:] for call in run.call_args_list if call.args[0][0] == "git"]
+        return [call.args[0][call.args[0].index("-C") + 2:] for call in run.call_args_list if call.args[0][0] == "git"]
 
     def test_an_unchanged_object_is_read_once(self):
         self.sync(criteria=["write answer"])
         commands = self.commands()
         # The objects are the same in the worktree and in the checkout that receives the change.
         self.assertEqual(sum(args[:3] == ["diff", "--raw", "--no-abbrev"] for args in commands), 1)
-        # One of them reveals the edits that a file marked as unchanged would hide from the reviewer.
-        self.assertLessEqual(len(commands), 31)
+        # Three of them read the marks that would hide an edit from the reviewer, once for each new index.
+        self.assertLessEqual(len(commands), 32)
 
     def test_a_checkout_holds_a_tree_only_when_index_and_folder_are_exactly_this_tree(self):
         git = process.git

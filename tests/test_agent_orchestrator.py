@@ -422,7 +422,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_agent_tool_descriptions_include_cost_aware_default(self):
         tools = {item["name"]: item for item in bridge.tools_for_host()}
-        self.assertIn("четыре запуска агента", tools["consult_agents"]["description"])
+        self.assertIn("не более 4 запусков агента и 3 разных помощников", tools["consult_agents"]["description"])
         self.assertIn("только если независимые мнения могут изменить", tools["consult_agents"]["description"])
         self.assertIn("повторяй вызов лишь после сбоя", tools["delegate_agent"]["description"])
         self.assertIn("task_id", tools["consult_agents"]["inputSchema"]["required"])

@@ -12,7 +12,6 @@ from test_routing import NO_CREDITS
 from src import controller as c, engine, process, settings, store, validation, workspace
 
 
-
 def record_launch(agent, args, kwargs):
     if kwargs.get("reserve"):
         store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
@@ -69,6 +68,22 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(result["delivery"], "COMMITTED")
         self.assertEqual(self.go()["sha"], result["sha"])
         self.assertEqual(self.calls, ["research", "implement", "implement", "research"])
+
+    def test_an_edit_hidden_after_the_checks_is_never_delivered(self):
+        """Until the commit, each step reads the checkout again: a mark cannot hide what the reviewer did not see."""
+        execute = engine.execute.side_effect
+        for mark in ("--assume-unchanged", "--skip-worktree"):
+            def hidden(agent, prompt, mode, cwd, *args, **kwargs):
+                result = execute(agent, prompt, mode, cwd, *args, **kwargs)
+                if mode == "research" and not prompt.startswith("Plan"):
+                    process.git(cwd, "update-index", mark, "answer")
+                    Path(cwd, "answer").write_text("hidden")
+                return result
+            self.answers = ["yes"]
+            with self.subTest(mark), patch.object(engine, "execute", side_effect=hidden), \
+                    self.assertRaisesRegex(workspace.Unprovable, "answer"):
+                c.run(self.repo, "ticket" + mark, "write answer")
+            self.assertFalse(Path(self.repo, "answer").exists())
 
     def test_quota(self):
         """A partial change has one author: only that provider can finish it, or nobody could review it."""

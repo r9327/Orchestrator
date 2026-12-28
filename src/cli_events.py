@@ -61,30 +61,29 @@ def agent_parser(agent):
     return settings.AGENTS.get(agent, {}).get("parser", agent)
 
 
+def _answer(parser, event):
+    """The part of the answer and the counters that this event brings, each as the CLI wrote it."""
+    kind = event.get("type")
+    if parser in ("claude", "agy"):
+        return event.get("result" if parser == "claude" else "response"), event.get("usage")
+    if parser == "codex":
+        item = event.get("item")
+        said = kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message"
+        return item.get("text") if said else None, event.get("usage") if kind == "turn.completed" else None
+    if parser == "opencode":
+        part = event.get("part")
+        part = part if isinstance(part, dict) else {}
+        return part.get("text") if kind == "text" else None, (
+            part.get("tokens") or event.get("tokens")) if kind == "step_finish" else None
+    return None, None
+
+
 def extract_usage(agent, output, events):
     """Возвращает человекочитаемый ответ и только те счётчики, что сообщил CLI."""
-    parser = agent_parser(agent)
-    usage = None
-    texts = []
+    parser, usage, texts = agent_parser(agent), None, []
     for event in events:
-        kind = event.get("type")
-        text, found = None, None
-        if parser in ("claude", "agy"):
-            text = event.get("result" if parser == "claude" else "response")
-            found = normalized_usage(event.get("usage"))
-        elif parser == "codex":
-            item = event.get("item")
-            if kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
-                text = item.get("text")
-            if kind == "turn.completed":
-                found = normalized_usage(event.get("usage"))
-        elif parser == "opencode":
-            part = event.get("part")
-            part = part if isinstance(part, dict) else {}
-            if kind == "text":
-                text = part.get("text")
-            if kind == "step_finish":
-                found = normalized_usage(part.get("tokens") or event.get("tokens"))
+        text, found = _answer(parser, event)
+        found = normalized_usage(found)
         if isinstance(text, str):
             texts.append(text)
         if found:
