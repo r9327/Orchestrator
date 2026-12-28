@@ -314,14 +314,14 @@ def snapshot(run_git, worktree, base, branch):
         paths.append(path)
     check_paths(paths, settings.trusted_policy())
     tree = run_git(worktree, "write-tree").strip()
-    check_kinds(worktree, tree, changed_entries(worktree, base, tree))
+    check_kinds(worktree, changed_entries(worktree, base, tree))
     return tree
 
 
-def leaves(worktree, name, written=()):
+def leaves(worktree, name, written=lambda place: False):
     """Whether following this link goes out of the worktree at any step, even to come back: the delivery is elsewhere.
 
-    written names the links of Git. Without core.symlinks, as usual on Windows, each one is a file that holds its target.
+    written tells the files that are links for Git. Without core.symlinks, as usual on Windows, each one holds its target.
     """
     top = place = Path(worktree)
     steps, links = list(reversed(Path(name).parts)), 0
@@ -336,7 +336,7 @@ def leaves(worktree, name, written=()):
         try:
             target = Path(os.readlink(place))
         except (OSError, ValueError):
-            if place.relative_to(top).as_posix() not in written or not place.is_file():
+            if not place.is_file() or not written(place):
                 continue  # Not a link, or nothing there.
             target = Path(place.read_text(encoding="utf-8", errors="replace"))
         links += 1
@@ -347,16 +347,20 @@ def leaves(worktree, name, written=()):
     return False
 
 
-def check_kinds(worktree, tree, entries):
+def check_kinds(worktree, entries):
     """Refuse what the checks can read here, but that the tree does not deliver."""
     kinds = {name: after[0] for name, (_, after) in entries.items() if after}
     nested = [name for name, mode in kinds.items() if mode == "160000"]
     if nested:
         raise RuntimeError("The work holds another Git repository, whose files would not be delivered: " + ", ".join(nested))
-    links = [name for name, mode in kinds.items() if mode == "120000"]
-    written = {line.partition("\t")[2] for line in process.git(worktree, "ls-tree", "-r", "-z", tree).split("\0")
-               if line.startswith("120000 ")} if links else ()
-    away = [name for name in links if leaves(worktree, name, written)]
+
+    @functools.cache
+    def written(place):
+        # Windows opens a file under another case or a short name. Git knows only one, that the disk may write otherwise.
+        name = Path(os.path.realpath(place)).relative_to(os.path.realpath(worktree)).as_posix()
+        exact = ":(literal,icase)" if os.name == "nt" else ":(literal)"
+        return "120000 " in process.git(worktree, "ls-files", "-s", "--", exact + name)
+    away = [name for name, mode in kinds.items() if mode == "120000" and leaves(worktree, name, written)]
     if away:
         raise RuntimeError("A link leads outside the work: " + ", ".join(away))
 

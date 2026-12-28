@@ -12,6 +12,8 @@ Référence technique : [#16, candidat 729aa6b](https://github.com/r9327/Orchest
 
 Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-dessous constituent le point de départ. Le candidat de reprise est `a0d59d1` ; reprendre le HEAD réel s'il a avancé. Les lots suivants organisent les portes P0 à P3, sans changer leurs garanties ni ajouter de fonctionnalité V1.1.
 
+**Règle de clôture (décision du 28/12/2026) :** un lot n'est DONE que si l'audit indépendant de Codex donne PASS sur ce lot. Des tests verts ne suffisent pas. Un FAIL est corrigé, puis contre-audité.
+
 | Lot | Besoin et périmètre | Condition de clôture | État initial |
 |---|---|---|---|
 | L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | DONE sur `d8345bc` : Codex PASS, CI Ubuntu et Windows verte. Voir [les preuves](#lot-l01--fiabilité) |

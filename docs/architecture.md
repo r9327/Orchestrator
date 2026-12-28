@@ -12,7 +12,7 @@ MCP bridge also supports configured providers.
 | process | Bounded stdout/stderr, cancellation and process cleanup, used for providers, Git and tests. On Windows, windows_job ties each command to a job object that dies with the engine |
 | store | Atomic budget, task state, call journal and resume in one private SQLite database |
 | cli_events | One decode of the native events: answer, usage, session, limits |
-| workspace | One writer per Git repository, worktree/base/scope checks, saved proof, exact-tree integration. `observe` is the only reading of a checkout on which a decision rests |
+| workspace | One writer per Git repository, worktree/base/scope checks, saved proof, exact-tree integration. `observe` is the only reading of the changes and marks of a checkout on which a decision rests. The resume of an interrupted delivery also compares HEAD alone |
 | engine | One provider call, then one development with its local checks: open the lot, call the developer, judge the call, run the checks |
 | pipeline | Optional: write the next independent lot during the review of the current one |
 | validation.context / freeze / run | Applicable rules, local location of a request, policy checks and deterministic project commands |

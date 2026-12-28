@@ -562,7 +562,8 @@ def preflight(request, lot):
     store.progress(request.task_id, graph_key=graph_key)
     if not validation.passed(lot.results):
         raise RuntimeError("Preflight failed: " + json.dumps(lot.results))
-    if lot.snapshot(request) != lot.start_tree:
+    ran = any(not result.get("reused") for result in lot.results)
+    if ran and lot.snapshot(request) != lot.start_tree:
         raise RuntimeError("Preflight changed the checkout")
 
 

@@ -20,6 +20,11 @@ def names(suite):
             yield item.id()
 
 
+def module(name):
+    """tests/test_store.py, test_store.py, tests.test_store and test_store all name the same module."""
+    return Path(name).stem if name.endswith(".py") else name.removeprefix("tests.")
+
+
 def run(group):
     result = subprocess.run([sys.executable, "-m", "unittest", "-v", *group], cwd=ROOT, capture_output=True, text=True,
                             encoding="utf-8", errors="replace", env=dict(os.environ, PYTHONPATH=os.pathsep.join((str(ROOT), str(ROOT / "tests")))))
@@ -32,7 +37,13 @@ def main(modules):
     sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
     os.chdir(ROOT)
     loader = unittest.TestLoader()
-    found = list(names(loader.loadTestsFromNames([Path(name).stem for name in modules]) if modules else loader.discover("tests")))
+    chosen = {name: list(names(loader.loadTestsFromName(module(name)))) for name in modules} if modules else {
+        "tests": list(names(loader.discover("tests")))}
+    empty = [name for name, tests in chosen.items() if not tests]
+    if empty:
+        print("No test in: " + ", ".join(empty))
+        return 1
+    found = list(dict.fromkeys(name for tests in chosen.values() for name in tests))
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
         results = list(pool.map(run, (found[i:i + GROUP] for i in range(0, len(found), GROUP))))
     for code, _, output in results:
@@ -43,7 +54,7 @@ def main(modules):
     ran, failed = sum(count for _, count, _ in results), sum(bool(code) for code, *_ in results)
     print("{} tests found, {} run, {} skipped, {} failed groups, {:.0f} s".format(
         len(found), ran, len(skipped), failed, time.monotonic() - started))
-    return int(bool(failed) or ran != len(found) or not found)
+    return int(bool(failed) or ran != len(found))
 
 
 if __name__ == "__main__":

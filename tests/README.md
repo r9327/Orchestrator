@@ -10,6 +10,7 @@ The tests use temporary Git repositories, a real SQLite database and simulated p
 | test_faults | A crash after each write of the state, a bad reviewer, a cut prompt |
 | test_pipeline | A lot written during the review of the previous one |
 | test_guarantees | Each refusal that protects an approval, and each wrong setting |
+| test_parallel_tests | The parallel run succeeds only when each requested test ran and passed |
 | test_publication | The pull request, the only push and the wait for CI |
 | test_boundaries, test_stops | Untrusted values, damaged state, named stops |
 | test_quota_*, test_routing, test_signals17 | Subscription windows and roles |

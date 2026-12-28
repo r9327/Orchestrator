@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -107,6 +108,16 @@ class Approval(Workflow):
         Path(self.repo, "extra").unlink()
         store.progress("ticket", moved=True)
         self.refused("Another controller", lambda: c.advance(self.repo, "ticket", "work/demo", state, 1))
+
+
+class Preflight(Workflow):
+    def test_a_check_before_the_work_cannot_change_it(self):
+        """Its edit would be read as the work of the developer."""
+        self.policy["checks"] = [dict(name="env", stage="before", argv=[sys.executable, "-c", "open('answer', 'w').write('yes')"])]
+        with patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)), \
+                self.assertRaisesRegex(RuntimeError, "Preflight changed the checkout"):
+            self.go()
+        self.assertNotIn("implement", self.calls)
 
 
 class Settings(unittest.TestCase):

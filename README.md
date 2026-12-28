@@ -150,12 +150,15 @@ The active host calls the bridge over MCP (Model Context Protocol) using standar
 
 ## Development
 
-The bridge uses only the Python standard library. Run its checks with:
+The bridge uses only the Python standard library. Run the checks of the Windows CI, the only certified platform, with:
 
-```bash
-python3 -m unittest discover -s tests -v
-python3 -m compileall -q src
+```powershell
+python scripts/parallel_tests.py
+python -m compileall -q src scripts
+.\scripts\test-launcher.ps1
 ```
+
+`python -m unittest discover -s tests -v` runs the same tests one after the other.
 
 ## License
 

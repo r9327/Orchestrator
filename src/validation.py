@@ -206,7 +206,7 @@ def related(root, files, graph=False):
     return sorted(found - names - {"", None})[:MAX_RELATED]
 
 
-def sources(root, names, rules=(), limit=MAX_SOURCES):
+def sources(root, names, rules=()):
     """Text of small files, the smallest first, so that a reviewer need not open them one by one.
 
     Only the approved rules and the regular files of the validated tree are sent: never an untracked file,
@@ -220,9 +220,9 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
         path = (root / name).resolve()
         if path.is_relative_to(root) and path.is_file() and (name in rules or path == root / name):
             sized.append((path.stat().st_size, name, path))
-    found = {}
+    found, left = {}, MAX_SOURCES
     for size, name, path in sorted(sized):
-        if size > limit:
+        if size > left:
             break
         try:
             if name not in rules:
@@ -230,7 +230,7 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
             found[name] = path.read_bytes().decode("utf-8")
         except (RuntimeError, ValueError):
             continue
-        limit -= size
+        left -= size
     return found
 
 

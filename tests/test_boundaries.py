@@ -132,6 +132,22 @@ class CallOutcome(unittest.TestCase):
         code, *_ = self.call("import time; print(%r, flush=True); time.sleep(3)" % passed, cancel=event)
         self.assertEqual(code, 130)
 
+    def test_only_a_call_that_started_keeps_its_slot_after_a_cancellation(self):
+        """The provider may have worked and used its quota: the slot stays spent."""
+        started, event = Path(self.folder, "started"), threading.Event()
+
+        def cancel_once_started():
+            while not started.exists():
+                time.sleep(0.02)
+            process.cancel_request("r")
+        self.enterContext(patch.dict(process.MCP_REQUESTS, r=event))
+        threading.Thread(target=cancel_once_started, daemon=True).start()
+        script = "import pathlib, time; pathlib.Path(%r).touch(); time.sleep(60)" % str(started)
+        for used in (1, 1):  # The event is already set for the second one, which never starts.
+            self.assertEqual(self.call(script, cancel=event, reserve=True, request_id="r")[0], 130)
+            with store.open_db() as db:
+                self.assertEqual(db.execute("SELECT calls_reserved FROM task_agent_budgets").fetchall(), [(used,)])
+
     def test_unreadable_output_is_recorded_as_a_failed_call(self):
         with patch.object(cli_events.EventStream, "feed", side_effect=TypeError("bad")):
             code, text, *_ = self.call("print('{}')")
@@ -479,6 +495,30 @@ class Isolation(unittest.TestCase):
                         self.captured()
                 else:
                     self.assertTrue(self.captured())
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows finds a file under another case")
+    def test_a_link_is_known_under_every_name_that_windows_accepts(self):
+        write_link(self.repo, "Upper", "../repo")
+        process.git(self.repo, "add", "-A")
+        process.git(self.repo, "commit", "-qm", "link")
+        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
+        for target, place in (("../UPPER/src/a.py", "Upper"), ("../Upper./src/a.py", "Upper"), ("../Upper/src/a.py", "upper")):
+            with self.subTest(target=target, place=place):
+                os.rename(Path(self.repo, "Upper"), Path(self.repo, place))  # Git keeps the name that it knows.
+                write_link(self.repo, "src/far", target)
+                with self.assertRaisesRegex(RuntimeError, "outside.*src/far"):
+                    self.captured()
+
+    def test_a_good_link_is_accepted_in_a_very_large_repository(self):
+        """The list of all its files is longer than what one Git command may answer."""
+        write_link(self.repo, "src/near", "a.py")
+        blob = process.git(self.repo, "rev-parse", "HEAD:src/a.py").strip()
+        many = "".join("100644 {}\tlong/{}/{}\n".format(blob, "x" * 100, number) for number in range(16000))
+        subprocess.run(["git", "-C", self.repo, "update-index", "--index-info"], input=many.encode(), check=True)
+        tree = process.git(self.repo, "write-tree").strip()
+        workspace.check_kinds(self.repo, {"src/near": (None, ("120000", blob))})
+        with self.assertRaisesRegex(RuntimeError, "exceed|limit|large|output"):
+            process.git(self.repo, "ls-tree", "-r", "-z", tree)
 
     @unittest.skipIf(os.name == "nt", "Windows needs a privilege to create a link")
     def test_a_link_is_followed_as_the_system_does(self):
