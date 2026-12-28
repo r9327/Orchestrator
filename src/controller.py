@@ -260,11 +260,10 @@ def check_statuses(state):
     return [[check["name"], check["status"]] for check in state.get("checks", [])]
 
 
-def change_evidence(cwd, base, tree, files, policy, reviewer, graph=False):
+def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=False):
     """Give the change and the small files around it, instead of one provider step for each reading."""
     loaded = validation.preloaded(cwd, reviewer)
-    rules = [name for name, _ in validation.rules_for(cwd, policy, files, validation.private_files(cwd)).values()
-             if name not in loaded]
+    rules = [name for name, _ in validation.rules_for(cwd, policy, files, ignored).values() if name not in loaded]
     related = validation.related(cwd, files, graph=graph)
     texts = validation.sources(cwd, related, rules)
     whole = sum(os.path.getsize(path) for path in (os.path.join(cwd, name) for name in files)
@@ -320,11 +319,12 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             raise Blocked("Missing validation evidence")
         raw_policy = os.environ["ORCHESTRATOR_POLICY"]
         policy = json.loads(raw_policy)
-        if workspace.clean_head(process.git, root, policy["branch"]) != state["base"]:
+        if workspace.observe(process.git, root, policy["branch"]).clean() != state["base"]:
             raise Blocked("Source branch changed since validation")
-        if workspace.snapshot(process.git, cwd, state["base"], state["branch"]) != tree:
+        checkout = workspace.observe(process.git, cwd, state["branch"], ignored=True)
+        if checkout.head != state["base"] or not checkout.holds(tree):
             raise Blocked("Changed checkout")
-        workspace.require_proof(state, raw_policy, checked=True)
+        workspace.require_proof(state, raw_policy, checked=True, ignored=checkout.ignored)
         if validation.audit_passed(state):
             return ""
         reviewer = roles["reviewer"]
@@ -344,7 +344,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
                 ("checks_before_work", [check for check in state.get("checks", []) if check["name"] in early])):
             if found:
                 evidence[name] = found
-        evidence.update(change_evidence(cwd, state["base"], tree, files, policy, reviewer, graph=any(
+        evidence.update(change_evidence(cwd, state["base"], tree, files, policy, reviewer, checkout.ignored, graph=any(
             check["name"] == "Graphify" and check["status"] == "PASS" for check in state.get("checks", []))))
         receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
         if checklist:
@@ -361,7 +361,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         with meanwhile(state):
             result = research(reviewer, audit_prompt(evidence), cwd, task, roles["phases"]["research"])
             # Saved before the other work ends: an interruption of that work must not lose a paid verdict.
-            if workspace.snapshot(process.git, cwd, state["base"], state["branch"]) != tree:
+            after = workspace.observe(process.git, cwd, state["branch"])
+            if after.head != state["base"] or not after.holds(tree):
                 raise Blocked("Audit modified checkout")
             try:
                 status, issues, observations = read_audit(result, tree, *audit_references(state))
@@ -472,8 +473,9 @@ def deliver(root, task, policy, checked):
 
     with workspace.developer_lock(root):
         branch = policy["branch"]
-        head, tree = workspace.staged_tree(process.git, root, branch)
-        if tree != state["tree"]:
+        checkout = workspace.observe(process.git, root, branch)
+        head = checkout.head
+        if not checkout.holds(state["tree"]):
             raise Blocked("Checkout changed before delivery")
         if not policy.get("commit"):
             return store.progress(task, delivery="STAGED")

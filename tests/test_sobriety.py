@@ -142,34 +142,39 @@ class Git(test_audit_cost.Audit):
     def test_an_unchanged_object_is_read_once(self):
         self.sync(criteria=["write answer"])
         commands = self.commands()
-        # Once in the worktree, once in the checkout that receives the change.
-        self.assertEqual(sum(args[:3] == ["diff", "--no-renames", "--name-only"] for args in commands), 2)
-        # Two of them ask which files Git ignores: a rule can become private between the developer and the reviewer.
-        self.assertLessEqual(len(commands), 46)
+        # The objects are the same in the worktree and in the checkout that receives the change.
+        self.assertEqual(sum(args[:3] == ["diff", "--raw", "--no-abbrev"] for args in commands), 1)
+        self.assertLessEqual(len(commands), 30)
 
-    def test_a_tree_changed_during_one_observation_is_not_kept(self):
-        def stage(text):
-            Path(self.repo, "answer").write_text(text)
-            real(self.repo, "add", "answer")
-        real = process.git
-        stage("first")
-        first = real(self.repo, "write-tree").strip()
-        def raced(root, *args, **options):
-            if args[0] == "write-tree":
-                stage("second")
-            return real(root, *args, **options)
-        with patch.object(process, "git", raced):
-            workspace.staged_tree(raced, self.repo, "work/demo")
-        stage("first")
-        self.assertEqual(workspace.staged_tree(process.git, self.repo, "work/demo")[1], first)
-
-    def test_every_observation_still_reads_the_checkout(self):
-        self.go()
-        state = store.progress("ticket")
-        Path(self.repo, "answer").write_text("changed")
-        self.assertIsNone(workspace.staged_tree(process.git, self.repo, "work/demo")[1])
-        process.git(self.repo, "add", "answer")
-        self.assertNotEqual(workspace.staged_tree(process.git, self.repo, "work/demo")[1], state["tree"])
+    def test_a_checkout_holds_a_tree_only_when_index_and_folder_are_exactly_this_tree(self):
+        git = process.git
+        for name in ("changed", "removed", "script"):
+            Path(self.repo, name).write_text("old\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "files")
+        Path(self.repo, "changed").write_text("new\n")
+        Path(self.repo, "added").write_text("new\n")
+        git(self.repo, "rm", "-q", "removed")
+        git(self.repo, "add", "-A")
+        git(self.repo, "update-index", "--chmod=+x", "script")
+        tree, seen = git(self.repo, "write-tree").strip(), lambda: workspace.observe(git, self.repo, "work/demo")
+        git(self.repo, "checkout-index", "-f", "script")
+        self.assertTrue(seen().holds(tree))
+        self.assertFalse(seen().holds(seen().head))
+        for undo, *change in (
+                (["update-index", "--chmod=+x", "script"], "update-index", "--chmod=-x", "script"),  # Same bytes.
+                (["add", "added"], "rm", "-q", "--cached", "added"),
+                (["rm", "-q", "--cached", "removed"], "reset", "-q", "--", "removed")):
+            git(self.repo, *change)
+            self.assertFalse(seen().holds(tree), change)
+            git(self.repo, *undo)
+            self.assertTrue(seen().holds(tree), undo)
+        for name in ("changed", "other"):  # Not staged, then unknown to Git.
+            Path(self.repo, name).write_text("later")
+            self.assertFalse(seen().holds(tree))
+            Path(self.repo, name).write_text("new\n") if name == "changed" else Path(self.repo, name).unlink()
+        git(self.repo, "commit", "-qm", "delivered")
+        self.assertTrue(seen().holds(tree))
 
 
 if __name__ == "__main__":

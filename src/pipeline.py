@@ -82,7 +82,7 @@ def adopt(root, task, index):
             return
         raw = os.environ["ORCHESTRATOR_POLICY"]
         source = json.loads(raw)["branch"]
-        head, folder = workspace.clean_head(process.git, root, source), lot["worktree"]
+        head, folder = workspace.observe(process.git, root, source).clean(), lot["worktree"]
         if head != state["history"][-1]["sha"] or process.git(root, "rev-parse", head + "^").strip() != lot["base"]:
             raise RuntimeError("HEAD is not the approved commit that follows the base of the next lot. Worktree preserved: " + folder)
         changed = "The next lot changed after its development. Worktree preserved: " + folder
@@ -90,13 +90,11 @@ def adopt(root, task, index):
         if lot["phase"] == "checking" and not (files and all(workspace.in_scope(path, lot["scope"]) for path in files)):
             store.progress(name, phase="failed")
             return
-        merged = process.git(folder, "rev-parse", "HEAD").strip() != lot["base"]
-        if lot["phase"] != "merging":
-            kept = workspace.snapshot(process.git, folder, lot["base"], lot["branch"]) == lot["tree"]
-        else:
-            kept = merged or not workspace.unknown_changes(folder, lot["branch"], lot["tree"], head, workspace.changed_files(
-                folder, lot["base"], head))
-        if not kept:
+        checkout = workspace.observe(process.git, folder, lot["branch"])
+        merged = lot["phase"] == "merging" and checkout.head == head
+        if not merged and (checkout.head != lot["base"] or not checkout.holds(lot["tree"]) and (
+                lot["phase"] != "merging" or workspace.unknown_changes(
+                    checkout, lot["tree"], head, workspace.changed_files(root, lot["base"], head)))):
             raise RuntimeError(changed)
         lot = store.progress(name, phase="merging")
         if not merged:

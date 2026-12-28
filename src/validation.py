@@ -1,6 +1,5 @@
 """Deterministic local checks. Only trusted host configuration supplies argv."""
 from fnmatch import fnmatchcase
-import functools
 import json
 import os
 import posixpath
@@ -47,24 +46,18 @@ def imports(root, path):
     return found
 
 
-def private_files(root):
-    """Tell whether Git ignores a file: it then belongs to this computer, and no agent receives it.
+@metrics.span("rules")
+def rules_for(root, data, paths, ignored=()):
+    """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them.
 
-    Git is asked at the first question only. Keep the answer for one message: the user can change it at any time.
+    A file that Git ignores belongs to this computer: no agent receives it, or what only it imports.
     """
-    names = functools.cache(lambda: tuple(name.casefold() for name in process.git(
-        str(root), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").split("\0") if name))
+    root = Path(root).resolve()
+    ignored = {name.casefold() for name in ignored}
 
     def private(path):
-        name = path.relative_to(Path(root).resolve()).as_posix().casefold()
-        return name in names() or name.startswith(tuple(folder for folder in names() if folder.endswith("/")))
-    return private
-
-
-@metrics.span("rules")
-def rules_for(root, data, paths, private=lambda path: False):
-    """Name every rule that applies to these paths, each once: declared, scoped by a pattern, or beside them."""
-    root = Path(root).resolve()
+        name = path.relative_to(root).as_posix().casefold()
+        return name in ignored or name.startswith(tuple(folder for folder in ignored if folder.endswith("/")))
     found = {}
 
     def declare(rule, label):
@@ -138,7 +131,7 @@ def context(root, data, located=(), agent=None, objective=""):
     What the objective says or the CLI of this agent loads is not repeated.
     """
     paths = data.get("paths", [])
-    private = private_files(root)
+    private = workspace.ignored_files(root)  # Asked for each message: the user can change it at any time.
     rules = near = rules_for(root, data, paths, private)
     sections = ["Scope " + json.dumps(paths, ensure_ascii=False)]
     criteria = other_criteria(data, objective)
@@ -353,7 +346,9 @@ def selected(checks, files, stage):
 def run(root, checks, files, stage, request=None, cancel=None, prior=()):
     results = []
     statuses = {r["name"]: r["status"] for r in prior}
-    for check in selected(checks, files, stage):
+    chosen = selected(checks, files, stage)
+    environment = workspace.tree_environment(root, [check["argv"] for check in chosen])
+    for check in chosen:
         start = time.monotonic()
         cwd = (Path(root) / check.get("cwd", ".")).resolve()
         name = check["name"]
@@ -364,7 +359,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
             try:
                 with metrics.span("graphify" if name == "Graphify" else "tests"):
                     code, output, _ = process.run_local(check["argv"], str(cwd),
-                        check.get("timeout", 900), request, cancel, env=workspace.tree_environment(root, [check["argv"]]))
+                        check.get("timeout", 900), request, cancel, env=environment)
                 status = "FAIL" if code else "PASS"
                 if not code and check.get("json"):
                     status = "FAIL"

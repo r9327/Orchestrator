@@ -273,8 +273,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
     acceptance_timeout = settings.validate_acceptance_timeout(acceptance_timeout)
     if cancel_event is not None and cancel_event.is_set():
         return "Implementation cancelled before worktree creation.", False
-    root = os.path.realpath(process.git(path, "rev-parse", "--show-toplevel", request_id=request_id,
-                                        cancel_event=cancel_event).strip())
+    root = workspace.top_folder(path)
     validate_args({"cwd": root}, task_required=False)
     if os.environ.get("ORCHESTRATOR_CHILD"):
         raise RuntimeError("Recursive implementation refused")
@@ -338,20 +337,23 @@ def finish_task(root, task_id, action, checked=False):
         policy = os.environ.get("ORCHESTRATOR_POLICY", "")
         if workspace.fingerprint(policy) != state["policy_hash"]:
             raise ValueError("Changed host policy")
+        saved = workspace.observe(process.git, state["worktree"], state["branch"], ignored=True)
+        if saved.head != state["base"] or not saved.holds(state["tree"]):
+            raise RuntimeError("HEAD or validated tree changed")
         try:
             # An interrupted integration was already proven when it began.
-            workspace.require_proof(state, policy, checked or state["phase"] == "integrating")
+            workspace.require_proof(state, policy, checked or state["phase"] == "integrating", saved.ignored)
         except workspace.StaleProof:
             # An autonomous task also needs its audit, so its controller runs the checks again.
             if state.get("workflow") or state["phase"] != "validated":
                 raise
             state = revalidate(root, task_id, state, policy)
         branch, tree, base = json.loads(policy)["branch"], state["tree"], state["base"]
-        if workspace.snapshot(process.git, state["worktree"], base, state["branch"]) != tree:
-            raise RuntimeError("HEAD or validated tree changed")
-        if state["phase"] == "validated" or workspace.staged_tree(process.git, root, branch) != (base, tree):
+        interrupted = state["phase"] == "integrating"
+        checkout = workspace.observe(process.git, root, branch) if interrupted else None
+        if not checkout or checkout.head != base or not checkout.holds(tree):
             store.progress(task_id, phase="integrating")
-            workspace.integrate_tree(root, branch, base, tree, interrupted=state["phase"] == "integrating")
+            workspace.integrate_tree(root, branch, base, tree, interrupted)
         return store.progress(task_id, phase="integrated")
 
 
@@ -380,7 +382,7 @@ def prepare_checkout(run_git, root, task_id, agent, base, policy, identity, prev
         run_git(root, "worktree", "add", "-b", branch, worktree, base)
     top, common, tree = run_git(worktree, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir",
                                 base + "^{tree}").splitlines()
-    if os.path.realpath(top) != worktree or not os.path.samefile(common, workspace.common_dir(root)):
+    if os.path.realpath(top) != worktree or not os.path.samefile(common, workspace.checkout_of(root)[1]):
         raise RuntimeError("Saved checkout changed")
     return branch, worktree, tree
 
@@ -417,9 +419,10 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
                                               workspace.changed_files(worktree, base, tree), config, intermediate,
                                               request_id, cancel_event)
         output += "\n" + details
-    if workspace.snapshot(run_git, worktree, base, state["branch"]) != tree:
+    after = workspace.observe(run_git, worktree, state["branch"], ignored=True)
+    if after.head != base or not after.holds(tree):
         raise RuntimeError("Validation changed the developer tree")
-    proof = workspace.proof_inputs(worktree, policy) if passed else dict(environment=workspace.environment_key(policy))
+    proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(policy))
     if proof["environment"] != environment:
         raise RuntimeError("Environment changed during validation")
     return records, results, output, proof if passed else None
@@ -490,7 +493,8 @@ def open_lot(request):
     root, task_id = request.root, request.task_id
     relative_path = os.path.relpath(request.path, root)
     source_branch, policy = workspace.approved_policy(root, request.commands)
-    base = workspace.clean_head(request.git, root, source_branch)
+    checkout = workspace.observe(request.git, root, source_branch, ignored=True)
+    base = checkout.clean()
     config, checks = json.loads(policy), validation.freeze(policy)
     previous = store.progress(task_id)
     delivered = previous.get("history")
@@ -503,7 +507,7 @@ def open_lot(request):
         config["paths"] = previous["scope"] if request.validate_only else workspace.scope_paths(config, request.task)
     if request.scope:
         config["paths"] = request.scope
-    workspace.check_ignored(request.git, root, config.get("paths", []))
+    workspace.check_ignored(checkout.ignored, config.get("paths", []))
     identity = task_identity(root, relative_path, source_branch, base, policy, request.session_id)
     if previous:
         if previous["identity"] != identity:
@@ -515,7 +519,6 @@ def open_lot(request):
         raise RuntimeError("No completed implementation to validate")
     branch, worktree, base_tree = prepare_checkout(request.git, root, task_id, request.agent, base, policy, identity,
                                                    previous, dict(path=relative_path, session=request.session_id))
-    workspace.tree_environment(worktree, request.commands)  # Refused here, an install costs no call.
     return Lot(policy, config, checks, source_branch, relative_path, base, located, previous, branch, worktree, base_tree, base_tree)
 
 
@@ -620,7 +623,7 @@ def check_lot(request, lot, state):
         records, results, report, proof = run_checks(request.git, task_id, state, lot.policy, lot.start_tree, lot.results,
                                                      intermediate, request.request_id, request.cancel_event)
         store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
-        if workspace.clean_head(request.git, request.root, lot.source_branch) != lot.base:
+        if workspace.observe(request.git, request.root, lot.source_branch).clean() != lot.base:
             raise RuntimeError("Source repository changed during implementation")
         if workspace.approved_policy(request.root, request.commands)[1] != lot.policy:
             raise RuntimeError("Policy changed")

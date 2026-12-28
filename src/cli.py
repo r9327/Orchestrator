@@ -107,16 +107,16 @@ def main(args=None):
         os.environ["ORCHESTRATOR_REPO"] = root
         os.environ["GIT_OPTIONAL_LOCKS"] = "0"
         branch, _ = workspace.approved_policy(root, settings.validate_acceptance(policy["commands"]))
-        if branch != (opts.branch or policy["branch"]) or not os.path.samefile(root, process.git(root, "rev-parse", "--show-toplevel").strip()):
+        if branch != (opts.branch or policy["branch"]) or not os.path.samefile(root, workspace.top_folder(root)):
             raise controller.Blocked("Checkout or authorized branch mismatch")
-        head, changes = workspace.checkout_status(process.git, root, branch)
+        checkout = workspace.observe(process.git, root, branch, ignored=True)
         if not policy["commands"] or not policy.get("paths"):
             raise controller.Blocked("Missing approved paths or commands")
         validation.freeze(raw)
         ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
             validation.context(root, json.loads(raw))
-            workspace.check_ignored(process.git, root, policy["paths"])
+            workspace.check_ignored(checkout.ignored, policy["paths"])
             ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
         found = capabilities.describe(root, routing.AGENTS, policy)
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
@@ -131,8 +131,8 @@ def main(args=None):
                 return False
         located = validation.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
         installed = {a: available(a) for a in routing.AGENTS}
-        dirty = bool(changes)
-        print(json.dumps(dict(task=task, head=head, branch=branch, dirty=dirty,
+        dirty = bool(checkout.changes)
+        print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
                               cli=installed, ecc=ecc,
                               authentication="NOT_RUN", budget=settings.MAX_SESSION_AGENT_CALLS,

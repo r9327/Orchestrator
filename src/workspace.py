@@ -1,5 +1,6 @@
 """Git checkouts of a task: lock, scope, trees, and what a validation of them depends on."""
 import contextlib
+from dataclasses import dataclass
 import functools
 import hashlib
 import json
@@ -16,24 +17,30 @@ MAX_OUTSIDE_FILES = 5000
 MAX_OUTSIDE_BYTES = 64 * 1024 * 1024
 
 
-@functools.lru_cache(maxsize=8)
-def _common_dir(root, _identity):
-    return os.path.realpath(process.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+def checkout_of(path):
+    """The checkout that holds this path, and its Git folder shared by all worktrees. No Git process: this is asked often."""
+    path = Path(path).resolve()
+    for top in (path, *path.parents):
+        entry = top / ".git"
+        if entry.is_file():  # A linked worktree, or a submodule, names its own Git folder here.
+            entry = Path(top, entry.read_text(encoding="utf-8").removeprefix("gitdir:").strip())
+        if entry.is_dir():
+            shared = entry / "commondir"
+            return top, Path(entry, shared.read_text(encoding="utf-8").strip() if shared.is_file() else "").resolve()
+    return None, None
 
 
-def common_dir(root):
-    """The Git folder shared by all worktrees. A checkout replaced at the same path is asked again."""
-    folder = os.path.join(root, ".git")
-    if not os.path.isdir(folder):  # Git rewrites the .git file of a linked worktree in place.
-        return _common_dir.__wrapped__(root, None)
-    entry = os.stat(folder)
-    return _common_dir(root, (entry.st_dev, entry.st_ino))
+def top_folder(path):
+    top, _ = checkout_of(path)
+    if not top:
+        raise RuntimeError("Not a Git checkout: " + str(path))
+    return str(top)
 
 
 @contextlib.contextmanager
 def developer_lock(root):
     # The file stays in place. Removing it could split contenders across two inodes.
-    with open(os.path.join(common_dir(root), "orchestrator.lock"), "a+b") as handle:
+    with open(checkout_of(root)[1] / "orchestrator.lock", "a+b") as handle:
         handle.seek(0)
         try:
             if os.name == "nt":
@@ -123,9 +130,8 @@ def in_scope(path, paths):
     return path in paths or path.startswith(tuple(p for p in paths if p.endswith("/")))
 
 
-def check_ignored(run_git, root, paths):
-    ignored = run_git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
-    for item in filter(None, ignored.split("\0")):
+def check_ignored(ignored, paths):
+    for item in ignored:
         name = os.path.normcase(item)
         for path in paths:
             if path.endswith("/"):
@@ -136,10 +142,74 @@ def check_ignored(run_git, root, paths):
                 raise RuntimeError("Ignored file conflicts with requested change")
 
 
-def tree_entries(root, tree, names):
-    """Mode and object of each of these files in a tree."""
-    entries = process.git(root, "ls-tree", "-r", "-z", tree, "--", *names).split("\0") if names else []
-    return {name: (fields.split()[0], fields.split()[2]) for fields, _, name in (entry.partition("\t") for entry in entries if entry)}
+@dataclass(frozen=True)
+class Checkout:
+    """What one Git command saw of a checkout at once. Several commands could describe a state that never existed."""
+    root: str
+    head: str
+    changes: list  # Lines of git status, without the ignored files.
+    ignored: list | None  # None when it was not asked.
+
+    def clean(self):
+        """The commit, when nothing differs from it."""
+        if self.changes:
+            raise RuntimeError("Expected a clean checkout")
+        return self.head
+
+    def entries(self):
+        """For each file that differs from the commit: its entry there, its entry in the index, its mode in the folder."""
+        found = {}
+        for line in self.changes:
+            if line[0] == "1":
+                fields = line.split(" ", 8)
+                found[fields[8]] = git_entry(fields[3], fields[6]), git_entry(fields[4], fields[7]), fields[5]
+        for line in self.changes:
+            if line[0] == "?":
+                found[line[2:]] = *found.get(line[2:], (None, None))[:2], None
+        return found
+
+    def holds(self, tree):
+        """Whether the index and the folder are exactly this tree. Git compared them with the commit already."""
+        return (all(line[0] == "1" and line[3] == "." for line in self.changes) and
+                {name: index for name, (_, index, _) in self.entries().items()}
+                == {name: new for name, (_, new) in changed_entries(self.root, self.head, tree).items()})
+
+
+def observe(run_git, root, branch, ignored=False):
+    lines = run_git(root, "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all",
+                    *(["--ignored"] if ignored else [])).split("\0")
+    if len(lines) < 2 or not lines[0].startswith("# branch.oid ") or lines[1] != "# branch.head " + branch:
+        raise RuntimeError("Unexpected branch: expected " + branch)
+    head = lines[0].removeprefix("# branch.oid ")
+    if head == "(initial)":
+        raise RuntimeError("Expected a checkout with a commit")
+    return Checkout(root, head, [line for line in lines[2:] if line and line[0] not in "#!"],
+                    [line[2:] for line in lines[2:] if line.startswith("! ")] if ignored else None)
+
+
+def git_entry(mode, content):
+    """Mode and object of a file for Git. None: absent."""
+    return None if mode == "000000" else (mode, content)
+
+
+def changed_entries(root, base, tree):
+    """The entries before and after of each file that differs between two Git objects."""
+    return _changed_entries(str(checkout_of(root)[1]), base, tree)
+
+
+@functools.lru_cache(maxsize=32)
+def _changed_entries(repository, base, tree):
+    # Objects never change, so one reading is enough for all the worktrees.
+    fields = process.git(repository, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, tree, "--").split("\0")
+    found = {}
+    for line, name in zip(fields[::2], fields[1::2]):
+        before, after, old, new, _ = line[1:].split(" ")
+        found[name] = git_entry(before, old), git_entry(after, new)
+    return found
+
+
+def changed_files(root, base, tree):
+    return list(changed_entries(root, base, tree))
 
 
 def folder_entries(root, modes):
@@ -159,43 +229,37 @@ def folder_entries(root, modes):
     return dict(found, **{name: (found[name], content) for name, content in zip(regular, objects, strict=True)})
 
 
-def unknown_changes(root, branch, old, new, files):
+def unknown_changes(checkout, old, new, files):
     """Name what a stopped update cannot explain, in the index or in the folder.
 
     It leaves each file as in old or, for these files, as in new: same mode, same content or both absent.
     """
-    head, changes = checkout_status(process.git, root, branch)
-    staged, modes = {}, {}
-    for line in changes:
-        if line[0] == "1":
-            fields = line.split(" ", 8)
-            staged[fields[8]] = None if fields[4] == "000000" else (fields[4], fields[7])
-            modes[fields[8]] = None if fields[5] == "000000" else fields[5]
-        elif line[0] == "?":
-            staged.setdefault(line[2:], None)
-            modes[line[2:]] = None
-        else:
-            return [line]  # A conflict: this update makes none.
-    names = sorted({*staged, *changed_files(root, head, old)})
-    here, before, after = (tree_entries(root, tree, names) for tree in (head, old, new))
-    folder = folder_entries(root, modes)
+    conflicts = [line for line in checkout.changes if line[0] not in "1?"]
+    if conflicts:
+        return conflicts  # This update makes none.
+    seen = checkout.entries()
+    before, after = (changed_entries(checkout.root, checkout.head, tree) for tree in (old, new))
+    folder = folder_entries(checkout.root, {name: mode if mode != "000000" else None for name, (_, _, mode) in seen.items()})
 
-    def known(name, entry):
-        allowed = [before.get(name), *([after.get(name)] if name in files else [])]
+    def known(name, here, entry):
+        allowed = [found[name][1] if name in found else here for found in ((before, after) if name in files else (before,))]
         return entry in allowed or entry and entry[0] is None and entry[1] in [found[1] for found in allowed if found]
-    return [name for name in names if not (known(name, staged.get(name, here.get(name)))
-                                           and known(name, folder.get(name, here.get(name))))]
+
+    def explained(name):
+        here = seen[name][0] if name in seen else before[name][0]
+        return all(known(name, here, entry) for entry in ((seen[name][1], folder[name]) if name in seen else (here,)))
+    return sorted(name for name in {*seen, *before} if not explained(name))
 
 
 def integrate_tree(root, branch, base, tree, interrupted=False):
     """Caller owns developer_lock. Update only a clean authorized working branch, or complete an interrupted update."""
     if not branch.startswith(settings.WORK_BRANCHES):
         raise RuntimeError("Protected branch")
-    files = changed_files(root, base, tree)
-    check_ignored(process.git, root, files)
-    if (checkout_status(process.git, root, branch)[0] if interrupted else clean_head(process.git, root, branch)) != base:
+    files, before = changed_files(root, base, tree), observe(process.git, root, branch, ignored=True)
+    check_ignored(before.ignored, files)
+    if (before.head if interrupted else before.clean()) != base:
         raise RuntimeError("Integration requires unchanged HEAD")
-    unknown = unknown_changes(root, branch, base, tree, files) if interrupted else []
+    unknown = unknown_changes(before, base, tree, files) if interrupted else []
     if unknown:
         raise RuntimeError("Files changed since the integration was interrupted. Nothing was overwritten: " + ", ".join(unknown))
     print("Applying validated Git tree", file=sys.stderr)
@@ -205,43 +269,19 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
         # A restored or touched file has another date but the same content. Without this, Git refuses to replace it.
         process.git(root, "update-index", "-q", "--refresh")
         process.git(root, "read-tree", "-m", "-u", base, tree)
-    if staged_tree(process.git, root, branch) != (base, tree):
+    after = observe(process.git, root, branch)
+    if after.head != base or not after.holds(tree):
         raise RuntimeError("Integrated tree differs from validated tree")
 
 
-def checkout_status(run_git, root, branch, *options):
-    # One Git observation for branch, object and file changes avoids mismatched reads.
-    status = run_git(root, "status", "--porcelain=v2", "--branch", "-z",
-                     "--no-renames", "--untracked-files=all", *options).split("\0")
-    if len(status) < 2 or not status[0].startswith("# branch.oid ") or status[1] != "# branch.head " + branch:
-        raise RuntimeError("Unexpected branch: expected " + branch)
-    head = status[0].removeprefix("# branch.oid ")
-    if head == "(initial)":
-        raise RuntimeError("Expected a checkout with a commit")
-    return head, [s for s in status[2:] if s and not s.startswith("# ")]
-
-
-def staged_tree(run_git, root, branch, *options):
-    """Return HEAD and the staged tree. The tree is None while a file is not staged."""
-    head, changes = checkout_status(run_git, root, branch, *options)
-    unstaged = any(line[0] in "?!u" or line[3] != "." for line in changes)
-    return head, None if unstaged else run_git(root, "write-tree").strip()
-
-
-def clean_head(run_git, root, branch):
-    head, changes = checkout_status(run_git, root, branch)
-    if changes:
-        raise RuntimeError("Expected a clean checkout")
-    return head
-
-
 def snapshot(run_git, worktree, base, branch):
-    head, status = checkout_status(run_git, worktree, branch)
-    if head != base:
+    """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds."""
+    checkout = observe(run_git, worktree, branch)
+    if checkout.head != base:
         raise RuntimeError("Developer moved HEAD")
     dirty = False
     paths = []
-    for line in status:
+    for line in checkout.changes:
         if line.startswith("? "):
             path, kind = line[2:], "A"
         elif line.startswith("1 "):
@@ -271,17 +311,6 @@ def file_digest(path):
 
 class Unprovable(RuntimeError):
     """The checks would read another checkout. Nothing is wrong with the work, which is kept."""
-
-
-def checkout_of(path):
-    """The checkout that holds this path, and its Git folder shared by all worktrees. No Git process: tests ask often."""
-    for top in (path, *path.parents):
-        entry = top / ".git"
-        if entry.is_dir():
-            return top, entry.resolve()
-        if entry.is_file():  # A linked worktree names .git/worktrees/NAME.
-            return top, Path(top, entry.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve().parents[1]
-    return None, None
 
 
 # What an interpreter really imports from, with the packages that the finder of setuptools redirects.
@@ -326,7 +355,7 @@ def modules(folder):
 
 def editable_folders(folder, commands):
     """The folders of this tree to import from, since these commands would read them in another checkout of it."""
-    found, (here, shared) = [], checkout_of(Path(folder).resolve())
+    found, (here, shared) = [], checkout_of(folder)
     for python in dict.fromkeys(filter(None, map(interpreter, commands if shared else ()))):
         try:
             code, output, _ = process.run_local([*python, "-c", IMPORTS], folder, 20, None, None, separate=True)
@@ -412,7 +441,11 @@ def tools_key(commands, packages=None):
     return fingerprint(found)
 
 
-def outside_key(worktree, policy, packages=None):
+def ignored_files(worktree):
+    return process.git(worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0")[:-1]
+
+
+def outside_key(worktree, policy, packages=None, ignored=None):
     """Fingerprint what the tests can read outside the Git tree: ignored files and named paths.
 
     None means that it cannot be proven: too much content, or a tool whose own dependencies are
@@ -422,8 +455,7 @@ def outside_key(worktree, policy, packages=None):
     commands = settings.approved_commands(data)
     if any((packages or python_packages)(shutil.which(argv[0]) or argv[0]) is None for argv in commands):
         return None
-    names = [os.path.join(worktree, name) for name in process.git(
-        worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").split("\0") if name]
+    names = [os.path.join(worktree, name) for name in (ignored_files(worktree) if ignored is None else ignored)]
     inside = os.path.join(os.path.realpath(worktree), "")
     for argv in commands:
         for arg in argv[1:]:
@@ -453,9 +485,9 @@ class StaleProof(RuntimeError):
     """The saved validation no longer proves the tree. Run the local checks again, never a provider."""
 
 
-def require_proof(state, policy, checked=False):
+def require_proof(state, policy, checked=False, ignored=None):
     """Refuse a saved validation whose inputs changed, or cannot be proven unless just checked."""
-    now = proof_inputs(state["worktree"], policy)
+    now = proof_inputs(state["worktree"], policy, ignored)
     if (state["environment"] != now["environment"] or "outside" not in state or state["outside"] != now["outside"]
             or (now["outside"] is None and not checked)):
         raise StaleProof("Validation environment changed or cannot be proven")
@@ -467,10 +499,10 @@ def environment_key(policy, packages=None):
 
 
 @metrics.span("fingerprints")
-def proof_inputs(worktree, policy):
-    """Everything outside the Git tree that a validation depends on, in one observation."""
+def proof_inputs(worktree, policy, ignored=None):
+    """Everything outside the Git tree that a validation depends on. ignored: these files, when Git just named them."""
     packages = functools.cache(python_packages)
-    return dict(environment=environment_key(policy, packages), outside=outside_key(worktree, policy, packages))
+    return dict(environment=environment_key(policy, packages), outside=outside_key(worktree, policy, packages, ignored))
 
 
 def validation_key(root, worktree, base, tree, policy, task, profile, timeout, environment, outside):
@@ -485,17 +517,9 @@ def cleanup_locked(root, state):
     if not os.path.exists(path):
         return
     delivered, tree = process.git(root, "rev-parse", "HEAD", "HEAD^{tree}").split()
-    head, saved = staged_tree(process.git, path, state["branch"], "--ignored")
-    if not tree == saved == state["tree"]:
+    checkout = observe(process.git, path, state["branch"], ignored=True)
+    if tree != state["tree"] or checkout.ignored or not checkout.holds(tree):
         raise RuntimeError("Preserving worktree until committed and clean")
-    if head == state["base"]:
+    if checkout.head == state["base"]:
         process.git(path, "switch", "--detach", delivered)
-    if process.git(path, "status", "--porcelain", "--ignored").strip():
-        raise RuntimeError("Worktree changed during cleanup")
     process.git(root, "worktree", "remove", path)
-
-
-@functools.lru_cache(maxsize=32)
-def changed_files(root, base, tree):
-    """Files that differ between two Git objects. Objects never change, so one reading is enough."""
-    return process.git(root, "diff", "--no-renames", "--name-only", "-z", base, tree, "--").split("\0")[:-1]
