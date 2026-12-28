@@ -6,6 +6,19 @@
 
 [Le cahier #17](roadmap/17-code-quality-foundations.md) reprend le moteur hybride de #16 et toutes ses exigences V1 non prouvées. Priorité aux défauts confirmés de validation, puis à l'audit de chaque fichier, à la simplification, à la sobriété et à la certification. Le [contrat #16](roadmap/16-v1-performance-simplicity.md) conserve les preuves et limites du candidat précédent : ne pas relire les archives sans besoin. **V1 non certifiée** ; aucune fusion ou simulation ne constitue une certification. La campagne native exige toujours une autorisation explicite.
 
+## Roadmap des versions
+
+| Version | Périmètre | Condition de livraison |
+|---|---|---|
+| V1 — PR #17 | Moteur normal Claude + Codex, qualité, simplicité, fiabilité, validation et mesures. Aucune nouvelle extension du runtime. | Toutes les portes V1 obligatoires prouvées ; référence native et baseline reproductible. |
+| V1.1 — Outils | Intégrations facultatives : Graphify local, Unlazy, Context7, puis outils complémentaires justifiés. | Comparaison avec V1 sans outil puis avec chaque outil et combinaison utile ; bénéfice démontré, pas de régression. |
+| V1.2 — Skills | Sélection, adaptation et chargement à la demande des skills complémentaires, communs aux agents quand possible. | Comparaison avec V1.1, coût du contexte et qualité mesurés ; aucun chargement global inutile. |
+| V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
+
+V1.1 à V1.3 sont planifiées, non implémentées ni certifiées. Le découpage remplace l'ancien regroupement des extensions en V2 ; aucune exigence obligatoire de V1 n'est repoussée. Les cahiers historiques restent des preuves.
+
+Principes communs aux extensions : moteur de base utilisable sans elles, activation ciblée et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
+
 ## Référence native historique : PR #15, 27 décembre 2026
 
 **Usage local et supervisé seulement, sur de petits lots. Économie non démontrée.** Les essais ci-dessous sont ceux de #15, pas une preuve native du moteur #16 ou du candidat #17.
@@ -24,7 +37,7 @@
 - Référence #15 : un développeur, puis une relecture par l'autre IA. #16 rend cette relecture obligatoire, sans option pour l'enlever. L'écriture d'un lot pendant la relecture du précédent (`pipeline`) est disponible mais inactive : le mode séquentiel reste le défaut tant qu'un bénéfice réel n'est pas prouvé.
 - Medium par défaut. High seulement avec `efforts` dans la politique.
 - Aucun appel réel sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
-- Les nouvelles intégrations ECC/Graphify/Doctor et les autres extensions du moteur attendent la V2 ; préserver sans expansion les fonctionnalités déjà présentes. Graphify est utilisable dès maintenant comme outil local de développement de ce dépôt, sans intégration au moteur. L'ancien pont MCP et son plugin existent mais ne sont pas requis pour développer #17.
+- Les nouvelles intégrations du moteur sont réservées aux versions V1.1 à V1.3 selon la roadmap ci-dessus ; préserver sans expansion les fonctionnalités déjà présentes. Graphify est utilisable dès maintenant comme outil local de développement de ce dépôt, sans intégration au moteur. L'ancien pont MCP et son plugin existent mais ne sont pas requis pour développer #17.
 
 ## Commandes
 
