@@ -15,7 +15,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | Lot | Besoin et périmètre | Condition de clôture | État initial |
 |---|---|---|---|
 | L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | DONE sur `d8345bc` : Codex PASS, CI Ubuntu et Windows verte. Voir [les preuves](#lot-l01--fiabilité) |
-| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | PARTIAL : développé et testé, dernière correction (lecture unique du programme) non relue. Voir « Lot L02 ». |
+| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | DONE sur `8a2fc9f` : Codex PASS, CI Windows verte. Voir « Lot L02 ». |
 | L03 | Architecture : responsabilités et interfaces, notamment controller, engine, workspace, routing et store ; cycles, couplages, propriétaire des décisions et des états. | Architecture simple et vérifiée ; corriger seulement les problèmes concrets ; aucun cycle ni source de vérité concurrente. | PARTIAL |
 | L04 | Simplicité : code mort, doublons, branches, options, dépendances et abstractions ; vérifier les usages indirects avant retrait. | Aucun doublon/code mort confirmé restant ; chaque complexité conservée a une raison. Le nombre de lignes ou la taille d'un fichier ne constituent pas un défaut en soi. | PARTIAL |
 | L05 | Maintenabilité : noms, types, exceptions, contrats et commentaires du code actif ; conventions cohérentes (français ou anglais selon convention choisie, sans traduire les sources tierces). | Code clair et modifiable ; interfaces et erreurs cohérentes ; aucune refonte cosmétique sans bénéfice. | PARTIAL |
@@ -298,7 +298,9 @@ Contre-audit suivant, autorisé à part, `62d7250` ([CI Windows](https://github.
 
 Contre-audit suivant, autorisé à part, `2fb039b` ([CI Windows](https://github.com/r9327/Orchestrator/actions/runs/52377969029) verte, 529 tests) : FAIL, 68 993 tokens en entrée dont 48 375 en cache, 1 634 en sortie. Jonctions fermées. Un constat classé important, improbable car il demande une mise à jour de Python entre deux lectures, deux fois de suite : la preuve pouvait rester réutilisable sans le contenu du programme. Traité dans `a2173e0` : le contenu fait partie du résultat que les deux empreintes partagent déjà. 529 tests locaux, 10 ignorés, 0 échec.
 
-Reste ouvert : la relecture de `a2173e0`.
+Dernier contre-audit, autorisé à part, `8a2fc9f` ([CI Windows](https://github.com/r9327/Orchestrator/actions/runs/52380942207) verte, 529 tests) : **PASS**, constat fermé, aucun nouveau défaut, 59 059 tokens en entrée dont 42 552 en cache, 602 en sortie.
+
+Chaque relecture portait sur les corrections de la précédente : le PASS clôt cette suite, pas le candidat #17 entier, dont l'audit est réservé à L11. Les tests propres à Linux n'ont plus de CI ; leur dernière preuve est `894916b`.
 
 ## Notes par axe
 
@@ -327,7 +329,7 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 | P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées ; L03/L04 doivent confirmer responsabilités et absence de complexité injustifiée, indépendamment du volume. |
 | P2 métriques | PARTIAL | Windows mesuré. SQLite, latence par étape et tokens réels non mesurés ; Ubuntu hors périmètre |
 | P3 tests locaux | DONE | 529 tests, 10 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
-| P3 audit indépendant | PARTIAL | Six FAIL, puis PASS limité au lot L01. L02 : cinq FAIL, dernière correction non relue. L'audit final du candidat complet est réservé à L11 |
+| P3 audit indépendant | PARTIAL | Six FAIL, puis PASS limité au lot L01. L02 : cinq FAIL, puis PASS limité à ce lot. L'audit final du candidat complet est réservé à L11 |
 | P3 CI Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
 | P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
 
