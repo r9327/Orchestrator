@@ -498,16 +498,24 @@ class Isolation(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Only Windows finds a file under another case")
     def test_a_link_is_known_under_every_name_that_windows_accepts(self):
-        write_link(self.repo, "Upper", "../repo")
+        for name in ("Upper", "\u00c9tage [1]"):
+            write_link(self.repo, name, "../repo")
         process.git(self.repo, "add", "-A")
-        process.git(self.repo, "commit", "-qm", "link")
+        process.git(self.repo, "commit", "-qm", "links")
         self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
-        for target, place in (("../UPPER/src/a.py", "Upper"), ("../Upper./src/a.py", "Upper"), ("../Upper/src/a.py", "upper")):
-            with self.subTest(target=target, place=place):
-                os.rename(Path(self.repo, "Upper"), Path(self.repo, place))  # Git keeps the name that it knows.
+        for name, place, step in (("Upper", "Upper", "UPPER"), ("Upper", "Upper", "Upper."), ("Upper", "upper", "Upper"),
+                                  ("\u00c9tage [1]", "\u00c9tage [1]", "\u00e9TAGE [1]")):
+            with self.subTest(place=place, step=step):
+                target = "../" + step + "/src/a.py"
+                os.rename(Path(self.repo, name), Path(self.repo, place))  # Git keeps the name that it knows.
                 write_link(self.repo, "src/far", target)
                 with self.assertRaisesRegex(RuntimeError, "outside.*src/far"):
                     self.captured()
+
+    def test_a_file_whose_name_holds_the_mode_of_a_link_is_a_file(self):
+        Path(self.repo, "src", "Budget 120000 EUR.txt").write_text("/absolute")
+        write_link(self.repo, "src/far", "Budget 120000 EUR.txt")
+        self.assertTrue(self.captured())
 
     def test_a_good_link_is_accepted_in_a_very_large_repository(self):
         """The list of all its files is longer than what one Git command may answer."""

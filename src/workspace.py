@@ -356,10 +356,12 @@ def check_kinds(worktree, entries):
 
     @functools.cache
     def written(place):
-        # Windows opens a file under another case or a short name. Git knows only one, that the disk may write otherwise.
+        # Windows opens a file under another case or a short name. The capture recorded its name on the disk, except for the
+        # case of ASCII letters, where Git keeps the name that it knew.
         name = Path(os.path.realpath(place)).relative_to(os.path.realpath(worktree)).as_posix()
         exact = ":(literal,icase)" if os.name == "nt" else ":(literal)"
-        return "120000 " in process.git(worktree, "ls-files", "-s", "--", exact + name)
+        return any(entry.startswith("120000 ") for entry in process.git(worktree, "ls-files", "-s", "-z", "--", exact + name).split("\0"))
+
     away = [name for name, mode in kinds.items() if mode == "120000" and leaves(worktree, name, written)]
     if away:
         raise RuntimeError("A link leads outside the work: " + ", ".join(away))
