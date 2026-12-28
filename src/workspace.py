@@ -319,13 +319,24 @@ def snapshot(run_git, worktree, base, branch):
 
 
 def leaves(worktree, name):
-    """Whether this link leads outside, or comes back only through the place of this worktree, which the delivery has not."""
-    top, link = Path(worktree).resolve(), Path(worktree, name)
-    if not link.is_symlink():
-        return False  # Without links, Git writes a plain file.
-    target = os.readlink(link)
-    written = os.path.normpath(os.path.join(os.path.dirname(name), target))
-    return os.path.isabs(target) or written.split(os.sep)[0] == ".." or not link.resolve().is_relative_to(top)
+    """Whether following this link goes out of the worktree at any step, even to come back: the delivery is elsewhere."""
+    top = place = Path(worktree)
+    steps, links = list(reversed(Path(name).parts)), 0
+    while steps:
+        step = steps.pop()
+        if step == "..":
+            if place == top:
+                return True
+            place = place.parent
+            continue
+        place /= step
+        if place.is_symlink():
+            target, links = Path(os.readlink(place)), links + 1
+            if target.anchor or links > 40:  # Absolute, or a loop: Linux gives up after 40 links.
+                return True
+            place = place.parent
+            steps.extend(reversed(target.parts))
+    return False
 
 
 def check_kinds(worktree, entries):
@@ -548,7 +559,9 @@ def tree_environment(folder, commands):
 
 
 def python_packages(binary):
-    """List the packages installed beside an interpreter, without reading their code. None: not an interpreter."""
+    """List the packages installed beside an interpreter, without reading their code. None: not a known interpreter."""
+    if os.path.exists(binary) and not os.access(binary, os.R_OK):
+        return None  # It can run, but nothing proves which program it is.
     prefix = Path(binary).parent
     folders = [folder for folder in (
         prefix / "Lib/site-packages", prefix.parent / "Lib/site-packages",
@@ -583,7 +596,7 @@ def tools_key(commands, folder, packages=None):
     for argv in commands:
         path = program(argv[0], folder)
         if path.is_absolute() and path.is_file():
-            found.append([os.path.realpath(path), file_digest(path), (packages or python_packages)(path)])
+            found.append([os.path.realpath(path), os.access(path, os.R_OK) and file_digest(path), (packages or python_packages)(path)])
         else:
             found.append(None)
         found.extend([arg, file_digest(arg)] for arg in argv[1:] if os.path.isabs(arg) and os.path.isfile(arg))

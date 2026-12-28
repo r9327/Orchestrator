@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -464,17 +465,53 @@ class Isolation(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows needs a privilege to create a link")
     def test_a_link_that_leaves_the_work_is_refused(self):
-        Path(self.repo, "src", "near").symlink_to("a.py")
-        self.assertTrue(self.captured())
-        # The last three lead back into this folder, but the delivered link would lead nowhere, or still here.
-        inside = (os.path.join(self.repo, "src", "a.py"), "../../repo/src/a.py", "../../repo")
-        for target in ("../../outside", self.folder, "near/../../../outside", *inside):
+        link = Path(self.repo, "src", "far")
+        for target, refused in (("a.py", False), ("../../outside", True), (self.folder, True), ("../../repo/src/a.py", True),
+                                (os.path.join(self.repo, "src", "a.py"), True), ("far", True)):
             with self.subTest(target=target):
-                link = Path(self.repo, "src", "far")
                 link.symlink_to(target)
-                with self.assertRaisesRegex(RuntimeError, "outside.*src/far"):
-                    self.captured()
+                if refused:
+                    with self.assertRaisesRegex(RuntimeError, "outside.*src/far"):
+                        self.captured()
+                else:
+                    self.assertTrue(self.captured())
                 link.unlink()
+
+    @unittest.skipIf(os.name == "nt", "Windows needs a privilege to create a link")
+    def test_a_link_is_followed_as_the_system_does(self):
+        """A link is good when it leads to the same place in a copy that has another name."""
+        os.makedirs(os.path.join(self.repo, "releases", "v2"))
+        for name, target in (("here", "."), ("current", "releases/v2"), ("up", "../repo")):
+            Path(self.repo, name).symlink_to(target)
+        copy = os.path.join(self.folder, "elsewhere", "delivered")
+        shutil.copytree(self.repo, copy, symlinks=True)
+        steps, answers = ("..", "here", "current", "up", "src", "repo"), set()
+        for count in range(1, 5):
+            for parts in itertools.product(steps, repeat=count):
+                target = "/".join(parts)
+                for folder in (self.repo, copy):
+                    Path(folder, "src", "far").symlink_to(target)
+                led = os.path.realpath(os.path.join(copy, "src", "far"))
+                inside = os.path.join(led, "").startswith(os.path.join(copy, ""))
+                self.assertEqual(workspace.leaves(self.repo, "src/far"), not inside, target)
+                answers.add(inside)
+                for folder in (self.repo, copy):
+                    os.unlink(os.path.join(folder, "src", "far"))
+        self.assertEqual(answers, {True, False})
+
+    @unittest.skipIf(os.name == "nt", "Windows has no program that runs without being readable")
+    def test_a_program_that_cannot_be_read_runs_without_a_lasting_proof(self):
+        tool = Path(self.folder, "python3")
+        tool.write_text("x")
+        os.makedirs(os.path.join(self.folder, "lib", "python3", "site-packages"))
+        policy = json.dumps(dict(commands=[[str(tool)]]))
+        for mode, proven in ((0o755, True), (0o111, False)):
+            tool.chmod(mode)
+            with self.subTest(mode=oct(mode)):
+                if not proven and os.access(tool, os.R_OK):
+                    self.skipTest("This user can read everything")
+                self.assertTrue(workspace.tools_key([[str(tool)]], self.repo))
+                self.assertEqual(workspace.outside_key(self.repo, policy) is not None, proven)
 
     def test_an_edit_that_keeps_size_and_date_is_captured(self):
         path = Path(self.repo, "src", "a.py")
