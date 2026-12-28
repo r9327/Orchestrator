@@ -717,7 +717,7 @@ class AuditContext(test_lot2.Repository):
             self.go()
         prompt, evidence = self.evidence()
         self.assertNotIn("diff", evidence)
-        self.assertIn("Inspect git diff --cached HEAD", prompt)
+        self.assertRegex(prompt, "Inspect git diff HEAD [0-9a-f]{40},")
 
     def test_fresh_graph_replaces_the_text_search(self):
         Path(self.repo, "graphify-out").mkdir()

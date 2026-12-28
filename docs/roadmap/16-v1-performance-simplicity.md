@@ -74,9 +74,9 @@ Mesures du 28 décembre 2026, référence `6d09d42`, même machine et mêmes scr
 | P0 Relecture | DONE | Prompt du lot 3 réel : 4 209 à 3 492 caractères. Contrat des sept axes, indépendance et reçu inchangés. Écart de tokens expliqué ci-dessous |
 | P1 Développement | DONE | Deux appels en route simple, comme avant. Règles déjà chargées par la CLI et critères répétés retirés. Effet sur les tokens : non mesuré |
 | P2 Local | PARTIAL | Prévol : 35 % de temps en moins. Lot complet : 46 à 43 commandes Git, 2 à 6 % de temps en moins, dans la dispersion, donc non démontré |
-| P3 Simplicité | PARTIAL | Cœur : 30 lignes et 20 décisions en moins, autant de fonctions. Scripts : 15 lignes en plus pour P4. Baisse réelle mais faible |
+| P3 Simplicité | PARTIAL | Cœur : 27 lignes et 17 décisions en moins, autant de fonctions. Scripts : 15 lignes en plus pour P4. Baisse réelle mais faible |
 | P4 Mesures | DONE | Bilan par phase, IA, modèle et effort ; échecs comptés ; nul, inconnu et partiel distincts ; une seule formule de tokens. `tests/test_bilan.py` |
-| P5 Validation locale | PARTIAL | 378 tests, compilation, lanceur (Windows PowerShell), avant/après. Relecture indépendante de `c457e1d` : FAIL, sept remarques corrigées. Ces corrections n'ont pas été relues par une autre IA |
+| P5 Validation locale | PARTIAL | 379 tests, compilation, lanceur (Windows PowerShell), avant/après. Deux relectures indépendantes : FAIL, remarques corrigées. Les dernières corrections n'ont pas été relues par une autre IA |
 | CI finale | Voir la PR | SHA et résultat dans la description de la PR #16 |
 | Économie native | NOT_RUN | Pas d'essai comparatif autorisé. Économie réelle NON DÉMONTRÉE |
 
@@ -101,7 +101,7 @@ La forte baisse de texte vient surtout d'une copie de `AGENTS.md`, 8 000 caract�
 | Périmètre | Lignes | Fonctions | Décisions | Octets |
 |---|---|---|---|---|
 | `src` avant | 4 946 | 286 | 1 744 | 255 694 |
-| `src` après | 4 916 | 286 | 1 724 | 253 694 |
+| `src` après | 4 919 | 286 | 1 727 | 254 001 |
 | `scripts` avant | 981 | 42 | 305 | 54 700 |
 | `scripts` après | 996 | 44 | 300 | 55 454 |
 
@@ -112,11 +112,21 @@ Un appel autorisé : GPT-6.2 Sol, effort Medium, lecture seule, 838 870 tokens e
 |---|---|---|
 | L'arbre Git gardé en mémoire pouvait être celui d'une modification passagère | Bloquante | Mémoire retirée : l'arbre est relu à chaque contrôle. Le diff relu vient de l'arbre validé |
 | Une base avec seulement `provider_health` perdait le suivi des quotas | Bloquante | Chaque table est créée si elle manque |
-| Règles racine omises alors que la CLI peut ne pas les charger | Importante | Toujours envoyées à Claude. Pour Codex, omises sans `AGENTS.override.md` et avec une limite fixée par appel |
+| Règles racine omises alors que la CLI peut ne pas les charger | Importante | Toujours envoyées à Claude. Pour Codex, voir la seconde relecture |
 | `CLAUDE.md` pouvait être un lien vers un fichier privé | Importante | Ce fichier n'est plus lu |
 | Une remarque qui cite un critère le faisait disparaître | Importante | Les remarques sont transmises entre guillemets, sur une ligne |
 | Le relecteur ne savait plus si le diff était complet | Mineure | Indication rétablie |
 | Total Codex perdu sans le détail du cache | Mineure | Total calculé sur l'entrée et la sortie |
+
+### Seconde relecture, corrections de `d1a0d14`
+Un second appel autorisé, même modèle et même effort : 109 406 tokens en entrée dont 82 524 en cache. Verdict FAIL : quatre remarques fermées, cinq points à corriger, tous fondés.
+
+| Remarque | Correction |
+|---|---|
+| Un grand diff était encore relu dans l'index courant | Le relecteur reçoit la commande avec l'arbre validé |
+| Des arguments Codex personnalisés pouvaient couper les règles | Règles omises seulement si la limite est dans les arguments réels |
+| La limite fixée à 32 Kio abaissait un réglage personnel plus haut | Limite portée à 1 Mio pour l'appel |
+| Une image ou un changement de mode passait pour un fichier montré en entier (deux points) | Diff dit complet seulement si chaque fichier y a son texte |
 
 ### Candidats de simplification
 

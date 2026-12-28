@@ -410,9 +410,9 @@ case-sensitive Python fnmatch semantics and forward slashes. A star can span
 directories. Matching rules join the plan and developer context. All configured
 rule files are protected, including inactive ones. Mandatory rules and applicable
 AGENTS.md files still apply for unknown extensions. The root AGENTS.md is not sent
-again to Codex, which loads it itself, unless it is over 32 KiB or an
-AGENTS.override.md replaces it. Claude always receives it. If you override the Codex
-"args", keep `project_doc_max_bytes=32768`. Add patterns and approved
+again to Codex, which loads it itself with a limit raised to 1 MiB. It is sent when an
+AGENTS.override.md replaces it, or when your own Codex "args" do not set
+`project_doc_max_bytes=1048576`. Claude always receives it. Add patterns and approved
 commands for a new stack without changing Python. Do not put credentials in
 rule files. There is no global dependency on a particular toolchain.
 

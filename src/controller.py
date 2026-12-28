@@ -298,6 +298,8 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, graph=False):
     whole = sum(os.path.getsize(path) for path in (os.path.join(cwd, name) for name in files)
                 if os.path.isfile(path)) <= MAX_AUDIT_DIFF
     diff = bridge.git(cwd, "diff", "--no-ext-diff", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
+    # A binary file or a new mode has no hunk: its content is not in the diff.
+    whole = whole and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
     evidence = dict(rules=rules, sources=texts, unread=[name for name in related if name not in texts], **change)
     return {name: value for name, value in evidence.items() if value}
@@ -309,7 +311,7 @@ def audit_prompt(evidence):
     A sentence about an item is sent only with that item.
     """
     return ("Read-only technical audit. Inspect "
-            + ("the supplied diff" if "diff" in evidence else "git diff --cached HEAD")
+            + ("the supplied diff" if "diff" in evidence else "git diff HEAD " + evidence["tree"])
             + ", rules, callers, tests. "
             + ("The diff shows the changed files whole: do not read them again. " if "whole_files" in evidence else "")
             + ("sources holds whole files: do not read them again. " if "sources" in evidence else "")

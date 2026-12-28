@@ -53,10 +53,10 @@ MCP_REQUESTS = {}
 MCP_STATE_LOCK = threading.RLock()
 MCP_STDOUT_LOCK = threading.Lock()
 
+CODEX_RULES = 1024 * 1024  # Codex cuts the project rules after 32 KiB, or a personal limit: no rule may be cut.
 # Optional extensions stay installed, but a delegated call does not load them. The personal
 # settings are never written. Override "args" in config.json to load more.
 # {personal_mcp_off} turns off each MCP server of the personal Codex settings for this call only.
-CODEX_RULES = 32 * 1024  # Codex cuts the project rules after this size. Fixed here, a personal setting could lower it.
 CODEX_MINIMAL = [part for setting in (
     "agents.enabled=false", "skills.include_instructions=false", "skills.bundled.enabled=false",
     "features.plugins=false", "features.apps=false", "features.memories=false", "features.hooks=false",

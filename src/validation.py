@@ -54,6 +54,7 @@ def preloaded(root, agent):
     """The root rules, when this CLI surely puts them whole in its own context. Claude gives no such certainty."""
     rules = Path(root, "AGENTS.md")
     whole = (agent == "codex" and rules.is_file() and rules.stat().st_size <= bridge.CODEX_RULES
+             and all("project_doc_max_bytes=%d" % bridge.CODEX_RULES in args for args in bridge.AGENTS[agent]["args"].values())
              and not os.path.lexists(Path(root, "AGENTS.override.md")))
     return {"AGENTS.md"} if whole else set()
 

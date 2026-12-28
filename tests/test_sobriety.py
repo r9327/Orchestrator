@@ -31,6 +31,17 @@ class Review(test_audit_cost.Audit):
         self.assertIn(said, c.audit_prompt(dict(tree="t", diff="d", whole_files=True)))
         self.assertNotIn(said, c.audit_prompt(dict(tree="t", diff="d")))
 
+    def test_a_diff_without_the_text_of_a_file_is_not_called_complete(self):
+        def whole():
+            b.git(self.repo, "add", "-A")
+            tree = b.git(self.repo, "write-tree").strip()
+            files = b.changed_files(self.repo, self.base, tree)
+            return c.change_evidence(self.repo, self.base, tree, files, self.policy, "codex").get("whole_files")
+        Path(self.repo, "answer").write_text("text")
+        self.assertTrue(whole())
+        Path(self.repo, "logo.png").write_bytes(b"\0\1")
+        self.assertIsNone(whole())
+
     def test_the_diff_is_the_one_of_the_validated_tree(self):
         Path(self.repo, "answer").write_text("validated")
         b.git(self.repo, "add", "answer")
@@ -78,11 +89,16 @@ class Context(test_audit_cost.Audit):
         Path(self.repo, "AGENTS.override.md").write_text("other rule")  # Codex reads it instead of AGENTS.md.
         self.assertIn("exact test rule", text("codex"))
         Path(self.repo, "AGENTS.override.md").unlink()
-        self.add(AGENTS_md="long rule " * 4000)  # Codex cuts a longer file.
+        self.add(AGENTS_md="long rule " * 4000)  # 40 KB: the default limit of Codex would cut it.
+        self.assertNotIn("long rule", text("codex"))
+        self.add(AGENTS_md="long rule " * 110000)  # Over the limit set for the call.
         self.assertIn("long rule", text("codex"))
 
-    def test_a_personal_limit_does_not_cut_the_rules_that_codex_loads(self):
-        self.assertIn("project_doc_max_bytes=32768", b.CODEX_MINIMAL)
+    def test_the_rules_are_sent_when_the_arguments_of_codex_do_not_set_the_limit(self):
+        self.assertEqual(validation.preloaded(self.repo, "codex"), {"AGENTS.md"})
+        custom = dict(b.AGENTS["codex"], args=dict(b.AGENTS["codex"]["args"], research=["exec", "--json"]))
+        with patch.dict(b.AGENTS, codex=custom):
+            self.assertEqual(validation.preloaded(self.repo, "codex"), set())
 
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
         b.progress("ticket", identity="i")
