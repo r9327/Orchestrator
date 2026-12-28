@@ -17,15 +17,15 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | Lot | Besoin et périmètre | Condition de clôture | État initial |
 |---|---|---|---|
 | L01 | Fiabilité : fermer le dernier constat Codex sur `workspace.interpreter` ; examiner la responsabilité entière (options Python/py/pyw, commandes sans exécution, formes attachées et séparées, probe d'import), puis les échecs et reprises déjà identifiés. | Tests positifs/négatifs et de régression sur les cas pertinents ; contre-audit indépendant ciblé sur la correction et sa responsabilité ; aucun défaut important ouvert. | DONE sur `d8345bc` : Codex PASS, CI Ubuntu et Windows verte. Voir [les preuves](#lot-l01--fiabilité) |
-| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | DONE sur `8a2fc9f` : Codex PASS, CI Windows verte. Voir « Lot L02 ». |
-| L03 | Architecture : responsabilités et interfaces, notamment controller, engine, workspace, routing et store ; cycles, couplages, propriétaire des décisions et des états. | Architecture simple et vérifiée ; corriger seulement les problèmes concrets ; aucun cycle ni source de vérité concurrente. | PARTIAL |
-| L04 | Simplicité : code mort, doublons, branches, options, dépendances et abstractions ; vérifier les usages indirects avant retrait. | Aucun doublon/code mort confirmé restant ; chaque complexité conservée a une raison. Le nombre de lignes ou la taille d'un fichier ne constituent pas un défaut en soi. | PARTIAL |
-| L05 | Maintenabilité : noms, types, exceptions, contrats et commentaires du code actif ; conventions cohérentes (français ou anglais selon convention choisie, sans traduire les sources tierces). | Code clair et modifiable ; interfaces et erreurs cohérentes ; aucune refonte cosmétique sans bénéfice. | PARTIAL |
-| L06 | Couverture : examiner les tests ignorés, refus de configuration, invariants quotas/reprise/concurrence et chemins de publication ; supprimer uniquement les tests redondants avérés. | Toutes les garanties critiques couvertes et tests de régression probants ; skips justifiés. Pas de pourcentage de couverture artificiel. | PARTIAL |
-| L07 | Sobriété IA : appels redondants, contexte, cache, réglages d'isolation réellement appliqués, reprise de session, planification, effort Medium/High selon risque, contre-audits et budget partagé (fenêtres courtes/hebdo, reset et compte inconnu). | Vérifier les économies déterministes et garanties sans appauvrir l'audit indépendant ; aucun appel payant additionnel ; preuves de consommation native réservées à L11. | PARTIAL |
-| L08 | Performances moteur : Git/SQLite, latence par étape, CPU/RAM du process-tree, démarrage, parallélisme A/B et reprise, Windows. | Mesures comparables alternées et dispersion ; régressions expliquées ou corrigées ; B reste inactif si non prouvé. | PARTIAL |
-| L09 | Documentation : règles partagées, architecture, configuration, commandes, liens, état et guide utilisateur ; compléter la vérification des documents actifs sans réécrire archives/licences. | Documentation exacte et concise ; une seule source de règles ; aucun objectif non prouvé annoncé terminé. | PARTIAL |
-| L10 | Facilité de développement : tests ciblés rapides, commandes, diagnostics, reproduction et reprise ; Graphify local au besoin. | Workflow simple et exploitable, gain mesuré ou démontré ; pas d'outil runtime supplémentaire. | PARTIAL |
+| L02 | Sécurité et isolation : arbre exact, index, worktrees, imports, permissions, liens, fichiers ignorés, secrets et limites du bac à sable. Réutiliser les preuves de L01 et #16. | Garanties d'intégrité et de protection prouvées ; limites explicites ; aucun nouveau contournement confirmé. | DONE sur `8a2fc9f` : Codex PASS, CI Windows verte. Rouvert puis refermé sur `1111b9c` : liens écrits en texte sous Windows, Codex PASS. Voir « Lot L02 » et « Lots L03 à L10 ». |
+| L03 | Architecture : responsabilités et interfaces, notamment controller, engine, workspace, routing et store ; cycles, couplages, propriétaire des décisions et des états. | Architecture simple et vérifiée ; corriger seulement les problèmes concrets ; aucun cycle ni source de vérité concurrente. | DONE sur `1111b9c` : Codex PASS, un propriétaire par état, aucun cycle. Voir « Lots L03 à L10 » |
+| L04 | Simplicité : code mort, doublons, branches, options, dépendances et abstractions ; vérifier les usages indirects avant retrait. | Aucun doublon/code mort confirmé restant ; chaque complexité conservée a une raison. Le nombre de lignes ou la taille d'un fichier ne constituent pas un défaut en soi. | DONE sur `1111b9c` : Codex PASS, aucun code mort confirmé restant. Voir « Lots L03 à L10 » |
+| L05 | Maintenabilité : noms, types, exceptions, contrats et commentaires du code actif ; conventions cohérentes (français ou anglais selon convention choisie, sans traduire les sources tierces). | Code clair et modifiable ; interfaces et erreurs cohérentes ; aucune refonte cosmétique sans bénéfice. | DONE sur `1111b9c` : Codex PASS, code en anglais, contrats MCP inchangés. Voir « Lots L03 à L10 » |
+| L06 | Couverture : examiner les tests ignorés, refus de configuration, invariants quotas/reprise/concurrence et chemins de publication ; supprimer uniquement les tests redondants avérés. | Toutes les garanties critiques couvertes et tests de régression probants ; skips justifiés. Pas de pourcentage de couverture artificiel. | DONE sur `1111b9c` : Codex PASS, 41 protections retirées une à une, toutes détectées. Voir « Lots L03 à L10 » |
+| L07 | Sobriété IA : appels redondants, contexte, cache, réglages d'isolation réellement appliqués, reprise de session, planification, effort Medium/High selon risque, contre-audits et budget partagé (fenêtres courtes/hebdo, reset et compte inconnu). | Vérifier les économies déterministes et garanties sans appauvrir l'audit indépendant ; aucun appel payant additionnel ; preuves de consommation native réservées à L11. | DONE sur `1111b9c` : Codex PASS, économies déterministes ; tokens natifs réservés à L11. Voir « Lots L03 à L10 » |
+| L08 | Performances moteur : Git/SQLite, latence par étape, CPU/RAM du process-tree, démarrage, parallélisme A/B et reprise, Windows. | Mesures comparables alternées et dispersion ; régressions expliquées ou corrigées ; B reste inactif si non prouvé. | DONE sur `1111b9c` : Codex PASS, mesures alternées, écart avec #16 expliqué ; B reste inactif. Voir « Lots L03 à L10 » |
+| L09 | Documentation : règles partagées, architecture, configuration, commandes, liens, état et guide utilisateur ; compléter la vérification des documents actifs sans réécrire archives/licences. | Documentation exacte et concise ; une seule source de règles ; aucun objectif non prouvé annoncé terminé. | DONE sur `1111b9c` : Codex PASS, documents actifs exacts, aucun lien mort. Voir « Lots L03 à L10 » |
+| L10 | Facilité de développement : tests ciblés rapides, commandes, diagnostics, reproduction et reprise ; Graphify local au besoin. | Workflow simple et exploitable, gain mesuré ou démontré ; pas d'outil runtime supplémentaire. | DONE sur `1111b9c` : Codex PASS, tests ciblés en une commande. Voir « Lots L03 à L10 » |
 | L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | NOT_RUN / PARTIAL |
 
 **Méthode :** un lot actif à la fois, dans cet ordre, sans lancer un nouveau chantier avant d'avoir traité le besoin actif. En début de lot, lire les sources et tests concernés et fixer les critères précis ; conserver les mesures de référence existantes et compléter uniquement celles nécessaires au comparatif. À la fin, consigner le diff/commit, les tests, les preuves, les limites et le statut dans ce tableau ou les sections de preuves existantes. Reprendre uniquement les vérifications invalidées. Les contrôles natifs nécessitant une autorisation restent explicitement NOT_RUN tant qu'ils ne sont pas exécutés ; leur attente n'empêche pas les travaux locaux indépendants, mais interdit la certification. Aucun nouveau constat ne doit disparaître : traiter un défaut important dans son lot avant de poursuivre, ou réouvrir le lot concerné si découvert plus tard.
@@ -104,10 +104,11 @@ Chaque fichier de `git ls-files` appartient à une ligne. « Lu » : contenu lu 
 | Fichiers | Constat | État |
 |---|---|---|
 | `test_lock`, `test_boundaries`, `test_controller`, `test_pipeline`, `test_sobriety`, `test_audit_cost`, `test_blockers16`, `test_stops`, `test_simplification` | Cas P0 et constats d'audit ajoutés, vus en échec avant correction | DONE |
+| `test_guarantees`, `test_parallel_tests` (nouveaux) | Refus de relecture, de livraison et de configuration ; lanceur des tests | DONE |
 | `test_publication` (nouveau) | 14 refus de publication : chacun retiré à son tour, chaque retrait est détecté | DONE |
 | `test_agent_orchestrator`, `test_bilan`, `test_cli`, `test_context14`, `test_core14`, `test_ecc`, `test_entrypoints`, `test_essai_reel`, `test_evidence`, `test_faults`, `test_lot2`, `test_lot3`, `test_metrics`, `test_planning14`, `test_process_tree`, `test_projects`, `test_quota_sources`, `test_quota_state`, `test_resume17`, `test_routing`, `test_signals17`, `test_validation`, `fixtures`, `README.md` | Rôle vérifié, exécutés. Recherche automatique : aucun test sans assertion propre ou par fonction commune, aucune fixture inutilisée | DONE |
 
-Couverture par ligne de `src` dans le processus de test et ses enfants Python : 94 % avant `test_publication`. Les lignes restantes sont surtout des refus de configuration et la sortie d'erreur de la ligne de commande. Elles ne sont pas couvertes : PARTIAL.
+Couverture par ligne de `src` dans le processus de test et ses enfants Python : 94 % avant `test_publication`. Les lignes restantes sont surtout des refus de configuration et la sortie d'erreur de la ligne de commande. Le lot L06 couvre les refus importants : 94,9 % avant `test_guarantees`.
 
 ### Scripts, lanceur, configuration et CI, lus
 
@@ -115,6 +116,7 @@ Couverture par ligne de `src` dans le processus de test et ses enfants Python : 
 |---|---|---|
 | `scripts/essai_reel.py` | Construisait sa propre preuve d'audit : réutilise maintenant celle du contrôleur | DONE |
 | `scripts/native_evidence.py`, `scripts/benchmark.py`, `scripts/codex_plugin_mcp.py`, `scripts/test-launcher.ps1`, `Orchestrator.ps1` | Aucun défaut trouvé | DONE |
+| `scripts/parallel_tests.py` (nouveau) | Tous les tests ou les modules nommés, sur tous les cœurs | DONE |
 | `scripts/README.md` | `comparer` manquait parmi les commandes qui appellent une IA : corrigé | DONE |
 | `.github/workflows/ci.yml`, `mcp.json`, `plugin.json`, `.agents/plugins/marketplace.json`, `.gitignore`, `.gitattributes`, `.graphifyignore`, `.editorconfig` | Cohérents avec le dépôt | DONE |
 
@@ -145,25 +147,29 @@ Couverture par ligne de `src` dans le processus de test et ses enfants Python : 
 
 ## Mesures #15, #16 et #17
 
-Même machine Windows, fournisseurs simulés, Git réel, trois passages alternés. Médiane, puis minimum et maximum. CPU et RAM de tout l'arbre de processus, démarrage de Python compris. Aucune mesure de tokens réels.
+Même machine Windows, fournisseurs simulés, Git réel, cinq passages alternés. Médiane, puis minimum et maximum. CPU et RAM de tout l'arbre de processus, démarrage de Python compris. Aucune mesure de tokens réels.
 
 | Scénario | Temps (ms) #15 / #16 / #17 | CPU cumulé (ms) | RAM max (Mio) | Commandes Git | Caractères envoyés |
 |---|---|---|---|---|---|
-| Lot simple | 2 476 [2 414-2 555] / 1 856 [1 849-1 879] / 1 940 [1 915-2 069] | 3 094 / 2 438 / 2 391 | 30,8 / 31,4 / 31,7 | 46 / 31 / 32 | 11 245 / 10 396 / 10 396 |
-| Deux fichiers | 2 509 [2 504-2 517] / 1 962 [1 953-2 008] / 2 024 [2 013-2 033] | 3 219 / 2 484 / 2 531 | 30,3 / 31,4 / 31,2 | 46 / 32 / 33 | 19 608 / 10 667 / 10 667 |
-| Correction | 3 221 [3 179-3 271] / 2 834 [2 796-2 847] / 2 863 [2 826-2 867] | 3 812 / 3 359 / 3 453 | 32,8 / 34,2 / 33,8 | 59 / 47 / 47 | 19 674 / 10 848 / 10 848 |
-| Reprise | 2 729 [2 681-2 746] / 2 194 [2 173-2 292] / 2 232 [2 219-2 286] | 3 297 / 2 719 / 2 703 | 30,8 / 31,0 / 31,9 | 51 / 37 / 38 | 19 120 / 10 293 / 10 293 |
-| Prévol | 293 [293-297] / 149 [142-152] / 196 [188-200] | 656 / 562 / 562 | 21,7 / 23,2 / 23,3 | 5 / 2 / 3 | 0 |
+| Lot simple | 2 502 [2 385-2 525] / 1 837 [1 804-1 975] / 1 998 [1 956-2 227] | 3 094 / 2 422 / 2 562 | 30,5 / 31,6 / 31,6 | 46 / 31 / 34 | 11 245 / 10 396 / 10 396 |
+| Deux fichiers | 2 482 [2 436-2 587] / 1 953 [1 899-2 249] / 2 060 [2 045-2 209] | 3 141 / 2 516 / 2 641 | 30,8 / 31,2 / 31,4 | 46 / 32 / 35 | 19 608 / 10 667 / 10 667 |
+| Correction | 3 186 [3 147-3 400] / 2 786 [2 752-2 847] / 3 127 [3 108-3 257] | 3 828 / 3 266 / 3 672 | 32,3 / 34,2 / 33,9 | 59 / 47 / 55 | 19 674 / 10 848 / 10 848 |
+| Reprise | 2 665 [2 636-2 741] / 2 146 [2 102-2 241] / 2 269 [2 233-2 286] | 3 344 / 2 703 / 2 828 | 30,3 / 31,4 / 31,2 | 51 / 37 / 40 | 19 120 / 10 293 / 10 293 |
+| Prévol | 294 [289-298] / 142 [140-148] / 190 [188-199] | 656 / 562 / 609 | 22,1 / 22,9 / 23,6 | 5 / 2 / 3 | 0 |
 
-Mesuré sur `8ce1982`. #17 n'accélère pas #16 : 1 à 5 % de plus par lot et 47 ms de plus au prévol, soit la lecture des marques Git et une sauvegarde de plus par appel. Il reste 11 à 22 % plus rapide que #15. RAM : pic d'un job Windows, environ 1 Mio au-dessus de #15. Ubuntu : temps, CPU et RAM non mesurés, seule la CI y tourne. Opérations SQLite et latence par étape : non comparées.
+Mesuré après L06, avant les corrections de l'audit, qui ne changent pas le nombre de commandes Git de ces scénarios. #17 est plus lent que #16 : 5 à 9 % par lot, 12 % avec une correction, 48 ms au prévol. Il reste 2 à 20 % plus rapide que #15 par lot. La cause est mesurée : Git prend environ 94 % du temps d'un lot simulé, et la capture relit chaque contenu et vérifie marques et liens (lot L02). Ces garanties sont conservées : l'écart, au plus 0,35 s, est faible devant un appel d'IA.
+
+Par étape, lot simple, #16 puis #17 : Git 1,74 et 1,86 s ; SQLite 51 et 53 opérations, 0,08 et 0,09 à 0,17 s ; création du worktree 0,17 et 0,17 s ; validation 0,14 et 0,20 s ; livraison 0,70 et 0,70 s.
+
+Parallélisme, deux lots, trois passages : l'un après l'autre (A) 23,9 s, relecture pendant l'écriture du suivant (B) 19,8 s, mêmes quatre appels. Gain de 17 %, dû aux durées simulées des appels : rien n'est prouvé avec de vraies IA, donc B reste inactif par défaut.
 
 | Volume | #15 | #16 | #17 |
 |---|---|---|---|
-| Lignes de `src` | 4 946 | 5 784 | 6 044 |
-| Fonctions | 286 | 342 | 365 |
-| Décisions | 1 744 | 1 979 | 2 051 |
-| Lignes de `scripts` | 981 | 1 034 | 1 032 |
-| Tests | - | 488 | 529 |
+| Lignes de `src` | 4 946 | 5 784 | 6 067 |
+| Fonctions | 286 | 342 | 371 |
+| Décisions | 1 744 | 1 979 | 2 057 |
+| Lignes de `scripts` | 981 | 1 034 | 1 093 |
+| Tests | - | 488 | 553 |
 
 Les lignes ajoutées portent le refus des marques Git, la recherche des modules perdus et l'information du relecteur. Le découpage de `deliver`, `execute` et `main` ajoute des en-têtes de fonction. La sonde d'import et la sauvegarde des réponses payées viennent des constats d'audit. Le volume total n'a pas baissé.
 
@@ -304,22 +310,52 @@ Dernier contre-audit, autorisé à part, `8a2fc9f` ([CI Windows](https://github.
 
 Chaque relecture portait sur les corrections de la précédente : le PASS clôt cette suite, pas le candidat #17 entier, dont l'audit est réservé à L11. Les tests propres à Linux n'ont plus de CI ; leur dernière preuve est `894916b`.
 
+## Lots L03 à L10
+
+Développés ensemble, puis audités par Codex avec un verdict par lot. Code : `1111b9c`.
+
+| Lot | Travail réalisé | Preuve |
+|---|---|---|
+| L02, rouvert | Sous Windows, Git écrit souvent un lien comme un fichier texte : un lien ajouté vers l'extérieur était accepté. Il est maintenant suivi, sous tous les noms que Windows accepte (casse, point final) | `test_boundaries.Isolation`, vu en échec avant |
+| L03 | `quota_state` devient le seul propriétaire des refus de fournisseur, que `routing` écrivait aussi. Fonctions utilisées par d'autres modules rendues publiques. Aucun cycle entre les 17 modules | `docs/architecture.md` nomme les propriétaires ; suite complète |
+| L04 | Deux paramètres jamais fournis retirés. Recherche par AST : aucun import, constante ou variable inutilisé, aucun bloc en double | Codex : un paramètre restant, retiré |
+| L05 | Commentaires et descriptions MCP russes traduits en anglais. Descriptions MCP : 6 859 à 4 897 octets | Noms et champs des outils inchangés, vérifié par Codex |
+| L06 | `test_guarantees` : refus de relecture, de livraison et de configuration. Deux tests de liens ignorés sous Windows y tournent maintenant. Couverture par ligne de 94,9 % avant ces tests | 41 protections retirées une à une : 41 détectées. Deux trous trouvés ainsi, comblés |
+| L07 | Les 13 réglages d'isolation de Codex sont reconnus par la CLI installée. Contexte de départ mesuré sans modèle : 68 318 à 51 110 caractères dans ce dépôt | Tokens réels : L11 |
+| L08 | Voir « Mesures ». 395 arrêts forcés, un avant chaque effet de 4 scénarios simulés : 395 reprises livrées | Rejoué sur `b7dfcff` et les corrections de L03 à L06, avant celles de l'audit |
+| L09 | Propriétaires des états, liens sous Windows, `CODEX_BIN`, commandes de développement | 29 documents actifs : aucun lien ni ancre mort |
+| L10 | `scripts/parallel_tests.py` lance tous les tests ou les modules nommés, et échoue si un test demandé n'a pas tourné. La CI l'utilise | Deux modules, 77 tests : 24 s. Suite complète : 233 s |
+
+Suite complète sur `1111b9c` : 553 tests, 8 ignorés, 0 échec. Les 8 sont propres à Linux ou demandent un privilège que Windows refuse à ce compte.
+
+### Audit indépendant de L02 à L10
+
+Codex Medium, lecture seule, abonnement ChatGPT, aucun crédit.
+
+| Audit | Verdict | Tokens en entrée (dont cache) / sortie |
+|---|---|---|
+| `e15d00d` | FAIL : liens sous une autre casse, liste Git trop longue dans un grand dépôt, commande de test qui pouvait oublier un module. L03, L04, L05, L07, L08, L09 PASS, L06 et L10 FAIL | 1 423 732 (1 312 672) / 8 719 |
+| `8cd92f8` | L04 à L10 PASS, liens FAIL | 117 760 (89 511) / 2 936 |
+| `1111b9c` | **PASS** | 44 571 (28 807) / 569 |
+
+Points mineurs contestés avec leurs raisons et acceptés par Codex : la réparation d'un audit illisible part d'une nouvelle session, une lecture SQLite de 1 à 2 ms est faite deux fois après un appel, et le dossier est relu après un contrôle facultatif qui n'a pas démarré. Un constat sur les noms accentués ne se reproduit pas : Git enregistre alors un fichier ordinaire. Codex l'a fermé.
+
 ## Notes par axe
 
-Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur. Elles ne constituent ni un verdict indépendant ni une exigence de réduction du nombre de lignes. Critère de 10 : aucun défaut connu ni preuve manquante sur l'axe.
+Notes de l'auteur du code sur `1111b9c`, pas de l'auditeur. Critère de 10 : aucun défaut connu ni preuve manquante sur l'axe.
 
 | Axe | Note | Raison |
 |---|---|---|
-| Architecture | 8 | Aucun cycle, un propriétaire par décision. `controller.py` reste le plus gros module |
-| Simplicité | 7 | Doublons et code mort trouvés supprimés, mais 260 lignes de `src` de plus que #16 |
-| Maintenabilité | 8 | Fonctions découpées par responsabilité. Docstrings en trois langues |
-| Fiabilité | 7 | P0 corrigé et arrêts simulés après chaque réponse. Deux corrections ont chacune introduit un défaut, trouvé par la relecture suivante |
-| Sécurité et isolation | 8 | Marques Git et imports étrangers refusés. Un worktree n'est pas un bac à sable, limites documentées |
-| Performances | 7 | Plus rapide que #15, un peu plus lent que #16. Mesures Windows à compléter |
-| Sobriété IA | 6 | Même contexte que #16, aucune réponse payée rachetée. Tokens réels non mesurés |
-| Couverture des invariants | 8 | Environ 94 % des lignes. Quelques refus de configuration sans test |
-| Documentation | 8 | Relue et corrigée. Documents en trois langues |
-| Facilité de développement | 7 | Règles et contrat courts. Suite complète : environ trois minutes en parallèle, bien plus en série |
+| Architecture | 9 | Aucun cycle, un propriétaire par décision et par état. `controller.py` reste le plus gros module |
+| Simplicité | 8 | Aucun code mort ni doublon confirmé, mais 283 lignes de `src` de plus que #16 |
+| Maintenabilité | 8 | Une responsabilité par fonction, code en une langue. Certaines règles restent denses |
+| Fiabilité | 8 | 395 arrêts forcés tous repris, en simulation. Aucune preuve native de #17 |
+| Sécurité et isolation | 8 | Marques, imports, liens et secrets contrôlés. Un worktree n'est pas un bac à sable, limites documentées |
+| Performances | 7 | Plus rapide que #15, 5 à 12 % plus lent que #16, cause connue |
+| Sobriété IA | 6 | Contexte réduit et aucune réponse payée rachetée. Tokens réels non comparés |
+| Couverture des invariants | 9 | Chaque protection testée échoue si on la retire. 8 tests ignorés sous Windows |
+| Documentation | 8 | Exacte et sans lien mort. Longue pour un nouvel utilisateur |
+| Facilité de développement | 8 | Tests ciblés en une commande. Suite complète : près de quatre minutes |
 
 ## Suivi
 
@@ -328,10 +364,10 @@ Notes historiques de l'auteur du code sur le candidat a0d59d1, pas de l'auditeur
 | P0 arbre, preuve et import exact | DONE | Trois défauts corrigés, testés et fermés par Codex ; le choix du Python interrogé a reçu un PASS dans le lot L01 |
 | P0 autres invariants #16 | DONE | Décisions ci-dessus, tests de #16 conservés |
 | P1 inventaire et audit intégral | DONE | Tableaux ci-dessus. Le diagnostic initial est celui de la section P0 et de la colonne Constat |
-| P1 simplification | PARTIAL | Doublons et code mort trouvés supprimés, grandes fonctions découpées ; L03/L04 doivent confirmer responsabilités et absence de complexité injustifiée, indépendamment du volume. |
-| P2 métriques | PARTIAL | Windows mesuré. SQLite, latence par étape et tokens réels non mesurés ; Ubuntu hors périmètre |
-| P3 tests locaux | DONE | 529 tests, 10 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
-| P3 audit indépendant | PARTIAL | Six FAIL, puis PASS limité au lot L01. L02 : cinq FAIL, puis PASS limité à ce lot. L'audit final du candidat complet est réservé à L11 |
+| P1 simplification | DONE | Lots L03 et L04 : Codex PASS |
+| P2 métriques | PARTIAL | Windows, SQLite et latence par étape mesurés. Tokens réels : L11 |
+| P3 tests locaux | DONE | 553 tests, 8 ignorés, 0 échec ; compilation, lanceur et `diff --check` réussis |
+| P3 audit indépendant | PARTIAL | L01 à L10 : PASS par lot. L'audit final du candidat complet est réservé à L11 |
 | P3 CI Windows | Voir la PR | Résultat lié au SHA final, reporté dans la description de la PR |
 | P3 natif, économie et comparatif externe de #16 | NOT_RUN / PARTIAL | Aucune campagne native autorisée. V1 non certifiée |
 
