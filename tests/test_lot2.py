@@ -492,7 +492,9 @@ class Scope(Repository):
         self.assertEqual(self.asked, [])
 
     def test_unavailable_audit_gives_phase_and_working_command(self):
-        with patch.object(c, "review_provider", return_value=None):
+        choose = c.routing.choose
+        with patch.object(c.routing, "choose", side_effect=lambda *args, **kwargs: dict(
+                choose(*args, **kwargs), **(dict(mode="blocked", lead=None) if kwargs["reviewing"] else {}))):
             code, _, err = self.cli("Fix src/a.py", "--repo", self.repo)
         self.assertEqual((code, err["phase"]), (3, "validated"))
         self.assertIn("Independent review required", err["reason"])

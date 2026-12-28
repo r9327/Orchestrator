@@ -168,9 +168,9 @@ class Checkout:
                 found[line[2:]] = *found.get(line[2:], (None, None))[:2], None
         return found
 
-    def holds(self, tree):
-        """Whether the index and the folder are exactly this tree. Git compared them with the commit already."""
-        return (all(line[0] == "1" and line[3] == "." for line in self.changes) and
+    def holds(self, commit, tree):
+        """Whether HEAD is this commit, and index and folder exactly this tree. Git compared them with HEAD already."""
+        return (self.head == commit and all(line[0] == "1" and line[3] == "." for line in self.changes) and
                 {name: index for name, (_, index, _) in self.entries().items()}
                 == {name: new for name, (_, new) in changed_entries(self.root, self.head, tree).items()})
 
@@ -270,7 +270,7 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
         process.git(root, "update-index", "-q", "--refresh")
         process.git(root, "read-tree", "-m", "-u", base, tree)
     after = observe(process.git, root, branch)
-    if after.head != base or not after.holds(tree):
+    if not after.holds(base, tree):
         raise RuntimeError("Integrated tree differs from validated tree")
 
 
@@ -518,7 +518,7 @@ def cleanup_locked(root, state):
         return
     delivered, tree = process.git(root, "rev-parse", "HEAD", "HEAD^{tree}").split()
     checkout = observe(process.git, path, state["branch"], ignored=True)
-    if tree != state["tree"] or checkout.ignored or not checkout.holds(tree):
+    if tree != state["tree"] or checkout.ignored or not checkout.holds(checkout.head, tree):
         raise RuntimeError("Preserving worktree until committed and clean")
     if checkout.head == state["base"]:
         process.git(path, "switch", "--detach", delivered)

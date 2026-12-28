@@ -573,11 +573,11 @@ class Reserve(unittest.TestCase):
     def test_margin_before_development_only(self):
         window = test_routing.window
         routing.quota_state.save("codex", [window("week", used=96, reset=900)])
-        roles = routing.choose(self.root, "task", 101, audit="audit")
+        roles = routing.choose(None, 101, audit="audit")
         self.assertEqual((roles["availability"]["codex"], roles["worker"]), ("audit_reserve", "codex"))
-        self.assertEqual(routing.choose(self.root, "task", 102)["availability"]["codex"], "ready")
+        self.assertEqual(routing.choose(None, 102)["availability"]["codex"], "ready")
         routing.quota_state.save("claude", [window("week", used=97, reset=800)])
-        roles = routing.choose(self.root, "task", 103, audit="audit")
+        roles = routing.choose(None, 103, audit="audit")
         self.assertEqual((roles["mode"], roles["retry_at"]), ("blocked", 800))
 
 
@@ -591,7 +591,7 @@ class Reserve(unittest.TestCase):
             with self.subTest(reason), patch.dict(settings.PROFILES, mine=dict(phases=phases)), \
                     patch.object(store, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
                 routing.quota_state.save("claude", [row])
-                roles = routing.choose(self.root, "task", 101, profile="mine", audit="audit")
+                roles = routing.choose(None, 101, profile="mine", audit="audit")
                 self.assertEqual(roles["availability"]["claude"], reason)
                 self.assertEqual(roles["models"]["claude audit"], "opus medium")
 

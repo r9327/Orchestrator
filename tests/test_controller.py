@@ -107,7 +107,7 @@ class ControllerTests(unittest.TestCase):
         route.assert_called_once()
         self.assertEqual(final["tree"], saved["tree"])
         self.assertEqual(final["audit"]["reviewer"], "codex")
-        self.assertEqual(final["roles"]["reviewer"], "codex")
+        self.assertEqual(final["roles"]["lead"], "codex")
         self.assertEqual(self.calls, ["research", "implement", "research"])
 
     def test_interrupted_saved_validation_reuses_the_original_usage_entry(self):

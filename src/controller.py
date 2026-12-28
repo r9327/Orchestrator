@@ -322,12 +322,12 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         if workspace.observe(process.git, root, policy["branch"]).clean() != state["base"]:
             raise Blocked("Source branch changed since validation")
         checkout = workspace.observe(process.git, cwd, state["branch"], ignored=True)
-        if checkout.head != state["base"] or not checkout.holds(tree):
+        if not checkout.holds(state["base"], tree):
             raise Blocked("Changed checkout")
         workspace.require_proof(state, raw_policy, checked=True, ignored=checkout.ignored)
         if validation.audit_passed(state):
             return ""
-        reviewer = roles["reviewer"]
+        reviewer = roles["lead"]
         if reviewer in validation.contributors(state):
             raise Blocked("Independent review required; progress preserved")
         files = workspace.changed_files(cwd, state["base"], tree)
@@ -362,7 +362,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             result = research(reviewer, audit_prompt(evidence), cwd, task, roles["phases"]["research"])
             # Saved before the other work ends: an interruption of that work must not lose a paid verdict.
             after = workspace.observe(process.git, cwd, state["branch"])
-            if after.head != state["base"] or not after.holds(tree):
+            if not after.holds(state["base"], tree):
                 raise Blocked("Audit modified checkout")
             try:
                 status, issues, observations = read_audit(result, tree, *audit_references(state))
@@ -475,7 +475,7 @@ def deliver(root, task, policy, checked):
         branch = policy["branch"]
         checkout = workspace.observe(process.git, root, branch)
         head = checkout.head
-        if not checkout.holds(state["tree"]):
+        if not checkout.holds(head, state["tree"]):
             raise Blocked("Checkout changed before delivery")
         if not policy.get("commit"):
             return store.progress(task, delivery="STAGED")
@@ -542,16 +542,17 @@ def deliver(root, task, policy, checked):
         return store.progress(task, delivery="PUSHED", ci=status, failed_checks=failures)
 
 
-def wait_for_quota(task, state, retry_at, reason, remaining):
+def wait_for_quota(task, state, roles, reason, remaining):
+    retry_at = roles["retry_at"]
     delay = max(0, retry_at - time.time()) if retry_at is not None else None
     wait = delay is not None and 0 < remaining and delay <= remaining
-    store.progress(task, provider_wait=dict(phase=state.get("phase", "preflight"),
+    store.progress(task, roles=roles, provider_wait=dict(phase=state.get("phase", "preflight"),
                     reason=reason, retry_at=retry_at, automatic=wait))
     if not wait:
         pending = routing.unverified("claude")
         hint = ("; Claude quota needs a manual check: open /usage in Claude Code, then run --confirm-quota "
                 + " or ".join(pending)) if pending else ""
-        if state.get("roles", {}).get("availability", {}).get("codex") == "billing_unverified":
+        if roles.get("availability", {}).get("codex") == "billing_unverified":
             hint += "; Codex did not report that paid credits are off: update Codex, then check its usage page"
         raise Blocked(reason + "; progress preserved, resume the same task after checking availability" + hint)
     started = time.monotonic()
@@ -560,19 +561,6 @@ def wait_for_quota(task, state, retry_at, reason, remaining):
     finally:
         store.progress(task, quota_wait_seconds=state.get("quota_wait_seconds", 0)
                         + round(time.monotonic() - started, 3))
-
-
-def review_provider(state, roles):
-    authors = validation.contributors(state)
-    return next((agent for agent, reason in roles["availability"].items()
-                 if reason == "ready" and agent not in authors), None)
-
-
-def review_retry(roles, candidates):
-    retries = roles.get("retry_by_agent", {})
-    return min((retries[agent] for agent in candidates
-                if roles["availability"][agent] != "ready" and retries.get(agent) is not None),
-               default=None)
 
 
 def open_workflow(root, task, objective, located):
@@ -686,22 +674,16 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), m
             lacking = capabilities.missing(state.get("worktree") or root, routing.AGENTS, policy)
             phases = dict(research=audit_phase(policy, state, objective)) if reviewing else dict(
                 implement=work_phase(state, policy), research="plan")
-            roles = routing.choose(root, task, authors=authors, unable=lacking,
+            roles = routing.choose(roles.get("last_worker"), authors=authors, unable=lacking,
                                    profile=settings.work_profile(policy), phases=phases,
-                                   audit=None if reviewing else audit_phase(policy))
-            retry_at = roles.get("retry_at")
-            if reviewing:
-                roles["reviewer"] = review_provider(state, roles)
-                if roles["reviewer"] is None:
-                    reason = "Independent review required"
-                    retry_at = review_retry(roles, [a for a in routing.AGENTS if a not in authors])
-            elif roles["mode"] == "blocked":
-                reason = "No eligible provider combination"
+                                   audit=None if reviewing else audit_phase(policy), reviewing=reviewing)
+            if roles["mode"] == "blocked":
+                reason = "Independent review required" if reviewing else "No eligible provider combination"
         if policy.get("report_progress"):
             print(json.dumps(dict(task=task, phase=state.get("phase", "preflight"),
                                   batch=state.get("index", 0), roles=roles)), flush=True)
         if reason:
-            wait_for_quota(task, state, retry_at, reason + ("; " + capability_reason(lacking) if lacking else ""),
+            wait_for_quota(task, state, roles, reason + ("; " + capability_reason(lacking) if lacking else ""),
                            wait_seconds - (state.get("quota_wait_seconds", 0) - initial_wait))
             continue
         store.progress(task, roles=roles, provider_wait=None)

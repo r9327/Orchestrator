@@ -92,7 +92,7 @@ def adopt(root, task, index):
             return
         checkout = workspace.observe(process.git, folder, lot["branch"])
         merged = lot["phase"] == "merging" and checkout.head == head
-        if not merged and (checkout.head != lot["base"] or not checkout.holds(lot["tree"]) and (
+        if not merged and (checkout.head != lot["base"] or not checkout.holds(lot["base"], lot["tree"]) and (
                 lot["phase"] != "merging" or workspace.unknown_changes(
                     checkout, lot["tree"], head, workspace.changed_files(root, lot["base"], head)))):
             raise RuntimeError(changed)

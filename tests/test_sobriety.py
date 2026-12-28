@@ -159,22 +159,24 @@ class Git(test_audit_cost.Audit):
         git(self.repo, "update-index", "--chmod=+x", "script")
         tree, seen = git(self.repo, "write-tree").strip(), lambda: workspace.observe(git, self.repo, "work/demo")
         git(self.repo, "checkout-index", "-f", "script")
-        self.assertTrue(seen().holds(tree))
-        self.assertFalse(seen().holds(seen().head))
+        def holds(expected):
+            return seen().holds(seen().head, expected)
+        self.assertTrue(holds(tree))
+        self.assertFalse(seen().holds(seen().head, seen().head))
         for undo, *change in (
                 (["update-index", "--chmod=+x", "script"], "update-index", "--chmod=-x", "script"),  # Same bytes.
                 (["add", "added"], "rm", "-q", "--cached", "added"),
                 (["rm", "-q", "--cached", "removed"], "reset", "-q", "--", "removed")):
             git(self.repo, *change)
-            self.assertFalse(seen().holds(tree), change)
+            self.assertFalse(holds(tree), change)
             git(self.repo, *undo)
-            self.assertTrue(seen().holds(tree), undo)
+            self.assertTrue(holds(tree), undo)
         for name in ("changed", "other"):  # Not staged, then unknown to Git.
             Path(self.repo, name).write_text("later")
-            self.assertFalse(seen().holds(tree))
+            self.assertFalse(holds(tree))
             Path(self.repo, name).write_text("new\n") if name == "changed" else Path(self.repo, name).unlink()
         git(self.repo, "commit", "-qm", "delivered")
-        self.assertTrue(seen().holds(tree))
+        self.assertTrue(holds(tree))
 
 
 if __name__ == "__main__":

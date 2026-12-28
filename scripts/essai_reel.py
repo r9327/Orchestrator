@@ -308,7 +308,7 @@ def run_orchestrator(home, lot, previous, cut=False):
                     print("  étape " + data["phase"] + ", développeur " + str(data["roles"].get("worker"))
                           + ", relecteur " + str(data["roles"].get("lead")), flush=True)
                     if cut and data["phase"] == "validated" and cutter is None:
-                        cutter = threading.Thread(target=cut_review, args=(proc, task, data["roles"]["reviewer"]))
+                        cutter = threading.Thread(target=cut_review, args=(proc, task, data["roles"]["lead"]))
                         cutter.start()
             code = proc.wait()
         except KeyboardInterrupt:

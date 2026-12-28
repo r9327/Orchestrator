@@ -130,6 +130,22 @@ def launch_refusal(agent, cancel_event, cwd, model, mode="research"):
                            "-P :read-only -C <folder> -- git status".format(cwd))
 
 
+def stop_reason(agent, code, model, stream, events):
+    """Name what makes the result of a finished call unusable. Return its exit code, the reason, and another model that answered."""
+    other = cli_events.substitute(model, stream.models or {name for event in events for name in cli_events.answering_models(event)}
+                       ) if agent == "claude" else None
+    if other:
+        return code or 1, "Stopped: {} answered instead of the approved {}".format(other, model), other
+    if stream.lost:
+        return code or 1, "Too many quota or final events to keep. The result cannot be trusted", None
+    if code != 130 and any(event.get("subtype") == "error_max_turns" for event in events if event.get("type") == "result"):
+        return STOPPED, "Stopped at the turn limit of one call. The session is kept", None
+    if code != 130 and stream.activity.stuck:
+        return STOPPED, "Stopped: the same action failed {} times without changing a file. The session is kept".format(
+            metrics.STERILE), None
+    return code, None, None
+
+
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
             reserve=False, admitted=None, phase=None):
@@ -196,17 +212,8 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         raise
     events = stream.events() or cli_events.json_events(output)
     code = cli_events.agent_exit_status(agent, code, events)
-    other = cli_events.substitute(model, stream.models or {name for event in events for name in cli_events.answering_models(event)}
-                       ) if agent == "claude" else None
-    if other:
-        failure = "Stopped: {} answered instead of the approved {}".format(other, model)
-    elif stream.lost:
-        failure = "Too many quota or final events to keep. The result cannot be trusted"
-    elif code != 130 and any(event.get("subtype") == "error_max_turns" for event in events if event.get("type") == "result"):
-        code, failure = STOPPED, "Stopped at the turn limit of one call. The session is kept"
-    elif code != 130 and stream.activity.stuck:
-        code, failure = STOPPED, "Stopped: the same action failed {} times without changing a file. The session is kept".format(
-            metrics.STERILE)
+    code, stopped, other = stop_reason(agent, code, model, stream, events)
+    failure = stopped or failure
     if failure:
         code, output, events = code or 1, failure, [event for event in events if event.get("type") != "result"]
     expired = code and any(m in output.lower() for m in (
@@ -338,7 +345,7 @@ def finish_task(root, task_id, action, checked=False):
         if workspace.fingerprint(policy) != state["policy_hash"]:
             raise ValueError("Changed host policy")
         saved = workspace.observe(process.git, state["worktree"], state["branch"], ignored=True)
-        if saved.head != state["base"] or not saved.holds(state["tree"]):
+        if not saved.holds(state["base"], state["tree"]):
             raise RuntimeError("HEAD or validated tree changed")
         try:
             # An interrupted integration was already proven when it began.
@@ -351,7 +358,7 @@ def finish_task(root, task_id, action, checked=False):
         branch, tree, base = json.loads(policy)["branch"], state["tree"], state["base"]
         interrupted = state["phase"] == "integrating"
         checkout = workspace.observe(process.git, root, branch) if interrupted else None
-        if not checkout or checkout.head != base or not checkout.holds(tree):
+        if not checkout or not checkout.holds(base, tree):
             store.progress(task_id, phase="integrating")
             workspace.integrate_tree(root, branch, base, tree, interrupted)
         return store.progress(task_id, phase="integrated")
@@ -420,7 +427,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
                                               request_id, cancel_event)
         output += "\n" + details
     after = workspace.observe(run_git, worktree, state["branch"], ignored=True)
-    if after.head != base or not after.holds(tree):
+    if not after.holds(base, tree):
         raise RuntimeError("Validation changed the developer tree")
     proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(policy))
     if proof["environment"] != environment:

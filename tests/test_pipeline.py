@@ -339,6 +339,21 @@ class TwoLots(unittest.TestCase):
             self.go()
         self.assertEqual(edited.read_text(), "someone else")
 
+    def test_a_commit_made_during_an_interrupted_adoption_is_kept(self):
+        git = process.git
+
+        def killed(path, *args, **kwargs):
+            if args[0] == "update-ref" and "worktrees" in path:
+                raise KeyboardInterrupt
+            return git(path, *args, **kwargs)
+        with patch.object(process, "git", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        folder = store.progress("ticket#1")["worktree"]
+        git(folder, "commit", "-q", "-m", "someone else")
+        with patch.object(process, "git", wraps=git) as calls, self.assertRaisesRegex(RuntimeError, "changed"):
+            self.go()
+        self.assertNotIn("read-tree", [call.args[1] for call in calls.call_args_list])
+
     def test_a_message_changed_before_the_next_lot_is_not_the_approved_commit(self):
         with patch.object(c, "advance", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.go()

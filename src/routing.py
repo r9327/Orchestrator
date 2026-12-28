@@ -5,10 +5,11 @@ import json
 import math
 import os
 import re
-import time
 import subprocess
+import time
+from typing import NamedTuple
 
-from . import cli_events, metrics, process, quota_sources, quota_state, settings, store, workspace
+from . import cli_events, metrics, process, quota_sources, quota_state, settings, store
 
 AGENTS = ("codex", "claude")
 FRESH_SECONDS = 300
@@ -235,6 +236,14 @@ def usable(agent, options, rows=None, now=None):
     return next((option for option in options if _windows(agent, option[0], now, rows)[0] == "ready"), options[0])
 
 
+class Signal(NamedTuple):
+    """Why one agent can or cannot take one role, when it can be asked again, and how much of its quota is used."""
+    reason: str
+    retry: float | None = None
+    used: float | None = None
+    warning: bool = False
+
+
 def _windows(agent, model, now, rows):
     absent = [row["observed"] + MODEL_RECHECK_SECONDS for row in rows if row["group"] == "model" and row["model"] == model]
     if absent and now < max(absent):
@@ -436,76 +445,55 @@ def _keeps_reserve(agent, model, now, rows):
     return not tight, max(tight) if tight and all(tight) else None
 
 
-def choose(root, task_id, now=None, authors=(), unable=(), profile=None, phases=None, audit=None):
-    """Pick a developer and another provider to review it, using shared evidence and approved models.
+def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phases=None, audit=None, reviewing=False):
+    """Pick a developer and the other provider to review it, using shared evidence and approved models.
 
+    last_worker keeps its place unless the other one has clearly more quota left.
     authors already wrote a part of the delivery. Only one of them can continue: a second author
     would leave nobody to review the change.
     unable lists the agents that lack a required capability in the current checkout.
     phases names the work of each mode. audit names the audit phase that must follow this work:
     its own model must then be usable, with a margin, before anything is written.
+    reviewing: the work is written, so only the reviewer must be ready.
     """
-    phases = phases or {}
-    models = {}
-    probe_at = time.time() if now is None else now
-    with workspace.developer_lock(root):
-        previous = store.progress(task_id).get("roles", {})
-    health = {agent: _probe(agent, probe_at) for agent in AGENTS}
+    phases, models, signals = phases or {}, {}, {}
+    health = {agent: _probe(agent, time.time() if now is None else now) for agent in AGENTS}
     now = time.time() if now is None else now
-    by_role = {}
     for agent, (technical, rows) in health.items():
-        if agent in unable:
-            by_role.update({(agent, mode): ("capability", None, None, False) for mode in ("implement", "research")})
-            continue
+        def ask(mode, phase, label):
+            model, effort = usable(agent, settings.model_options(agent, profile, mode, phase), rows, now)
+            models[agent + " " + label] = " ".join(filter(None, (model or "CLI default", effort)))
+            return model, Signal(*_windows(agent, model, now, rows))
         for mode in ("implement", "research"):
-            model, effort = usable(agent, settings.model_options(agent, profile, mode, phases.get(mode)), rows, now)
-            models[agent + " " + mode] = " ".join(filter(None, (model or "CLI default", effort)))
-            reason, retry, used, warning = (_windows(agent, model, now, rows) if technical == "ready"
-                                            else (technical, None, None, False))
-            if audit and mode == "research" and reason == "ready":
-                model, effort = usable(agent, settings.model_options(agent, profile, mode, audit), rows, now)
-                models[agent + " audit"] = " ".join(filter(None, (model or "CLI default", effort)))
-                reason, retry, _, _ = _windows(agent, model, now, rows)
+            if agent in unable:
+                signals[agent, mode] = Signal("capability")
+                continue
+            _, signal = ask(mode, phases.get(mode), mode)
+            if technical != "ready":
+                signal = Signal(technical)
+            elif audit and mode == "research" and signal.reason == "ready":
+                model, signal = ask(mode, audit, "audit")
                 enough, reset = _keeps_reserve(agent, model, now, rows)
-                if reason == "ready" and not enough:
-                    reason, retry = "audit_reserve", reset
-            by_role[agent, mode] = reason, retry or _next_reading(agent, reason, rows, now), used, warning
-    workers = [a for a in AGENTS if by_role[a, "implement"][0] == "ready"]
-    reviewers = [a for a in AGENTS if by_role[a, "research"][0] == "ready"]
-
-    def allowed(a, b):
-        return a != b and (not authors or a in authors and b not in authors)
-    pairs = [a for a in workers if any(allowed(a, b) for b in reviewers)]
-    lead = worker = None
-    last_worker = previous.get("worker") or previous.get("last_worker")
-    route_reason = "no_eligible_combination"
-    if pairs:
-        worker = last_worker
-        if worker not in pairs:
-            worker = "claude" if "claude" in pairs else pairs[0]
-        route_reason = "continuity" if worker == last_worker else "eligible_pair"
-        for other in pairs:
-            _, _, used, warning = by_role[worker, "implement"]
-            _, _, alternative, other_warning = by_role[other, "implement"]
-            if ((warning and not other_warning) or (warning == other_warning
-                    and used is not None and alternative is not None
-                    and used - alternative >= CONTINUITY_MARGIN)):
-                worker, route_reason = other, "quota_headroom"
-        lead = next(a for a in reviewers if allowed(worker, a))
-        mode = "pair"
+                if signal.reason == "ready" and not enough:
+                    signal = Signal("audit_reserve", reset)
+            signals[agent, mode] = signal._replace(retry=signal.retry or _next_reading(agent, signal.reason, rows, now))
+    # For each allowed pair, the signals that must be ready.
+    routes = {(a, b): [signals[b, "research"]] + ([] if reviewing else [signals[a, "implement"]])
+              for a in AGENTS for b in AGENTS if a != b and (not authors or a in authors and b not in authors)}
+    ready = dict(pair for pair, needed in routes.items() if all(signal.reason == "ready" for signal in needed))
+    worker, reason, retry_at = None, "no_eligible_combination", None
+    if ready:
+        worker = last_worker if last_worker in ready else min(ready, key=lambda agent: agent != "claude")
+        reason = "continuity" if worker == last_worker else "eligible_pair"
+        for other in ready:
+            mine, its = signals[worker, "implement"], signals[other, "implement"]
+            if mine.warning and not its.warning or mine.warning == its.warning and (
+                    None not in (mine.used, its.used) and mine.used - its.used >= CONTINUITY_MARGIN):
+                worker, reason = other, "quota_headroom"
     else:
-        mode = "blocked"
-    # A route can only resume after all required roles are eligible. An
-    # unknown or ineligible member of a route prevents a reliable deadline.
-    routes = [[(a, "implement"), (b, "research")] for a in AGENTS for b in AGENTS if allowed(a, b)]
-    wake = []
-    for route in routes:
-        pending = [by_role[role] for role in route if by_role[role][0] != "ready"]
-        if pending and all(signal[1] for signal in pending):
-            wake.append(max(signal[1] for signal in pending))
-    roles = dict(lead=lead, worker=worker, last_worker=worker or last_worker, mode=mode, reason=route_reason, models=models, phases=phases,
-                 availability={a: by_role[a, "research"][0] for a in AGENTS},
-                 retry_at=min(wake, default=None) if mode == "blocked" else None,
-                 retry_by_agent={a: by_role[a, "research"][1] for a in AGENTS})
-    store.progress(task_id, roles=roles)
-    return roles
+        # A route resumes once all its signals are ready. One without a date prevents a reliable deadline.
+        waits = [[signal.retry for signal in needed if signal.reason != "ready"] for needed in routes.values()]
+        retry_at = min((max(dates) for dates in waits if all(dates)), default=None)
+    return dict(lead=ready.get(worker), worker=worker, last_worker=worker or last_worker, mode="pair" if ready else "blocked",
+                reason=reason, models=models, phases=phases, retry_at=retry_at,
+                availability={agent: signals[agent, "research"].reason for agent in AGENTS})

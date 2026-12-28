@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src import process, routing as r, settings, store, workspace
+from src import process, routing as r, settings, store
 
 
 def window(name, *, status="allowed", used=None, reset=None, seen=100, model=None):
@@ -27,12 +27,11 @@ class RoutingTests(unittest.TestCase):
         self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
 
     def choose(self, now=101, authors=()):
-        return r.choose(self.root, "task", now, authors=authors)
+        self.roles = r.choose(getattr(self, "roles", {}).get("last_worker"), now, authors=authors)
+        return self.roles
 
     def test_batch_boundaries_and_continuity(self):
         self.assertEqual(self.choose()["worker"], "claude")
-        with workspace.developer_lock(self.root), self.assertRaises(RuntimeError):
-            self.choose(102)
         r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
         self.assertEqual(self.choose(103)["mode"], "blocked")
         self.assertEqual(self.choose(105, ["codex"])["mode"], "blocked")
@@ -40,6 +39,17 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.choose(107, ["codex"])["worker"], "codex")
         self.assertEqual(self.choose(108)["reason"], "continuity")
         self.read.assert_called_once()
+
+    def test_a_review_needs_only_a_ready_provider_that_wrote_nothing(self):
+        def review(*authors):
+            roles = r.choose("claude", 101, authors=authors, reviewing=True)
+            return roles["lead"], roles["mode"], roles["retry_at"]
+        r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
+        self.assertEqual(review("claude"), ("codex", "pair", None))  # The author itself is not asked again.
+        self.assertEqual(review("codex"), (None, "blocked", None))
+        self.assertEqual(review("claude", "codex"), (None, "blocked", None))
+        r.quota_state.save("codex", [window("week", status="rejected", reset=140)])
+        self.assertEqual(review("claude"), (None, "blocked", 140))
 
     def test_latest_applicable_reset_and_unverified_expiry(self):
         r.quota_state.save("codex", [window("five_hour", status="rejected", reset=110),

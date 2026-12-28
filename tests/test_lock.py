@@ -104,7 +104,7 @@ class LockTests(unittest.TestCase):
                     self.assertEqual(Path(repo, "late.py").read_text(), "old\n")
                 else:
                     workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
-                    self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(tree))
+                    self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
                     self.assertEqual(Path(repo, "late.py").read_text(), "new\n")
 
     def test_an_interrupted_integration_compares_whole_entries(self):
@@ -141,7 +141,7 @@ class LockTests(unittest.TestCase):
             tree = process.git(repo, "write-tree").strip()
             process.git(repo, "read-tree", base)
             workspace.integrate_tree(repo, "work/demo", base, tree, interrupted=True)
-            self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(tree))
+            self.assertTrue(workspace.observe(process.git, repo, "work/demo").holds(base, tree))
 
     @unittest.skipIf(sys.platform == "win32", "Windows ends every agent with its controller")
     def test_a_child_holds_only_the_lock_of_its_own_work(self):

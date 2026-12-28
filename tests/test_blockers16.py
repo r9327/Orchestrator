@@ -20,16 +20,15 @@ class Provenance(unittest.TestCase):
     go = test_controller.ControllerTests.go
 
     def test_returning_first_author_is_not_independent(self):
-        ready = {"availability": {"codex": "ready", "claude": "ready"}}
-        both = {"agent": "claude", "authors": ["claude", "codex"]}
-        self.assertIsNone(c.review_provider(both, ready))
-        self.assertEqual(c.review_provider({"agent": "claude", "authors": ["claude"]}, ready), "codex")
+        both = ["claude", "codex"]
+        self.assertEqual(c.validation.contributors({"agent": "claude", "authors": both}), both)
+        self.assertEqual(c.validation.contributors({"agent": "claude", "authors": ["claude"]}), ["claude"])
         # A lot saved by an older version has no provenance to rely on.
-        self.assertIsNone(c.review_provider({"agent": "claude"}, ready))
+        self.assertLessEqual(set(both), set(c.validation.contributors({"agent": "claude"})))
         # The author of an earlier lot of the same delivery is not independent either.
         earlier = {"agent": "claude", "authors": ["claude"], "history": [{"authors": ["codex"]}]}
-        self.assertIsNone(c.review_provider(earlier, ready))
-        self.assertIsNone(c.review_provider(dict(earlier, history=[{}]), ready))
+        self.assertLessEqual(set(both), set(c.validation.contributors(earlier)))
+        self.assertLessEqual(set(both), set(c.validation.contributors(dict(earlier, history=[{}]))))
 
     def test_no_policy_can_allow_a_self_review(self):
         self.policy["independent"] = False
