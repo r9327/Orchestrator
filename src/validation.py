@@ -284,6 +284,28 @@ def alike(one, other):
     return len(kinds) == 1 or any(kinds <= family for family in tools.FAMILIES)
 
 
+def module_names(name):
+    """The names that an import can give to this module. index and __init__ take the one of their folder."""
+    return sorted({tools.module(name), Path(name).stem} - {"index", "__init__"} or {tools.module(name)})
+
+
+def named_defaults(root, origin):
+    """The (file, line number, line, name) of export { default as name } from this JavaScript module."""
+    names = module_names(origin)
+    given = re.compile(r"""\{([^{}]*)\}\s*from\s*['"](?:[^'"]*/)?(?:%s)(?:/index)?(?:\.\w+)?['"]""" % "|".join(map(re.escape, names)))
+    for name in sorted(mentions(root, names)):
+        if not alike(name, origin):
+            continue
+        try:
+            text = Path(root, name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for block in given.finditer(text):
+            for match in re.finditer(r"\bdefault\s+as\s+([\w$]+)", block[1]):
+                start = block.start(1) + match.start()
+                yield name, text.count("\n", 0, start) + 1, text[text.rfind("\n", 0, start) + 1:].split("\n", 1)[0].strip(), match[1]
+
+
 def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False):
     """Add to found the lines that hold these names, and to leads the files to read. Give the other names that files give to them.
 
@@ -301,9 +323,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
                 texts[name] = ""
         return texts[name]
 
-    # Alone, this word is everywhere: only the lines that rename it from this module count.
-    words = {"default as" if name == "default" else name for name in set().union(*changed.values())}
-    for entry in grep(root, words, "-n").split("\n"):
+    for entry in grep(root, set().union(*changed.values()), "-n").split("\n"):
         name, _, rest = entry.partition("\0")
         number, _, text = rest.partition("\0")
         if rest and not number.isdigit():
@@ -313,18 +333,19 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
     for origin, names in changed.items():
         if not names:
             continue
-        path, word = Path(origin), "(?<!\\w)(?:%s)(?!\\w)" % "|".join(map(re.escape, sorted(names)))
+        path = Path(origin)
+        edge = r"[\w$]" if path.suffix in tools.FAMILIES[1] else r"\w"  # There, total$ is another name than total.
+        word = "(?<!%s)(?:%s)(?!%s)" % (edge, "|".join(map(re.escape, sorted(names))), edge)
         dubious = {one for one in names if (origin, one) in unsure}
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
         other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
-            hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))
-            and (match[0] != "default" or named_in([tools.module(origin), path.stem], text if " from " in text else text_of(name)))])}
+            hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
 
         def seen(text):
             return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part) if one not in dubious}
 
-        named = [tools.module(origin)] if renamed else None
+        named = module_names(origin) if renamed else None
         if not renamed and path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
             named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
                                   and any(handed.search(text) for _, text, _ in hits))]
@@ -368,7 +389,12 @@ def uses(root, changed, files):
     files and lines come first. A file can be both: another definition, or a call that its first MAX_SHOWN lines do not hold.
     """
     found, leads, texts, unsure, cut = {}, {}, {}, set(), False
-    others = search_uses(root, changed, files, found, leads, texts, unsure)
+    others = search_uses(root, {name: names - {"default"} for name, names in changed.items()}, files, found, leads, texts, unsure)
+    for origin in (name for name, names in changed.items() if "default" in names):
+        for name, number, text, alias in named_defaults(root, origin):
+            others.setdefault(name, set()).add(alias)
+            if name not in files:
+                found.setdefault(name, ((False, False), {}))[1].setdefault(number, [text[:MAX_LINE], True, set()])[2].add(((origin, "default"), False))
     try:
         if others:
             search_uses(root, others, files, found, leads, texts, unsure, renamed=True)

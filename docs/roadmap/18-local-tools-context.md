@@ -374,5 +374,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `e8dfce4` | FAIL, 9,4 | 466 686 (409 742) | 6 405 | Mineurs : deux plafonds qui s'arrêtaient au premier fichier trop gros, commentaire après `export default`. Alias coupé sur deux lignes (`total as` puis `default`) : gardé comme limite connue |
 | L01 | `71a4a67` | FAIL, 9,4 | 292 562 (241 996) | 4 748 | Mineurs : commentaire au milieu d'un `export default`, `export { default as nom }`, voisins trop gros lus pour rien. Limite de l'alias coupé acceptée |
 | L01 | `38b46c6` | FAIL, 9,4 | 347 941 (305 238) | 5 212 | Mineurs : commentaire final d'un `export default`, `default as nom` dans un bloc de plusieurs lignes ou depuis `src/main.ts`, lectures inutiles dans le premier lot |
+| L01 | `068e494` | FAIL, 9,4 | 249 847 (196 041) | 5 161 | Mineurs : `default as` rattaché au mauvais module ou écrit avec une tabulation, valeur continuée à la ligne suivante, `main.ts` qui ré-exporte, `total$` pris pour `total`. La recherche par mot de `default as` est remplacée par la lecture de la déclaration |
 
 @@SUITE@@

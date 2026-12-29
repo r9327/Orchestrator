@@ -26,6 +26,8 @@ IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|
 # What a JavaScript module gives without a name: its users choose one.
 DEFAULT = re.compile(r"\bexport\s+default\b(.*)|\bexport\s*=(.*)|\bmodule\.exports\s*=(?!\s*\{)(.*)|([\w$]+)\s+as\s+default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|\(?\s*([\w$]+)\s*\)?\s*;?\s*(?://.*|/\*(?:(?!\*/).)*\*/\s*)?$)")
+# Without a semicolon, the next line can hold the rest of the value.
+GOES_ON = re.compile(r"\s*(?:[^\s\w$@{}\"']|(?:as|in|instanceof|satisfies)\b)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -117,7 +119,8 @@ def gives(text, names):
     """Whether a JavaScript module gives one of these definitions without its name. What is not a plain name may do."""
     for match in DEFAULT.finditer(text):
         named = NAMED.match(match[match.lastindex])
-        if not named or named[named.lastindex] in names:
+        if not named or named[named.lastindex] in names or (
+                named.lastindex == 3 and ";" not in named[0] and GOES_ON.match(text, match.end())):
             return True
     return False
 

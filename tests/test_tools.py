@@ -503,6 +503,8 @@ class Uses(test_audit_cost.Audit):
                             ("function total() {} export { total as default }", True), ("function total() {} export default (total)", True),
                             ("function total() {}\nexport = total;", True), ("function total() {}\nexport default memo(total)", True),
                             ("function total() {}\nexport default preferred /* ours */ ?? total;", True),
+                            ("function total() {}\nexport default preferred /* ours */\n  ?? total;", True),
+                            ("export function total() {}\nexport default other\n\nexport const one = 1", False),
                             ("function total() {} module.exports = { total }", False), ("export function total() {}", False),
                             ("export function total() {}; export default other", False),
                             ("export function total() {}\nexport default other; // Required by the router", False),
@@ -602,11 +604,27 @@ class Uses(test_audit_cost.Audit):
         Path(self.repo, "src").mkdir(exist_ok=True)
         for name, text in {"src/main.ts": "export default function total() {}\n",
                            "src/api.ts": "export {\n  default as calculate,\n} from './main'\n", "src/line.ts": "export { default as sum } from './main'\n",
-                           "src/shop.ts": "import { calculate } from './api'\nimport { sum } from './line'\ncalculate(sum())\n"}.items():
+                           "src/shop.ts": "import { calculate } from './api'\nimport { sum } from './line'\ncalculate(sum())\n",
+                           "src/tab.ts": "import './main'\nexport { default\t as all } from './main.js'\nexport {\n  default as wrong,\n} from './other'\n",
+                           "src/end.ts": "import { all, wrong } from './tab'\nall()\nwrong()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         found, leads, _ = validation.uses(self.repo, {"src/main.ts": {"total", "default"}}, ["src/main.ts"])
-        self.assertEqual((sorted(found), leads), (["src/api.ts", "src/line.ts", "src/shop.ts"], []))
+        self.assertEqual((sorted(found), leads), (["src/api.ts", "src/end.ts", "src/line.ts", "src/shop.ts", "src/tab.ts"], []))
+        self.assertEqual((found["src/tab.ts"], found["src/end.ts"]), (
+            ["2: export { default\t as all } from './main.js'"], ["1: import { all, wrong } from './tab'", "2: all()"]))
+
+    def test_an_entry_point_that_hands_a_definition_over_is_named_by_its_file(self):
+        Path(self.repo, "src").mkdir(exist_ok=True)
+        for name, text in {"src/prices.ts": "export function total() {}\nexport function total$() {}\n",
+                           "src/main.ts": "export { total as calculate } from './prices'\n",
+                           "src/shop.ts": "import { calculate } from './main'\ncalculate()\n",
+                           "src/live.ts": "import { total$ } from './prices'\ntotal$()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        found, leads, _ = validation.uses(self.repo, {"src/prices.ts": {"total"}}, ["src/prices.ts"])
+        self.assertEqual((found, leads), ({"src/main.ts": ["1: export { total as calculate } from './prices'"],
+                                          "src/shop.ts": ["1: import { calculate } from './main'", "2: calculate()"]}, []))
 
     def test_files_too_large_for_what_is_left_are_not_read(self):
         names = ["m%02d.py" % number for number in range(50)]
