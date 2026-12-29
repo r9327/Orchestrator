@@ -31,7 +31,7 @@ Relevé des 62 audits Codex de #18 qui ont donné un décompte : 36,6 M de token
 | L01, recherche des usages | 42 | 20,3 M | 55 % |
 | Transversal | 2 | 6,6 M | 18 % |
 | L00 | 7 | 3,4 M | 9 % |
-| Les autres | 11 | 6,3 M | 17 % |
+| Les autres | 11 | 6,4 M | 17 % |
 
 - **Cause principale** : un mécanisme trop ambitieux. La recherche des usages suivait les noms importés ou réexportés dans les fichiers Python et JavaScript. Chaque correction ouvrait un autre cas limite.
 - **Causes secondaires** : une note à atteindre par lot, et la relecture du cahier entier à chaque audit. L'auditeur ouvrait 100 000 à 180 000 caractères par lot, 850 000 pour l'audit transversal.
@@ -43,7 +43,6 @@ Relevé des 62 audits Codex de #18 qui ont donné un décompte : 36,6 M de token
 |---|---|
 | Suivi des noms à travers les modules : partie la plus complexe du moteur (`search_uses`, complexité 60) | Retiré. Un nom changé est annoncé, pas suivi |
 | `validation.py` mêlait règles, contrôles et recherches de texte | Recherches dans `search.py`, sans lien avec les règles |
-| Un fichier au nom sensible était ouvert localement pendant la recherche, sans jamais être envoyé | Il n'est plus ouvert |
 | Même lecture de la base écrite quatre fois dans `quota_state.py` | `store.select` |
 | `config.json` lu et contrôlé par deux codes différents | `settings.user_file` |
 | Imports inutilisés dans `capabilities.py`, `engine.py`, `validation.py` | Retirés |
@@ -62,6 +61,23 @@ Relevé des 62 audits Codex de #18 qui ont donné un décompte : 36,6 M de token
 | `tests/` | Analyse automatique de tous les fichiers : corps en double, tests sans assertion, tests ignorés. Lecture entière de `test_tools.py` seulement |
 | `site/`, `.impeccable/`, automatisations amont, archives | Vérifiés : liens, usages, contradictions |
 | Liens et ancres de tous les documents | Aucun lien mort |
+
+## Outils
+
+Lots entiers, moteur réel, outils réels, IA simulées, le 29/12/2026. Les outils non retenus et leurs motifs restent dans [le cahier #18](18-local-tools-context.md#décision-par-outil).
+
+| Outil | Déclenchement | Essai en situation | Statut |
+|---|---|---|---|
+| ast-grep 0.51.4 | Automatique, avant la relecture | Présent : lancé une fois. Désactivé ou remplacé par un programme cassé : lot livré par le repli, échec compté dans le bilan | Conforme |
+| Gitleaks 8.30.1 | Automatique, avant les contrôles et la relecture | Faux jeton GitHub : lot renvoyé au développeur avec la règle et la ligne, jeton absent de toutes les demandes, puis livré. En panne, ou demandé mais absent : lot arrêté | Conforme |
+| Context7 | Seulement si la politique le demande | Extrait remis au développeur, pas au relecteur. Réponse prise dans le cache local | Conforme ; gain sur une vraie tâche non testé |
+| Graphify 0.9.72 | Contrôle de la politique | Dépôt avec du code : lot livré. Dépôt sans code : le contrôle échoue et le dit | Conforme, facultatif |
+| Ruff 0.17.6 | Contrôle de la politique | Lancé, lot livré | Conforme, facultatif |
+| Outil facultatif absent | - | NOT_RUN, lot livré | Conforme |
+
+Claude et Codex ne lancent pas ces outils eux-mêmes : le moteur les lance et leur donne le résultat. Aucun outil retenu n'est installé sans être utilisé.
+
+Appelants réels nommés au relecteur, calculés à part avec l'AST Python sur 20 changements : 131 sur 131 avec ast-grep, avant et après la simplification ; 17 sur 131 sans lui.
 
 ## Mesures
 
@@ -82,8 +98,9 @@ Un lot simulé avec les outils prend 2,4 s, dont 1,7 s pour 36 commandes Git de 
 | Étape | État |
 |---|---|
 | Audit intégral | PARTIAL |
-| Outils en situation | NOT_DONE |
-| Corrections et simplifications | PARTIAL |
+| Outils en situation | DONE |
+| Corrections et simplifications | DONE, avant l'audit de Codex |
 | Campagne native E6, E7 | NOT_RUN, accord de facturation du mainteneur nécessaire |
 | Audit transversal Codex | NOT_DONE |
-| Suite complète et CI Windows | NOT_DONE |
+| Suite complète | DONE sur `4a4a252` : 723 tests, 0 échec, 9 ignorés, 312 s |
+| CI Windows | NOT_DONE |
