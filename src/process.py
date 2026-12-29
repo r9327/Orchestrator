@@ -35,7 +35,7 @@ LOCK_FILE = contextvars.ContextVar("lock_file", default=None)  # The open reposi
 
 def redacted(text):
     """A diagnostic without credentials."""
-    text = re.sub(r"://[^/@\s]+@", "://***@", text)
+    text = re.sub(r"://[^/\s]+@", "://***@", text)
     return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
 
 
