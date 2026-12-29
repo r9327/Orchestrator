@@ -61,7 +61,7 @@ def run(name, args, timeout=20):
     try:
         with metrics.span(name):  # Started beside its binary: a settings file of the repository is not read.
             code, output, _ = process.run_local([binary, *args], os.path.dirname(binary), timeout, None, None, separate=True)
-        if (not code or code == 1 and output.strip() == "[]") and not output.startswith("...[earlier output truncated]"):  # 1: nothing found.
+        if (not code or code == 1 and name == "ast-grep" and output.strip() == "[]") and not output.startswith("...[earlier output truncated]"):  # 1: nothing found.
             return output
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -285,7 +285,9 @@ def judge():
             if path != binary:  # Rules can extend those of another file.
                 with contextlib.suppress(ValueError, AttributeError), open(path, encoding="utf-8") as source:
                     extended = tomllib.loads(source.read()).get("extend", {}).get("path")
-                    paths += [extended] if isinstance(extended, str) and extended not in paths else []
+                    if isinstance(extended, str):  # Gitleaks runs beside its program.
+                        extended = os.path.join(os.path.dirname(binary), extended)
+                        paths += [extended] * (extended not in paths)
     return found
 
 
@@ -321,6 +323,9 @@ def secrets(root, base, tree):
     try:
         with tempfile.TemporaryDirectory() as folder:
             change, rules = os.path.join(folder, "change"), os.path.join(os.path.dirname(binary), "gitleaks.toml")
+            common = process.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+            if Path(binary).resolve().is_relative_to(Path(common).resolve().parent):  # A delivered change could bring its rules.
+                raise ValueError("a gate inside the repository")
             os.mkdir(change)
             for name, text in added_texts(root, base, tree, folder).items():
                 path = os.path.join(change, name)

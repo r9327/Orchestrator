@@ -175,6 +175,32 @@ class Workflow(test_audit_cost.Audit):
             report(None, "no", "host-failed")
         self.assertEqual(list(Path(self.repo, ".git").rglob("failed-checks.log"))[1:], [])  # Only the one of the clean change.
 
+    def test_a_change_too_large_to_show_stays_validated(self):
+        real = process.git
+
+        def git(path, *args, **kwargs):
+            if "--full-index" in args:
+                raise process.TooLong("git diff exceeded the output limit")
+            return real(path, *args, **kwargs)
+        with patch.object(process, "git", side_effect=git):
+            text, ok = engine.implement("claude", "write answer", self.repo, task_id="large", session_id="s", acceptance_commands=self.policy["commands"])
+        self.assertTrue(ok)
+        self.assertIn("[too large to show", text)
+
+    def test_a_check_before_the_work_fails_shortly_and_shows_no_secret(self):
+        code = "import os, sys; sys.exit('first cause' + 'x' * 90000)"
+        rows = validation.run(self.repo, [dict(name="env", stage="before", argv=[sys.executable, "-c", code])], [], "before")
+        lot = type("Lot", (), dict(worktree=self.repo, checks=[], base="HEAD", previous={}, results=[]))()
+        request = type("Request", (), dict(task_id="ticket", request_id=None, cancel_event=None))()
+        head = process.git(self.repo, "rev-parse", "HEAD^{tree}").strip()
+        for tree, found, shown in ((head, None, True), ("other", [], True), ("other", ["answer:1 github-pat"], False), ("other", None, False)):
+            lot.start_tree = tree
+            with patch.object(validation, "preflight", return_value=(rows, None)), patch.object(tools, "secrets", return_value=found), \
+                    patch.object(store, "progress"), self.assertRaisesRegex(RuntimeError, "Preflight failed") as caught:
+                engine.preflight(request, lot)
+            self.assertEqual("first cause" in str(caught.exception), shown)
+            self.assertLess(len(str(caught.exception)), process.MAX_FAILURE + 50)
+
     def test_a_failed_test_never_prints_a_secret_to_the_developer(self):
         self.answers = ["no", "yes"]
         self.sync(commands=[[sys.executable, "-c", "text = open('answer').read(); assert text == 'yes', 'printed ' + text"]])

@@ -460,7 +460,7 @@ def failure_report(failed, start=""):
                      + ["%d more failed checks" % (len(failed) - count)] * (count < len(failed)))
 
 
-NO_SEARCH = "Gitleaks failed or is absent: no change can be searched for secrets. Repair it, or set tools.gitleaks to false in config.json, then resume"
+NO_SEARCH = "Gitleaks failed, is absent or lies inside the repository: no change can be searched for secrets. Repair or move it, or set tools.gitleaks to false in config.json, then resume"
 
 
 def secret_check(worktree, base, tree):
@@ -634,7 +634,12 @@ def preflight(request, lot):
                                                   request.request_id, request.cancel_event)
     store.progress(request.task_id, graph_key=graph_key)
     if not validation.passed(lot.results):
-        raise RuntimeError("Preflight failed: " + json.dumps(lot.results))
+        # A resumed work can hold a secret that no validation has searched yet.
+        clean = lot.start_tree == process.git(lot.worktree, "rev-parse", lot.base + "^{tree}").strip() or (
+            tools.secrets(lot.worktree, lot.base, lot.start_tree) == [])
+        failed = [row if clean else dict(row, output="Not shown: the change holds a secret, or it cannot be searched")
+                  for row in lot.results if row["status"] != "PASS"]
+        raise RuntimeError("Preflight failed: " + failure_report(failed))
     ran = any(not result.get("reused") for result in lot.results)
     if ran and lot.snapshot(request) != lot.start_tree:
         raise RuntimeError("Preflight changed the checkout")
@@ -750,7 +755,10 @@ def host_report(request, lot, commands, report):
     if found or found is None:  # The change and the words of its author can hold the value.
         return (f"Worktree: {lot.worktree}\nTask ID: {request.task_id}\nAcceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
                 "The diff and the answer are not shown: " + ("they hold secrets.\n" + "\n".join(found) if found else "Gitleaks failed."))
-    diff = request.git(lot.worktree, "diff", "--no-ext-diff", "--binary", "--full-index", lot.base, lot.tree, "--")
+    try:
+        diff = request.git(lot.worktree, "diff", "--no-ext-diff", "--binary", "--full-index", lot.base, lot.tree, "--")
+    except process.TooLong:  # The verdict stands without it.
+        diff = "[too large to show: read it in the worktree]"
     if len(diff) > MAX_OUTPUT:
         diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"
     return (f"Agent: {request.agent}\nExit code: {lot.call['code']}\nWorktree: {lot.worktree}\nBranch: {lot.branch}\n"

@@ -198,12 +198,18 @@ class Secrets(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "gitleaks.exe").write_text("1")
             shared = Path(folder, "shared.toml")
-            Path(folder, "gitleaks.toml").write_text("[extend]\npath = %s\n" % json.dumps(str(shared)))
-            shared.write_text("a = 1")
-            with patch.object(tools, "program", return_value=str(Path(folder, "gitleaks.exe"))):
-                before = tools.judge()
-                shared.write_text("a = 2")
-                self.assertNotEqual(tools.judge(), before)
+            for written in (str(shared), "shared.toml"):
+                Path(folder, "gitleaks.toml").write_text("[extend]\npath = %s\n" % json.dumps(written))
+                shared.write_text("a = 1")
+                with patch.object(tools, "program", return_value=str(Path(folder, "gitleaks.exe"))):
+                    before = tools.judge()
+                    shared.write_text("a = 2")
+                    self.assertNotEqual(tools.judge(), before)
+
+    def test_a_gate_inside_the_repository_judges_nothing(self):
+        self.commit(old_py="a = 2\n")
+        with patch.object(tools, "program", return_value=str(Path(self.repo, "bin", "gitleaks.exe"))):
+            self.assertIsNone(self.scan("[]")[0])
 
     def test_the_rules_never_come_from_the_environment(self):
         self.commit(old_py="a = 2\n")

@@ -125,7 +125,7 @@ Tout outil qui se lance en ligne de commande passe par les contrôles approuvés
 
 - Web : Playwright pilote un navigateur déjà installé (`channel: "chrome"`), axe-core se charge dans les mêmes tests. Garder `--update-snapshots=none` : sans lui, Playwright écrit une image de référence absente. Une référence se modifie à la main.
 - Qt : QtTest fonctionne avec unittest. `QT_QPA_PLATFORM=offscreen` évite d'ouvrir une fenêtre.
-- `paths` choisit les contrôles d'un lot intermédiaire, mais la validation finale les lance tous. N'écrire `web` et `qt` que dans la politique d'une tâche qui touche l'interface.
+- `paths` ne trie que les lots intermédiaires, avec `targeted`, et si chaque fichier modifié correspond à un contrôle `target`. Sinon, et à la validation finale, tous sont lancés. N'écrire `ci` et `ci-securite` que dans la politique d'une tâche qui touche les workflows, `web` et `qt` que si elle touche l'interface.
 - Si le programme démarre mais qu'un module ou le navigateur manque, l'état est FAIL et non NOT_RUN. Une suite entièrement ignorée réussit : le relecteur en est averti et ne peut pas la citer comme preuve.
 - OSV-Scanner a besoin d'une base téléchargée. Hors ligne et sans elle, il annonce zéro vulnérabilité, mais son code de sortie 127 fait échouer le contrôle.
 - Un outil lancé par un script `.cmd` ou `.ps1` est refusé : nommer son programme, comme `node` ci-dessus.
@@ -136,14 +136,14 @@ Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur cont
 
 Avant les commandes approuvées, dont la sortie pourrait afficher le secret, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien, mais il n'est pas masqué : les deux IA lisent le dépôt, et le retirer le montre dans le diff. Le révoquer d'abord.
 
-Installer Gitleaks et ses règles hors du dépôt. Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Quatre cas à distinguer :
+Gitleaks doit être installé hors du dépôt, sinon la recherche est refusée. Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Quatre cas à distinguer :
 
 - absent ou désactivé : rien ne change, seuls les noms de fichiers sont contrôlés ;
 - demandé dans `config.json` (`"gitleaks": true` ou un chemin) mais absent : le lot s'arrête avant le développement. C'est le réglage à choisir quand Gitleaks sert de porte avant publication ;
 - présent mais en échec : le lot s'arrête avant la relecture et le commit, sans nouvel appel d'IA. Le bilan compte `gitleaks failed`. Réparer l'outil ou le désactiver, puis reprendre : seule la validation est refaite ;
 - secret trouvé, ou échec, avec le pont MCP : ni le diff ni la réponse ne sont montrés.
 
-Un texte UTF-16 (avec sa marque de début) est lu en entier, donc un ancien secret y bloque aussi. Limites : les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
+Un texte UTF-16 avec sa marque de début, comme l'écrit Windows PowerShell, est lu en entier, donc un ancien secret y bloque aussi. Limites : un texte UTF-16 sans cette marque, les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
 
 ## Invocation explicite
 
