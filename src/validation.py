@@ -274,14 +274,15 @@ def related(root, files, changed, graph=None):
     return list(dict.fromkeys(name for pair in zip_longest(*sides) for name in pair if name)), cut
 
 
-PACKAGES = re.compile(r"(?m)^(\s*(?:from|import)[ \t]+)(?:\w*[ \t]*\.[ \t]*)+(?=\w)")
+IMPORTS, PACKAGES = re.compile(r"(?m)^\s*(?:from|import)\b[^\n;(]*"), re.compile(r"(?:\w*[ \t]*\.[ \t]*)+(?=\w)")
 
 
 def named_in(stems, name, text):
     """Whether the text of this file names one of these modules: a path in quotes in JavaScript, else a word, without the packages before it."""
     if Path(name).suffix in tools.FAMILIES[1]:
         return any(tools.modules(path) & set(stems) for path in re.findall(r"(?=['\"`]([^'\"`\n]+)['\"`])", text))
-    return bool(re.search(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, stems)), PACKAGES.sub(r"\1", re.sub(r"\\\r?\n", " ", text))))
+    text = IMPORTS.sub(lambda line: PACKAGES.sub("", line[0]), re.sub(r"\\\r?\n", " ", text))
+    return bool(re.search(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, stems)), text))
 
 
 def alike(one, other):
@@ -357,10 +358,6 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 given_names.update((name, alias) for alias, _ in pairs)
                 confirmed.update((name, alias) for alias, source in pairs if (
                     tools.modules(source) & {tools.module(origin), path.stem} if source else near))
-            foreign = [alias for alias, source in pairs if source and not tools.modules(source) & {tools.module(origin), path.stem}]
-            if foreign:  # Their declarations name another module, whatever the rest of the file names.
-                away = re.compile(word + r"\s+as\s+(?:%s)(?![\w$])" % "|".join(map(re.escape, foreign)))
-                hits = [hit for hit in hits if used.search(away.sub("", hit[1]))]
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]

@@ -746,9 +746,9 @@ class Uses(test_audit_cost.Audit):
                 "a.ts": (["'./rates'", '"./rates.js"', "'./rates/index'", "'../rates/index.js'", "'./rates/'", "'../rates/tax/rates'", "it's from './rates'"],
                          ["'./rates.service'", "'./rates/helpers'", "'./rates.service/helpers'", "'./tax-rates'", "'./rates/$helpers'", "'./rates/fee table'",
                           "'./new rates'", "'socket.rates'", "'./tax.rates.js'", "rates.total()"]),
-                "a.py": (["import rates", "from billing.rates import rate", "from .rates import rate", "from . import rates", "import billing.rates as r", "rates.total()"],
+                "a.py": (["import rates", "from billing.rates import rate", "from .rates import rate", "from . import rates", "import billing.rates as r", "import os.path, billing.rates", "rates.total()"],
                          ["from rates.helpers import rate", "from rates.helpers \\\n    import rate", "from rates . helpers import rate",
-                          "from rates \\\n    . helpers import rate", "import rates.helpers as helpers"])}.items():
+                          "from rates \\\n    . helpers import rate", "import rates.helpers as helpers", "import os, rates.helpers as helpers"])}.items():
             for given, some in zip((True, False), texts):
                 for text in some:
                     with self.subTest(text):
@@ -781,12 +781,14 @@ class Uses(test_audit_cost.Audit):
                 _, leads, cut = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
                 self.assertEqual((held in leads, cut), (True, True))
 
-    def test_the_line_of_another_module_is_not_shown(self):
-        Path(self.repo, "io.ts").write_text("export function connect() {}\n")
-        Path(self.repo, "chat.ts").write_text("import { close } from './io'\nimport { connect as open } from 'socket.io'\nopen(close)\n")
+    def test_a_name_of_the_package_itself_is_followed(self):
+        for name, text in {"pkg/__init__.py": "def rate(): pass\n", "pkg/shop.py": "from . import rate as net\nnet()\n",
+                           "pkg/deep/till.py": "from .. import rate as cost\ncost()\n", "pkg/deep/desk.py": "from . import rate as fee\nfee()\n"}.items():
+            Path(self.repo, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
-        shown, leads, _ = validation.uses(self.repo, {"io.ts": {"connect"}}, ["io.ts"])
-        self.assertEqual((shown, leads), ({}, ["chat.ts"]))
+        shown, _, _ = validation.uses(self.repo, {"pkg/__init__.py": {"rate"}}, [])
+        self.assertEqual({name: len(lines) for name, lines in shown.items()}, {"pkg/__init__.py": 1, "pkg/shop.py": 2, "pkg/deep/till.py": 2, "pkg/deep/desk.py": 1})
 
     def test_a_graph_held_by_another_program_is_absent(self):
         Path(self.repo, "graphify-out").mkdir()

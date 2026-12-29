@@ -101,7 +101,8 @@ def renamings(root, names):
                 nodes = ast.walk(ast.parse(Path(root, name).read_bytes()))
         except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
             continue
-        found[name] = {(one.name, one.asname, "./" * bool(node.level) + (node.module or "").replace(".", "/"))
+        folders = Path(name).parts  # Where a relative import starts from.
+        found[name] = {(one.name, one.asname, "/".join([*folders[:-node.level or -len(folders)], *(node.module or "").split(".")]).rstrip("/"))
                        for node in nodes if isinstance(node, ast.ImportFrom) for one in node.names if one.asname}
     output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths]) if 0 < len(paths) <= MAX_PARSED else None
     if output is None:
