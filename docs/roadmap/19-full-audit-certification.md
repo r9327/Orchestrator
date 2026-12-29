@@ -154,6 +154,91 @@ L'écart vient surtout de Gitleaks, dont le programme met 0,37 s à répondre m�
 
 L'essentiel du reste est Git : 36 commandes de 45 ms environ. Git coûte autant lancé seul : le moteur n'ajoute rien.
 
+## Lot séparé : performance (plan, rien n'est développé)
+
+Demandé par le mainteneur le 29/12/2026. Ce lot tire les conséquences des mesures ci-dessus. Les gains sont des **estimations**, à prouver avec de vraies IA avant toute annonce.
+
+### Ce que disent les résultats
+
+Dernière campagne avec de vraies IA (#17, un passage, [détail](17-code-quality-foundations.md)) :
+
+| Lot | Paire à la main | Orchestrator | Remarque |
+|---|---|---|---|
+| 1 | 63,9 s, 161 049 tokens | 84,9 s, 212 438 tokens | Mêmes rôles, 4 appels chacun |
+| 2 | 38,0 s, 181 596 tokens | 32,0 s, 74 240 tokens | Développeur différent |
+| 3 | 31,4 s, 126 578 tokens | 36,0 s, 55 200 tokens | Développeur différent |
+| Total | 133,3 s, 469 223 tokens | 152,9 s, 341 878 tokens | + 15 % de temps, - 27 % de tokens, non comparable à rôles égaux |
+
+1. **Le temps est dans les IA, pas dans le moteur.** Le travail local prend 2 à 3 s par lot, sur 32 à 85 s. Accélérer Python ou Git ne peut pas donner un gain visible.
+2. **Une correction double le prix d'un lot** : le lot 1 a demandé 4 appels au lieu de 2.
+3. **Le surcoût en tokens est surtout du contexte relu** : au lot 1, 46 624 des 51 389 tokens en plus sont du cache, renvoyé à chaque étape de l'IA.
+4. **Une seule petite tâche est le pire cas** : Claude seul la finit en 17 à 19 s, sans relecture. L'intérêt d'Orchestrator est ailleurs : série de tâches, défauts arrêtés, reprise, travail sans surveillance.
+5. **Les outils coûtent environ 0,55 s par lot** et réduisent de 32 % le dossier du relecteur sur l'historique du dépôt. Aucun gain de quota n'est prouvé.
+
+### Travail en parallèle : ce que l'option existante permet déjà
+
+Pour *n* tâches indépendantes, avec les mêmes appels et les mêmes contrôles :
+
+| Route | Attentes d'IA successives | 2 tâches | 10 tâches |
+|---|---|---|---|
+| L'une après l'autre (défaut) | 2n | 4 | 20 |
+| `pipeline`, déjà dans le moteur, désactivé par défaut | n + 1 | 3 | 11 |
+| Les deux IA codent en même temps, puis relecture croisée | n | 2 | 10 |
+
+Mesuré avec des IA simulées, un seul passage, machine occupée pour les lignes à 2 s :
+
+| Essai | L'une après l'autre | `pipeline` | Écart |
+|---|---|---|---|
+| 2 tâches, appels de 2 s | 24,3 s | 25,8 s | + 6 % |
+| 2 tâches, appels de 5 s | 24,3 s | 20,1 s | - 17 % |
+| 6 tâches, appels de 2 s | 45,7 s | 31,9 s | - 30 % |
+
+Projection pour 10 tâches, avec 16 s par appel et 2,5 s de travail local par tâche : 345 s contre 201 s, soit environ **- 40 %**. Hypothèse : tâches vraiment indépendantes, appels de même durée, aucune correction.
+
+Le travail croisé ne gagnerait qu'une attente de plus. Il faudrait relire une tâche posée sur une autre pas encore approuvée, et accepter deux auteurs dans une livraison. **Écarté** : trop de complexité pour ce gain.
+
+### Améliorations prévues
+
+| Ordre | Amélioration | Gain attendu | Risque pour la qualité | Preuve exigée |
+|---|---|---|---|---|
+| P1 | Donner au développeur, dès le départ, les critères du relecteur | Une correction évitée économise 2 appels : environ 40 s et 100 000 tokens au lot 1 | Aucun contrôle retiré | Moins de lots refusés à la première relecture |
+| P2 | À la seconde relecture, joindre les remarques précédentes et ce qui a changé depuis. Aujourd'hui, le relecteur l'ignore et repart de zéro | Seconde relecture plus courte, moins de nouveaux allers-retours | Le relecteur garde tout le changement et tous les tests | Durée de la seconde relecture, défaut volontaire toujours trouvé |
+| P3 | Rendre `pipeline` plus facile à utiliser pour les séries indépendantes, sans l'imposer | 30 à 40 % de temps sur une série | Aucun : chaque tâche est retestée et relue sur le code réuni | Série réelle, mêmes tests cachés |
+| P4 | Réduire les étapes de l'IA en donnant d'emblée les petits fichiers utiles au développeur | Moins de contexte relu, premier poste du surcoût en tokens | Trop de contexte peut distraire : taille bornée | Étapes et cache lu par appel, à rôles égaux |
+| P5 | Repérer les défauts qui reviennent dans plusieurs lots et proposer d'en faire un test ou une règle | Le contrôle suivant ne coûte aucun token | La qualité monte | Même défaut arrêté sans IA |
+| P6 | Montrer, par IA, les lots acceptés du premier coup et la durée, puis conseiller un développeur | À mesurer : Claude seul 17 à 19 s, Codex seul 66 à 78 s | Tâches de difficulté différente : conseil seulement, après 10 lots par IA | Comparaison à tâches égales |
+| P7 | Relecture légère des petits changements, déjà dans le moteur, désactivée | Relecture plus courte | **Réel** : elle peut manquer un défaut | Autant de défauts volontaires trouvés que la relecture normale. Sinon, elle reste désactivée |
+
+### Optimisations locales, en dernier
+
+| Poste | Aujourd'hui | Gain possible par lot | Décision |
+|---|---|---|---|
+| Git | 36 commandes, 1,7 s | 0,2 à 0,5 s en regroupant des lectures voisines | Seulement sans retirer une protection |
+| Gitleaks | 0,37 s par passage | 0,3 s en le lançant pendant un autre contrôle | À écarter si une sortie peut partir avant son verdict |
+| Contrôle du bac à sable de Codex | 1,3 s avant un appel | 1 s en gardant un résultat récent | À étudier : une réponse périmée ferait payer un appel perdu |
+| ast-grep | Moins de 0,15 s | Aucun | Conforme |
+
+Au mieux 1 à 2 s sur un lot de 32 s ou plus : utile, jamais prioritaire.
+
+### Mesurer ce qui compte
+
+Un essai réaliste : dix petites tâches indépendantes avec des pièges, dont les tests visibles sont verts dès le départ. Des contrôles cachés comptent les défauts qui passent. Trois modes : Claude seul, deux IA à la main, Orchestrator.
+
+| Mesure | Pourquoi |
+|---|---|
+| Tâches justes sur dix, défauts échappés | La qualité d'abord : un mode plus rapide mais faux ne gagne pas |
+| Durée totale, tokens, appels | Comparaison à rôles et modèles égaux |
+| Lancements faits par une personne | Le temps réellement rendu à l'utilisateur |
+| Reprise après une coupure | Ce qu'une IA seule ne garantit pas |
+
+Coût : 50 appels si tout va bien, donc accord du mainteneur avant tout lancement. La porte de + 15 % (E7) ne change pas.
+
+### À ne pas faire
+
+- Retirer la relecture, les tests ou une protection pour gagner du temps.
+- Ajouter des outils, des agents ou des débats entre IA : plus de tokens, aucun gain prouvé ici.
+- Multiplier les contre-audits pour 0,1 point : un audit final, puis un contre-audit des seuls défauts majeurs.
+
 ## Audits de Codex
 
 Lecture seule, `gpt-6.2-sol`, effort élevé.
@@ -178,4 +263,5 @@ Les défauts majeurs confirmés sont corrigés. Il manque un audit final, qui do
 | Campagne native E6, E7 | NOT_RUN, accord de facturation du mainteneur nécessaire |
 | Audit transversal Codex | PARTIAL : corrections faites, PASS final attendu |
 | Suite complète | DONE sur `ede5f3f` : 736 tests, 0 échec, 12 ignorés, 337 s, sans outil ni IA ; 110 tests avec les outils et le lanceur PowerShell réussis. Seul ce cahier a changé depuis |
+| Lot performance P1 à P7 | NOT_DONE : plan écrit, développement en attente du mainteneur |
 | CI Windows | NOT_DONE |
