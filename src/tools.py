@@ -23,11 +23,10 @@ UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about 
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
-# What a JavaScript module gives without a name: its users choose one.
-DEFAULT = re.compile(r"\bexport\s+default\b(.*)|\bexport\s*=(.*)|\bmodule\.exports\s*=(?!\s*\{)(.*)|([\w$]+)\s+as\s+default\b")
-NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|\(?\s*([\w$]+)\s*\)?\s*;?\s*(?://.*|/\*(?:(?!\*/).)*\*/\s*)?$)")
-# Without a semicolon, the next line can hold the rest of the value.
-GOES_ON = re.compile(r"\s*(?:[^\s\w$@{}\"']|(?:as|in|instanceof|satisfies)\b)")
+UNNAMED = "*"
+# What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
+DEFAULT = re.compile(r"\b(?:export\s+default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)\s+as\s+default\b")
+NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*(?:;.*)?$)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -116,11 +115,10 @@ def changed_lines(diff):
 
 
 def gives(text, names):
-    """Whether a JavaScript module gives one of these definitions without its name. What is not a plain name may do."""
+    """Whether a JavaScript module may give one of these definitions without its name. In doubt, it does."""
     for match in DEFAULT.finditer(text):
         named = NAMED.match(match[match.lastindex])
-        if not named or named[named.lastindex] in names or (
-                named.lastindex == 3 and ";" not in named[0] and GOES_ON.match(text, match.end())):
+        if not named or named[named.lastindex] in names:
             return True
     return False
 
@@ -174,7 +172,7 @@ def changed_definitions(diff, before, after):
             with open(path, encoding="utf-8", errors="replace") as source:
                 if gives(source.read(), names):
                     loose.add(name)
-                    names.add("default")  # Another file can hand it over: export { default as total } from "./prices".
+                    names.add(UNNAMED)
     return found, found.keys() - loose
 
 

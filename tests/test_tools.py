@@ -514,7 +514,7 @@ class Uses(test_audit_cost.Audit):
             answer = json.dumps([dict(path=str(Path(self.repo, "prices.ts")), language="TypeScript", items=[dict(name="total", range=line)])])
             with self.subTest(text), patch.object(tools, "run", side_effect=[answer]):
                 found, explained = tools.changed_definitions("+++ b/prices.ts\n@@ -0,0 +1 @@\n+" + text + "\n", None, self.repo)
-                self.assertEqual((found, explained), ({"prices.ts": {"total", "default"}}, set()) if loose else ({"prices.ts": {"total"}}, {"prices.ts"}))
+                self.assertEqual((found, explained), ({"prices.ts": {"total", tools.UNNAMED}}, set()) if loose else ({"prices.ts": {"total"}}, {"prices.ts"}))
 
     def test_the_user_of_a_default_export_reaches_the_reviewer(self):
         old, new = "function total() { return 1 }\nexport { total as default }\n", "function total() { return 2 }\nexport { total as default }\n"
@@ -530,7 +530,7 @@ class Uses(test_audit_cost.Audit):
         with patch.object(tools, "run", side_effect=answer):
             evidence = c.change_evidence(self.repo, before, process.git(self.repo, "write-tree").strip(), ["prices.ts"], self.policy, "codex",
                                          before=self.repo)
-        self.assertEqual(list(evidence["sources"]), ["shop.ts"])
+        self.assertEqual((list(evidence["sources"]), evidence["incomplete_search"]), (["shop.ts"], True))
 
     def test_an_ordinary_method_does_not_name_its_class(self):
         for name in ("initialize", "__repr__"):
@@ -581,38 +581,17 @@ class Uses(test_audit_cost.Audit):
                  z_view_py="import rates\nrates.LIMIT\n" + "x = 1\n" * 3000)
         self.assertEqual(self.change(prices_py="def total(): return 2\n", rates_py="LIMIT = 2\n")["unread"], ["z_view.py", "a_both.py"])
 
-    def test_the_user_of_a_definition_exported_again_by_default_is_a_lead(self):
+    def test_a_default_export_is_told_not_followed(self):
+        self.add(encode_py="def default(): pass\n", use_py="import encode\nencode.default()\n")
         for name, text in {"prices.ts": "export function total() {}\n", "api.ts": "export { total as default } from './prices'\n",
                            "shop.ts": "import calculate from './api'\ncalculate()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
-        self.assertEqual(validation.uses(self.repo, {"prices.ts": {"total"}}, ["prices.ts"]), (
-            {"api.ts": ["1: export { total as default } from './prices'"]}, ["shop.ts"], False))
-
-    def test_a_default_export_given_a_name_by_another_file_is_followed(self):
-        for name, text in {"prices.ts": "export default function total() {}\n", "api.ts": "export { default as calculate } from './prices'\nexport { default as Page } from './page'\n",
-                           "all.ts": "export { default as View } from './view'\nView(Page)\n",
-                           "shop.ts": "import { calculate } from './api'\ncalculate()\n",
-                           "other.ts": "switch (one) { default: two() }\nexport default one\n"}.items():
-            Path(self.repo, name).write_text(text)
-        process.git(self.repo, "add", ".")
-        self.assertEqual(validation.uses(self.repo, {"prices.ts": {"total", "default"}}, ["prices.ts"]), (
-            {"api.ts": ["1: export { default as calculate } from './prices'"],
-             "shop.ts": ["1: import { calculate } from './api'", "2: calculate()"]}, [], False))
-
-    def test_a_default_export_is_followed_from_a_block_and_from_an_entry_point(self):
-        Path(self.repo, "src").mkdir(exist_ok=True)
-        for name, text in {"src/main.ts": "export default function total() {}\n",
-                           "src/api.ts": "export {\n  default as calculate,\n} from './main'\n", "src/line.ts": "export { default as sum } from './main'\n",
-                           "src/shop.ts": "import { calculate } from './api'\nimport { sum } from './line'\ncalculate(sum())\n",
-                           "src/tab.ts": "import './main'\nexport { default\t as all } from './main.js'\nexport {\n  default as wrong,\n} from './other'\n",
-                           "src/end.ts": "import { all, wrong } from './tab'\nall()\nwrong()\n"}.items():
-            Path(self.repo, name).write_text(text)
-        process.git(self.repo, "add", ".")
-        found, leads, _ = validation.uses(self.repo, {"src/main.ts": {"total", "default"}}, ["src/main.ts"])
-        self.assertEqual((sorted(found), leads), (["src/api.ts", "src/end.ts", "src/line.ts", "src/shop.ts", "src/tab.ts"], []))
-        self.assertEqual((found["src/tab.ts"], found["src/end.ts"]), (
-            ["2: export { default\t as all } from './main.js'"], ["1: import { all, wrong } from './tab'", "2: all()"]))
+        for changed, found, cut in (({"prices.ts": {"total"}}, {"api.ts": ["1: export { total as default } from './prices'"]}, True),
+                                    ({"api.ts": {tools.UNNAMED}}, {}, True), ({"encode.py": {"default"}}, {"use.py": ["2: encode.default()"]}, False)):
+            with self.subTest(changed):
+                shown, _, incomplete = validation.uses(self.repo, changed, list(changed))
+                self.assertEqual((shown, incomplete), (found, cut))
 
     def test_an_entry_point_that_hands_a_definition_over_is_named_by_its_file(self):
         Path(self.repo, "src").mkdir(exist_ok=True)

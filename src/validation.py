@@ -284,28 +284,6 @@ def alike(one, other):
     return len(kinds) == 1 or any(kinds <= family for family in tools.FAMILIES)
 
 
-def module_names(name):
-    """The names that an import can give to this module. index and __init__ take the one of their folder."""
-    return sorted({tools.module(name), Path(name).stem} - {"index", "__init__"} or {tools.module(name)})
-
-
-def named_defaults(root, origin):
-    """The (file, line number, line, name) of export { default as name } from this JavaScript module."""
-    names = module_names(origin)
-    given = re.compile(r"""\{([^{}]*)\}\s*from\s*['"](?:[^'"]*/)?(?:%s)(?:/index)?(?:\.\w+)?['"]""" % "|".join(map(re.escape, names)))
-    for name in sorted(mentions(root, names)):
-        if not alike(name, origin):
-            continue
-        try:
-            text = Path(root, name).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        for block in given.finditer(text):
-            for match in re.finditer(r"\bdefault\s+as\s+([\w$]+)", block[1]):
-                start = block.start(1) + match.start()
-                yield name, text.count("\n", 0, start) + 1, text[text.rfind("\n", 0, start) + 1:].split("\n", 1)[0].strip(), match[1]
-
-
 def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False):
     """Add to found the lines that hold these names, and to leads the files to read. Give the other names that files give to them.
 
@@ -345,7 +323,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         def seen(text):
             return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part) if one not in dubious}
 
-        named = module_names(origin) if renamed else None
+        named = [tools.module(origin), path.stem] if renamed else None
         if not renamed and path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
             named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
                                   and any(handed.search(text) for _, text, _ in hits))]
@@ -354,9 +332,6 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
                 unsure.update((name, alias) for alias in aliases if not near)
-                if "default" in aliases:  # Its users choose the name: they are the ones of the module.
-                    others[name] = others[name] - {"default"} | {tools.module(name)}
-                    unsure.add((name, tools.module(name)))
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
@@ -388,13 +363,11 @@ def uses(root, changed, files):
     word are only leads. A second search follows the other names that these files give to a definition, once. The surest
     files and lines come first. A file can be both: another definition, or a call that its first MAX_SHOWN lines do not hold.
     """
-    found, leads, texts, unsure, cut = {}, {}, {}, set(), False
-    others = search_uses(root, {name: names - {"default"} for name, names in changed.items()}, files, found, leads, texts, unsure)
-    for origin in (name for name, names in changed.items() if "default" in names):
-        for name, number, text, alias in named_defaults(root, origin):
-            others.setdefault(name, set()).add(alias)
-            if name not in files:
-                found.setdefault(name, ((False, False), {}))[1].setdefault(number, [text[:MAX_LINE], True, set()])[2].add(((origin, "default"), False))
+    found, leads, texts, unsure, cut = {}, {}, {}, set(), any(tools.UNNAMED in names for names in changed.values())
+    others = search_uses(root, {name: names - {tools.UNNAMED} for name, names in changed.items()}, files, found, leads, texts, unsure)
+    for aliases in others.values():  # The users of a default export choose its name: the reviewer is told to look for them.
+        cut = cut or "default" in aliases
+        aliases.discard("default")
     try:
         if others:
             search_uses(root, others, files, found, leads, texts, unsure, renamed=True)
