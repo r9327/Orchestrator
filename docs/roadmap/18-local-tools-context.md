@@ -2,6 +2,8 @@
 
 ## Consigne de clôture (périmètre gelé)
 
+**Remplacée par la décision du mainteneur du 29/12/2026 (après-midi)** : #18 est une consolidation fonctionnelle, fusionnée après un PASS indépendant de Codex, la suite locale complète et la CI Windows finale. Le crash test natif, la porte V1 de +15 % et la grille 10/10 de tout le dépôt passent dans la PR #19. La consigne d'origine reste ci-dessous pour mémoire.
+
 Rédigée par Claude à la demande du mainteneur le 29/12/2026. Elle prime sur la suite du cahier en cas d'écart de périmètre ; les garanties, autorisations et contraintes de sécurité restent inchangées. Avancer sans validation intermédiaire, sauf au point 7.
 
 1. Aucun nouvel outil, module ni dépendance.
@@ -98,7 +100,7 @@ Claude Code Setup/CLAUDE.md Management → Graphify/Ripgrep/ast-grep (Serena en 
 | L05c — Contrôles complémentaires | Sécurité/dépendances, typage, couverture, CI, profilage, API, SQLite, documentation et outils natifs par profil. | Prioriser les manques réels ; commandes du profil existant, preuves de défauts détectés et coût mesuré, aucune nouvelle couche de plugins. | DONE fonctionnellement (9,3 avant les correctifs) ; détection OSV NOT_RUN |
 | L06 — Métrologie | Réutiliser la télémétrie/SQLite/commandes de benchmark existantes ; consolider les données par phase et rôle. | Rapport local exploitable, unités et provenance explicites, attribution cohérente, tests et comparatif reproductible. | DONE fonctionnellement (8,9 avant les correctifs) |
 | L07 — Mutualisation et autodiagnostic | Éliminer les doublons entre outils, profils et moteur ; mesurer les causes de surcoût. | Aucun double chargement ; une seule chaîne de contexte, rapport concis sans dashboard ni appel IA, recommandations justifiées. | DONE fonctionnellement (8,7 avant les correctifs) |
-| L08 — Validation finale | Tests, comparatifs par capacité retenue et combinaison utile, revue indépendante, CI Windows finale. | Maîtrise de complexité 10/10 prouvée, qualité au moins équivalente, gain démontré ou outil non retenu ; critères V1 réévalués sans prétention de certification non prouvée. | PARTIAL : campagne native NOT_RUN, critère V1 de durée non mesuré |
+| L08 — Validation finale | Tests, comparatifs par capacité retenue et combinaison utile, revue indépendante, CI Windows finale. | Maîtrise de complexité 10/10 prouvée, qualité au moins équivalente, gain démontré ou outil non retenu ; critères V1 réévalués sans prétention de certification non prouvée. | PARTIAL : campagne native et critère V1 de durée reportés à la PR #19 |
 
 ### L00 — Claude Code Setup et CLAUDE.md Management
 
@@ -358,7 +360,7 @@ Dispersion des cinq passages : lot simple 2116 à 2152 ms pour #17 et 2137 à 21
 
 | Porte V1 encore ouverte | Dernière mesure | #18 |
 |---|---|---|
-| Durée au plus +15 % face à la paire directe, à rôles égaux | +33 % (#17, lot 1) | NOT_RUN : campagne native non autorisée à ce jour |
+| Durée au plus +15 % face à la paire directe, à rôles égaux | +33 % (#17, lot 1) | NOT_RUN : reportée à la PR #19 |
 
 ### Audits Codex indépendants
 
@@ -447,4 +449,4 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 
 ### Suite complète
 
-Sur `7757017`, Windows 11, Python 3.15.3 : 750 tests trouvés et lancés, 0 échec, 9 ignorés (droits de liens de Windows, ou cas propres à un autre système), 285 s. `compileall`, `scripts/test-launcher.ps1` et `git diff --check` passent. Ce résultat est local : la CI Windows finale, unique, se lance sur le candidat final.
+Sur `2c7caab`, Windows 11, Python 3.15.3 : 752 tests trouvés et lancés, 0 échec, 9 ignorés (droits de liens de Windows, ou cas propres à un autre système), 273 s. `compileall`, `scripts/test-launcher.ps1` et `git diff --check` passent. Ce résultat est local : la CI Windows finale, unique, se lance sur le candidat final.
