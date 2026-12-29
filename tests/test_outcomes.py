@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, search, settings, store, tools, validation, workspace
+from src import controller as c, engine, process, quota_state, search, settings, store, tools, validation, workspace
 import test_audit_cost
 
 REAL_EXECUTE = engine.execute
@@ -298,7 +298,7 @@ class Workflow(test_audit_cost.Audit):
                 patch.object(settings, "agent_binary", return_value="claude"), patch.object(engine.routing, "measure", return_value=[]):
             code, output, *_ = REAL_EXECUTE("claude", "work", "research", self.repo, 5, task_id="paid", keep=kept.append)
         self.assertEqual((code, output, kept), (1, "Stopped: Claude reported paid usage", []))
-        self.assertIn("billing", [reason for reason, _ in engine.quota_state.health("claude")])
+        self.assertIn("billing", [reason for reason, _ in quota_state.health("claude")])
 
     def test_the_reviewer_reads_what_an_optional_check_found(self):
         self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])

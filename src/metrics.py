@@ -26,7 +26,7 @@ def start():
     """Forget the previous run of this process."""
     with _LOCK:
         _SPANS.clear()
-        _STARTED[:] = time.monotonic(), time.process_time()
+        _STARTED[:] = time.perf_counter(), time.process_time()  # monotonic() has steps of 16 ms on Windows before Python 3.13.
         _BUSY[1:] = _STARTED[0], 0.0
 
 
@@ -41,7 +41,7 @@ def span(name):
     frame = [name, 0.0, {}]
     outer = all(name != other for other, *_ in stack)
     stack.append(frame)
-    began = time.monotonic()
+    began = time.perf_counter()
     with _LOCK:
         row = _row(name)
         row["since"] = row["since"] if row["open"] else began
@@ -51,7 +51,7 @@ def span(name):
     try:
         yield frame[2]
     finally:
-        elapsed = time.monotonic() - began
+        elapsed = time.perf_counter() - began
         stack.pop()
         if stack:
             stack[-1][1] += elapsed
@@ -60,10 +60,10 @@ def span(name):
             row["count"] += 1
             row["open"] = max(0, row["open"] - 1)
             if not row["open"]:
-                row["wall"] += time.monotonic() - max(row["since"], _STARTED[0])
+                row["wall"] += time.perf_counter() - max(row["since"], _STARTED[0])
             _BUSY[0] -= 1
             if not _BUSY[0]:
-                _BUSY[2] += time.monotonic() - _BUSY[1]
+                _BUSY[2] += time.perf_counter() - _BUSY[1]
             row["seconds"] += elapsed - frame[1]
             row["total"] += elapsed * outer
 
@@ -114,7 +114,7 @@ def report():
     with _LOCK:
         spans = {name: {key: value and round(value, 3) for key, value in row.items()
                         if key not in ("open", "since")} for name, row in _SPANS.items()}
-        now = time.monotonic()
+        now = time.perf_counter()
         rest = now - _STARTED[0] - _BUSY[2] - (now - _BUSY[1] if _BUSY[0] else 0)
     return dict(seconds=round(now - _STARTED[0], 3), rest=round(rest, 3), cpu_s=round(time.process_time() - _STARTED[1], 3),
                 ram_mib=round(peak_kib() / 1024, 1), spans=spans)
