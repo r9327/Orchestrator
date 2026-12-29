@@ -87,18 +87,18 @@ Claude Code Setup/CLAUDE.md Management → Graphify/Ripgrep/ast-grep (Serena en 
 
 | Lot | Périmètre | Critère de clôture | État |
 |---|---|---|---|
-| L00 — Claude Code Setup, CLAUDE.md Management | Recommandations et cohérence des consignes de configuration en lecture seule, au démarrage puis lors d'un changement significatif de projet. | Inventaire pertinent, décisions motivées et dédupliquées, aucune installation automatique ni appel de routine. | TODO |
-| L01 — Graphify, Ripgrep, ast-grep, Serena | Un ciblage des lectures et des impacts : graphe code-only, recherche textuelle et structurelle. | Réutilisation des outils existants, pas de double index, résultats bornés, invalidation et repli propres. | TODO |
-| L02 — RTK | Réduire les sorties terminal envoyées aux IA. | Compression locale sans masquer les erreurs, codes de sortie, preuves ou chemins utiles ; comparer au mécanisme existant et mesurer le gain. | TODO |
-| L03 — Unlazy | Identifier le projet exact et retenir les mécanismes utiles de décomposition et validation. | Sélection déterministe, exécution locale bornée si pertinente, contrôle non dupliqué ; aucune récursion systématique. | TODO |
-| L04 — Context7, QMD | Recherche locale ciblée de documentation projet et documentation externe selon besoin, sur autorisation réseau explicite, par un chemin centralisé compatible avec les limites gratuites. | Requête minimale sans code privé, versions pertinentes, résultats sourcés et bornés, cache/fallback/offline. | TODO |
-| L05 — Ruff, Testmon, Gitleaks | Contrôles de qualité Python et tests ciblés pour profils compatibles, détection locale de secrets sur diff autorisé. | Utiliser la validation existante ; aucune migration de runner imposée, suite intégrale finale obligatoire. | TODO |
-| L05a — Validation UI | Playwright, axe-core, Lighthouse (web) ; QtTest, pytest-qt, pywinauto, Accessibility Insights (Windows/Qt), selon projet. | Réutiliser le runner et les preuves existants, tests fonctionnels/visuels/accessibilité pertinents sans dépendance de base ni CI supplémentaire. | TODO |
-| L05b — Ponytail, Code Simplifier, Elephant-Goldfish | Simplicité du développement et revue indépendante à contexte neuf. | Capacités adaptées au workflow actuel, pas de double audit ni agent supplémentaire systématique, qualité prouvée. | TODO |
-| L05c — Contrôles complémentaires | Sécurité/dépendances, typage, couverture, CI, profilage, API, SQLite, documentation et outils natifs par profil. | Prioriser les manques réels ; commandes du profil existant, preuves de défauts détectés et coût mesuré, aucune nouvelle couche de plugins. | TODO |
-| L06 — Métrologie | Réutiliser la télémétrie/SQLite/commandes de benchmark existantes ; consolider les données par phase et rôle. | Rapport local exploitable, unités et provenance explicites, attribution cohérente, tests et comparatif reproductible. | TODO |
-| L07 — Mutualisation et autodiagnostic | Éliminer les doublons entre outils, profils et moteur ; mesurer les causes de surcoût. | Aucun double chargement ; une seule chaîne de contexte, rapport concis sans dashboard ni appel IA, recommandations justifiées. | TODO |
-| L08 — Validation finale | Tests, comparatifs par capacité retenue et combinaison utile, revue indépendante, CI Windows finale. | Maîtrise de complexité 10/10 prouvée, qualité au moins équivalente, gain démontré ou outil non retenu ; critères V1 réévalués sans prétention de certification non prouvée. | TODO |
+| L00 — Claude Code Setup, CLAUDE.md Management | Recommandations et cohérence des consignes de configuration en lecture seule, au démarrage puis lors d'un changement significatif de projet. | Inventaire pertinent, décisions motivées et dédupliquées, aucune installation automatique ni appel de routine. | DONE, PASS 9,5 (`5a7c0fd`) |
+| L01 — Graphify, Ripgrep, ast-grep, Serena | Un ciblage des lectures et des impacts : graphe code-only, recherche textuelle et structurelle. | Réutilisation des outils existants, pas de double index, résultats bornés, invalidation et repli propres. | DONE fonctionnellement, sans PASS formel (9,4) ; ast-grep intégré, les trois autres écartés du moteur |
+| L02 — RTK | Réduire les sorties terminal envoyées aux IA. | Compression locale sans masquer les erreurs, codes de sortie, preuves ou chemins utiles ; comparer au mécanisme existant et mesurer le gain. | DONE fonctionnellement (9,2 avant les derniers correctifs) ; RTK rejeté |
+| L03 — Unlazy | Identifier le projet exact et retenir les mécanismes utiles de décomposition et validation. | Sélection déterministe, exécution locale bornée si pertinente, contrôle non dupliqué ; aucune récursion systématique. | DONE fonctionnellement (9,2 avant les derniers correctifs) ; Unlazy rejeté comme composant |
+| L04 — Context7, QMD | Recherche locale ciblée de documentation projet et documentation externe selon besoin, sur autorisation réseau explicite, par un chemin centralisé compatible avec les limites gratuites. | Requête minimale sans code privé, versions pertinentes, résultats sourcés et bornés, cache/fallback/offline. | DONE fonctionnellement (8,6 avant les correctifs) ; Context7 intégré sur demande, QMD rejeté |
+| L05 — Ruff, Testmon, Gitleaks | Contrôles de qualité Python et tests ciblés pour profils compatibles, détection locale de secrets sur diff autorisé. | Utiliser la validation existante ; aucune migration de runner imposée, suite intégrale finale obligatoire. | DONE fonctionnellement (7,7 avant les correctifs) ; Gitleaks intégré, Ruff et Testmon restent des commandes de profil |
+| L05a — Validation UI | Playwright, axe-core, Lighthouse (web) ; QtTest, pytest-qt, pywinauto, Accessibility Insights (Windows/Qt), selon projet. | Réutiliser le runner et les preuves existants, tests fonctionnels/visuels/accessibilité pertinents sans dépendance de base ni CI supplémentaire. | PARTIAL : Playwright, axe-core et QtTest essayés par le profil, autres outils NOT_RUN (8,5 avant les correctifs) |
+| L05b — Ponytail, Code Simplifier, Elephant-Goldfish | Simplicité du développement et revue indépendante à contexte neuf. | Capacités adaptées au workflow actuel, pas de double audit ni agent supplémentaire systématique, qualité prouvée. | DONE fonctionnellement (9,5) |
+| L05c — Contrôles complémentaires | Sécurité/dépendances, typage, couverture, CI, profilage, API, SQLite, documentation et outils natifs par profil. | Prioriser les manques réels ; commandes du profil existant, preuves de défauts détectés et coût mesuré, aucune nouvelle couche de plugins. | DONE fonctionnellement (9,3 avant les correctifs) ; détection OSV NOT_RUN |
+| L06 — Métrologie | Réutiliser la télémétrie/SQLite/commandes de benchmark existantes ; consolider les données par phase et rôle. | Rapport local exploitable, unités et provenance explicites, attribution cohérente, tests et comparatif reproductible. | DONE fonctionnellement (8,9 avant les correctifs) |
+| L07 — Mutualisation et autodiagnostic | Éliminer les doublons entre outils, profils et moteur ; mesurer les causes de surcoût. | Aucun double chargement ; une seule chaîne de contexte, rapport concis sans dashboard ni appel IA, recommandations justifiées. | DONE fonctionnellement (8,7 avant les correctifs) |
+| L08 — Validation finale | Tests, comparatifs par capacité retenue et combinaison utile, revue indépendante, CI Windows finale. | Maîtrise de complexité 10/10 prouvée, qualité au moins équivalente, gain démontré ou outil non retenu ; critères V1 réévalués sans prétention de certification non prouvée. | PARTIAL : campagne native NOT_RUN, critère V1 de durée non mesuré |
 
 ### L00 — Claude Code Setup et CLAUDE.md Management
 
@@ -317,10 +317,10 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 15 560 | **9 344 (−32 %)** |
-| Temps local de préparation | 209 ms | 209 ms | 346 ms |
+| Contexte moyen d'un audit (caractères) | 13 646 | 15 560 | **9 256 (−32 %)** |
+| Temps local de préparation | 209 ms | 209 ms | 399 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
-| Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
+| Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **60 sur 60** |
 
 La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une partie de ce gain à des lignes ignorées à tort : un commentaire apparent peut être du code. Elles relancent maintenant la recherche par nom, d'où −37 %. Les usages cachés par un diff partiel sont ensuite ajoutés, et les fichiers déjà modifiés laissent leur place à un autre fichier voisin : −32 %.
 
@@ -330,16 +330,16 @@ La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une
 
 | Mesure | #15 | #16 | #17 | #18 |
 |---|---:|---:|---:|---:|
-| Lot simple | 2 276 ms | 1 783 ms | 1 930 ms | 1 930 ms |
-| Lot avec correction | 2 991 ms | 2 639 ms | 3 009 ms | 3 029 ms |
-| Lot de deux fichiers | 2 335 ms | 1 826 ms | 2 003 ms | 1 940 ms |
-| Reprise | 2 534 ms | 2 011 ms | 2 177 ms | 2 141 ms |
+| Lot simple | 2 536 ms | 1 971 ms | 2 123 ms | 2 162 ms |
+| Lot avec correction | 3 335 ms | 2 936 ms | 3 328 ms | 3 468 ms |
+| Lot de deux fichiers | 2 587 ms | 2 042 ms | 2 214 ms | 2 196 ms |
+| Reprise | 2 830 ms | 2 234 ms | 2 394 ms | 2 409 ms |
 | Commandes Git, lot simple | 46 | 32 | 35 | 35 |
 | Texte envoyé, lot simple | 19 120 car. | 10 293 car. | 10 293 car. | 10 562 car. |
-| Mémoire au plus, lot simple | 36,2 Mio | 34,2 Mio | 34,2 Mio | 34,5 Mio |
+| Mémoire au plus, lot simple | 36,1 Mio | 34,3 Mio | 34,6 Mio | 34,9 Mio |
 | Appels d'IA, lot simple | 3 | 3 | 3 | 3 |
 
-Sans outil, #18 fait donc jeu égal avec #17 : les écarts sont dans le bruit. Les 269 caractères en plus viennent surtout de la consigne de simplicité. #16 reste le plus rapide, car #17 a ajouté des preuves. Cette mesure a révélé un surcoût de #18, 4 Mio et environ 50 ms dus à un module réseau chargé pour rien, corrigé ensuite.
+Mesuré sur `670336b`. Sans outil, #18 est au niveau de #17 : écarts de −1 à +2 %, et +4 % (140 ms) avec une correction, où une commande Git en plus conserve la sortie complète de l'échec. Les 269 caractères en plus viennent surtout de la consigne de simplicité. #16 reste le plus rapide, car #17 a ajouté des preuves. Cette mesure a révélé un surcoût de #18, 4 Mio et environ 50 ms dus à un module réseau chargé pour rien, corrigé ensuite.
 
 **Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−32 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
 
