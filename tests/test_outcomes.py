@@ -303,6 +303,11 @@ class Workflow(test_audit_cost.Audit):
         self.assertNotRegex(text, "value-of-the-token|pass-of-the-url")
         _, _, output = process.run_acceptance_commands(self.repo, [[sys.executable, "-c", code]], 30)
         self.assertNotRegex(output, "value-of-the-token|pass-of-the-url")
+        os.environ.update(HTTPS_PROXY="http://me:pass-of-the-proxy@proxy.example")
+        self.assertEqual(settings.masked("by http://me:pass-of-the-proxy@proxy.example, pass-of-the-proxy"), "by [HTTPS_PROXY], [HTTPS_PROXY]")
+        with patch.object(settings, "masked", side_effect=lambda text: text):  # The log of an older version.
+            engine.keep_output(self.repo, [dict(name="scan", status="FAIL", output="value-of-the-token")])
+        self.assertIn("[SHOP_TOKEN]", engine.kept_output(self.repo))
 
     def test_a_graph_of_another_form_leaves_the_text_search(self):
         for graph in (b'{"nodes":[1]}', b'[]', b'{"nodes":[{"id":1}],"links":[2]}'):

@@ -456,7 +456,7 @@ def kept_output(worktree):
     path = os.path.normpath(process.git(worktree, "rev-parse", "--absolute-git-dir").strip() + "/failed-checks.log")
     try:
         with open(path, encoding="utf-8") as file:
-            return "Full output: %s\n%s" % (path, process.excerpt(file.read(), process.MAX_FAILURE))
+            return "Full output: %s\n%s" % (path, process.excerpt(settings.masked(file.read()), process.MAX_FAILURE))  # An older version wrote it whole.
     except OSError:
         return ""
 
