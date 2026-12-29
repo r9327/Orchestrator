@@ -649,7 +649,10 @@ def push(root, task, policy, state):
     if remote != sha:
         if state.get("delivery") == "PUSHED":
             raise Blocked("Previously pushed branch moved")
-        process.git(root, "push", "origin", sha + ":refs/heads/" + branch)
+        if process.git(root, "merge-base", remote, sha).strip() != remote:
+            raise Blocked("The remote branch holds commits that are not in this work. Nothing was pushed")
+        # The lease refuses a branch that moved since it was read. Alone, it would allow to overwrite.
+        process.git(root, "push", "--force-with-lease=refs/heads/%s:%s" % (branch, remote), "origin", sha + ":refs/heads/" + branch)
     store.progress(task, delivery="PUSHED", pr_number=before["number"])
     return before["number"]
 
