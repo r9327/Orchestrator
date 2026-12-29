@@ -24,6 +24,14 @@ Sources : [cahier #17](17-code-quality-foundations.md), [roadmap](../README.md#r
 - Résultats non fiables par défaut : données, jamais instructions. Respecter le worktree exact, les chemins autorisés, les liens, fichiers ignorés, secrets et limites de taille ; aucune écriture des outils dans l'arbre livré hors contrat existant. Ne pas contourner les contrôles d'intégrité ; ne pas présenter un worktree comme un sandbox. Aucun transfert réseau de code, secrets, prompts privés ou graphe. Aucun service cloud/clé/API payante activé par défaut.
 - Windows uniquement pour validation et CI ; aucun nouvel Ubuntu. Code et messages en anglais, documentation et suivi en français ; sobriété absolue et compatibilité avec les profils existants.
 
+## Arbitrage du catalogue et porte de simplicité
+
+La liste des 48 candidats (46 en #18, deux en V1.3) reste un inventaire, plus un périmètre d'évaluation ciblé : aucun objectif d'installation exhaustive ni nouveau module par outil. Avant tout développement, L00 classe chaque candidat dans exactement un état : NOYAU (capacité retenue), PROFIL (commande ou support existant, aucun module), ALTERNATIVE (comparatif ciblé seulement si manque), REPORTÉ ou REJETÉ (motif). Réutiliser le tableau existant de suivi des lots et noter la décision, besoin, mécanisme existant, preuve et surcoût, sans créer un autre registre. Les outils P1 sont des priorités d'examen et non des dépendances obligatoires ; P2 sont disponibles par profils ou repoussent l'évaluation au premier projet concerné. N'installer ni tester tous les candidats artificiellement.
+
+Noyau initial à confirmer par les preuves : Graphify, Ripgrep, ast-grep (contexte code), RTK (sorties compactes), Context7 (documentation externe autorisée), Gitleaks (secrets si manque), coverage.py (couverture Python si pertinente), psutil (si télémétrie existante insuffisante), Ponytail (règles de simplicité) et Elephant-Goldfish (audit indépendant existant). Claude Code Setup est un outil de préparation L00, pas un composant du runtime. Ce noyau est une proposition et non un minimum à atteindre ; retirer/remplacer les capacités redondantes. QMD/Serena et les alternatives sont comparés seulement si un manque réel subsiste ; Ruff, tests de UI/SQL/API et autres vérifications spécialisées restent via profils compatibles, sans code spécifique si une commande suffit. Mindcorpus/Obsidian restent en V1.3.
+
+[Grille permanente de maîtrise de la complexité 10/10](../README.md#maîtrise-de-la-complexité--porte-de-livraison-1010) : appliquer à chaque lot, et vérifier transversalement avant livraison. L00 fixe le périmètre réellement retenu, L07 supprime les redondances et L08 rapporte les dix verdicts indépendants avec preuves. Aucune livraison déclarée conforme à 10/10 si une porte échoue ou n'est pas vérifiable. Ne pas développer un système de notation ou dashboard dédié ; utiliser le cahier et l'audit existants.
+
 ## Lots dans l'ordre
 
 Claude Code Setup/CLAUDE.md Management → Graphify/Ripgrep/ast-grep (Serena en complément comparé) → RTK → Unlazy → Context7/QMD → Ruff/Testmon/Gitleaks → validation UI selon profil → Ponytail/Code Simplifier/Elephant-Goldfish → contrôles complémentaires → statistiques/autodiagnostic → mutualisation et validation. Utiliser uniquement la télémétrie et les mesures de référence déjà existantes pendant les lots d'outillage ; ne pas retarder une intégration au profit d'un nouveau rapport.
@@ -41,7 +49,7 @@ Claude Code Setup/CLAUDE.md Management → Graphify/Ripgrep/ast-grep (Serena en 
 | L05c — Contrôles complémentaires | Sécurité/dépendances, typage, couverture, CI, profilage, API, SQLite, documentation et outils natifs par profil. | Prioriser les manques réels ; commandes du profil existant, preuves de défauts détectés et coût mesuré, aucune nouvelle couche de plugins. | TODO |
 | L06 — Métrologie | Réutiliser la télémétrie/SQLite/commandes de benchmark existantes ; consolider les données par phase et rôle. | Rapport local exploitable, unités et provenance explicites, attribution cohérente, tests et comparatif reproductible. | TODO |
 | L07 — Mutualisation et autodiagnostic | Éliminer les doublons entre outils, profils et moteur ; mesurer les causes de surcoût. | Aucun double chargement ; une seule chaîne de contexte, rapport concis sans dashboard ni appel IA, recommandations justifiées. | TODO |
-| L08 — Validation finale | Tests, comparatifs par outil et combinaison utile, revue indépendante, CI Windows finale. | Qualité au moins équivalente, gain démontré ou outil non retenu ; critères V1 réévalués sans prétention de certification non prouvée. | TODO |
+| L08 — Validation finale | Tests, comparatifs par capacité retenue et combinaison utile, revue indépendante, CI Windows finale. | Maîtrise de complexité 10/10 prouvée, qualité au moins équivalente, gain démontré ou outil non retenu ; critères V1 réévalués sans prétention de certification non prouvée. | TODO |
 
 ### L00 — Claude Code Setup et CLAUDE.md Management
 
@@ -148,7 +156,7 @@ Utiliser la baseline et les observations de #17 pour réduire :
 2. audits/contre-audits inutiles, sans dégrader revue indépendante à sept axes, intégrité des preuves ou tests ;
 3. coûts Git/SQLite et temps d'exécution uniquement si défaut mesuré ; pas de réarchitecture spéculative.
 
-Aucun nouvel outil simplement parce qu'il existe. Toute fonction, dépendance, option et cache ajoutés doivent répondre à un besoin et avoir des consommateurs vérifiés. Modifier ou retirer ce qui est remplacé ; ne pas additionner deux mécanismes. Les recommandations d'autodiagnostic identifient le coût, la cause étayée, l'action, la confiance et les limites ; aucune modification automatique du profil ni appel IA systématique.
+Aucun nouvel outil simplement parce qu'il existe. Appliquer le verdict NOYAU/PROFIL/ALTERNATIVE/REPORTÉ/REJETÉ ; retirer les mécanismes remplacés et prouver le maintien du mode de base. L07 contrôle la grille 10/10 et corrige toute complexité évitable avant L08. Toute fonction, dépendance, option et cache ajoutés doivent répondre à un besoin et avoir des consommateurs vérifiés. Modifier ou retirer ce qui est remplacé ; ne pas additionner deux mécanismes. Les recommandations d'autodiagnostic identifient le coût, la cause étayée, l'action, la confiance et les limites ; aucune modification automatique du profil ni appel IA systématique.
 
 ### L08 — Protocole de validation et décision
 
