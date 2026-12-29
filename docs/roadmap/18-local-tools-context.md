@@ -353,5 +353,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L00 | `f4657fb` | FAIL, 9,2 | 462 101 (406 648) | 4 492 | `CLAUDE.md` personnel transmis hors Git ; une règle illisible annulait toute la consultation |
 | L00 | `3358385` | FAIL, 9,4 | 462 512 (408 767) | 4 081 | Une lecture Git trop longue annulait toute la consultation |
 | L00 | `7787508` | FAIL, 9,4 | 456 277 (404 580) | 4 452 | Un texte contenant `{mode}` ou `{model}` était modifié avant l'envoi, défaut antérieur à #18 |
+| L00 | `5a7c0fd` | **PASS, 9,5** | 673 818 (621 793) | 4 693 | Aucun |
 
 @@SUITE@@
