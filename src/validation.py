@@ -250,10 +250,10 @@ def locate(root, paths, objective):
 
 
 @metrics.span("context")
-def related(root, files, changed, graph=False):
+def related(root, files, changed, graph=None):
     """The tracked files that may use these ones, and whether a search was cut. changed holds what the reviewer already gets.
 
-    Git finds those that name a module, and a fresh graph the linked ones. This is a reading hint, never a proof. It costs no call.
+    Git finds those that name a module, and graph, the content of a fresh one, the linked ones. This is a reading hint, never a proof. It costs no call.
     """
     words = {tools.module(name) for name in files} | ({Path(name).stem for name in files} - {"__init__", "index"})
     found, linked, cut = set(), set(), len(words) > MAX_WORDS
@@ -262,14 +262,14 @@ def related(root, files, changed, graph=False):
     except Incomplete:
         cut = True
     if graph:
-        data = json.loads(Path(root, "graphify-out", "graph.json").read_text(encoding="utf-8"))
+        data, asked = json.loads(graph), set(files)
         source = {node.get("id"): str(node.get("source_file") or "").replace("\\", "/") for node in data["nodes"]}
         for link in data.get("links") or data.get("edges") or ():
             ends = {source.get(link.get("source")), source.get(link.get("target"))}
-            if ends & set(files):
+            if ends & asked:
                 linked |= ends
-    kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file. Documents, then the changed files, come last.
-    sides = [sorted(side - {*changed, "", None}, key=lambda name: (name in files, Path(name).suffix not in kinds, name)) for side in (linked, found)]
+    kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
+    sides = [sorted(side - {*changed, "", None}, key=lambda name: (Path(name).suffix not in kinds, name)) for side in (linked, found)]
     # One of each in turn: no search takes all the places.
     return list(dict.fromkeys(name for pair in zip_longest(*sides) for name in pair if name)), cut
 
@@ -386,6 +386,15 @@ def uses(root, changed, files):
     return answer, sorted(leads, key=lambda name: (leads[name], name)), cut
 
 
+def sendable(name):
+    """Whether the text of this file can be sent: a name that could hold a secret is given, never its text."""
+    try:
+        workspace.check_paths([name], {})
+    except RuntimeError:
+        return False
+    return True
+
+
 def sources(root, names, rules=()):
     """Text of small files, the smallest first, so that a reviewer need not open them one by one.
 
@@ -402,13 +411,11 @@ def sources(root, names, rules=()):
             sized.append((path.stat().st_size, name, path))
     found, left = {}, MAX_SOURCES
     for size, name, path in sorted(sized):
-        if name not in rules and size > left:
+        if name not in rules and (size > left or not sendable(name)):
             continue
         try:
-            if name not in rules:
-                workspace.check_paths([name], {})
             found[name] = path.read_bytes().decode("utf-8")
-        except (RuntimeError, ValueError):
+        except ValueError:
             continue
         left -= size * (name not in rules)
     return found
@@ -605,17 +612,22 @@ def graph_sources(root, tree, patterns):
             if any(fnmatchcase(entry.partition("\t")[2], pattern) for pattern in patterns)]
 
 
-def graph_key(root, tree, checks, previous=None):
-    """Only reuse graph output when its sources, its generator and the graph still match. previous is a key already verified."""
+def graph_state(root, tree, checks):
+    """The key of the graph on the disk, made of its sources, its generator and itself, and its content. (None, b"") without any."""
     graph = Path(root, "graphify-out", "graph.json")
     if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
-        return None
+        return None, b""
     import hashlib
     raw = graph.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
-    key = workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator], root)])
+    return workspace.fingerprint([sources, generator, hashlib.sha256(raw).hexdigest(),
+                                  workspace.tools_key([c["argv"] for c in generator], root)]), raw
+
+
+def graph_key(root, tree, checks, previous=None):
+    """Only reuse graph output when nothing of its state changed. previous is a key already verified."""
+    key, raw = graph_state(root, tree, checks)
     try:
         return key if key == previous or json.loads(raw).get("nodes") else None
     except (ValueError, AttributeError):

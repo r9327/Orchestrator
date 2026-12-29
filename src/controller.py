@@ -297,9 +297,7 @@ def shown_uses(found):
     """The first lines of each file, within a fixed size, and the files that did not fit."""
     shown, left = {}, validation.MAX_USES
     for name, lines in found.items():
-        try:
-            workspace.check_paths([name], {})
-        except RuntimeError:  # A name that could hold a secret is given, never its text.
+        if not validation.sendable(name):
             continue
         kept = lines[:validation.MAX_SHOWN] + ["and %d more lines" % (len(lines) - validation.MAX_SHOWN)] * (len(lines) > validation.MAX_SHOWN)
         left -= len(name) + sum(map(len, kept))
@@ -309,7 +307,7 @@ def shown_uses(found):
     return shown, [name for name in found if name not in shown]
 
 
-def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=False, before=None):
+def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=None, before=None):
     """Give the change and what surrounds it, instead of one provider step for each reading. before holds the base."""
     loaded = validation.preloaded(cwd, reviewer)
     rules = [name for name, _ in validation.rules_for(cwd, policy, files, ignored).values() if name not in loaded]
@@ -333,6 +331,8 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
         explained, incomplete = (), True
     others = [name for name in files if name not in explained]
     related, cut = validation.related(cwd, others, given, graph=graph) if others else ([], False)
+    # What the reviewer has or cannot get takes no place of the others.
+    related.sort(key=lambda name: name in files or not validation.sendable(name))
     # A file shown for one definition can also use what changed outside of them: it stays a lead.
     texts = validation.sources(cwd, [name for name in related[:validation.MAX_RELATED] if name not in shown and name not in files], rules)
     unread = [name for name in dict.fromkeys([*unread, *related]) if name not in texts]
@@ -397,9 +397,10 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
                     checks=[check for check in checks if check["name"] not in early],
                     checks_before_work=[check for check in checks if check["name"] in early])
     evidence.update({name: found for name, found in optional.items() if found})
-    evidence.update(change_evidence(cwd, state["base"], state["tree"], files, policy, reviewer, ignored, graph=bool(
-        state.get("graph_key")) and state["graph_key"] == validation.graph_key(
-            cwd, state["tree"], policy.get("checks", []), state["graph_key"]), before=state.get("root")))
+    known = state.get("graph_key")
+    key, graph = validation.graph_state(cwd, state["tree"], policy.get("checks", [])) if known else (None, None)
+    evidence.update(change_evidence(cwd, state["base"], state["tree"], files, policy, reviewer, ignored,
+                                    graph=graph if key == known else None, before=state.get("root")))
     return evidence
 
 

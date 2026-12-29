@@ -23,6 +23,8 @@ UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about 
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
+# What a JavaScript module gives without a name: its users choose one.
+DEFAULT = r"\b(?:export\s+default|module\.exports\s*=)[\w\s*]*?\b(?:%s)\b"
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -155,6 +157,9 @@ def changed_definitions(diff, before, after):
                 names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(Path(name).suffix + " " + around[0][0]))])
             elif not document and line:
                 loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
+        if names and Path(name).suffix in FAMILIES[1]:
+            with open(path, encoding="utf-8", errors="replace") as source:
+                loose |= {name} if re.search(DEFAULT % "|".join(map(re.escape, names)), source.read()) else set()
     return found, found.keys() - loose
 
 

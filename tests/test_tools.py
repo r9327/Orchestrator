@@ -497,6 +497,16 @@ class Uses(test_audit_cost.Audit):
         evidence = self.change(shapes_py="class Box:\n    def __init__(self, size):\n        self.x = 1\n")
         self.assertEqual(evidence["uses"], {"use.py": ["1: from shapes import Box", "2: Box()"]})
 
+    def test_a_default_export_has_no_name_for_its_users(self):
+        line = dict(start=dict(line=0), end=dict(line=0))
+        for text, loose in (("export default function total() {}", True), ("function total() {} module.exports = total", True),
+                            ("export function total() {}; export default other", False)):
+            Path(self.repo, "prices.ts").write_text(text)
+            answer = json.dumps([dict(path=str(Path(self.repo, "prices.ts")), language="TypeScript", items=[dict(name="total", range=line)])])
+            with self.subTest(text), patch.object(tools, "run", side_effect=[answer]):
+                found, explained = tools.changed_definitions("+++ b/prices.ts\n@@ -0,0 +1 @@\n+" + text + "\n", None, self.repo)
+                self.assertEqual((found, explained), ({"prices.ts": {"total"}}, set() if loose else {"prices.ts"}))
+
     def test_an_ordinary_method_does_not_name_its_class(self):
         for name in ("initialize", "__repr__"):
             body = "class Box:\n    def %s(self):\n        self.x = " % name
@@ -518,9 +528,11 @@ class Uses(test_audit_cost.Audit):
 
     def test_the_changed_files_come_after_the_other_users(self):
         for name in ("a_one", "a_two", "z_view"):
-            Path(self.repo, name + ".py").write_text("def %s(): pass\nimport a_one\n" % name)
-        process.git(self.repo, "add", ".")
-        self.assertEqual(validation.related(self.repo, ["a_one.py", "a_two.py"], [])[0], ["z_view.py", "a_one.py", "a_two.py"])
+            self.add(**{name + "_py": "X = 1\nimport a_one\n" + "x = 1\n" * 3000})
+        self.add(dist__a_py="import a_one\n", build__b_py="import a_one\n")
+        with patch.object(validation, "MAX_RELATED", 1):
+            evidence = self.change(a_one_py="X = 2\nimport a_one\n" + "x = 1\n" * 3000, a_two_py="X = 2\nimport a_one\n" + "x = 1\n" * 3000)
+        self.assertEqual(evidence["unread"], ["z_view.py", "and 4 more"])
 
     def test_a_diff_too_long_to_send_hides_no_use(self):
         body = "".join("x%d = %d\n" % (i, i) for i in range(700))
@@ -582,10 +594,10 @@ class Uses(test_audit_cost.Audit):
     def test_the_graph_of_this_tree_is_used(self, key="current"):
         self.policy["checks"] = [dict(name="Graphify", stage="before", argv=[sys.executable, "-c", "pass"])]
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
-        with patch.object(validation, "preflight", return_value=([], key)), patch.object(validation, "graph_key", return_value="current"), \
+        with patch.object(validation, "preflight", return_value=([], key)), patch.object(validation, "graph_state", return_value=("current", b"{}")), \
                 patch.object(c, "change_evidence", return_value={}) as change:
             self.go()
-        self.assertEqual(change.call_args.kwargs["graph"], key == "current")
+        self.assertEqual(change.call_args.kwargs["graph"], b"{}" if key == "current" else None)
 
     def test_a_graph_of_an_earlier_tree_is_not_used(self):
         self.test_the_graph_of_this_tree_is_used("former")

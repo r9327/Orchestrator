@@ -793,18 +793,17 @@ class AuditContext(test_lot2.Repository):
         self.assertRegex(prompt, "Inspect git diff HEAD TREE -- PATH for the paths in files, where TREE is the last field below,")
 
     def test_fresh_graph_completes_the_text_search(self):
-        Path(self.repo, "graphify-out").mkdir()
-        Path(self.repo, "graphify-out/graph.json").write_text(json.dumps(dict(
+        graph = json.dumps(dict(
             nodes=[dict(id="a", source_file="src\\a.py"), dict(id="b", source_file="src/b.py"), dict(id="c", source_file="c.py")],
-            links=[dict(source="a", target="b"), dict(source="b", target="c")])))
-        self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=True), (["src/b.py"], False))
+            links=[dict(source="a", target="b"), dict(source="b", target="c")]))
+        self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], False))
         Path(self.repo, "a_user.py").write_text("import prices")
         process.git(self.repo, "add", "a_user.py")
-        self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], ["src/a.py"], graph=True), (["src/b.py", "a_user.py"], False))
+        self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], ["src/a.py"], graph=graph), (["src/b.py", "a_user.py"], False))
         with patch.object(validation, "mentions", return_value={"x.py", "y.py"}):
-            self.assertEqual(validation.related(self.repo, ["src/b.py"], ["src/b.py"], graph=True)[0][:2], ["c.py", "x.py"])
+            self.assertEqual(validation.related(self.repo, ["src/b.py"], ["src/b.py"], graph=graph)[0][:2], ["c.py", "x.py"])
         with patch.object(validation, "mentions", side_effect=validation.Incomplete):
-            self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=True), (["src/b.py"], True))
+            self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], True))
 
 
 if __name__ == "__main__":
