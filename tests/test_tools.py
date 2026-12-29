@@ -452,11 +452,26 @@ class Uses(test_audit_cost.Audit):
     def test_a_changed_file_that_renames_its_own_export_is_followed(self):
         for name, text in {"rates.ts": "function rate() {}\nexport { rate as dailyRate, rate as id }\n",
                            "view.tsx": "import { dailyRate } from './rates'\ndailyRate()\n",
-                           "short.cts": "import { id } from '@billing/current'\nid()\n", "none.ts": "const id = 1\n"}.items():
+                           "short.cts": "import {\n  id,\n} from '@billing/current'\nid()\n",
+                           "space.ts": "import * as billing from '@billing/current'\nbilling.id()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), (
-            {"view.tsx": ["1: import { dailyRate } from './rates'", "2: dailyRate()"]}, ["short.cts"], False))
+            {"view.tsx": ["1: import { dailyRate } from './rates'", "2: dailyRate()"]}, ["short.cts", "space.ts"], False))
+
+    def test_the_users_of_an_uncertain_export_stay_leads(self):
+        for name, text in {"rates.ts": "export function rate() {}\n", "api.ts": "export { rate as dailyRate } from '@billing/current'\n",
+                           "view.tsx": "import { dailyRate } from './api'\ndailyRate()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), ({}, ["api.ts", "view.tsx"], False))
+
+    def test_a_use_that_a_partial_diff_does_not_show_is_given(self):
+        long = "x = 1\n" * 3000
+        self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n" + long + "def other(): return 1\n")
+        evidence = self.change(prices_py="def total(): return 2\n", shop_py="import prices\nprices.total()\n" + long + "def other(): return 2\n")
+        self.assertNotIn("whole_files", evidence)
+        self.assertIn("2: prices.total()", evidence["uses"]["shop.py"])
 
     def test_a_definition_that_no_shown_line_holds_leaves_a_lead(self):
         self.add(prices_py="".join("def %s(): return 1\n" % name for name in ("one", "two", "three", "hook")),

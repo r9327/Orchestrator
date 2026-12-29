@@ -18,7 +18,6 @@ MAX_WORDS = 20  # Names of modules searched at once.
 MAX_USES = 4000
 MAX_LINE = 160
 MAX_SHOWN = 3  # Lines shown of each file.
-IMPORTS = re.compile(r"\b(?:import|export|require|use)\b")
 MAX_NAMING = 1_000_000  # Characters read to see whether a file names a module. After them, it is only a lead.
 
 
@@ -285,9 +284,10 @@ def alike(one, other):
     return len(kinds) == 1 or any(kinds <= family for family in tools.FAMILIES)
 
 
-def search_uses(root, changed, files, found, leads, texts, renamed=False):
+def search_uses(root, changed, files, found, leads, texts, renamed=False, unsure=()):
     """Add to found the lines that hold these names, and to leads the files to read. Give the other names that files give to them.
 
+    The names that an unsure file gives may be of something else: their users are only leads.
     found holds {file: (rank, {line number: [text, whether it also names the module, {(definition, whether it is called)}]})}.
     """
     lines, others = {}, {}
@@ -316,6 +316,7 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
         other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
+
         def seen(text):
             return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part)}
 
@@ -325,15 +326,13 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code = alike(name, origin)
-            if named and name != origin and not named_in(named, text_of(name)):
-                # A name of one or two letters, chosen by another file, only says something where it is imported.
-                if code and name not in files and (not renamed or any(
-                        len(match[0]) > 2 or IMPORTS.search(text) for _, text, _ in hits for match in used.finditer(text))):
-                    leads.add(name)
-                continue
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
             if name in files:  # The reviewer has it: only the names that it gives count.
+                continue
+            if origin in unsure or named and name != origin and not named_in(named, text_of(name)):
+                if code:  # A name of one or two letters is common: it says less.
+                    leads[name] = min(leads.get(name, True), all(len(match[0]) < 3 for _, text, _ in hits for match in used.finditer(text)))
                 continue
             rank, kept = found.get(name, ((True, True), {}))
             for number, text, start in hits:
@@ -342,7 +341,7 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
                 line = kept.setdefault(number, [text[max(0, start - MAX_LINE // 2):][:MAX_LINE], exact, set()])
                 line[1:] = line[1] or exact, line[2] | seen(line[0])
                 if seen(text) - line[2]:
-                    leads.add(name)
+                    leads[name] = False
             found[name] = rank, kept
     return others
 
@@ -356,14 +355,14 @@ def uses(root, changed, files):
     word are only leads. A second search follows the other names that these files give to a definition, once. The surest
     files and lines come first. A file can be both: another definition, or a call that its first MAX_SHOWN lines do not hold.
     """
-    found, leads, texts, cut = {}, set(), {}, False
+    found, leads, texts, cut = {}, {}, {}, False
     others = search_uses(root, changed, files, found, leads, texts)
     try:
         if others:
-            search_uses(root, others, files, found, leads, texts, renamed=True)
+            search_uses(root, others, files, found, leads, texts, renamed=True, unsure=leads.keys() - found.keys())
     except Incomplete:
         cut = True
-        leads.update(others.keys() - set(files))
+        leads.update(dict.fromkeys(others.keys() - set(files), False))
     answer = {}
     for name, (_, kept) in sorted(found.items(), key=lambda item: (item[1][0], item[0])):
         numbers = sorted(kept, key=lambda number: (not kept[number][1], number))
@@ -375,9 +374,10 @@ def uses(root, changed, files):
                         first[one] = number
             first = sorted(set(first.values()))
             numbers = list(dict.fromkeys(first + numbers))
-            leads |= {name} if len(first) > MAX_SHOWN else set()
+            if len(first) > MAX_SHOWN:
+                leads[name] = False
         answer[name] = ["%d: %s" % (number, kept[number][0]) for number in numbers]
-    return answer, sorted(leads), cut
+    return answer, sorted(leads, key=lambda name: (leads[name], name)), cut
 
 
 def sources(root, names, rules=()):

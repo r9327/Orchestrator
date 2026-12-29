@@ -322,16 +322,17 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     # A binary file or a new mode has no hunk: its content is not in the diff.
     whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if diff is not None and len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
+    given = files if whole else []  # A part of a changed file can hide a use of another change.
     changed, explained = tools.changed_definitions(diff or "", before, cwd)
     shown, unread, incomplete = {}, [], False
     try:
-        found, leads, incomplete = validation.uses(cwd, changed, files)
+        found, leads, incomplete = validation.uses(cwd, changed, given)
         shown, unread = shown_uses(found)
         unread += leads
     except validation.Incomplete:
         explained, incomplete = (), True
     others = [name for name in files if name not in explained]
-    related, cut = validation.related(cwd, others, files, graph=graph) if others else ([], False)
+    related, cut = validation.related(cwd, others, given or others, graph=graph) if others else ([], False)
     # A file shown for one definition can also use what changed outside of them: it stays a lead.
     texts = validation.sources(cwd, [name for name in related[:validation.MAX_RELATED] if name not in shown], rules)
     unread = [name for name in dict.fromkeys([*unread, *related]) if name not in texts]

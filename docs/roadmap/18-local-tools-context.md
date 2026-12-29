@@ -298,12 +298,12 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 666 | **8 666 (−37 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 666 | **8 979 (−34 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
 
-La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une partie de ce gain à des lignes ignorées à tort : un commentaire apparent peut être du code. Elles relancent maintenant la recherche par nom, d'où −37 %.
+La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une partie de ce gain à des lignes ignorées à tort : un commentaire apparent peut être du code. Elles relancent maintenant la recherche par nom, d'où −37 %. Les usages cachés par un diff partiel sont ensuite ajoutés : −34 %.
 
 ### Comparaison avec #15, #16 et #17
 
@@ -322,7 +322,7 @@ La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une
 
 Sans outil, #18 fait donc jeu égal avec #17 : les écarts sont dans le bruit. Les 269 caractères en plus viennent surtout de la consigne de simplicité. #16 reste le plus rapide, car #17 a ajouté des preuves. Cette mesure a révélé un surcoût de #18, 4 Mio et environ 50 ms dus à un module réseau chargé pour rien, corrigé ensuite.
 
-**Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−37 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
+**Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−34 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
 
 | Porte V1 encore ouverte | Dernière mesure | #18 |
 |---|---|---|
@@ -364,5 +364,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `cd45bda` | FAIL, 9,3 | 589 851 (532 844) | 7 200 | Piste effacée par un usage confirmé ou perdue au second passage ; `main.py` ; diff global redemandé ; pistes coupées sans le dire |
 | L01 | `6709fe7` | FAIL, 9,3 | 455 098 (391 013) | 6 772 | Filtre des lignes d'import trop étroit, retiré ; `src/main.py` importé comme `main` ; coupes non signalées ; appel hors de l'extrait ; alias `$nom` |
 | L01 | `f628d8b` | FAIL, 9,3 | 661 688 (606 194) | 6 870 | Ré-export renommé dans le fichier modifié ; alias court ; `.cts` ; coupe après le nom ; définition absente des lignes montrées ; `git diff` trop lent |
+| L01 | `40bd218` | FAIL, 9,3 | 480 945 (431 636) | 5 689 | Ré-export renommé par un chemin configuré ; alias court sur plusieurs lignes ; appel caché par un diff partiel |
 
 @@SUITE@@
