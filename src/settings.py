@@ -106,7 +106,8 @@ BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
            "CLAUDE_CODE_OAUTH_TOKEN")
-SECRET = re.compile(r"(?:TOKEN|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|KEY|_PASS|_PWD|_PAT)\d*(?:_|$)", re.IGNORECASE)
+SECRET = re.compile(r"(?:TOKEN|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|KEY|_PASS|_PWD|_PAT"
+                    r"|_AUTH(?!_SOCK)|CONNECTION_?STRINGS?|WEBHOOK)\d*(?:_|$)", re.IGNORECASE)  # The socket of ssh-agent is no secret.
 # An address with a password. The one of a proxy stays: the provider program could not connect without it.
 SECRET_ADDRESS = re.compile(r"\w://[^/\s@]*:[^/\s@]+@")
 

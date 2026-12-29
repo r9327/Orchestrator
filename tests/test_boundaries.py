@@ -170,8 +170,9 @@ class CallOutcome(unittest.TestCase):
 
     def test_a_secret_is_known_by_the_words_of_its_name_or_by_its_address(self):
         secrets = ("AWS_SECRET_ACCESS_KEY AWS_ACCESS_KEY_ID DJANGO_SECRET_KEY SSH_KEY AZURE_STORAGE_KEY GITHUB_PAT DB_PASS "
-                   "MYSQL_PWD PGPASSWORD PASSPHRASE NPM_TOKEN MY_TOKEN_FILE APP_SECRETS githubToken DB_PASSWORD2 API_KEY_1 KEY3_ID").split()
-        kept = "PATH PWD OLDPWD KEYBOARD CLAUDE_CODE_MAX_OUTPUT_TOKENS CODEX_HOME COMPASS PATTERN".split()
+                   "MYSQL_PWD PGPASSWORD PASSPHRASE NPM_TOKEN MY_TOKEN_FILE APP_SECRETS githubToken DB_PASSWORD2 API_KEY_1 KEY3_ID "
+                   "REDISCLI_AUTH NPM_CONFIG__AUTH DOCKER_AUTH_CONFIG AZURE_STORAGE_CONNECTION_STRING ConnectionStrings__Shop SLACK_WEBHOOK_URL").split()
+        kept = "PATH PWD OLDPWD KEYBOARD CLAUDE_CODE_MAX_OUTPUT_TOKENS CODEX_HOME COMPASS PATTERN SSH_AUTH_SOCK GIT_AUTHOR_NAME".split()
         addresses = dict(DATABASE_URL="postgres://user:x@host/db", REDIS="redis://:x@host")
         # A provider program needs its proxy to connect, even one with a password.
         plain = dict(SITE="https://host/a:b@c", HTTPS_PROXY="http://user:x@proxy:8080")
