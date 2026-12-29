@@ -136,9 +136,10 @@ def with_rules(task, root, agent):
     if agent != "codex" or not untrusted(root):
         return task
     top, _ = workspace.checkout_of(root)
-    if not top:  # Outside a repository, only this folder can give rules, and Git ignores none of them.
+    if not top:  # Outside a repository, Codex would read this one file. A CLAUDE.md there can be a personal one.
         root = Path(root).resolve()
-        return "\n\n".join([*(path.read_bytes().decode("utf-8") for path in folder_rules(root, root, lambda path: False)), task])
+        path = inside(root, root, "AGENTS.override.md") or inside(root, root, "AGENTS.md")
+        return path.read_bytes().decode("utf-8") + "\n\n" + task if path else task
     return context(top, dict(paths=[os.path.relpath(root, top).replace("\\", "/")])) + "\n\n" + task
 
 

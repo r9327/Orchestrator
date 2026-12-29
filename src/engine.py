@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 import subprocess
 import sys
@@ -54,15 +53,15 @@ def personal_mcp_off(root=None):
     Those of the repository too: Codex starts them outside its sandbox. Their transport is replaced as well,
     because Codex refuses a bare name when it does not trust the repository and so ignores its settings.
     """
-    servers = capabilities.read_config(capabilities.codex_config()).get("mcp_servers", {})
-    changes = ["mcp_servers.{}.enabled=false".format(name) for name in sorted(servers) if re.fullmatch(r"[\w-]+", name)]
+    off = {name: "enabled=false" for name in capabilities.read_config(capabilities.codex_config()).get("mcp_servers", {})}
     for folder in (Path(root), *Path(root).parents) if root else ():  # Codex reads each one up to the repository.
         if (local := folder / ".codex/config.toml").is_file():
             for name, server in tomllib.loads(local.read_text(encoding="utf-8")).get("mcp_servers", {}).items():
-                changes += ["mcp_servers.{}.enabled=false".format(name), 'mcp_servers.{}.{}="off"'.format(name, "url" if "url" in server else "command")]
+                off.setdefault(name, 'enabled=false,%s="off"' % ("url" if "url" in server else "command"))
         if (folder / ".git").exists():
             break
-    return [part for change in changes for part in ("-c", change)]
+    # One table: Codex cuts a dotted key at each dot, even inside quotes.
+    return ["-c", "mcp_servers={%s}" % ",".join("%s={%s}" % (json.dumps(name, ensure_ascii=False), off[name]) for name in sorted(off))] if off else []
 
 
 def cli_command(agent, task, mode, profile=None, option=None, root=None):

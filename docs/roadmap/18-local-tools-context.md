@@ -343,4 +343,13 @@ Sans outil, #18 fait donc jeu égal avec #17 : les écarts sont dans le bruit. L
 
 L05 est repassé en FAIL à partir de `122a9d0` parce que Gitleaks a été ajouté au périmètre, puis intégré au moteur. Ces jetons sont ceux du développement de #18, pas du moteur en service.
 
+Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des dix critères de simplicité. Le lot suivant attend le PASS.
+
+| Lot | Commit | Verdict | Entrée (dont cache) | Sortie | Défauts confirmés, corrigés ensuite |
+|---|---|---|---:|---:|---|
+| L00 | `9ef7b2c` | FAIL, 9,0 | 461 451 (405 305) | 3 771 | Règles absentes pour Codex dans une consultation, ou trop longues dans une revue, d'un projet `untrusted` ; doublon pour un autre projet |
+| L00 | `4261a7b` | FAIL, 9,0 | 396 314 (346 333) | 4 139 | Sous-dossier `untrusted` ; prompt trop long pour une ligne de commande Windows |
+| L00 | `e35ed9a` | FAIL, 9,0 | 462 648 (404 058) | 4 836 | Longueur en UTF-16 ; `CODEX_HOME` écrit avec `~` ; dossier hors Git |
+| L00 | `f4657fb` | FAIL, 9,2 | 462 101 (406 648) | 4 492 | `CLAUDE.md` personnel transmis hors Git ; une règle illisible annulait toute la consultation |
+
 @@SUITE@@

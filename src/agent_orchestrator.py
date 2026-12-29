@@ -268,9 +268,14 @@ def consult(args, request_id=None, cancel_event=None):
         raise ValueError("agents must be distinct installed peer agents")
     choices = {a: routing.usable(a, settings.model_options(a, profile, "research")) for a in agents}
     refusals = {a: engine.launch_refusal(a, cancel_event, path, choices[a][0]) for a in agents}
-    ready = [a for a in agents if not refusals[a]]
     prompt = task + "\n\nRead-only consultation: do not edit files or run commands that change project state. Give reasoning, risks, and a recommended approach."
-    prompts = {a: validation.with_rules(prompt, path, a) for a in ready}
+    prompts = {}
+    for a in [a for a in agents if not refusals[a]]:
+        try:
+            prompts[a] = validation.with_rules(prompt, path, a)
+        except (OSError, ValueError, RuntimeError) as exc:  # The other consultants do not depend on it.
+            refusals[a] = 1, "The project rules could not be read: {}".format(exc)
+    ready = list(prompts)
     if ready:
         # One atomic reservation: either every available consultant starts or none does.
         store.reserve_agent_calls(task_id, ready)

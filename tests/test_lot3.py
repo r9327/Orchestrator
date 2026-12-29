@@ -568,7 +568,7 @@ class Launch(unittest.TestCase):
 
     def test_personal_codex_servers_are_off_for_the_call_only(self):
         config = Path(self.root, "config.toml")
-        config.write_text('[mcp_servers.alpha]\ncommand = "a"\n[mcp_servers.beta]\ncommand = "b"\n')
+        config.write_text('[mcp_servers.alpha]\ncommand = "a"\n[mcp_servers."b.c"]\ncommand = "b"\n')
         before = config.read_bytes()
         with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
             command = engine.cli_command("codex", "x", "research")
@@ -576,9 +576,8 @@ class Launch(unittest.TestCase):
                 os.environ, CODEX_HOME="~/profile", HOME=self.root, USERPROFILE=self.root):
             Path(self.root, "profile").mkdir()
             Path(self.root, "profile/config.toml").write_text('[mcp_servers.work]\ncommand = "a"\n')
-            self.assertIn("mcp_servers.work.enabled=false", engine.cli_command("codex", "x", "research"))
-        self.assertIn("mcp_servers.alpha.enabled=false", command)
-        self.assertIn("mcp_servers.beta.enabled=false", command)
+            self.assertIn('mcp_servers={"work"={enabled=false}}', engine.cli_command("codex", "x", "research"))
+        self.assertIn('mcp_servers={"alpha"={enabled=false},"b.c"={enabled=false}}', command)
         self.assertNotIn("{personal_mcp_off}", command)
         self.assertEqual(config.read_bytes(), before)
 
@@ -593,8 +592,7 @@ class Launch(unittest.TestCase):
         with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
             command = engine.cli_command("codex", "x", "research", root=str(inner))
             claude = engine.cli_command("claude", "x", "implement", root=str(inner))
-        for part in ("near.enabled=false", 'near.command="off"', "far.enabled=false", 'far.url="off"'):
-            self.assertIn("mcp_servers." + part, command)
+        self.assertIn('mcp_servers={"far"={enabled=false,url="off"},"near"={enabled=false,command="off"}}', command)
         self.assertNotIn("outside", " ".join(command))
         given = json.loads(claude[claude.index("--settings") + 1])
         self.assertEqual((given["disableAllHooks"], given["apiKeyHelper"]), (True, ""))

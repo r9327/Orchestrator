@@ -123,7 +123,10 @@ class Context(test_audit_cost.Audit):
                                            (tree, os.path.join(tree, "sub"), False), (home, tree, False), (home / "other", tree, False)):
                 self.assertEqual(ignored(path, folder), expected, (path, folder))
             Path(home, "AGENTS.md").write_text("exact test rule")
+            Path(home, ".claude").mkdir()
+            Path(home, ".claude/CLAUDE.md").write_text("personal rule")
             self.assertTrue(ignored(home, home))  # A consultation can run outside any repository.
+            self.assertNotIn("personal rule", validation.with_rules("task", home, "codex"))
             self.assertFalse(ignored(self.repo, self.repo, "trusted"))
             self.assertEqual(validation.preloaded(self.repo, "codex"), {"AGENTS.md"})
             ignored(self.repo, self.repo)
@@ -137,8 +140,14 @@ class Context(test_audit_cost.Audit):
                 engine, "execute", return_value=(0, "done", False, {}, True)) as execute:
             agent_orchestrator.call_tool("delegate_agent", dict(ids, agent="codex", mode="research"))
             agent_orchestrator.call_tool("consult_agents", dict(ids, agents=["codex", "claude"]))
-        sent = [(call.args[0], "exact test rule" in call.args[1]) for call in execute.call_args_list]
-        self.assertEqual(sorted(sent), [("claude", False), ("codex", True), ("codex", True)])
+            sent = [(call.args[0], "exact test rule" in call.args[1]) for call in execute.call_args_list]
+            self.assertEqual(sorted(sent), [("claude", False), ("codex", True), ("codex", True)])
+            execute.reset_mock()
+            Path(self.repo, "AGENTS.md").write_bytes(b"r\xe8gle")  # Not UTF-8: Codex alone is not asked, and nothing is reserved for it.
+            report = agent_orchestrator.call_tool("consult_agents", dict(ids, task_id="other", agents=["codex", "claude"]))
+            self.assertEqual([call.args[0] for call in execute.call_args_list], ["claude"])
+            self.assertIn("rules could not be read", report["content"][0]["text"])
+            self.assertIn("1/4", agent_orchestrator.session_budget_line("other"))
 
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
         store.progress("ticket", identity="i")
