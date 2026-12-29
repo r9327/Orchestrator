@@ -519,7 +519,7 @@ def launch(home, lots, modes, cut=False, light=False):
             if cut and mode == "orchestrator":
                 written = sum(call["mode"] == "implement" for call in entry["calls"])
                 print("  reprise " + ("réussie : " + str(entry["appels_lances"]) + " appels lancés, code demandé "
-                                      + str(written) + " fois" if entry.get("coupure") else "NON TESTEE, aucune coupure"))
+                                      + str(written) + " fois" if entry.get("coupure") else "NON TESTEE, aucune coupure pendant la relecture"))
     return summary(home) or 3 * failed
 
 

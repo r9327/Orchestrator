@@ -218,11 +218,12 @@ class Workflow(test_audit_cost.Audit):
             self.setUp()
 
     def test_a_cut_output_equals_no_other(self):
-        code = "import sys; print('ADV'); print('x' * 3_000_000); sys.exit(1)"
-        checks = [dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", code])]
-        first, second = (validation.run(self.repo, checks, [], "final")[0] for _ in range(2))
-        self.assertEqual((first["status"], first["output"]), ("FAIL", second["output"]))
-        self.assertNotEqual(first["found"], second["found"])
+        for report in (False, True):  # A cut JSON report is refused even after a success.
+            code = "import sys; print('ADV'); print('x' * 3_000_000); sys.exit(%d)" % (not report)
+            checks = [dict(name="scan", stage="final", required=False, json=report, argv=[sys.executable, "-c", code])]
+            first, second = (validation.run(self.repo, checks, [], "final")[0] for _ in range(2))
+            self.assertEqual((first["status"], first["output"]), ("FAIL", second["output"]))
+            self.assertNotEqual(first["found"], second["found"], report)
 
     def test_a_batch_integrated_by_an_older_version_keeps_the_rule_of_its_approval(self):
         """It saved the status of a red check, not its finding: another failure is accepted, a check that is gone is not."""
