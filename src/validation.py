@@ -311,7 +311,8 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
             lines.setdefault(name, []).append((int(number), text.strip()))
     if not renamed:  # In JavaScript, "as" also reads a value as a type: only the lists of names count.
         given = re.compile(r"(?<![\w$])(?:%s)%sas\b" % ("|".join(map(re.escape, sorted(set().union(*changed.values())))) or "(?!)", tools.SPACE))
-        asked = [name for name in lines if Path(name).suffix in tools.FAMILIES[1] and given.search(text_of(name))]
+        scripts = [name for name in lines if Path(name).suffix in tools.FAMILIES[1]]
+        asked = [name for name in scripts if given.search(text_of(name)) or len(text_of(name)) == MAX_NAMING]
         renames = tools.renamings(root, asked)
         unread.update(set(asked) - renames.keys())
     for origin, names in changed.items():
@@ -322,7 +323,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
         word = "(?<!%s)(?:%s)(?!%s)" % (edge, "|".join(map(re.escape, sorted(names))), edge)
         dubious = {one for one in names if (origin, one) in unsure}
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
-        other = re.compile(word + r"\s+as\s+([\w$]+)")
+        other = re.compile("(" + word + r")\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
 
@@ -336,10 +337,12 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
             pairs = renames.get(name, ()) if path.suffix in tools.FAMILIES[1] else (
-                (None, match[1]) for _, text, _ in hits if not text.startswith("#") for match in other.finditer(text))
-            if aliases := {alias for one, alias in pairs if one is None or one in names} - names if code else ():
-                others.setdefault(name, set()).update(aliases)
-                unsure.update((name, alias) for alias in aliases if not near)
+                (match[1], match[2], "") for _, text, _ in hits if not text.startswith("#") for match in other.finditer(text))
+            if pairs := [(alias, source) for one, alias, source in pairs if one in names and alias not in names] if code else ():
+                others.setdefault(name, set()).update(alias for alias, _ in pairs)
+                # A file can take two definitions of the same name from two modules: each declaration says which one.
+                unsure.update({(name, alias) for alias, _ in pairs} - {
+                    (name, alias) for alias, source in pairs if (near if not named or not source else named_in(named, source))})
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]

@@ -28,7 +28,9 @@ SPACE = r"(?:\s|//.*|/\*[\s\S]*?\*/)+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
 DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
-RENAMED = re.compile(r"(?:type\s+(?!as\b))?([\w$]+)\b[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
+RENAMED = re.compile(r"(?:type" + SPACE + r"(?!as\b))?([\w$]+)(?![\w$])[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
+LISTS = "import_statement, export_statement:has(export_clause), import_specifier, export_specifier"
+SOURCE = re.compile(r"\bfrom(?:" + SPACE + r""")?["']([^"']+)""")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -85,18 +87,22 @@ def definitions(paths):
 
 
 def renamings(root, names):
-    """{file: {(name, other name)}} of the import and export lists of these JavaScript files. A file that is not understood is absent."""
+    """{file: {(name, other name, module it comes from or "")}} of the import and export lists of these JavaScript files. A file that is not understood is absent."""
     paths = {os.path.abspath(os.path.join(root, name)): name for name in names if not name.endswith(".vue")}
     if not 0 < len(paths) <= MAX_PARSED:
         return {}
-    output = run("ast-grep", ["run", "--kind", "import_specifier, export_specifier", "--json=compact", *paths])
+    output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths])
     if output is None:
         return {}
     found = {name: set() for name in paths.values()}
     try:
-        for entry in json.loads(output):
-            if match := RENAMED.match(entry["text"]):
-                found[paths[os.path.normpath(entry["file"])]].add(match.groups())
+        entries = [(entry["file"], entry["range"]["byteOffset"], entry["text"]) for entry in json.loads(output)]
+        declaration = None, 0, ""
+        for file, place, text in sorted(entries, key=lambda entry: (entry[0], entry[1]["start"], -entry[1]["end"])):
+            if file != declaration[0] or place["start"] >= declaration[1]:
+                declaration = file, place["end"], (SOURCE.findall(text) or [""])[-1]
+            elif match := RENAMED.match(text):
+                found[paths[os.path.normpath(file)]].add((*match.groups(), declaration[2]))
     except (ValueError, KeyError, TypeError):
         with metrics.span("ast-grep failed"):
             return {}
