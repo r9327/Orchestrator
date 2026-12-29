@@ -424,12 +424,14 @@ Ce que cela ne montre pas :
 |---|---|---|---|
 | `5d06069` | PASS, par non-certification explicite | NON : lots 1 et 2, référence #15 et preuve d'un avantage manquaient | 83 117 (47 708) / 1 280 |
 | `f4bf757` | PASS, par non-certification explicite | NON : ordre non alterné, cache non identifié, avantage non établi | 107 801 (76 326) / 1 588 |
+| `9c937a3`, après la campagne finale | FAIL : ventilation fausse, régression du lot 3 omise | NON | 121 688 (104 057) / 1 891 |
+| `5fab913`, corrections | **PASS** ; phrase sur le cache retirée ensuite | **NON** : critère de durée échoué | 87 358 (61 931) / 1 017 |
 
 Codex a fermé la porte des vérifications locales et de la CI sur `f4bf757`. **La V1 n'est pas certifiée.**
 
 ### Campagne finale
 
-Exécutée le 29/12/2026 avec de vraies IA, dans un dossier neuf : les cinq modes sur les trois lots, ordre différent à chaque lot, 6 appels au plus pour chaque mode relu, un passage. Chaque appel a lu du cache, en quantité variable (colonne Cache) : l'état du cache n'était donc pas identique.
+Exécutée le 29/12/2026 avec de vraies IA, dans un dossier neuf : les cinq modes sur les trois lots, ordre différent à chaque lot, 6 appels au plus pour chaque mode relu, un passage. Chaque appel a lu du cache (colonne Cache). Ces chiffres ne disent pas si l'état de départ était le même.
 
 Critères fixés avant le lancement :
 
