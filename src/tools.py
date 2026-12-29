@@ -16,9 +16,6 @@ from . import metrics, process, settings
 NAMES = ("ast-grep", "gitleaks")
 FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Installed for the engine alone.
 MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
-# A changed line outside every definition that no other file can depend on: blank, or closing marks alone. What looks like
-# a comment can be code in another language, or belong to a text.
-INERT = re.compile(r"[\s)\]};,]*$")
 IMPORTED_BY_NAME = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".java", ".kt", ".rb", ".php", ".vue"}
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
@@ -118,7 +115,7 @@ def changed_definitions(diff, before, after):
     for old, new in RENAME.findall(diff):  # Its users name its module, then all that it defines.
         if Path(old).suffix in IMPORTED_BY_NAME:
             found[old], found[new] = {module(old)}, set()
-            lines[old] = {0: ""}, {}
+            lines.setdefault(old, ({}, {}))[0][0] = ""  # The former version is read even without any removed line.
             moved.add(old)
     paths = {os.path.abspath(os.path.join(folder, name)): (name, touched[side])
              for name, touched in lines.items() for side, folder in enumerate((before, after)) if folder and touched[side]}
@@ -133,12 +130,11 @@ def changed_definitions(diff, before, after):
         names = found.setdefault(name, set())
         if name in moved:
             names.update(item[0] for item in items)
-            continue
         for line, text in touched.items():
             around = [item for item in items if item[1] <= line <= item[2]]
             if around:  # The innermost one: a changed method does not name its class.
                 names.add(min(around, key=lambda item: item[2] - item[1])[0])
-            elif not document and not INERT.match(text):
+            elif not document and text.strip():  # What looks like a comment can be code in another language.
                 loose.add(name)
     return found, found.keys() - loose
 

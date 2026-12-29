@@ -358,5 +358,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L00 | `5a7c0fd` | **PASS, 9,5** | 673 818 (621 793) | 4 693 | Aucun |
 | L01 | `8a79c4e` | FAIL, 8,8 | 447 198 (399 630) | 4 904 | Appel masqué par la ligne d'import ; fichier déplacé sans autre changement ; réponse partielle d'ast-grep prise pour complète. Quatrième constat rejeté : limiter les lectures à `paths` cacherait les appelants |
 | L01 | `03e341f` | FAIL, 9,2 | 236 984 (189 601) | 3 343 | Appel par alias après un déplacement ; `diff.renames=false` ; fermeture suivie de code prise pour une ligne sans effet. Rejet du quatrième constat accepté |
+| L01 | `465a7be` | FAIL, 9,2 | 330 749 (278 156) | 3 978 | Constante retirée pendant un déplacement ; ligne de ponctuation qui change une valeur ; définition importée sous un autre nom ; localisation sur une réponse partielle |
 
 @@SUITE@@

@@ -342,9 +342,9 @@ class Uses(test_audit_cost.Audit):
         self.add(prices_py="import os\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
         self.assertEqual(set(self.change(prices_py="import os\n\ndef total(): return 1\n")), {"diff", "whole_files"})
 
-    def test_a_closing_mark_with_code_can_change_a_value(self):
-        self.add(prices_py="LIMIT = (\n1\n) + 1\ndef total(): return 1\n", shop_py="from prices import LIMIT\n")
-        self.assertEqual(list(self.change(prices_py="LIMIT = (\n1\n) + 2\ndef total(): return 1\n")["sources"]), ["shop.py"])
+    def test_a_closing_mark_can_change_a_value(self):
+        self.add(prices_py="LIMIT = (\n1\n)\ndef total(): return 1\n", shop_py="from prices import LIMIT\n")
+        self.assertEqual(list(self.change(prices_py="LIMIT = (\n1\n,)\ndef total(): return 1\n")["sources"]), ["shop.py"])
 
     def test_a_definition_that_is_exported_again_is_followed(self):
         self.add(prices_py="def total(): return 1\n", api_py="from prices import total\n", shop_py="from api import total\ntotal()\n",
@@ -363,6 +363,17 @@ class Uses(test_audit_cost.Audit):
         evidence = self.change(prices_py=None, amounts_py=body.replace("return 1\n", "return 2\n", 1))
         self.assertIn("rename from", evidence["diff"])
         self.assertEqual(evidence["uses"], {"shop.py": ["1: import prices", "2: prices.total()"]})
+
+    def test_a_definition_imported_under_another_name_is_followed(self):
+        self.add(prices_py="def total(): return 1\n", shop_py="from prices import total as t\nx = 1\nt()\n")
+        self.assertEqual(self.change(prices_py="def total(): return 2\n")["uses"], {"shop.py": ["1: from prices import total as t", "3: t()"]})
+
+    def test_a_constant_removed_during_a_move_keeps_the_text_search(self):
+        body = "".join("def f%d():\n    return %d\n" % (i, i) for i in range(9))
+        self.add(prices_py="LIMIT = 1\n" + body, shop_py="import prices as p\np.LIMIT\n")
+        evidence = self.change(prices_py=None, amounts_py=body)
+        self.assertIn("rename from", evidence["diff"])
+        self.assertIn("shop.py", evidence["unread"])
 
     def test_a_file_moved_without_any_other_change_breaks_its_importers(self):
         self.add(prices_py="LIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.total()\n", other_py="x = 1\n",
@@ -422,6 +433,12 @@ class Locate(test_lot3.NaturalScope):
         self.sources(**{name: "def total_price(): pass" for name in ("one", "two", "three")})
         self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
         with patch.object(tools, "run", return_value=None):
+            self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
+
+    def test_a_partial_answer_does_not_locate(self):
+        def partial(name, args, timeout=20):
+            return json.dumps([entry for entry in json.loads(outline(name, args)) if "three" not in entry["path"]])
+        with patch.object(tools, "run", side_effect=partial):
             self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
 
 

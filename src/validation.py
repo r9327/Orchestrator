@@ -238,8 +238,11 @@ def locate(root, paths, objective):
         return []
     if len(named | using) > SHORT_PLAN_FILES >= len(named):
         paths = {os.path.abspath(os.path.join(root, name)): name for name in using}
-        defined = [(name, paths.get(path)) for path, items in tools.definitions(paths).items() for name, _, _ in items]
-        using = {path for name, path in defined if name in code} if code <= {name for name, _ in defined} else using
+        outlines = tools.definitions(paths)
+        defined = [(name, paths.get(path)) for path, items in outlines.items() for name, _, _ in items]
+        kinds = {Path(path).suffix for path in outlines}  # A missing file of a known language could hold another definition.
+        if code <= {name for name, _ in defined} and not any(Path(path).suffix in kinds for path in paths.keys() - outlines.keys()):
+            using = {path for name, path in defined if name in code}
     found = named | using
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 
@@ -290,6 +293,7 @@ def uses(root, changed, files):
             continue
         path, word = Path(origin), "(?<!\\w)(?:%s)(?!\\w)" % "|".join(map(re.escape, sorted(names)))
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
+        renamed = re.compile(word + r"\s+as\s+(\w+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
         named = None
@@ -304,6 +308,10 @@ def uses(root, changed, files):
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code = Path(name).suffix == path.suffix
+            if aliases := {match[1] for _, text, _ in hits for match in renamed.finditer(text)} if named and code else ():
+                alias = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(aliases))
+                hits += [(number, text.strip(), match.start()) for number, text in enumerate(texts[name].split("\n"), 1)
+                         if (match := alias.search(text.strip())) and not used.search(text)]
             exact = [hit for hit in hits if named and named_in(named, hit[1])]
             if named and not named_in(named, texts[name]):
                 leads |= {name} if code else set()
