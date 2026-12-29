@@ -4,7 +4,7 @@
 
 ## Chantier actif : PR #18 — outils locaux, puis statistiques
 
-[Le cahier #18](roadmap/18-local-tools-context.md) prépare Claude Code Setup/CLAUDE.md Management en amont, Graphify, Ripgrep, ast-grep, Serena, RTK, Unlazy, Context7, QMD, Ruff/Testmon/Gitleaks, validation UI adaptée au profil, contrôles complémentaires de sécurité, typage, tests, CI, performances, API, données, documentation et Ponytail/Code Simplifier/Elephant-Goldfish, puis statistiques/autodiagnostic et validation finale. Décision du mainteneur : les outils précèdent le chantier de statistiques ; la référence historique #17 et les mesures existantes sont conservées. #18 repose sur #17 non certifiée ; ne pas assimiler fusion, préparation ou simulation à une certification. Les portes V1 restent applicables à toute déclaration de certification.
+[Le cahier #18](roadmap/18-local-tools-context.md) prépare Claude Code Setup/CLAUDE.md Management en amont, Graphify, Ripgrep, ast-grep, Serena, RTK, Unlazy, Context7, QMD, Ruff/Testmon/Gitleaks, validation UI adaptée au profil, contrôles complémentaires de sécurité, typage, tests, CI, performances, API, données, documentation et Ponytail/Code Simplifier/Elephant-Goldfish, puis statistiques/autodiagnostic et validation finale. Décision du mainteneur : les outils précèdent le chantier de statistiques ; la référence historique #17 et les mesures existantes sont conservées. #18 repose sur #17 fusionnée mais non certifiée ; ne pas assimiler fusion, préparation ou simulation à une certification. [Arbitrage des capacités natives et du catalogue](roadmap/18-local-tools-context.md#arbitrage-des-fonctionnalités-natives-claudecodex-audit-du-29122026) : privilégier les propriétaires existants (contexte, profils, contrôle, métriques) ; aucune nouvelle boucle /goal, Code Mode interactif ou proxy réseau dans le runtime. Les portes V1 restent applicables à toute déclaration de certification.
 
 ## Socle précédent : PR #17 — fondations et qualité du code
 
@@ -50,7 +50,7 @@ Le catalogue est un inventaire de capacités et alternatives, pas une liste de d
 | 9. Coût justifié | Bénéfice retenu comparé à la baseline à qualité égale, coût et empreinte documentés ; aucune surcharge inutile du mode de base ni conservation d'un outil sans bénéfice démontré. |
 | 10. Vérification indépendante | Tests positifs/négatifs concernés et audit Codex en lecture seule du candidat final ; verdict par critère avec références code/tests/mesures, aucune régression importante, suivi des inconnues. |
 
-Appliquer la grille à chaque lot selon ses responsabilités, puis à l'ensemble du dépôt en audit final. Un échec ou une absence de preuve impose correction, réduction de périmètre, ou statut non validé ; jamais de 10/10 automatique. Les compteurs de fichiers, lignes, dépendances, interfaces et coûts servent à identifier la complexité évitable, pas à imposer une réduction arbitraire au détriment de la qualité. Aucun appel de notation séparé : intégrer cette grille aux audits et rapports existants.
+Appliquer la grille à chaque lot selon ses responsabilités, puis à l'ensemble du dépôt en audit final. Les preuves nécessitant les mesures consolidées/native restent en attente jusqu'aux jalons de métrologie et validation ; aucune note 10/10 provisoire ni audit supplémentaire de notation. Un échec ou une absence de preuve impose correction, réduction de périmètre, ou statut non validé ; jamais de 10/10 automatique. Les compteurs de fichiers, lignes, dépendances, interfaces et coûts servent à identifier la complexité évitable, pas à imposer une réduction arbitraire au détriment de la qualité. Aucun appel de notation séparé : intégrer cette grille aux audits et rapports existants.
 
 ## Priorité des outils étudiés (#18 et V1.3)
 
@@ -89,7 +89,7 @@ Outils UI conditionnels (#18, lot L05a), par priorité dans leur environnement d
 | Lighthouse | Mesures de chargement/performance web sur scénarios choisis. |
 | Accessibility Insights for Windows | Inspection et diagnostic de l'accessibilité native, tests manuels signalés. |
 
-Ces outils complètent (sans remplacer) les futurs skills de conception UI/UX. Ne pas imposer de dépendance graphique aux projets backend ; analyser et réutiliser les outils/runner déjà présents. Le classement général de 18 outils est complété par ces sept candidats ciblés (25 dans l'inventaire initial avant les contrôles complémentaires).
+Ces outils complètent (sans remplacer) les règles de conception UI/UX. #18 peut adapter une référence Frontend Design ciblée sans framework de skills ; la bibliothèque générique reste V1.2. Ne pas imposer de dépendance graphique aux projets backend ; analyser et réutiliser les outils/runner déjà présents. Le classement général de 18 outils est complété par ces sept candidats ciblés (25 dans l'inventaire initial avant les contrôles complémentaires).
 
 ### Contrôles complémentaires (#18, lot L05c)
 
