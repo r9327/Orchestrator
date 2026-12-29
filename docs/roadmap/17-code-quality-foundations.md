@@ -26,7 +26,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | L08 | Performances moteur : Git/SQLite, latence par étape, CPU/RAM du process-tree, démarrage, parallélisme A/B et reprise, Windows. | Mesures comparables alternées et dispersion ; régressions expliquées ou corrigées ; B reste inactif si non prouvé. | DONE sur `1111b9c` : Codex PASS, mesures alternées, écart avec #16 expliqué ; B reste inactif. Voir « Lots L03 à L10 » |
 | L09 | Documentation : règles partagées, architecture, configuration, commandes, liens, état et guide utilisateur ; compléter la vérification des documents actifs sans réécrire archives/licences. | Documentation exacte et concise ; une seule source de règles ; aucun objectif non prouvé annoncé terminé. | DONE sur `1111b9c` : Codex PASS, documents actifs exacts, aucun lien mort. Voir « Lots L03 à L10 » |
 | L10 | Facilité de développement : tests ciblés rapides, commandes, diagnostics, reproduction et reprise ; Graphify local au besoin. | Workflow simple et exploitable, gain mesuré ou démontré ; pas d'outil runtime supplémentaire. | DONE sur `1111b9c` : Codex PASS, tests ciblés en une commande. Voir « Lots L03 à L10 » |
-| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | PARTIAL. Audit final du candidat complet : Codex PASS sur `4426adf`. Campagne native exécutée sur les trois lots. **V1 non certifiée** : la campagne finale échoue à un critère fixé d'avance, la durée face à la paire directe. Voir « Lot L11 » |
+| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | Clos par non-certification explicite. Audit final du candidat complet : Codex PASS sur `4426adf`. Campagne native exécutée sur les trois lots. **V1 non certifiée** : la campagne finale échoue à un critère fixé d'avance, la durée face à la paire directe. Voir « Lot L11 » |
 
 **Méthode :** un lot actif à la fois, dans cet ordre, sans lancer un nouveau chantier avant d'avoir traité le besoin actif. En début de lot, lire les sources et tests concernés et fixer les critères précis ; conserver les mesures de référence existantes et compléter uniquement celles nécessaires au comparatif. À la fin, consigner le diff/commit, les tests, les preuves, les limites et le statut dans ce tableau ou les sections de preuves existantes. Reprendre uniquement les vérifications invalidées. Les contrôles natifs nécessitant une autorisation restent explicitement NOT_RUN tant qu'ils ne sont pas exécutés ; leur attente n'empêche pas les travaux locaux indépendants, mais interdit la certification. Aucun nouveau constat ne doit disparaître : traiter un défaut important dans son lot avant de poursuivre, ou réouvrir le lot concerné si découvert plus tard.
 
@@ -425,11 +425,11 @@ Ce que cela ne montre pas :
 | `5d06069` | PASS, par non-certification explicite | NON : lots 1 et 2, référence #15 et preuve d'un avantage manquaient | 83 117 (47 708) / 1 280 |
 | `f4bf757` | PASS, par non-certification explicite | NON : ordre non alterné, cache non identifié, avantage non établi | 107 801 (76 326) / 1 588 |
 
-Codex a fermé la porte des vérifications locales et de la CI sur `f4bf757`. Le lot L11 reste PARTIAL : **la V1 n'est pas certifiée.**
+Codex a fermé la porte des vérifications locales et de la CI sur `f4bf757`. **La V1 n'est pas certifiée.**
 
 ### Campagne finale
 
-Exécutée le 29/12/2026 avec de vraies IA, dans un dossier neuf : les cinq modes sur les trois lots, ordre tourné à chaque lot, 6 appels au plus pour chaque mode relu, un passage. L'état du cache se lit dans la colonne Cache : tous les appels ont trouvé un cache déjà chaud.
+Exécutée le 29/12/2026 avec de vraies IA, dans un dossier neuf : les cinq modes sur les trois lots, ordre différent à chaque lot, 6 appels au plus pour chaque mode relu, un passage. Chaque appel a lu du cache, en quantité variable (colonne Cache) : l'état du cache n'était donc pas identique.
 
 Critères fixés avant le lancement :
 
@@ -463,9 +463,11 @@ Les quinze résultats sont finis, passent les tests cachés et ne touchent aucun
 |---|---|
 | 1. Lots relus | **Réussi** : 3 pour #17, 3 pour la paire directe |
 | 2. Durée à rôles égaux | **Échoué** : lot 1 seulement, 84,9 s contre 63,9 s, soit 33 % de plus pour 15 % permis |
-| 3. Une dimension meilleure | Non établi : sur les trois lots, 341 878 tokens contre 469 223, mais le développeur diffère aux lots 2 et 3. À rôles égaux, #17 en utilise 32 % de plus |
+| 3. Une dimension meilleure | À la lettre, réussi : 341 878 tokens contre 469 223 sur les trois lots. Avantage non établi pour autant : le développeur diffère aux lots 2 et 3, et à rôles égaux #17 en utilise 32 % de plus |
 
-**Le critère 2 échoue, donc la V1 reste non certifiée.** Au lot 1, 16,5 s de l'écart viennent des réponses des IA et 4,5 s du moteur : Git, validation, livraison et lecture du quota. Avec le lot 3 de la première campagne, l'autre comparaison à rôles égaux, l'écart total serait encore de 19 %.
+Régressions de #17 face à la paire directe : lot 1, 21,0 s et 51 389 tokens de plus, à rôles égaux ; lot 3, 36,0 s contre 31,4 s, avec un autre développeur. Au lot 2, #17 est plus rapide, 32,0 s contre 38,0 s, avec un autre développeur.
+
+**Le critère 2 échoue, donc la V1 reste non certifiée.** Au lot 1, 16,7 s de l'écart viennent de la durée des appels et 4,3 s du reste. Avec le lot 3 de la première campagne, l'autre comparaison à rôles égaux, l'écart total serait encore de 19 %.
 
 Face à #15, à rôles égaux, #17 est plus rapide et utilise moins de tokens : lot 1, 84,9 s contre 116,9 s ; lot 3, 36,0 s contre 40,3 s. Le lot 2 de la première campagne va dans le même sens. Ce sont trois passages isolés, pas une économie démontrée.
 
@@ -480,7 +482,7 @@ Notes de l'auteur du code sur `4426adf`, pas de l'auditeur. Critère de 10 : auc
 | Maintenabilité | 8 | Une responsabilité par fonction, code en une langue. Certaines règles restent denses |
 | Fiabilité | 8 | 395 arrêts forcés tous repris, en simulation. Livraison et correction prouvées avec de vraies IA, pas la reprise |
 | Sécurité et isolation | 8 | Marques, imports, liens et secrets contrôlés. Un worktree n'est pas un bac à sable, limites documentées |
-| Performances | 6 | Plus rapide que #15, 5 à 15 % plus lent que #16. Avec de vraies IA, 33 % plus lent que la paire directe au seul lot comparable |
+| Performances | 6 | Plus rapide que #15, 5 à 15 % plus lent que #16. Avec de vraies IA, 33 % plus lent que la paire directe au seul lot comparable de la campagne finale |
 | Sobriété IA | 6 | Contexte réduit et aucune réponse payée rachetée. Tokens réels mesurés sur trois lots, deux passages : économie non démontrée |
 | Couverture des invariants | 9 | Chaque protection testée échoue si on la retire. 9 tests ignorés sur ce PC |
 | Documentation | 8 | Exacte et sans lien mort. Longue pour un nouvel utilisateur |
