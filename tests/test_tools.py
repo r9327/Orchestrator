@@ -729,6 +729,22 @@ class Uses(test_audit_cost.Audit):
         shown, leads, _ = validation.uses(self.repo, {"rates.ts": {"rate"}, "rates.py": {"rate"}}, [])
         self.assertEqual((sorted(shown), "other.ts" in leads, "dot.ts" in leads), (["end.py", "far.py", "js.ts", "shop.ts"], True, True))
 
+    def test_a_module_is_not_named_by_a_part_of_a_longer_path(self):
+        for text, given in (("'./rates'", True), ("'./rates.js'", True), ("'./rates/index'", True), ("'../rates/index.js'", True), ("'./rates/'", True),
+                            ("'./rates.service'", False), ("'./rates/helpers'", False), ("'./rates.service/helpers'", False), ("'./tax-rates'", False),
+                            ("'../rates/tax/rates'", True), ("import rates", True), ("from billing.rates import rate", True),
+                            ("from .rates import rate", True), ("from rates.helpers import rate", False), ("rates.total()", True)):
+            with self.subTest(text):
+                self.assertEqual(bool(validation.named_in(["rates"], text)), given)
+
+    def test_a_changed_file_held_after_its_reading_is_told(self):
+        Path(self.repo, "rates.ts").write_text("export function rate() {}\n")
+        read = json.dumps([dict(path=os.path.join(self.repo, "rates.ts"), language="TypeScript", items=[
+            dict(name="rate", range=dict(start=dict(line=0), end=dict(line=0)))])])
+        diff = "--- a/rates.ts\n+++ b/rates.ts\n@@ -1 +1 @@\n-export function rate() { }\n+export function rate() {}\n"
+        with patch.object(tools, "run", return_value=read), patch.object(tools, "open", side_effect=PermissionError(13, "held"), create=True):
+            self.assertEqual(tools.changed_definitions(diff, None, self.repo), ({"rates.ts": {"rate", tools.UNNAMED}}, set()))
+
     def test_only_a_default_export_gives_without_a_name(self):
         for text, given in (("export { rate as default$ }", False), ("export { rate as default }", True), ("export { fee as default }", False),
                             ("export { rate // old\n as default }", True), ("export default$(rate)", False), ("export default rate;", True)):

@@ -219,17 +219,21 @@ def changed_definitions(diff, before, after):
         names, gaps = found.setdefault(name, set()), None
         if name in moved:
             names.update(item[0] for item in items)
-        for line, text in touched.items():
-            around = sorted((item for item in items if item[1] <= line <= item[2]), key=lambda item: item[2] - item[1])
-            if around:  # The innermost one: a changed method does not name its class, unless its users only write this one.
-                names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(Path(name).suffix + " " + around[0][0]))])
-            elif not document and line:
-                loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
-        if names and Path(name).suffix in FAMILIES[1]:
-            with open(path, encoding="utf-8", errors="replace") as source:
-                if gives(source.read(), names):
-                    loose.add(name)
-                    names.add(UNNAMED)
+        try:
+            for line, text in touched.items():
+                around = sorted((item for item in items if item[1] <= line <= item[2]), key=lambda item: item[2] - item[1])
+                if around:  # The innermost one: a changed method does not name its class, unless its users only write this one.
+                    names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(Path(name).suffix + " " + around[0][0]))])
+                elif not document and line:
+                    loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
+            if names and Path(name).suffix in FAMILIES[1]:
+                with open(path, encoding="utf-8", errors="replace") as source:
+                    if gives(source.read(), names):
+                        loose.add(name)
+                        names.add(UNNAMED)
+        except OSError:  # Read by the tool, then held by another program.
+            loose.add(name)
+            names.add(UNNAMED)
     return found, found.keys() - loose
 
 

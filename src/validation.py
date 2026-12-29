@@ -275,9 +275,11 @@ def related(root, files, changed, graph=None):
 
 
 def named_in(stems, text):
-    """Whether a text names one of these modules: './rates' and './rates.js' do, './tax-rates' and './rates.service' name another one."""
-    return re.search(r"(?<![\w-])(?:%s)(?![\w-]|\.(?!(?:%s)['\"])[\w.-]+['\"])" % (
-        "|".join(map(re.escape, stems)), "|".join(sorted(one[1:] for one in tools.IMPORTED_BY_NAME))), text)
+    """Whether a text names one of these modules: './rates', './rates.js' and './rates/index' do.
+
+    './tax-rates', './rates.service', './rates/helpers' and 'from rates.helpers import' name another one."""
+    whole = r"(?:/(?:index|main)?)?(?:\.(?:%s))?['\"]" % "|".join(sorted(one[1:] for one in tools.IMPORTED_BY_NAME))
+    return re.search(r"(?<![\w-])(?:%s)(?![\w-]|(?!%s)[./][\w./-]*['\"]|\.[\w.]+[ \t]+import\b)" % ("|".join(map(re.escape, stems)), whole), text)
 
 
 def alike(one, other):
