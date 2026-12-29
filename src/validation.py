@@ -617,19 +617,8 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
         results.append(dict(name=name, status=status, exit_code=code,
                             required=check.get("required", True), output="" if status == "PASS" else output,
                             seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True}),
-                            **({"found": said(output)} if status == "FAIL" else {})))
+                            **({"found": workspace.fingerprint(output)[:12]} if status == "FAIL" else {})))
     return results
-
-
-DURATION = re.compile(r"\b(?:(?:tests?|passed|failed|skipped|deselected|errors?|warnings?|finished|done) in|duration_ms:?) +\d+(?:\.\d+)? ?(?:ms|s|seconds?)?(?![\w.])", re.IGNORECASE)
-
-
-def said(output):
-    """Fingerprint what a red check found, without how long the usual test runners say that they took.
-
-    Any other time is a finding: a measured latency, for instance.
-    """
-    return workspace.fingerprint(DURATION.sub("", output))[:12]
 
 
 def passed(results):

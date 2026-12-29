@@ -278,15 +278,22 @@ def confirm_billing():
 
 
 def cut_review(proc, task, reviewer, killed):
-    """killed tells a real cut from a program that stopped by itself."""
+    """killed tells a review that was really cut from one that ended before."""
     from src import store
+
+    def reviewing():
+        state = store.progress(task)
+        return state.get("phase") == "validated" and not state.get("answer") and not state.get("audit")
     while proc.poll() is None and not store.used_slots(task)[1][reviewer]:
         time.sleep(.2)
     try:
         proc.wait(CUT_AFTER)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        killed.append(True)
+        if reviewing():
+            proc.kill()
+            proc.wait()
+            if reviewing():
+                killed.append(True)
 
 
 def wait_for_agent(repo):
@@ -588,8 +595,8 @@ def overhead(lot, manual, engine):
         return head + "non comparable, un résultat n'est pas livré, testé, dans son périmètre et relu par l'autre IA."
     if roles(manual) != roles(engine):
         return head + "non comparable, les rôles, modèles ou efforts diffèrent."
-    if manual.get("candidat") != engine.get("candidat"):
-        return head + "non comparable, les résultats viennent de deux versions."
+    if not manual.get("candidat") or manual["candidat"] != engine.get("candidat"):
+        return head + "non comparable, rien ne prouve que les résultats viennent de la même version."
     if manual.get("lost_calls") or engine.get("lost_calls"):
         return head + "non comparable, un appel n'a pas laissé de compteur."
     return head + "%+.1f s, %+d appel(s). Un seul passage ne prouve pas une économie." % (
