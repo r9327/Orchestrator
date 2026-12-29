@@ -325,7 +325,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
             except subprocess.TimeoutExpired as exc:
                 status, output = "TIMEOUT", (exc.output or b"").decode("utf-8", errors="replace")
             except (OSError, ValueError) as exc:
-                output = str(exc)
+                output = (output + "\n" + str(exc)).lstrip()  # A report that is not JSON still says what it found.
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
                             required=check.get("required", True), output="" if status == "PASS" else output,
