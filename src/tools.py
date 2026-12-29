@@ -147,7 +147,9 @@ def same_module(origin, name, source):
         return bare(source, entry).rpartition("/")[2] == bare(origin, entry).rpartition("/")[2]
     stem, kind = os.path.splitext(origin)
     folder, _, last = stem.rpartition("/")
-    names = {origin, stem} | ({folder or "."} if last == entry else set())
+    source = re.split("[?#]", source)[0]  # A bundler reads what follows, not the disk.
+    names = set() if source.endswith("/") else {origin, stem}  # Only a folder is written with a slash.
+    names |= {folder or "."} if last == entry else set()
     if "ts" in kind:  # TypeScript imports the file that it will give.
         names |= {stem + kind.replace("ts", "js"), stem + kind.replace("ts", "js").rstrip("x")}
     return os.path.normpath(os.path.join(os.path.dirname(name), source)).replace("\\", "/") in names
