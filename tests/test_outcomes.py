@@ -172,6 +172,53 @@ class Workflow(test_audit_cost.Audit):
             self.doCleanups()
             self.setUp()
 
+    def test_a_saved_verdict_is_not_the_one_of_another_program(self):
+        """The version can be unreadable for a moment: only the program itself makes another question."""
+        answer = engine.execute.side_effect
+
+        def stopped(agent, prompt, mode, *args, **kwargs):
+            result = answer(agent, prompt, mode, *args, **kwargs)
+            if mode == "research" and not prompt.startswith("Plan"):
+                kwargs["keep"](result[1])
+                raise KeyboardInterrupt
+            return result
+        engine.execute.side_effect = stopped
+        self.assertRaises(KeyboardInterrupt, self.go)
+        engine.execute.side_effect = answer
+        with patch.object(workspace, "tools_key", return_value="another program"):
+            self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual(len(self.reviews()), 2)
+
+    def test_an_approval_does_not_cover_another_finding(self):
+        """An optional check that stays red can find something else, once its own inputs changed."""
+        for later, again in (("ADV-1 minor, in 7.25 s", 0), ("ADV-1 minor, ADV-2 serious, in 3.5 s", 1)):
+            with self.subTest(later):
+                advisories = Path(self.repo).parent / "advisories"
+                code = "import sys; sys.exit(open(%r).read())" % str(advisories)
+                self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", code])])
+                advisories.write_text("ADV-1 minor, in 3.5 s")
+                with patch.object(c, "deliver", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
+                    self.go()
+                advisories.write_text(later)
+                self.assertEqual(store.progress("ticket")["audit"]["status"], "PASS")
+                real, stale = workspace.require_proof, [workspace.StaleProof("old")]
+
+                def proof(*args, **kwargs):
+                    if stale:
+                        raise stale.pop()
+                    return real(*args, **kwargs)
+                with patch.object(workspace, "require_proof", side_effect=proof):
+                    self.assertEqual(self.go()["delivery"], "COMMITTED")
+                self.assertEqual(len(self.reviews()), 1 + again)
+            self.doCleanups()
+            self.setUp()
+
+    def test_an_approval_says_what_a_red_check_is_worth(self):
+        good = {area: "answer read for " + area for area in validation.AUDIT_AREAS}
+        for text, accepted in (("the answer was read", False), ("answer read, scan finds an older defect", True)):
+            with self.subTest(text), contextlib.nullcontext() if accepted else self.assertRaisesRegex(ValueError, "red checks.*scan"):
+                c.read_audit(json.dumps(dict(tree="t", status="PASS", findings="", evidence=dict(good, objective=text))), "t", {"answer"}, {"answer"}, ["scan"])
+
     def test_a_stop_during_the_quota_reading_keeps_the_details_of_the_call(self):
         with patch.object(engine, "run_cli", return_value=(0, '{"type": "result", "subtype": "success", "is_error": false, "result": "done"}', False, None)), patch.object(engine, "launch_refusal", return_value=None), \
                 patch.object(engine.routing, "measure", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
@@ -203,13 +250,18 @@ class Workflow(test_audit_cost.Audit):
             _, call = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
         self.assertEqual(call["duration"], store.progress("ticket")["attempt_metrics"]["duration"])
         self.assertLess(call["duration"], .4)
+        with patch.object(engine, "run_cli", return_value=(1, "broken", False, None)), patch.object(engine, "launch_refusal", return_value=None), \
+                patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
+            _, failed = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
+        self.assertEqual(failed["code"], 1)
+        self.assertLess(failed["duration"], .4)
 
     def test_the_reviewer_reads_what_an_optional_check_found(self):
         self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])
         self.go()
         [(_, prompt, evidence)] = self.reviews()
         self.assertIn("unsafe call", evidence["failed_output"])
-        self.assertIn("say in evidence whether", prompt)
+        self.assertIn("name each of these checks in evidence", prompt)
 
     def test_a_valid_graph_is_not_built_again(self):
         graph = dict(name="Graphify", stage="before", needs=["env"], argv=["graphify"])

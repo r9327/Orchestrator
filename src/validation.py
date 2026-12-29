@@ -616,8 +616,14 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
                             required=check.get("required", True), output="" if status == "PASS" else output,
-                            seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True})))
+                            seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True}),
+                            **({"found": said(output)} if status == "FAIL" else {})))
     return results
+
+
+def said(output):
+    """Fingerprint what a red check found, without the durations and the hours that change at each run."""
+    return workspace.fingerprint(re.sub(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|seconds?|minutes?)\b|\b\d\d?:\d\d(?::\d\d(?:\.\d+)?)?\b", "", output))[:12]
 
 
 def passed(results):

@@ -252,7 +252,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         keep(output)
     duration = time.monotonic() - started  # Without the reading of the quota, for a recovered call too.
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
-                   prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
+                   prompt_chars=len(task), duration=duration, first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
     if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
         session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
         store.progress(task_id, checkpoint.get("attempt"), call_details=details, session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
@@ -535,7 +535,7 @@ def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request
     code, output, timed_out, usage, _ = execute(
         agent, prompt, "implement", cwd, DELEGATE_TIMEOUT, profile, task_id,
         request_id, cancel_event, defer_store=True, checkpoint=dict(previous, attempt=attempt), reserve=True, phase=phase)
-    measured = store.progress(task_id).get("attempt_metrics") or {}
+    measured = store.progress(task_id).get("call_details") or {}  # Of a failed call too.
     return authors, dict(code=code, output=output, timed_out=timed_out, usage=usage,
                          duration=measured.get("duration", time.monotonic() - started), attempt_id=attempt)
 
