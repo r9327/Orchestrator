@@ -316,7 +316,8 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         word = "(?<!%s)(?:%s)(?!%s)" % (edge, "|".join(map(re.escape, sorted(names))), edge)
         dubious = {one for one in names if (origin, one) in unsure}
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
-        other = re.compile(word + tools.SPACE + "as" + tools.SPACE + r"([\w$]+)")
+        # In JavaScript, a value can also be read as a type: only a list of names gives another one.
+        other = re.compile(word + tools.SPACE + "as" + tools.SPACE + r"([\w$]+)" + r"(?=\s*(?:[,}]|/[/*]|$))" * (path.suffix in tools.FAMILIES[1]))
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
 

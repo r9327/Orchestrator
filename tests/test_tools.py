@@ -507,6 +507,9 @@ class Uses(test_audit_cost.Audit):
                             ("export function total() {}\nexport default other;\n\nexport const one = 1", False),
                             ("function total() {}\nexport default preferred\n  ?? total;", True),
                             ("function total() {}\nexport /* public */ default total;", True),
+                            ("function total() {}\nexport /* public\nAPI */ default total;", True),
+                            ("function total() {}\nexport // public API\n  default total;", True),
+                            ("export function total() {}\nfunction other() {}\nexport { other as default };", False),
                             ("function total() {} module.exports = { total }", False), ("export function total() {}", False),
                             ("export function total() {}; export default other", True),
                             ("export function total() {}\nexport default other; // Required by the router", False),
@@ -590,6 +593,8 @@ class Uses(test_audit_cost.Audit):
                            "old.ts": "import './rates'\n// export { rate as former } from './rates'\nexport function former() {}\n",
                            "now.ts": "export { rate /* taxed */ as taxed } from './rates'\n", "rates.ts": "export function rate() {}\n",
                            "end.ts": "import { former } from './old'\nimport { taxed } from './now'\nformer(taxed())\n",
+                           "typed.ts": "import { rate } from './rates'\nexport const amount = rate as Money;\n",
+                           "money.ts": "import { Money } from './typed'\n",
                            "last.ts": "import { former } from './old'\nformer()\n",
                            "money.py": "def cost(): pass\n", "till.py": "from money import cost as default\ndefault()\n"}.items():
             Path(self.repo, name).write_text(text)
@@ -599,7 +604,8 @@ class Uses(test_audit_cost.Audit):
                                     ({"money.py": {"cost"}}, {"till.py": ["1: from money import cost as default", "2: default()"]}, False),
                                     ({"rates.ts": {"rate"}}, {"now.ts": ["1: export { rate /* taxed */ as taxed } from './rates'"],
                                                               "old.ts": ["2: // export { rate as former } from './rates'"],
-                                                              "end.ts": ["2: import { taxed } from './now'", "3: former(taxed())"]}, False)):
+                                                              "end.ts": ["2: import { taxed } from './now'", "3: former(taxed())"],
+                                                              "typed.ts": ["1: import { rate } from './rates'", "2: export const amount = rate as Money;"]}, False)):
             with self.subTest(changed):
                 shown, _, incomplete = validation.uses(self.repo, changed, list(changed))
                 self.assertEqual((shown, incomplete), (found, cut))
@@ -754,7 +760,7 @@ class Uses(test_audit_cost.Audit):
         self.assertNotIn("uses", evidence)
 
     def test_the_prompt_says_what_the_lines_are_worth(self):
-        said = "blind to indirect uses"
+        said = "can show namesakes and miss renamed or indirect uses"
         self.assertIn(said, c.audit_prompt(dict(tree="t", uses={"a": ["1: b"]})))
         self.assertNotIn(said, c.audit_prompt(dict(tree="t")))
 
