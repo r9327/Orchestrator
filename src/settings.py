@@ -116,6 +116,18 @@ def clean_environment():
             and (name.upper().endswith("_PROXY") or not SECRET_ADDRESS.search(value))}
 
 
+def masked(output):
+    """What an approved check said, without the exact secrets of its environment: a provider will read it."""
+    kept, hidden = clean_environment(), {}
+    for name, value in os.environ.items():
+        if name not in kept:
+            found = re.search(r"://[^/\s@]*:([^/\s@]+)@", value)
+            hidden.update({secret: name for secret in (value, found and found[1]) if secret and len(secret) >= 8})
+    for secret in sorted(hidden, key=len, reverse=True):
+        output = output.replace(secret, "[%s]" % hidden[secret])
+    return output
+
+
 def _texts(value):
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 

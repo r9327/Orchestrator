@@ -143,6 +143,8 @@ def main(args=None):
         if lacking:  # One provider develops and the other reviews: both are needed.
             raise controller.Blocked(controller.capability_reason(lacking))
         saved = store.progress(task) if opts.resume else None
+        if opts.resume and not saved:
+            raise controller.Blocked("Unknown task")
         located = saved.get("located") or [] if saved else search.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
@@ -155,8 +157,6 @@ def main(args=None):
         if opts.dry_run:
             controller.check_budget(task, policy, located)
             return 3 if dirty else 0
-        if opts.resume and not summary(task):
-            raise controller.Blocked("Unknown task")
         if not opts.prompt:
             parser.error("Supply the original --prompt, also on resume")
         started = True

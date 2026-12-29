@@ -328,7 +328,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 output = (output + "\n" + str(exc)).lstrip()  # A report that is not JSON still says what it found.
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
-                            required=check.get("required", True), output="" if status == "PASS" else output,
+                            required=check.get("required", True), output="" if status == "PASS" else settings.masked(output),
                             seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True}),
                             # The part that was cut can hold another finding: this output equals no other.
                             **({"found": workspace.fingerprint([output, time.time_ns() if output.startswith("...[earlier output truncated]") else 0])[:12]} if status == "FAIL" else {})))

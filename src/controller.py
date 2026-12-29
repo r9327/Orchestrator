@@ -818,7 +818,7 @@ def finish_ahead(root, task, policy, state, meanwhile):
                 pass
 
 
-def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext):
+def run_batch(root, task, objective, batch, final, initial_wait=0, meanwhile=contextlib.nullcontext):
     policy = settings.trusted_policy()
     objective = lot_request(objective, batch)
     delivery = policy if final else {key: value for key, value in policy.items() if key != "publish"}
@@ -931,7 +931,7 @@ def run_task(root, task, objective, located):
         # Only a lot that needs no plan starts ahead: this route never adds a call.
         meanwhile = functools.partial(pipeline.ahead, root, task, lot_request(objective, batches[index + 1]), index + 1) if (
             policy.get("pipeline") and not final and short_plan(policy, (), index + 1)) else contextlib.nullcontext
-        state = run_batch(root, task, objective, batches[index], final, initial_wait, located, meanwhile)
+        state = run_batch(root, task, objective, batches[index], final, initial_wait, meanwhile)
         if not final:
             advance(root, task, policy["branch"], state, index + 1)
         else:

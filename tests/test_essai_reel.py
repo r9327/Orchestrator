@@ -191,6 +191,13 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
                     proc.wait()
                 essai.cut_review(proc, "task", "codex", killed)
                 self.assertEqual((killed, proc.wait() == 0), ([True] * cut, not cut))
+        started = time.monotonic()  # The call of an earlier run does not start the delay.
+        proc = essai.subprocess.Popen([essai.sys.executable, "-c", "import time; time.sleep(2)"])
+        with patch.object(essai, "CUT_AFTER", 0), patch.object(store, "used_slots", return_value=(1, dict(codex=1))), \
+                patch.object(store, "progress", return_value=waiting):
+            essai.cut_review(proc, "task", "codex", killed := [], 1)
+        self.assertEqual((killed, proc.wait()), ([], 0))
+        self.assertGreater(time.monotonic() - started, 1.5)
         # An answer saved at the very moment of the stop: the lot resumes, and no cut is claimed.
         killed, proc = [], essai.subprocess.Popen([essai.sys.executable, "-c", "import time; time.sleep(60)"])
         with patch.object(essai, "CUT_AFTER", 1), patch.object(store, "used_slots", return_value=(1, dict(codex=1))), \
@@ -210,7 +217,7 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
         run.assert_called_once()  # Again for the former version, never for this one.
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["candidat"], essai.candidate())
         self.assertEqual(len(list((self.home / "archives").iterdir())), 1)
-        self.assertIn("même version", essai.overhead("1", dict(old, review="independent"), dict(old, review="independent", candidat="x")))
+        self.assertIn("cette version", essai.overhead("1", dict(old, review="independent"), dict(old, review="independent", candidat="x")))
 
     def test_the_resume_waits_for_the_agent_that_a_cut_left(self):
         with tempfile.TemporaryDirectory() as repo:
@@ -300,11 +307,11 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
 
     def test_overhead_needs_the_same_roles_and_two_deliveries(self):
         def data(seconds, effort="medium", **more):
-            return dict(dict(fini=True, candidat="v", review="independent", secondes=seconds, controle=good,
+            return dict(dict(fini=True, candidat=essai.candidate(), review="independent", secondes=seconds, controle=good,
                              calls=[dict(agent="codex", phase="audit", model="m", effort=effort)]), **more)
         good = dict(visibles=True, caches=True, hors_perimetre=[])
         self.assertIn("+3.0 s, +0 appel(s)", essai.overhead("3", data(50), data(53)))
-        for other in (data(53, "low"), data(53, fini=False), data(53, lost_calls=1), data(53, review=None), data(53, candidat=None),
+        for other in (data(53, "low"), data(53, fini=False), data(53, lost_calls=1), data(53, review=None), data(53, candidat=None), data(53, candidat="former"),
                       data(53, controle=dict(good, caches=False)), data(53, controle=dict(good, visibles=False)),
                       data(53, controle=dict(good, hors_perimetre=["x"]))):
             self.assertIn("non comparable", essai.overhead("3", data(50), other))

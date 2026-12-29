@@ -5,6 +5,7 @@ appellent une IA, et uniquement depuis un terminal, après confirmation des rég
 """
 import argparse
 import ast
+from collections import Counter
 import ctypes
 import hashlib
 import json
@@ -119,7 +120,7 @@ def paths(home, lot, mode):
 def candidate():
     """Fingerprint of the engine and of this trial: a result of another version proves nothing about this one."""
     digest = hashlib.sha256()
-    for path in [*sorted((SOURCE / "src").rglob("*.py")), Path(__file__).resolve()]:
+    for path in [*sorted((SOURCE / "src").rglob("*.py")), Path(__file__).resolve(), Path(__file__).with_name("native_evidence.py")]:
         digest.update(path.read_bytes())
     return digest.hexdigest()[:12]
 
@@ -277,14 +278,17 @@ def confirm_billing():
     return True
 
 
-def cut_review(proc, task, reviewer, killed):
-    """killed holds one item when the program was stopped here: whether its review was still without an answer."""
+def cut_review(proc, task, reviewer, killed, before=0):
+    """killed holds one item when the program was stopped here: whether its review was still without an answer.
+
+    before counts the calls of an earlier run: the one to cut comes after them.
+    """
     from src import store
 
     def reviewing():
         state = store.progress(task)
         return state.get("phase") == "validated" and not state.get("answer") and not state.get("audit")
-    while proc.poll() is None and not store.used_slots(task)[1][reviewer]:
+    while proc.poll() is None and store.used_slots(task)[1][reviewer] <= before:
         time.sleep(.2)
     try:
         proc.wait(CUT_AFTER)
@@ -315,6 +319,7 @@ def run_orchestrator(home, lot, previous, cut=False):
     repo, policy, result = paths(home, lot, "orchestrator")
     argv = [sys.executable, *CLI, "--policy", str(policy), "--prompt", LOTS[lot]["objectif"]]
     task, cutter, killed = previous.get("task"), None, []
+    earlier = store.used_slots(task)[1] if task else Counter()
     if task and evidence(task)["status"] == "RECORDED":
         argv += ["--resume", task]
     reason = ""
@@ -336,7 +341,7 @@ def run_orchestrator(home, lot, previous, cut=False):
                     print("  étape " + data["phase"] + ", développeur " + str(data["roles"].get("worker"))
                           + ", relecteur " + str(data["roles"].get("lead")), flush=True)
                     if cut and data["phase"] == "validated" and cutter is None:
-                        cutter = threading.Thread(target=cut_review, args=(proc, task, data["roles"]["lead"], killed))
+                        cutter = threading.Thread(target=cut_review, args=(proc, task, data["roles"]["lead"], killed, earlier[data["roles"]["lead"]]))
                         cutter.start()
             code = proc.wait()
         except KeyboardInterrupt:
@@ -594,8 +599,8 @@ def overhead(lot, manual, engine):
         return head + "non comparable, un résultat n'est pas livré, testé, dans son périmètre et relu par l'autre IA."
     if roles(manual) != roles(engine):
         return head + "non comparable, les rôles, modèles ou efforts diffèrent."
-    if not manual.get("candidat") or manual["candidat"] != engine.get("candidat"):
-        return head + "non comparable, rien ne prouve que les résultats viennent de la même version."
+    if {manual.get("candidat"), engine.get("candidat")} != {candidate()}:
+        return head + "non comparable, un résultat ne vient pas de cette version."
     if manual.get("lost_calls") or engine.get("lost_calls"):
         return head + "non comparable, un appel n'a pas laissé de compteur."
     return head + "%+.1f s, %+d appel(s). Un seul passage ne prouve pas une économie." % (

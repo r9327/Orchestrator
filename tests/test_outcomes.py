@@ -280,15 +280,34 @@ class Workflow(test_audit_cost.Audit):
         with patch.object(engine, "run_cli", return_value=(0, answer, False, None)), patch.object(engine, "launch_refusal", return_value=None), \
                 patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
+            began = time.monotonic()
             _, call = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
         self.assertEqual(call["duration"], store.progress("ticket")["attempt_metrics"]["duration"])
-        self.assertLess(call["duration"], .4)
+        self.assertLess(call["duration"], time.monotonic() - began - .4)
         with patch.object(engine, "run_cli", return_value=(1, "broken", False, None)), patch.object(engine, "launch_refusal", return_value=None), \
                 patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
+            began = time.monotonic()
             _, failed = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
         self.assertEqual(failed["code"], 1)
-        self.assertLess(failed["duration"], .4)
+        self.assertLess(failed["duration"], time.monotonic() - began - .4)
+
+    def test_a_check_never_shows_the_secrets_of_its_environment(self):
+        os.environ.update(SHOP_TOKEN="value-of-the-token", SHOP_URL="https://me:pass-of-the-url@shop.example/")
+        code = "import os, sys; e = os.environ; sys.exit(' '.join(['visible', 'Bearer ' + e['SHOP_TOKEN'], e['SHOP_URL'], e['SHOP_URL'][11:26]]))"
+        self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", code])])
+        self.assertEqual(self.go()["delivery"], "COMMITTED")
+        text = json.dumps([call.args[1] for call in engine.execute.call_args_list]) + "".join(
+            path.read_text(encoding="utf-8") for path in Path(self.repo, ".git").rglob("failed-checks.log"))
+        self.assertIn("visible Bearer [SHOP_TOKEN] [SHOP_URL] [SHOP_URL]", text)
+        self.assertNotRegex(text, "value-of-the-token|pass-of-the-url")
+        _, _, output = process.run_acceptance_commands(self.repo, [[sys.executable, "-c", code]], 30)
+        self.assertNotRegex(output, "value-of-the-token|pass-of-the-url")
+
+    def test_a_graph_of_another_form_leaves_the_text_search(self):
+        for graph in (b'{"nodes":[1]}', b'[]', b'{"nodes":[{"id":1}],"links":[2]}'):
+            self.assertEqual(search.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
+        self.assertEqual(search.related(self.repo, ["answer"], [], graph=None)[1], False)
 
     def test_a_finished_call_that_was_paid_gives_no_answer(self):
         """The provider can end with a success just before it is stopped."""

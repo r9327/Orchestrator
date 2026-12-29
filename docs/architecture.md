@@ -47,8 +47,8 @@ one, can never approve it, and no option lifts this rule. When the other provide
 unavailable the validated work waits.
 
 With `pipeline`, the developer of the first lot writes the second one in its own
-worktree and its own state while the other provider reviews the first. The number of calls is
-the same. Once the first lot is approved and committed, the second is merged on that
+worktree and its own state while the other provider reviews the first. When both lots are
+delivered, the number of calls is the same; when the first one stays blocked, the call that wrote the second is lost. Once the first lot is approved and committed, the second is merged on that
 commit by Git, then checked and reviewed as part of the whole tree. A conflict, a path
 outside the lot or a worktree changed meanwhile stops the merge and keeps the work.
 
