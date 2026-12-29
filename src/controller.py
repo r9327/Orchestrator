@@ -9,7 +9,7 @@ import subprocess
 import time
 from urllib.parse import quote
 
-from . import capabilities, engine, metrics, pipeline, process, routing, settings, store, tools, validation, workspace
+from . import capabilities, engine, metrics, pipeline, process, routing, search, settings, store, tools, validation, workspace
 
 
 class Blocked(RuntimeError):
@@ -77,7 +77,7 @@ def short_plan(policy, located=(), index=0):
     files = located if any(path.endswith("/") for path in paths) and not policy.get("batch_paths") else paths
     published = policy.get("publish") and index == len(policy.get("batches", [""])) - 1  # Only the whole is published.
     return (policy.get("planning", "auto") != "full" and not policy.get("complex")
-            and 0 < len(files) <= validation.SHORT_PLAN_FILES and not any(path.endswith("/") for path in files)
+            and 0 < len(files) <= search.SHORT_PLAN_FILES and not any(path.endswith("/") for path in files)
             and (len(policy.get("batches", [""])) == 1 or bool(policy.get("batch_paths"))) and not published
             and bool(policy.get("criteria")))
 
@@ -123,7 +123,7 @@ def audit_phase(policy, state=None, objective=""):
         return "audit"
     changes = [line.split("\t") for line in process.git(
         state["worktree"], "diff", "--no-renames", "--numstat", state["base"], "--").splitlines()]
-    small = 0 < len(changes) <= validation.SHORT_PLAN_FILES and all(added != "-" for added, *_ in changes) and sum(
+    small = 0 < len(changes) <= search.SHORT_PLAN_FILES and all(added != "-" for added, *_ in changes) and sum(
         int(added) + int(removed) for added, removed, _ in changes) <= LIGHT_AUDIT_LINES
     return "light_audit" if small and not capabilities.topics(objective, [name for *_, name in changes]) else "audit"
 
@@ -303,11 +303,11 @@ def untested(records):
 
 def shown_uses(found):
     """The first lines of each file, within a fixed size, and the files that did not fit."""
-    shown, left = {}, validation.MAX_USES
+    shown, left = {}, search.MAX_USES
     for name, lines in found.items():
-        if not validation.sendable(name):
+        if not search.sendable(name):
             continue
-        kept = lines[:validation.MAX_SHOWN] + ["and %d more lines" % (len(lines) - validation.MAX_SHOWN)] * (len(lines) > validation.MAX_SHOWN)
+        kept = lines[:search.MAX_SHOWN] + ["and %d more lines" % (len(lines) - search.MAX_SHOWN)] * (len(lines) > search.MAX_SHOWN)
         size = len(name) + sum(map(len, kept))
         if size <= left:
             shown[name] = kept
@@ -332,19 +332,19 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     changed, explained = tools.changed_definitions(diff or "", before, cwd)
     shown, unread, incomplete = {}, [], False
     try:
-        found, leads, incomplete = validation.uses(cwd, changed, given)
+        found, leads, incomplete = search.uses(cwd, changed, given)
         shown, unread = shown_uses(found)
         unread += leads
-    except validation.Incomplete:
+    except search.Incomplete:
         explained, incomplete = (), True
     others = [name for name in files if name not in explained]
-    related, cut = validation.related(cwd, others, given, graph=graph) if others else ([], False)
-    texts = validation.sources(cwd, [name for name in related if name not in files and name not in shown], rules)
+    related, cut = search.related(cwd, others, given, graph=graph) if others else ([], False)
+    texts = search.sources(cwd, [name for name in related if name not in files and name not in shown], rules)
     # A file shown for one definition can also use what changed outside of them: it stays a lead, after those without any line.
     unread = [name for name in dict.fromkeys([*unread, *related]) if name not in texts]
-    unread.sort(key=lambda name: name in files or name in shown or not validation.sendable(name))
-    if len(unread) > validation.MAX_RELATED:
-        unread[validation.MAX_RELATED:] = ["and %d more" % (len(unread) - validation.MAX_RELATED)]
+    unread.sort(key=lambda name: name in files or name in shown or not search.sendable(name))
+    if len(unread) > search.MAX_RELATED:
+        unread[search.MAX_RELATED:] = ["and %d more" % (len(unread) - search.MAX_RELATED)]
     evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
     return {name: value for name, value in evidence.items() if value}
 
@@ -909,7 +909,7 @@ def run_task(root, task, objective, located):
         if saved:
             located = saved.get("located") or ()
         elif located is None:
-            located = validation.locate(root, policy["paths"], request_text(policy, objective))
+            located = search.locate(root, policy["paths"], request_text(policy, objective))
         check_budget(task, policy, located)
     initial_wait = saved.get("quota_wait_seconds", 0)
     while True:

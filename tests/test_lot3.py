@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from test_routing import NO_CREDITS
 from src import (
-    agent_orchestrator as bridge, cli_events, controller as c, engine, process, routing, settings, store, validation, workspace)
+    agent_orchestrator as bridge, cli_events, controller as c, engine, process, routing, search, settings, store, validation, workspace)
 import test_controller
 import test_lot2
 import test_routing
@@ -166,7 +166,7 @@ class NaturalScope(test_lot2.Scope):
 
     def test_risk_or_missing_criteria_keep_the_plan(self):
         self.sources(prices="def total_price(): pass")
-        located = validation.locate(self.repo, ["src/"], "Corrige total_price")
+        located = search.locate(self.repo, ["src/"], "Corrige total_price")
         self.assertEqual(located, ["src/prices.py"])
         policy = dict(paths=["src/"], criteria=["done"])
         self.assertTrue(c.short_plan(policy, located))
@@ -176,9 +176,9 @@ class NaturalScope(test_lot2.Scope):
 
     def test_a_widely_used_name_is_not_a_narrow_request(self):
         self.sources(**{name: "total_price()" for name in ("one", "two", "three", "four")})
-        self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
-        self.assertEqual(validation.locate(self.repo, ["src/one.py"], "Corrige total_price"), [])
-        self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige `x)` et la main"), [])
+        self.assertEqual(search.locate(self.repo, ["src/"], "Corrige total_price"), [])
+        self.assertEqual(search.locate(self.repo, ["src/one.py"], "Corrige total_price"), [])
+        self.assertEqual(search.locate(self.repo, ["src/"], "Corrige `x)` et la main"), [])
 
     def sources(self, **files):
         Path(self.repo, "src").mkdir(exist_ok=True)
@@ -796,14 +796,14 @@ class AuditContext(test_lot2.Repository):
         graph = json.dumps(dict(
             nodes=[dict(id="a", source_file="src\\a.py"), dict(id="b", source_file="src/b.py"), dict(id="c", source_file="c.py")],
             links=[dict(source="a", target="b"), dict(source="b", target="c")]))
-        self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], False))
+        self.assertEqual(search.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], False))
         Path(self.repo, "a_user.py").write_text("import prices")
         process.git(self.repo, "add", "a_user.py")
-        self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], ["src/a.py"], graph=graph), (["src/b.py", "a_user.py"], False))
-        with patch.object(validation, "mentions", return_value={"x.py", "y.py"}):
-            self.assertEqual(validation.related(self.repo, ["src/b.py"], ["src/b.py"], graph=graph)[0][:2], ["c.py", "x.py"])
-        with patch.object(validation, "mentions", side_effect=validation.Incomplete):
-            self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], True))
+        self.assertEqual(search.related(self.repo, ["src/a.py", "prices.py"], ["src/a.py"], graph=graph), (["src/b.py", "a_user.py"], False))
+        with patch.object(search, "mentions", return_value={"x.py", "y.py"}):
+            self.assertEqual(search.related(self.repo, ["src/b.py"], ["src/b.py"], graph=graph)[0][:2], ["c.py", "x.py"])
+        with patch.object(search, "mentions", side_effect=search.Incomplete):
+            self.assertEqual(search.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], True))
 
 
 if __name__ == "__main__":

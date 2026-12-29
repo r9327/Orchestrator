@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, store, tools, validation, workspace
+from src import controller as c, engine, process, search, store, tools, validation, workspace
 import test_audit_cost
 
 REAL_EXECUTE = engine.execute
@@ -348,7 +348,7 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual([call.args[2] for call in engine.execute.call_args_list].count("implement"), 3)
 
     def test_the_reviewer_learns_that_a_search_was_incomplete(self):
-        with patch.object(validation, "uses", side_effect=validation.Incomplete):
+        with patch.object(search, "uses", side_effect=search.Incomplete):
             self.go()
         [(_, _, evidence)] = self.reviews()
         self.assertTrue(evidence["incomplete_search"])

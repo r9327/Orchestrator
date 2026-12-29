@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, settings, validation, workspace
+from src import controller as c, engine, process, search, settings, validation, workspace
 import test_lot2
 
 
@@ -53,13 +53,13 @@ class Sources(Audit):
 
     def test_a_rule_is_sent_whole_beyond_the_size_of_the_other_files(self):
         self.add(AGENTS_md="long rule " * 1300, small_py="answer")
-        found = validation.sources(self.repo, ["small.py"], ["AGENTS.md"])
+        found = search.sources(self.repo, ["small.py"], ["AGENTS.md"])
         self.assertEqual({name: len(text) for name, text in found.items()}, {"small.py": 6, "AGENTS.md": 13000})
 
     def test_secret_and_binary_files_are_never_sent(self):
         Path(self.repo, "blob.bin").write_bytes(b"\xff\x00answer")
         self.add(credentials_py="answer = 'hidden'", ok_py="answer")
-        found = validation.sources(self.repo, ["blob.bin", "credentials.py", "ok.py", "../outside", "missing"])
+        found = search.sources(self.repo, ["blob.bin", "credentials.py", "ok.py", "../outside", "missing"])
         self.assertEqual(found, {"ok.py": "answer"})
 
     def test_untracked_and_linked_files_are_never_sent(self):
@@ -70,7 +70,7 @@ class Sources(Audit):
         blob = process.git(self.repo, "hash-object", "-w", ".env").strip()
         process.git(self.repo, "update-index", "--add", "--cacheinfo", "120000," + blob + ",alias.py")
         Path(self.repo, "alias.py").write_text("answer = 'hidden'")
-        self.assertEqual(validation.sources(self.repo, ["local.py", "alias.py", ".env", "real.py"]), {"real.py": "answer"})
+        self.assertEqual(search.sources(self.repo, ["local.py", "alias.py", ".env", "real.py"]), {"real.py": "answer"})
 
     def test_the_reviewer_learns_which_files_helped_the_tests_but_are_not_delivered(self):
         """Git ignores them, so neither the diff nor the tree shows that the tests could need them."""

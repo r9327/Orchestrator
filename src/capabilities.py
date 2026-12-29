@@ -1,7 +1,6 @@
 """Read local configuration without exporting settings, URLs or credentials."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import re
