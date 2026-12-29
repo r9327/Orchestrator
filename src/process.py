@@ -21,7 +21,8 @@ MAX_FAILURE = 4000  # What a developer gets of the failed checks. With 1500, fiv
 NO_TEST = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass 0(?: -->)?$|[ \t]*0 passing\b|[ \t]*\d+ skipped$|Ran 0 tests\b|test result: ok\. 0 passed|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
                      r"|[ \t]*Tests:?[ \t]+\d+ (?:skipped|todo)\b(?!.* passed)"
                      r"|.*\[no test files\]|ok[ \t].*\[no tests to run\]|=*[ \t]*\d+ skipped(?:, \d+ (?:deselected|warnings?))* in [\d.]+s"
-                     r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\)|(\d+) tests found, \2 run, \2 skipped,)", re.MULTILINE | re.IGNORECASE)
+                     r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\)|(\d+) tests found, \2 run, \2 skipped,"
+                     r"|[ \t]*\"expected\": 0,\s+\"skipped\": \d+,\s+\"unexpected\": 0,\s+\"flaky\": 0$)", re.MULTILINE | re.IGNORECASE)
 TESTED = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass [1-9]\d*(?: -->)?$|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(][^\[\n]*$|[ \t]*[1-9]\d* (?:passing \(|flaky$)"
                     r"|(?:=*[ \t]*|test result: ok\. |[ \t]*Tests:?[ \t]+)(?:\d+ \w+(?:, | \| ))*[1-9]\d* passed\b"
                     r"|Ran (?!0 )(\d+) tests? in .*\s+OK(?! \(skipped=\1\))|\d+ tests found, (?!0 )(\d+) run, (?!\2 )\d+ skipped,)", re.MULTILINE)

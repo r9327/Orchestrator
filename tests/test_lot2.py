@@ -53,6 +53,14 @@ class LaunchBudget(Repository):
         self.assertEqual([call.args[4] for call in command.call_args_list], [("first", "")] * 2)
         self.assertIn("2/4", self.used())
 
+    def test_a_consultant_that_cannot_start_does_not_stop_the_other(self):
+        with patch.object(engine, "launch_refusal", side_effect=lambda agent, *a: self.fail("no sandbox") if agent == "codex" else None), \
+                patch.object(engine, "cli_command", side_effect=lambda *a: [sys.executable, "-c", "print('advice')"]):
+            text = self.consult()
+        self.assertIn("The launch check failed: no sandbox", text)
+        self.assertIn("### claude — exit", text)
+        self.assertIn("1/4", self.used())
+
     def test_refused_research_and_implementation_cost_nothing(self):
         self.gate["codex"] = "quota"
         for mode in ("research", "implement"):

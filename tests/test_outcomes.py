@@ -10,16 +10,19 @@ from unittest.mock import patch
 from src import controller as c, engine, process, store, tools, validation, workspace
 import test_audit_cost
 
+REAL_EXECUTE = engine.execute
+
 
 class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
-        hollow = ("\nRunning 1 test using 1 worker\n\n[1/1] ui.spec.js:1:55 › pass 1\n  1 skipped\n", "﹣ pass 1: import validation (0.4ms) # SKIP\nℹ tests 1\nℹ pass 0\n", "# tests 0\r\n# pass 0\r\n# fail 0\r\n", "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n", "\t<!-- tests 0 -->\n\t<!-- pass 0 -->\n</testsuites>\n",
+        report = '  "stats": {\r\n    "duration": 63.2,\r\n    "expected": %d,\r\n    "skipped": 2,\r\n    "unexpected": 0,\r\n    "flaky": 0\r\n  }\r\n}\r\n'  # Playwright.
+        hollow = (report % 0, "\nRunning 1 test using 1 worker\n\n[1/1] ui.spec.js:1:55 › pass 1\n  1 skipped\n", "﹣ pass 1: import validation (0.4ms) # SKIP\nℹ tests 1\nℹ pass 0\n", "# tests 0\r\n# pass 0\r\n# fail 0\r\n", "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n", "\t<!-- tests 0 -->\n\t<!-- pass 0 -->\n</testsuites>\n",
                   "no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n", "=== 1 skipped, 1 deselected, 1 warning in 0.01s ===\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
                   "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n",
                   "ok  \tshop\t0.01s [no tests to run]\n", "No tests found\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n")
-        real = ("  1 skipped\n  2 passed (1.2s)\n", "  1 flaky\n    ui.spec.js:1:1 › shot\n  1 skipped\n", "\x1b[34mℹ pass 4\x1b[39m\r\n", "\t<!-- pass 3 -->\n", "ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
+        real = (report % 1, "  1 skipped\n  2 passed (1.2s)\n", "  1 flaky\n    ui.spec.js:1:1 › shot\n  1 skipped\n", "\x1b[34mℹ pass 4\x1b[39m\r\n", "\t<!-- pass 3 -->\n", "ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
                 "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Tests:       1 skipped, 2 passed, 3 total\n", "  0 passing (1ms)\n  4 passing (1ms)\n", "Build succeeded\n", "", "10 passed in 1s\n", "No tests ran\n==== 1 failed, 2 passed in 1s ====\n", " Tests  1 skipped | 2 passed (3)\n",
                 "13 tests found, 13 run, 3 skipped, 0 failed groups, 1 s\n",
                 "No tests found\nRan 12 tests in 0.0s\n\nOK\n", "Ran 0 tests in 0.0s\n\nOK\nRan 5 tests in 0.1s\n\nOK (skipped=1)\n", "ok  \tshop\t(cached)\nok  \tcmd\t0.01s [no tests to run]\n",
@@ -121,6 +124,67 @@ class Workflow(test_audit_cost.Audit):
             names, _ = c.audit_references(dict(state, checks=[dict(name="unit", status="PASS", **extra)]))
             self.assertEqual("unit" in names, cited)
 
+    def test_a_stop_before_the_correction_keeps_the_cause(self):
+        """The next run only has the saved state, which names the checks and holds none of their output."""
+        real = store.progress
+
+        def killed(task, *args, **changes):
+            state = real(task, *args, **changes)
+            if str(changes.get("feedback")).startswith(c.FAILED):
+                raise KeyboardInterrupt
+            return state
+
+        def found(root, *args):
+            return ["answer:1 github-pat"] if self.leaks and Path(root, "answer").read_text() == "no" else []
+        for self.leaks, cause in ((False, "the real cause"), (True, "answer:1 github-pat")):
+            with self.subTest(cause):
+                self.sync(commands=[[sys.executable, "-c", "import sys; sys.exit(open('answer').read() == 'no' and 'the real cause')"]])
+                self.answers = ["no", "yes"]
+                with patch.object(tools, "secrets", side_effect=found):
+                    with patch.object(store, "progress", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+                        self.go()
+                    self.assertNotIn(cause, json.dumps(store.progress("ticket")))
+                    self.assertEqual(self.go()["delivery"], "COMMITTED")
+                self.assertIn(cause, [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"][-1])
+            self.doCleanups()
+            self.setUp()
+
+    def test_fewer_hints_do_not_lose_a_paid_verdict(self):
+        evidence = c.change_evidence
+        for changed, again in ((dict(uses={"a.py": ["1: x"]}, incomplete_search=True), 0), (dict(rules=["other"]), 1)):
+            with self.subTest(changed):
+                answer = engine.execute.side_effect
+
+                def stopped(agent, prompt, mode, *args, **kwargs):
+                    result = answer(agent, prompt, mode, *args, **kwargs)
+                    if mode == "research" and not prompt.startswith("Plan"):
+                        kwargs["keep"](result[1])
+                        raise KeyboardInterrupt
+                    return result
+                engine.execute.side_effect = stopped
+                self.assertRaises(KeyboardInterrupt, self.go)
+                engine.execute.side_effect = answer
+                with patch.object(c, "change_evidence", side_effect=lambda *a, **k: dict(evidence(*a, **k), **changed)):
+                    self.assertEqual(self.go()["delivery"], "COMMITTED")
+                self.assertEqual(len(self.reviews()), 1 + again)
+            self.doCleanups()
+            self.setUp()
+
+    def test_a_stop_during_the_quota_reading_keeps_the_details_of_the_call(self):
+        with patch.object(engine, "run_cli", return_value=(0, '{"type": "result", "subtype": "success", "is_error": false, "result": "done"}', False, None)), patch.object(engine, "launch_refusal", return_value=None), \
+                patch.object(engine.routing, "measure", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            REAL_EXECUTE("claude", "work", "implement", self.repo, 5, task_id="cut", phase="correction", checkpoint={})
+        saved = store.progress("cut")
+        self.assertTrue(saved["attempt_metrics"])
+        self.assertEqual((saved["call_details"]["phase"], saved["call_details"]["quota"]), ("correction", []))
+
+    def test_the_reviewer_reads_what_an_optional_check_found(self):
+        self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])
+        self.go()
+        [(_, prompt, evidence)] = self.reviews()
+        self.assertIn("unsafe call", evidence["failed_output"])
+        self.assertIn("say in evidence whether", prompt)
+
     def test_a_valid_graph_is_not_built_again(self):
         graph = dict(name="Graphify", stage="before", needs=["env"], argv=["graphify"])
         with patch.object(validation, "graph_key", return_value="key"), patch.object(validation, "build_graph") as built:
@@ -187,7 +251,8 @@ class Workflow(test_audit_cost.Audit):
             self.assertIn("answer:1 github-pat", text)
         with self.assertRaisesRegex(workspace.Unprovable, "Gitleaks failed"):
             report(None, "no", "host-failed")
-        self.assertEqual(list(Path(self.repo, ".git").rglob("failed-checks.log"))[1:], [])  # Only the one of the clean change.
+        logs = [path.read_text(encoding="utf-8") for path in Path(self.repo, ".git").rglob("failed-checks.log")]
+        self.assertEqual(sum("value" in log for log in logs), 1)  # Only the one of the clean change.
 
     def test_a_change_too_large_to_show_stays_validated(self):
         real = process.git

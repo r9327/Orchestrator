@@ -250,13 +250,13 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     finished = code == 0 and not timed_out
     if keep and finished:
         keep(output)
-    if checkpoint is not None:
-        session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
-        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
-                 attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
-                   prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child,
-                   quota=routing.consumption(before, routing.measure(agent), observation_started))
+                   prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
+    if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
+        session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
+        store.progress(task_id, checkpoint.get("attempt"), call_details=details, session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
+                 attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
+    details["quota"] = routing.consumption(before, routing.measure(agent), observation_started)
     if checkpoint is not None:
         store.progress(task_id, checkpoint.get("attempt"), call_details=details)
     saved = False
@@ -447,6 +447,16 @@ def keep_output(worktree, failed):
     return "Full output: %s\n" % path
 
 
+def kept_output(worktree):
+    """The start and the end of what keep_output saved, and where, or nothing."""
+    path = os.path.normpath(process.git(worktree, "rev-parse", "--absolute-git-dir").strip() + "/failed-checks.log")
+    try:
+        with open(path, encoding="utf-8") as file:
+            return "Full output: %s\n%s" % (path, process.excerpt(file.read(), process.MAX_FAILURE))
+    except OSError:
+        return ""
+
+
 def failure_report(failed, start=""):
     """What the developer gets of these checks after start: each one with its name and an equal part for its cause."""
     failed = sorted(failed, key=lambda row: not row.get("required", True))  # What blocks the delivery comes first.
@@ -494,7 +504,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, named, interm
         output = keep_output(worktree, [dict(name="acceptance", status="FAIL", output=output)]) + output
     if secrets:
         results += secrets
-        output = failure_report(secrets)
+        output = failure_report(secrets, keep_output(worktree, secrets))
     elif checks and passed:
         passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
                                               workspace.changed_files(worktree, base, tree), config, intermediate,

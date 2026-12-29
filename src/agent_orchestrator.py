@@ -267,14 +267,17 @@ def consult(args, request_id=None, cancel_event=None):
     if len(set(agents)) != len(agents) or any(a not in settings.available_agents() for a in agents):
         raise ValueError("agents must be distinct installed peer agents")
     choices = {a: routing.usable(a, settings.model_options(a, profile, "research")) for a in agents}
-    refusals = {a: engine.launch_refusal(a, cancel_event, path, choices[a][0]) for a in agents}
     prompt = task + "\n\nRead-only consultation: do not edit files or run commands that change project state. Give reasoning, risks, and a recommended approach."
-    prompts = {}
-    for a in [a for a in agents if not refusals[a]]:
+    refusals, prompts = {}, {}
+    for a in agents:
+        step = "The launch check failed"
         try:
-            prompts[a] = validation.with_rules(prompt, path, a)
+            refusals[a] = engine.launch_refusal(a, cancel_event, path, choices[a][0])
+            step = "The project rules could not be read"
+            if not refusals[a]:
+                prompts[a] = validation.with_rules(prompt, path, a)
         except Exception as exc:  # As for a launch error, the other consultants go on.
-            refusals[a] = 1, "The project rules could not be read: {}".format(exc)
+            refusals[a] = 1, "{}: {}".format(step, exc)
     ready = list(prompts)
     if ready:
         # One atomic reservation: either every available consultant starts or none does.

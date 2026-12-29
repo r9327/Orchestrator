@@ -323,9 +323,10 @@ def secrets(root, base, tree):
     try:
         with tempfile.TemporaryDirectory() as folder:
             change, rules = os.path.join(folder, "change"), os.path.join(os.path.dirname(binary), "gitleaks.toml")
-            common = process.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
-            if Path(binary).resolve().is_relative_to(Path(common).resolve().parent):  # A delivered change could bring its rules.
-                raise ValueError("a gate inside the repository")
+            for line in process.git(root, "worktree", "list", "--porcelain").splitlines():
+                name, _, checkout = line.partition(" ")  # A delivered change could bring its rules in any of them.
+                if name == "worktree" and Path(binary).resolve().is_relative_to(Path(checkout).resolve()):
+                    raise ValueError("a gate inside the repository")
             os.mkdir(change)
             for name, text in added_texts(root, base, tree, folder).items():
                 path = os.path.join(change, name)

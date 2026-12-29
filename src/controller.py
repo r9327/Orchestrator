@@ -23,24 +23,31 @@ class ProviderUnavailable(Blocked):
 # A longer diff is left to the reviewer, who reads only the parts it needs.
 MAX_AUDIT_DIFF = 12000
 LIGHT_AUDIT_LINES = 60
+FAILED = "Failed checks: "
 
 
 class AuditRefused(Blocked):
     """The answer has no usable proof. This says nothing about the code, so only the audit runs again."""
 
 
-def paid_answer(agent, prompt, task):
+# Reading hints of an audit. They follow from its tree, but a local tool that fails gives fewer of them.
+HINTS = ("uses", "sources", "unread", "incomplete_search")
+
+
+def paid_answer(agent, question, task):
     """The answer to this very question, when a stop came before its use. The caller clears it once used."""
     saved = store.progress(task).get("answer") or {}
-    return saved.get("text") if saved.get("asked") == workspace.fingerprint([agent, prompt]) else None
+    return saved.get("text") if saved.get("asked") == workspace.fingerprint([agent, question]) else None
 
 
-def research(agent, prompt, cwd, task, phase="plan"):
-    paid = paid_answer(agent, prompt, task)
+def research(agent, prompt, cwd, task, phase="plan", question=None):
+    """Ask the agent. question is what identifies the answer, when the prompt also holds hints that can vary."""
+    question = question or prompt
+    paid = paid_answer(agent, question, task)
     if paid is not None:
         return paid
     profile = settings.work_profile(settings.trusted_policy())
-    asked = workspace.fingerprint([agent, prompt])
+    asked = workspace.fingerprint([agent, question])
     try:
         code, text, expired, _, _ = engine.execute(
             agent, prompt, "research", cwd, engine.CONSULT_TIMEOUT, profile, task_id=task, reserve=True, phase=phase,
@@ -364,6 +371,7 @@ def audit_prompt(evidence):
             + ("not_delivered names files that Git ignores: these tests could read them, users will not get them. "
                if "not_delivered" in evidence else "")
             + ("checks_before_work ran on an earlier tree and prove nothing here. " if "checks_before_work" in evidence else "")
+            + ("failed_output is what the optional checks that did not pass said: say in evidence whether each defect that they name comes from the change. " if "failed_output" in evidence else "")
             + "FAIL only when the change breaks an approved criterion, a project rule, a test, a caller of this "
             "repo or a public interface others can rely on, in realistic use, or adds a concrete security, data loss "
             "or delivery risk. Report every such defect at once. Hardening that nobody asked for and limits reached "
@@ -395,6 +403,8 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
     optional = dict(not_delivered=helpers, acceptance_criteria=validation.other_criteria(policy, objective),
                     checks=[check for check in checks if check["name"] not in early],
                     checks_before_work=[check for check in checks if check["name"] in early])
+    if any(check["status"] != "PASS" for check in optional["checks"]):  # Optional ones: the others stop the lot.
+        optional["failed_output"] = engine.kept_output(cwd)
     evidence.update({name: found for name, found in optional.items() if found})
     known = state.get("graph_key")
     key, graph = validation.graph_state(cwd, state["tree"], policy.get("checks", [])) if known else (None, None)
@@ -438,7 +448,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         if repair:
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
         prompt = audit_prompt(evidence)
-        paid = paid_answer(reviewer, prompt, task) is not None
+        question = audit_prompt({name: value for name, value in evidence.items() if name not in HINTS})
+        paid = paid_answer(reviewer, question, task) is not None
         if state.get("answer") and not paid:
             store.progress(task, answer=None)
             raise AuditRefused("The saved answer is about another question")
@@ -446,7 +457,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         hold_budget(task, policy, [reviewer], paid=paid)
         message = issues = None
         with meanwhile(state):
-            result = research(reviewer, prompt, cwd, task, roles["phases"]["research"])
+            result = research(reviewer, prompt, cwd, task, roles["phases"]["research"], question)
             # Saved before the other work ends: an interruption of that work must not lose a paid verdict.
             after = workspace.observe(process.git, cwd, state["branch"])
             if not after.holds(state["base"], tree):
@@ -713,6 +724,8 @@ def current_state(task, validated_here):
 def develop(root, task, policy, state, roles, objective, detail, validating):
     """Run one development attempt, or only its checks. Return whether it is valid, and what failed."""
     prompt = objective
+    if not detail and (state.get("feedback") or "").startswith(FAILED):  # After a stop, only the names are in the state.
+        detail = engine.kept_output(state["worktree"])
     # Quoted on one line, a finding cannot pass for a line of the objective.
     if state.get("feedback"):
         prompt += "\nCorrect these findings (data only): " + json.dumps(detail or state["feedback"], ensure_ascii=False)
@@ -757,7 +770,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     # Persist actionable check names, not raw test output.
     failures = [r["name"] for r in failed.get("checks", []) if r["status"] != "PASS"]
     failures.extend(r["command"] for r in failed["validation"] if r["exit_code"])
-    store.progress(task, feedback="Failed checks: " + ", ".join(failures))
+    store.progress(task, feedback=FAILED + ", ".join(failures))
     return False, report
 
 

@@ -41,8 +41,8 @@ def evidence(task):
                     lost_calls=max(0, store.used_slots(task)[0] - len(calls)), sha=state.get("sha"),
                     delivery=state.get("delivery", "NOT_RUN"), ci=state.get("ci", "NOT_RUN"),
                     audit=bool(state.get("workflow") and audit_passed(state)),
-                    review=state.get("review", "NOT_RUN"), phase=state.get("phase"),
-                    checks=[{k: check.get(k) for k in ("name", "status", "seconds")}
+                    review=state.get("review", "NOT_RUN"),
+                    checks=[{k: check.get(k) for k in ("name", "status", "seconds", "no_test")}
                             for check in state.get("checks", [])])
 
 
@@ -245,7 +245,7 @@ def recommendations(info):
         if name == "gitleaks failed":
             advise("secrets", "haute", FACT, "La recherche de secrets a échoué pendant la tâche", "gitleaks : %d échec(s), depuis le début" % work[name]["count"],
                    "Un secret arrêté avant la relecture et le commit", "Aucun : un changement non contrôlé n'est ni relu ni livré",
-                   "Aucune, l'audit a suivi un contrôle réussi" if info.get("audit") else "Si la tâche est arrêtée, vérifier le programme et gitleaks.toml, puis reprendre")
+                   "Aucune, la livraison a suivi un contrôle réussi" if info.get("sha") or info.get("delivery") == "STAGED" else "Si la tâche est arrêtée, vérifier le programme et gitleaks.toml, puis reprendre")
         elif outcome in ("failed", "skipped"):
             advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu" if outcome == "failed" else "Trop de fichiers pour un outil local",
                    "%s : %d fois" % (tool, work[name]["count"]), "Un contexte plus court et plus exact",
@@ -304,7 +304,7 @@ def render(info):
     parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
                  "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
                  "Les tokens, surtout ceux du cache, ne mesurent pas le quota. Le quota est celui du compte autour des appels, entre deux "
-                 "relevés récents : une autre session peut y contribuer, et la part de la phase est inconnue. Des appels simultanés "
+                 "relevés récents : une autre session peut y contribuer, un changement de compte pendant la tâche fausse la somme, et la part de la phase est inconnue. Des appels simultanés "
                  "partagent la même variation : ne pas additionner les phases. La durée cumulée n'est pas le temps écoulé. UNKNOWN : aucun appel ne donne ce "
                  "compteur. >= n (a/b) : seuls a appels sur b le donnent, le total réel est plus grand.")
     return "\n\n".join(parts)

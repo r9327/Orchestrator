@@ -210,6 +210,10 @@ class Secrets(unittest.TestCase):
         self.commit(old_py="a = 2\n")
         with patch.object(tools, "program", return_value=str(Path(self.repo, "bin", "gitleaks.exe"))):
             self.assertIsNone(self.scan("[]")[0])
+        other = Path(self.repo).parent / "linked"
+        process.git(self.repo, "worktree", "add", "--detach", str(other))
+        with patch.object(tools, "program", return_value=str(other / "bin" / "gitleaks.exe")):
+            self.assertIsNone(self.scan("[]")[0])
 
     def test_the_rules_never_come_from_the_environment(self):
         self.commit(old_py="a = 2\n")

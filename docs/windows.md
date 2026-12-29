@@ -90,7 +90,7 @@ Context7 est un service distant. Il n'est contacté que si la politique approuv�
 {"docs": [{"library": "/pallets/flask", "version": "3.0.0", "topic": "Register a blueprint with a URL prefix"}]}
 ```
 
-Seuls ces mots sont envoyés : jamais l'objectif, le code, les chemins, un diff ou un compte. Écrire une question publique. `library` est le chemin de la page sur context7.com. Aucune clé n'est utilisée, la limite gratuite du service s'applique. Une redirection est refusée. Avec plusieurs lots, `"batch": 2` réserve une demande au deuxième lot ; sans ce champ, chaque lot la reçoit. Les demandes d'un lot disposent ensemble d'environ 15 secondes. Une réponse vide, coupée, trop longue ou en HTML est refusée. La réponse est gardée sept jours dans `~/.local/share/agent-orchestrator/docs` (ou sous `XDG_DATA_HOME`). Le développeur reçoit au plus 6 000 caractères d'extraits, avec leur origine et leur date, comme des données ; un extrait coupé est signalé. Si le service échoue, une copie plus ancienne est utilisée et signalée, sinon rien n'est ajouté. `--status` montre l'état de chaque demande dans `docs`, y compris celles des lots déjà livrés.
+Seuls ces mots sont envoyés : jamais l'objectif, le code, les chemins, un diff ou un compte. Écrire une question publique. `library` est le chemin de la page sur context7.com. Aucune clé n'est utilisée, la limite gratuite du service s'applique. Une redirection est refusée. Avec plusieurs lots, `"batch": 2` réserve une demande au deuxième lot ; sans ce champ, chaque lot la reçoit. Les demandes d'un lot disposent ensemble de 15 secondes. Une réponse vide, coupée, trop longue ou en HTML est refusée. La réponse est gardée sept jours dans `~/.local/share/agent-orchestrator/docs` (ou sous `XDG_DATA_HOME`). Le développeur reçoit au plus 6 000 caractères d'extraits, avec leur origine et leur date, comme des données ; une coupe est signalée. Si le service échoue, une copie plus ancienne est utilisée et signalée, sinon rien n'est ajouté. `--status` montre l'état de chaque demande dans `docs`, y compris celles des lots déjà livrés.
 
 ### Ruff et pytest-testmon
 
@@ -102,6 +102,8 @@ Ruff convient aux projets Python qui ont déjà leurs règles. Le contrôle ne d
 {"name":"ruff","stage":"always","paths":["*.py"],"argv":["ruff","check","--no-fix","--no-cache","."]}
 ```
 
+Un contrôle `always` tourne à chaque lot : son champ `paths` ne le limite pas. Avec `target`, il ne tourne que si un fichier correspond.
+
 Testmon convient aux projets qui utilisent déjà pytest et dont la suite est lente. Le placer avant la suite complète, jamais à sa place : les commandes s'arrêtent au premier échec, une correction échoue donc plus tôt.
 
 ```json
@@ -112,7 +114,7 @@ Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cass�
 
 ### Autres contrôles d'un projet
 
-Tout outil qui se lance en ligne de commande passe par les contrôles approuvés : le moteur n'a pas de code pour lui et n'installe rien. Un outil absent donne NOT_RUN, un dépassement TIMEOUT. Un contrôle obligatoire bloque alors le lot. Exemples essayés sur Windows avec un cas valide et un défaut :
+Tout outil qui se lance en ligne de commande passe par les contrôles approuvés : le moteur n'a pas de code pour lui et n'installe rien. Un outil absent donne NOT_RUN, un dépassement TIMEOUT. Un contrôle obligatoire bloque alors le lot. Un contrôle facultatif (`"required": false`) ne le bloque jamais, même s'il trouve un défaut : le relecteur reçoit sa sortie et doit dire si le défaut vient du changement. Pour un contrôle qui doit empêcher la livraison, garder `required`. Un changement de fichier de configuration (`.yml`, `.toml`, `.json`...) sélectionne tous les contrôles, y compris `final`. Exemples essayés sur Windows avec un cas valide et un défaut :
 
 ```json
 {"checks":[
