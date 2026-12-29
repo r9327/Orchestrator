@@ -273,7 +273,7 @@ def consult(args, request_id=None, cancel_event=None):
     for a in [a for a in agents if not refusals[a]]:
         try:
             prompts[a] = validation.with_rules(prompt, path, a)
-        except (OSError, ValueError, RuntimeError) as exc:  # The other consultants do not depend on it.
+        except Exception as exc:  # As for a launch error, the other consultants go on.
             refusals[a] = 1, "The project rules could not be read: {}".format(exc)
     ready = list(prompts)
     if ready:

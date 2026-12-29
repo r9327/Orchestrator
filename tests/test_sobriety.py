@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -142,12 +143,14 @@ class Context(test_audit_cost.Audit):
             agent_orchestrator.call_tool("consult_agents", dict(ids, agents=["codex", "claude"]))
             sent = [(call.args[0], "exact test rule" in call.args[1]) for call in execute.call_args_list]
             self.assertEqual(sorted(sent), [("claude", False), ("codex", True), ("codex", True)])
-            execute.reset_mock()
             Path(self.repo, "AGENTS.md").write_bytes(b"r\xe8gle")  # Not UTF-8: Codex alone is not asked, and nothing is reserved for it.
-            report = agent_orchestrator.call_tool("consult_agents", dict(ids, task_id="other", agents=["codex", "claude"]))
-            self.assertEqual([call.args[0] for call in execute.call_args_list], ["claude"])
-            self.assertIn("rules could not be read", report["content"][0]["text"])
-            self.assertIn("1/4", agent_orchestrator.session_budget_line("other"))
+            for failure in ({}, dict(side_effect=subprocess.TimeoutExpired("git", 30))):
+                execute.reset_mock()
+                with patch.object(workspace, "ignored_files", **failure or dict(wraps=workspace.ignored_files)):
+                    report = agent_orchestrator.call_tool("consult_agents", dict(ids, task_id="other%d" % len(failure), agents=["codex", "claude"]))
+                self.assertEqual([call.args[0] for call in execute.call_args_list], ["claude"])
+                self.assertIn("rules could not be read", report["content"][0]["text"])
+                self.assertIn("1/4", agent_orchestrator.session_budget_line("other%d" % len(failure)))
 
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
         store.progress("ticket", identity="i")
