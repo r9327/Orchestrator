@@ -26,7 +26,7 @@ Le diagnostic initial, l'inventaire et les corrections déjà prouvées ci-desso
 | L08 | Performances moteur : Git/SQLite, latence par étape, CPU/RAM du process-tree, démarrage, parallélisme A/B et reprise, Windows. | Mesures comparables alternées et dispersion ; régressions expliquées ou corrigées ; B reste inactif si non prouvé. | DONE sur `1111b9c` : Codex PASS, mesures alternées, écart avec #16 expliqué ; B reste inactif. Voir « Lots L03 à L10 » |
 | L09 | Documentation : règles partagées, architecture, configuration, commandes, liens, état et guide utilisateur ; compléter la vérification des documents actifs sans réécrire archives/licences. | Documentation exacte et concise ; une seule source de règles ; aucun objectif non prouvé annoncé terminé. | DONE sur `1111b9c` : Codex PASS, documents actifs exacts, aucun lien mort. Voir « Lots L03 à L10 » |
 | L10 | Facilité de développement : tests ciblés rapides, commandes, diagnostics, reproduction et reprise ; Graphify local au besoin. | Workflow simple et exploitable, gain mesuré ou démontré ; pas d'outil runtime supplémentaire. | DONE sur `1111b9c` : Codex PASS, tests ciblés en une commande. Voir « Lots L03 à L10 » |
-| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | PARTIAL. Audit final du candidat complet : Codex PASS sur `4426adf`. Campagne native exécutée sur les trois lots. Statut final et certification : verdict de Codex sur le SHA livré, dans la description de la PR. Voir « Lot L11 » |
+| L11 | Certification et livraison : comparative native autorisée (Claude seul, Codex seul, paire directe, #15, V1 A/B admissibles), comparatif externe #16, audit indépendant final et CI Windows. | Qualité comparable, mesures natives réelles et preuves sur candidat exact ; toutes les portes obligatoires closes ou V1 non certifiée explicitement. | PARTIAL. Audit final du candidat complet : Codex PASS sur `4426adf`. Campagne native exécutée sur les trois lots. **V1 non certifiée** : campagne finale à ordre alterné à lancer. Voir « Lot L11 » |
 
 **Méthode :** un lot actif à la fois, dans cet ordre, sans lancer un nouveau chantier avant d'avoir traité le besoin actif. En début de lot, lire les sources et tests concernés et fixer les critères précis ; conserver les mesures de référence existantes et compléter uniquement celles nécessaires au comparatif. À la fin, consigner le diff/commit, les tests, les preuves, les limites et le statut dans ce tableau ou les sections de preuves existantes. Reprendre uniquement les vérifications invalidées. Les contrôles natifs nécessitant une autorisation restent explicitement NOT_RUN tant qu'ils ne sont pas exécutés ; leur attente n'empêche pas les travaux locaux indépendants, mais interdit la certification. Aucun nouveau constat ne doit disparaître : traiter un défaut important dans son lot avant de poursuivre, ou réouvrir le lot concerné si découvert plus tard.
 
@@ -368,7 +368,7 @@ Deux points contestés, acceptés par Codex. Un fichier supprimé pendant la rep
 
 ### Campagne native
 
-Lancée le 29/12/2026 avec de vraies IA. À chaque série, l'utilisateur a confirmé la facturation : usage supplémentaire de Claude désactivé, aucun crédit Codex utilisable. Même machine, mêmes tâches, mêmes tests cachés, un passage par mode, 4 appels au plus par lot. L'ordre n'a pas été alterné. Code de #17 : celui de `4426adf`. #15 : `11f1a59`, lancé juste après.
+Lancée le 29/12/2026 avec de vraies IA. À chaque série, l'utilisateur a confirmé la facturation : usage supplémentaire de Claude désactivé, aucun crédit Codex utilisable. Même machine, mêmes tâches, mêmes tests cachés, un passage par mode. Au plus 4 appels par lot, sauf #15, qui en avait 6 et en a utilisé 4 au plus. L'ordre n'a pas été alterné et l'état du cache n'a pas été noté. Code de #17 : celui de `4426adf`. #15 : `11f1a59`, lancé juste après.
 
 **Défaut volontaire :** le relecteur Codex, à l'effort léger, l'a refusé. Claude l'a corrigé, un second audit complet a donné PASS et la version corrigée a été livrée, en 83 s et 4 appels.
 
@@ -390,7 +390,7 @@ Lancée le 29/12/2026 avec de vraies IA. À chaque série, l'utilisateur a confi
 | | #15 | Codex | 2 | 53,0 s | 17 245 | 62 546 | 2 197 | 81 988 | Livré |
 | | #17 | Claude | 2 | 33,1 s | 15 690 | 91 531 | 1 807 | 109 028 | Livré |
 
-Les quinze résultats passent les tests cachés, sans fichier hors périmètre, y compris celui du lot bloqué. « Livré » veut dire relu par l'autre IA, testé et enregistré dans Git par le moteur. L'entrée neuve de Claude comprend l'écriture du cache. Quota : 1 point au plus par fenêtre et par mode, trop peu pour comparer.
+Les quinze résultats passent les tests cachés, sans fichier hors périmètre, y compris celui du lot bloqué. « Livré » veut dire relu par l'autre IA, testé et enregistré dans Git par le moteur. L'entrée neuve de Claude comprend l'écriture du cache. Quota : 1 point au plus par appel et par fenêtre, trop peu pour comparer.
 
 **Comparaisons à rôles égaux**, les seules valables pour la durée et les tokens :
 
@@ -404,7 +404,7 @@ Ce que cela montre :
 - #17 livre les 3 lots, relus par l'autre IA, sans correction ni relance. La paire directe en finit 2 sur 3.
 - La route fonctionne avec de vraies IA dans les deux sens : Claude relu par Codex, et Codex relu par Claude.
 - Une erreur volontaire est arrêtée, puis corrigée.
-- À rôles égaux, #17 n'est ni plus lent ni plus coûteux dans ces deux passages.
+- À rôles égaux, #17 a été plus rapide et a utilisé moins de tokens dans ces deux passages.
 
 Ce que cela ne montre pas :
 
@@ -420,9 +420,24 @@ Ce que cela ne montre pas :
 
 ### Verdict indépendant
 
-Sur la première partie de la campagne, à `5d06069`, Codex a refusé la certification : lots 1 et 2, référence #15 et preuve d'un avantage manquaient. 83 117 tokens en entrée (47 708 en cache), 1 280 en sortie.
+| Commit | Clôture de L11 | Certification V1 | Tokens en entrée (dont cache) / sortie |
+|---|---|---|---|
+| `5d06069` | PASS, par non-certification explicite | NON : lots 1 et 2, référence #15 et preuve d'un avantage manquaient | 83 117 (47 708) / 1 280 |
+| `f4bf757` | PASS, par non-certification explicite | NON : ordre non alterné, cache non identifié, avantage non établi | 107 801 (76 326) / 1 588 |
 
-Le verdict final, les vérifications locales et la CI portent sur le SHA livré. Ils sont dans la [description de la PR](https://github.com/r9327/Orchestrator/pull/17), car les écrire ici changerait ce SHA. Sans ce verdict, la V1 n'est pas certifiée.
+Codex a fermé la porte des vérifications locales et de la CI sur `f4bf757`. Le lot L11 reste PARTIAL : **la V1 n'est pas certifiée.**
+
+### Campagne finale
+
+NOT_RUN. Préparée sans appel d'IA, dans un dossier neuf : les cinq modes sur les trois lots, ordre tourné à chaque lot, 6 appels au plus pour chaque mode relu, un passage. L'état du cache se lit dans les tokens de cache de chaque appel.
+
+Critères fixés avant le lancement :
+
+1. #17 livre au moins autant de lots relus que la paire directe, tests cachés réussis et aucun fichier hors périmètre.
+2. Sur les lots livrés à rôles égaux, sa durée totale dépasse celle de la paire de 15 % au plus.
+3. Il fait mieux sur au moins une dimension : lots livrés, durée ou tokens. Toute régression est écrite, même sur un seul lot.
+
+Si un critère échoue ou si aucun lot n'a des rôles égaux, la V1 reste non certifiée.
 
 ## Notes par axe
 
