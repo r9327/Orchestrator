@@ -1,6 +1,8 @@
 """Each fact reaches a provider once, and an unchanged Git object is read once."""
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
