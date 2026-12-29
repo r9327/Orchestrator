@@ -65,7 +65,7 @@ Chaque correction a un test qui échoue sans elle. Les défauts déjà présents
 | Un appel Claude terminé malgré un signal d'usage payant gardait sa réponse | L'appel échoue, le motif est gardé |
 | Le relecteur pouvait recevoir un secret qu'un contrôle avait affiché | Les valeurs secrètes exactes de l'environnement sont masquées |
 | Un graphe d'une autre forme arrêtait la relecture | La recherche de texte suffit |
-| Une livraison en plusieurs lots s'arrêtait à la publication, tous les appels payés, sauf si la politique nommait `head_sha`. Trouvé en écrivant un test manquant | Le moteur garde la base du premier lot |
+| Une livraison en plusieurs lots s'arrêtait à la publication, tous les appels payés, sauf si la politique nommait `head_sha`. Trouvé en écrivant un test manquant | Le moteur n'accepte qu'un départ : `head_sha`, sinon le parent du premier lot |
 | L'essai réel pouvait réutiliser le résultat d'une autre version, ou annoncer une coupure qui n'avait pas eu lieu | Empreinte de version, coupure vérifiée |
 | Les mesures avaient des pas de 16 ms sous Python 3.12 pour Windows | Horloge précise |
 | `config.json` lu deux fois au démarrage, recherche refaite puis écartée à chaque reprise | Une seule lecture, aucune recherche |
@@ -262,6 +262,6 @@ Les défauts majeurs confirmés sont corrigés. Il manque un audit final, qui do
 | Corrections et simplifications | DONE |
 | Campagne native E6, E7 | NOT_RUN, accord de facturation du mainteneur nécessaire |
 | Audit transversal Codex | PARTIAL : corrections faites, PASS final attendu |
-| Suite complète | DONE sur `ede5f3f` : 736 tests, 0 échec, 12 ignorés, 337 s, sans outil ni IA ; 110 tests avec les outils et le lanceur PowerShell réussis. Seul ce cahier a changé depuis |
+| Suite complète | DONE : le résultat de chaque commit audité est dans la description de la PR |
 | Lot performance P1 à P7 | NOT_DONE : plan écrit, développement en attente du mainteneur |
-| CI Windows | NOT_DONE |
+| CI Windows | DONE : exigée verte sur chaque commit audité, résultat dans la description de la PR |

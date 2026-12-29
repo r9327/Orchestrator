@@ -124,6 +124,21 @@ class Push(unittest.TestCase):
             self.push()  # Approved as a start, but never overwritten: the push is not forced.
         self.assertEqual(c.remote_head(self.repo, "work/demo"), expected)
 
+    def test_two_lots_start_from_one_remote_commit_only(self):
+        """The lots are pushed together: a branch found between them was moved by someone."""
+        first, last = self.sha, self.commit("second lot")
+        lots = dict(history=[dict(sha=first)], base=first, sha=last)  # What an older version also keeps of a lot.
+        self.git("push", "-q", "origin", first + ":refs/heads/work/demo")
+        with self.assertRaisesRegex(c.Blocked, "existing unchanged PR branch"):
+            self.push(**lots)
+        with patch.dict(self.policy["publish"], head_sha=first):
+            self.git("push", "-q", "--force", "origin", self.base + ":refs/heads/work/demo")
+            with self.assertRaisesRegex(c.Blocked, "existing unchanged PR branch"):
+                self.push(**lots)  # The approved start comes before the one that the lots tell.
+        self.assertEqual(c.remote_head(self.repo, "work/demo"), self.base)
+        self.assertEqual((self.push(**lots), self.push(**lots)), (7, 7))  # The second one finds its own push.
+        self.assertEqual(c.remote_head(self.repo, "work/demo"), last)
+
     def test_a_green_answer_counts_only_if_nothing_moved_during_the_wait(self):
         self.push()
 
