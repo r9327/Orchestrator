@@ -173,7 +173,7 @@ def run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel
         return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
     argv, text = from_stdin(agent, argv)
     try:
-        with metrics.span("provider"):
+        with metrics.span("provider") as stream.child:
             code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
                                                env=agent_environment(agent, effort), text=text)
         return code, output, False, None
@@ -255,7 +255,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
                  attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
-                   prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
+                   prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child,
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
         store.progress(task_id, checkpoint.get("attempt"), call_details=details)

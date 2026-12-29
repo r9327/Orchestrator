@@ -162,6 +162,7 @@ class EventStream:
         self.lost = False  # An evicted refusal or final state could change the verdict.
         self.models = set()
         self.activity = metrics.Activity()
+        self.child = {}  # What the program of this call cost.
         self.started, self.first_event_s = time.monotonic(), None
 
     def feed(self, chunk):

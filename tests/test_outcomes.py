@@ -121,6 +121,20 @@ class Workflow(test_audit_cost.Audit):
             names, _ = c.audit_references(dict(state, checks=[dict(name="unit", status="PASS", **extra)]))
             self.assertEqual("unit" in names, cited)
 
+    def test_a_valid_graph_is_not_built_again(self):
+        graph = dict(name="Graphify", stage="before", needs=["env"], argv=["graphify"])
+        with patch.object(validation, "graph_key", return_value="key"), patch.object(validation, "build_graph") as built:
+            rows, key = validation.preflight(self.repo, [graph], "tree", "key", prior=[dict(name="env", status="PASS")])
+        self.assertEqual((rows[0].get("reused"), key), (True, "key"))
+        built.assert_not_called()
+        with patch.object(c, "commit_lot", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
+            self.go()
+        store.progress("ticket", graph_key="saved")
+        with patch.object(workspace, "require_proof", side_effect=workspace.StaleProof("old")), \
+                patch.object(validation, "preflight", side_effect=RuntimeError("asked")) as asked, self.assertRaisesRegex(RuntimeError, "asked"):
+            c.recheck(self.repo, "ticket", self.policy)
+        self.assertEqual(asked.call_args.args[3], "saved")  # A resumed delivery too.
+
     def test_an_optional_failure_does_not_hide_what_passed(self):
         rows = [dict(name="unit", status="PASS", required=True), dict(name="lint", status="FAIL", required=False, output="cause")]
         with patch.object(validation, "run", return_value=rows):

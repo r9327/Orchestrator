@@ -537,7 +537,8 @@ def recheck(root, task, policy):
         except workspace.StaleProof:
             pass
         named = workspace.outside_key(state["worktree"], raw, ignored=())
-        early = validation.run(state["worktree"], validation.freeze(raw), [], "before")
+        early, key = validation.preflight(state["worktree"], validation.freeze(raw), state["tree"], state.get("graph_key"))
+        store.progress(task, graph_key=key)
         records, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early, named,
                                                       state.get("index", 0) + 1 < len(policy.get("batches", [])))
         if not proof:

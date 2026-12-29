@@ -476,7 +476,7 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
         if check["name"] == "Graphify":
             key = graph_key(root, tree, checks, previous)
             if key and previous == key and all(
-                    any(r["name"] == n and r["status"] == "PASS" for r in results)
+                    any(r["name"] == n and r["status"] == "PASS" for r in [*prior, *results])
                     for n in check.get("needs", ())):
                 results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
                 continue

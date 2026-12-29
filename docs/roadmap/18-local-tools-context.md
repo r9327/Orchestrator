@@ -294,7 +294,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 5. **Documentation publique à la demande (L04).** Au plus trois questions écrites dans la politique, cache de sept jours, aucune redirection suivie.
 6. **Simplicité (L05b).** Le développeur doit réutiliser l'existant, corriger la cause une fois et ne rien ajouter d'autre, sans retirer de protection.
 7. **Rien ne démarre avec un dépôt (L00).** Les hooks, programmes de clé et serveurs déclarés par un projet sont arrêtés pour chaque appel d'IA.
-8. **Bilan (L06).** Contre-audits séparés, variation de quota par phase, outil muet signalé, comparaison de deux tâches qui sépare les rôles équivalents des autres.
+8. **Bilan (L06).** Contre-audits séparés, CPU et RAM de chaque appel d'IA, variation du quota du compte autour des appels, outil muet signalé. La comparaison de deux tâches sépare les rôles équivalents des autres et ne calcule aucun écart si l'une n'est pas validée ou pas entièrement mesurée.
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
@@ -408,5 +408,7 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L05b | `5667f1e` | FAIL, 9,5 | 527 522 (483 527) | 3 558 | Aucun défaut fonctionnel. Deux mineurs corrigés : une session commencée avant un changement de la règle de simplicité pouvait reprendre sans elle, test d'isolation complété. Critère 8 à rejuger par l'audit transversal |
 | L05c | `c7dcec0` | FAIL, 9,3 | 630 690 (572 233) | 4 715 | Un majeur de documentation : le profil d'exemple lance les contrôles de CI sur un lot sans rapport, corrigé. Deux mineurs corrigés dans ce cahier : portée d'un test ajouté, détection OSV déclarée NOT_RUN |
 | L05 | `c7dcec0` | FAIL, 7,7 | 507 237 (446 102) | 4 703 | Corrigés : sortie d'un prévol à la reprise, règles étendues par un chemin relatif, rapport MCP d'un changement trop grand, Gitleaks placé dans le dépôt refusé, code de sortie 1. Refusé : masquer un ancien secret dans le diff, car les deux IA lisent les mêmes fichiers. Limite déclarée : UTF-16 sans marque de début. Cet audit n'a pas jugé L04 ni L05a, laissés à l'audit transversal |
+| L06 | `ee09353` | FAIL, 8,9 | 832 644 (764 501) | 5 783 | Sept majeurs corrigés, tous des chiffres trompeurs du bilan : écart affiché pour une tâche non validée, contre-audit perdu après un nouveau plan, CPU et RAM sans phase, gain de temps promis malgré des appels simultanés, origine du quota, total déclaré et cache écrit absents, alerte Gitleaks périmée. Un mineur corrigé : niveaux de relecture confondus |
+| L07 | `ee09353` | FAIL, 8,7 | 1 162 703 (1 073 789) | 7 193 | Deux majeurs déjà corrigés par `ae9c768`, un commun avec L06 ; deux corrigés ensuite : graphe valide réindexé à la reprise, variation de quota comptée deux fois. Deux mineurs gardés : `config.json` lu deux fois au démarrage et chemin de Gitleaks cherché deux fois, moins d'une milliseconde chacun |
 
 @@SUITE@@

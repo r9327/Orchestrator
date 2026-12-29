@@ -35,10 +35,11 @@ def span(name):
     """Time one operation. Its seconds exclude the operations inside it, so all of them add up.
 
     total adds the work of parallel threads. wall counts the moments when at least one was running.
+    It gives a record, which receives the cost of the last command that this operation started.
     """
     stack = _STACK.__dict__.setdefault("frames", [])
-    frame = [name, 0.0]
-    outer = all(name != other for other, _ in stack)
+    frame = [name, 0.0, {}]
+    outer = all(name != other for other, *_ in stack)
     stack.append(frame)
     began = time.monotonic()
     with _LOCK:
@@ -48,7 +49,7 @@ def span(name):
         _BUSY[1] = _BUSY[1] if _BUSY[0] else began
         _BUSY[0] += 1
     try:
-        yield
+        yield frame[2]
     finally:
         elapsed = time.monotonic() - began
         stack.pop()
@@ -77,6 +78,8 @@ def child(cpu, memory):
     One unavailable counter makes the sum unknown.
     """
     stack = _STACK.__dict__.get("frames")
+    if stack:
+        stack[-1][2].update(child_cpu_s=cpu and round(cpu, 3), child_ram_mib=memory and round(memory / 2**20))
     with _LOCK:
         row = _row(stack[-1][0] if stack else "other")
         spent, peak = row.get("child_cpu_s", 0.0), row.get("child_ram_mib", 0)
