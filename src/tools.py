@@ -26,7 +26,7 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 UNNAMED = "*"
-SPACE = r"(?:\s|//.*|/\*[\s\S]*?\*/)+"
+SPACE = r"(?:\s|//.*|#.*|/\*[\s\S]*?\*/)+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
 DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")

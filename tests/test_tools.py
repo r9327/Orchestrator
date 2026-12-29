@@ -683,6 +683,18 @@ class Uses(test_audit_cost.Audit):
             Path(self.repo, "api.ts").write_text("//" + "x" * 60 + "\nexport { rate as net } from './rates'\n")
             self.assertIn("new.ts", validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])[0])
 
+    def test_a_module_that_names_the_changed_one_confirms_nothing(self):
+        for name, text in {"rates.ts": "export function rate() {}\n", "tax-rates.ts": "import { currency } from './rates'\nfunction rate() {}\nexport { rate }\n",
+                           "api.ts": "export { rate as gross } from './tax-rates'\n", "shop.ts": "import { gross } from './api'\ngross()\n",
+                           "billing.py": "from legacy import rate as net\nfrom money import (\n    rate  # public\n    as cost,\n)\n",
+                           "till.py": "import billing\nbilling.net()\n", "desk.py": "import billing\nbilling.cost()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        shown, leads, _ = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
+        self.assertEqual(("shop.ts" in shown, "shop.ts" in leads), (False, True))
+        shown, leads, _ = validation.uses(self.repo, {"money/__init__.py": {"rate"}}, [])
+        self.assertEqual(("till.py" in shown, "till.py" in leads, "desk.py" in shown), (False, True, True))
+
     def test_a_module_is_named_by_its_whole_name(self):
         for source, names in (("./tax-rates", {"tax-rates"}), ("./rates", {"rates"}), ("../rates.js", {"rates"}), ("./rates.service", {"rates.service"}),
                               ("./rates/index.js", {"index", "rates"}), ("rates.js", {"rates"}), ("billing.rates", {"rates"}), (".rates", {"rates"}),
@@ -867,6 +879,13 @@ class Locate(test_lot3.NaturalScope):
         self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
         with patch.object(tools, "run", return_value=None):
             self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
+
+    def test_a_protected_file_is_not_parsed_to_locate(self):
+        process.git(self.repo, "mv", "src/three.py", "src/credentials.py")
+        with patch.object(tools, "run", side_effect=outline) as run:
+            self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
+        self.assertTrue(run.called)
+        self.assertNotIn("credentials", str(run.call_args_list))
 
     def test_a_partial_answer_does_not_locate(self):
         """Even when the missing file is of another language: it can hold a second definition."""

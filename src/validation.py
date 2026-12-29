@@ -241,7 +241,7 @@ def locate(root, paths, objective):
         return []
     if len(named | using) > SHORT_PLAN_FILES >= len(named):
         paths = {os.path.abspath(os.path.join(root, name)): name for name in using}
-        outlines = tools.definitions(paths)
+        outlines = tools.definitions([path for path, name in paths.items() if sendable(name)])
         defined = [(name, paths.get(path)) for path, items in outlines.items() for name, _, _ in items]
         if code <= {name for name, _ in defined} and paths.keys() <= outlines.keys():  # A missing file could define it too.
             using = {path for name, path in defined if name in code}
@@ -348,7 +348,8 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 others.setdefault(name, set()).update(alias for alias, _ in pairs)
                 # A file can take two definitions of the same name from two modules: each declaration says which one.
                 given_names.update((name, alias) for alias, _ in pairs)
-                confirmed.update((name, alias) for alias, source in pairs if (near if not named or not source else tools.modules(source).intersection(named)))
+                confirmed.update((name, alias) for alias, source in pairs if (
+                    tools.modules(source) & {tools.module(origin), path.stem} if source else near))
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
