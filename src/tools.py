@@ -28,6 +28,8 @@ UNNAMED = "*"
 SPACE = r"(?:\s|//.*|/\*[\s\S]*?\*/)+"
 DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
+# There, only such a list gives another name with "as": elsewhere, it reads a value as a type.
+LISTED = re.compile(r"^[ \t]*(?:/\*.*?\*/[ \t]*)*(?:import|export)\s+(?:type\s+|[\w$]+\s*,\s*)?\{([^{}]*)\}", re.M)
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 

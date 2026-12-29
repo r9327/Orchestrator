@@ -316,8 +316,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         word = "(?<!%s)(?:%s)(?!%s)" % (edge, "|".join(map(re.escape, sorted(names))), edge)
         dubious = {one for one in names if (origin, one) in unsure}
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
-        # In JavaScript, a value can also be read as a type: only a list of names gives another one.
-        other = re.compile(word + tools.SPACE + "as" + tools.SPACE + r"([\w$]+)" + r"(?=\s*(?:[,}]|/[/*]|$))" * (path.suffix in tools.FAMILIES[1]))
+        other = re.compile(word + tools.SPACE + "as" + tools.SPACE + r"([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
 
@@ -330,7 +329,9 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
-            if aliases := {match[1] for _, text, _ in hits if not text.startswith(("//", "/*", "*", "#")) for match in other.finditer(text)} - names if code else ():
+            listed = tools.LISTED.findall(text_of(name)) if path.suffix in tools.FAMILIES[1] else (
+                text for _, text, _ in hits if not text.startswith("#"))
+            if aliases := {match[1] for text in listed for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
                 unsure.update((name, alias) for alias in aliases if not near)
             if name in files:  # The reviewer has it: only the names that it gives count.

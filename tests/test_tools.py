@@ -593,7 +593,9 @@ class Uses(test_audit_cost.Audit):
                            "old.ts": "import './rates'\n// export { rate as former } from './rates'\nexport function former() {}\n",
                            "now.ts": "export { rate /* taxed */ as taxed } from './rates'\n", "rates.ts": "export function rate() {}\n",
                            "end.ts": "import { former } from './old'\nimport { taxed } from './now'\nformer(taxed())\n",
-                           "typed.ts": "import { rate } from './rates'\nexport const amount = rate as Money;\n",
+                           "typed.ts": "import { rate } from './rates'\nexport const amount = rate as Money\nexport const all = [rate as Money, 0]\n",
+                           "split.ts": "/* Public */ export {\n  rate\n    as gross,\n} from './rates'\n",
+                           "paid.ts": "import { gross } from './split'\n",
                            "money.ts": "import { Money } from './typed'\n",
                            "last.ts": "import { former } from './old'\nformer()\n",
                            "money.py": "def cost(): pass\n", "till.py": "from money import cost as default\ndefault()\n"}.items():
@@ -605,7 +607,9 @@ class Uses(test_audit_cost.Audit):
                                     ({"rates.ts": {"rate"}}, {"now.ts": ["1: export { rate /* taxed */ as taxed } from './rates'"],
                                                               "old.ts": ["2: // export { rate as former } from './rates'"],
                                                               "end.ts": ["2: import { taxed } from './now'", "3: former(taxed())"],
-                                                              "typed.ts": ["1: import { rate } from './rates'", "2: export const amount = rate as Money;"]}, False)):
+                                                              "typed.ts": ["1: import { rate } from './rates'", "2: export const amount = rate as Money",
+                                                                           "3: export const all = [rate as Money, 0]"],
+                                                              "split.ts": ["2: rate", "3: as gross,"], "paid.ts": ["1: import { gross } from './split'"]}, False)):
             with self.subTest(changed):
                 shown, _, incomplete = validation.uses(self.repo, changed, list(changed))
                 self.assertEqual((shown, incomplete), (found, cut))
