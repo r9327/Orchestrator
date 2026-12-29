@@ -280,15 +280,17 @@ class Workflow(test_audit_cost.Audit):
         with patch.object(engine, "run_cli", return_value=(0, answer, False, None)), patch.object(engine, "launch_refusal", return_value=None), \
                 patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
+            began = time.monotonic()
             _, call = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
         self.assertEqual(call["duration"], store.progress("ticket")["attempt_metrics"]["duration"])
-        self.assertLess(call["duration"], .4)
+        self.assertLess(call["duration"], time.monotonic() - began - .4)
         with patch.object(engine, "run_cli", return_value=(1, "broken", False, None)), patch.object(engine, "launch_refusal", return_value=None), \
                 patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
+            began = time.monotonic()
             _, failed = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
         self.assertEqual(failed["code"], 1)
-        self.assertLess(failed["duration"], .4)
+        self.assertLess(failed["duration"], time.monotonic() - began - .4)
 
     def test_a_check_never_shows_the_secrets_of_its_environment(self):
         os.environ.update(SHOP_TOKEN="value-of-the-token", SHOP_URL="https://me:pass-of-the-url@shop.example/")
