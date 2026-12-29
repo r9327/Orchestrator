@@ -98,6 +98,14 @@ class Context(test_audit_cost.Audit):
         with patch.dict(settings.AGENTS, codex=custom):
             self.assertEqual(validation.preloaded(self.repo, "codex"), set())
 
+    def test_the_rules_are_sent_when_codex_ignores_the_ones_of_a_project(self):
+        """Codex gives no rule of a project marked untrusted, and does not say it."""
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.dict(os.environ, CODEX_HOME=str(home)):
+            for level, expected in (("trusted", {"AGENTS.md"}), ("untrusted", set())):
+                Path(home, "config.toml").write_text('[projects."C:/x"]\ntrust_level = "%s"\n' % level)
+                self.assertEqual(validation.preloaded(self.repo, "codex"), expected)
+
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
         store.progress("ticket", identity="i")
         c.plan("ticket", dict(lead="claude", worker="codex", mode="pair"), "write answer")(self.repo, [])

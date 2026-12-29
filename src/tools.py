@@ -127,11 +127,16 @@ NO_ATTRIBUTES = ("--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-c",
 RULES = "[extend]\nuseDefault = true\n"
 
 
+def unguarded():
+    """Whether config.json asks for Gitleaks, by true or a path, and it is absent: it was a gate, not a help."""
+    return bool(settings.TOOLS.get("gitleaks")) and not program("gitleaks")
+
+
 def judge():
     """What decides of a secret besides the change: a saved proof does not outlive it."""
     binary = program("gitleaks")
     if not binary:
-        return None
+        return unguarded() or None
     found = []
     for path in (binary, os.path.join(os.path.dirname(binary), "gitleaks.toml")):
         if os.path.isfile(path):
@@ -162,7 +167,7 @@ def secrets(root, base, tree):
     """
     binary = program("gitleaks")
     if not binary:
-        return []
+        return None if unguarded() else []
     try:
         with tempfile.TemporaryDirectory() as folder:
             change, rules = os.path.join(folder, "change"), os.path.join(os.path.dirname(binary), "gitleaks.toml")

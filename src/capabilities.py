@@ -9,6 +9,10 @@ import tomllib
 from functools import lru_cache
 
 
+def codex_config():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex", "config.toml")
+
+
 def read_config(path):
     if not path.is_file():
         return {}
@@ -31,6 +35,9 @@ def _catalog(path, mtime, size, inode, ctime):
         result[key] = {name: item if type(item) is bool else
                        item.get("enabled", True) if isinstance(item, dict) and item else None
                        for name, item in entries.items()}
+    projects = value.get("projects")  # Codex gives no rule of a project that the user marked so.
+    result["distrust"] = isinstance(projects, dict) and any(
+        isinstance(item, dict) and item.get("trust_level") == "untrusted" for item in projects.values())
     return result
 
 
@@ -47,8 +54,8 @@ def inventory(root, agent, requests):
         if kind not in ("agent", "command", "hook", "tool", "skill", "plugin", "mcp"):
             raise ValueError("Unsupported capability type")
     if agent == "codex":
-        config = Path(os.environ.get("CODEX_HOME", home / ".codex"))
-        files = [config / "config.toml", root / ".codex/config.toml"]
+        config = codex_config().parent
+        files = [codex_config(), root / ".codex/config.toml"]
         catalogs = dict(mcp=(files, "mcp_servers"), plugin=(files, "plugins"))
         skills = [home / ".agents/skills", root / ".agents/skills", config / "skills"]
     else:

@@ -62,13 +62,13 @@ A choice is skipped only when its model is refused or out of quota. If no approv
 
 ### Minimal CLI profiles
 
-Delegated Codex and Claude calls do not load optional extensions. Repository rules and the tools that read, edit and test remain. Your personal settings are never changed. Codex receives `-c` settings that turn off plugins, apps, skills, hooks, memories and sub-agents. Claude receives `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands` and `--disallowedTools Agent`. To load something again, set the complete `args` lists of that agent in `config.json`.
+Delegated Codex and Claude calls do not load optional extensions. Repository rules and the tools that read, edit and test remain. Your personal settings are never changed. Codex receives `-c` settings that turn off plugins, apps, skills, hooks, memories and sub-agents. Claude receives `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands`, `--disallowedTools Agent` and settings that turn off every hook and `apiKeyHelper`: a program that the repository declares does not start with an agent. To load something again, set the complete `args` lists of that agent in `config.json`.
 
 A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. For both, the same action that fails six times without any file change stops the call. A stop is named, keeps the session and the worktree, and never restarts a call by itself.
 
 An agent does not receive the variables of the host that hold a billing setting or whose name holds a word such as TOKEN, SECRET, PASSWORD, CREDENTIALS, KEY, PASS or PAT, nor one whose value is an address with a password, such as `DATABASE_URL`. A proxy keeps its address, since the CLI needs it to connect. A secret under another name is not recognized. The approved checks keep the whole environment. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
 
-MCP servers written in your personal Codex `config.toml` are turned off by name for each call. Those of a repository's own `.codex/config.toml` are still loaded.
+MCP servers written in your personal Codex `config.toml`, and those of a repository's own `.codex/config.toml`, are turned off by name for each call. If a project is marked `untrusted` in your Codex settings, Codex ignores its `AGENTS.md`: the engine then sends the rules itself.
 
 A Claude call is stopped when a model other than the approved one answers. Codex does not report which model answered, so a substitution cannot be detected there.
 

@@ -8,7 +8,7 @@ import re
 import subprocess
 import time
 
-from . import library_docs, metrics, process, routing, settings, tools, workspace
+from . import capabilities, library_docs, metrics, process, routing, settings, tools, workspace
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
@@ -122,7 +122,8 @@ def preloaded(root, agent):
     rules = Path(root, "AGENTS.md")
     whole = (agent == "codex" and rules.is_file() and rules.stat().st_size <= settings.CODEX_RULES
              and all("project_doc_max_bytes=%d" % settings.CODEX_RULES in args for args in settings.AGENTS[agent]["args"].values())
-             and not os.path.lexists(Path(root, "AGENTS.override.md")))
+             and not os.path.lexists(Path(root, "AGENTS.override.md"))
+             and not capabilities.read_config(capabilities.codex_config()).get("distrust"))
     return {"AGENTS.md"} if whole else set()
 
 

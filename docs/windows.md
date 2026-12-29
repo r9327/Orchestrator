@@ -110,15 +110,34 @@ Testmon convient aux projets qui utilisent déjà pytest et dont la suite est le
 
 Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cassé par un fichier de données, trouvé par la suite complète. `.testmondata` doit être ignoré par Git. S'il ne choisit aucun test, il réussit quand même, et le relecteur en est averti. Les résumés de unittest, pytest, Node, Mocha, Jest, Vitest, Cargo, Go et du lanceur de ce dépôt sont reconnus, y compris quand tous les tests sont ignorés. Go n'indique un test ignoré qu'avec `-v` : ce cas n'est pas signalé.
 
+### Autres contrôles d'un projet
+
+Tout outil qui se lance en ligne de commande passe par les contrôles approuvés : le moteur n'a pas de code pour lui et n'installe rien. Un outil absent donne NOT_RUN, un dépassement TIMEOUT. Un contrôle obligatoire bloque alors le lot. Exemples essayés sur Windows avec un cas valide et un défaut :
+
+```json
+{"checks":[
+  {"name":"ci","stage":"target","paths":[".github/workflows/*"],"argv":["actionlint","-no-color"]},
+  {"name":"ci-securite","stage":"target","paths":[".github/workflows/*"],"argv":["zizmor","--offline","--no-progress",".github/workflows"]},
+  {"name":"web","stage":"final","argv":["node","node_modules/@playwright/test/cli.js","test"],"timeout":300},
+  {"name":"qt","stage":"final","argv":["python","-m","unittest","tests.test_ui"]}
+]}
+```
+
+- Web : Playwright pilote un navigateur déjà installé (`channel: "chrome"`), axe-core se charge dans les mêmes tests. Ne pas utiliser `--update-snapshots` : une image de référence se modifie à la main.
+- Qt : QtTest fonctionne avec unittest. `QT_QPA_PLATFORM=offscreen` évite d'ouvrir une fenêtre.
+- OSV-Scanner a besoin d'une base téléchargée. Hors ligne et sans elle, il annonce zéro vulnérabilité, mais son code de sortie 127 fait échouer le contrôle.
+- Un outil lancé par un script `.cmd` ou `.ps1` est refusé : nommer son programme, comme `node` ci-dessus.
+
 ### Gitleaks
 
 Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur contenu. [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 complète cette protection (MIT, archive `gitleaks_8.30.1_windows_x64.zip`, SHA-256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`). Il s'installe et se désactive comme ast-grep, sous le nom `gitleaks`.
 
 Après les commandes approuvées, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien.
 
-Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Trois cas à distinguer :
+Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Quatre cas à distinguer :
 
 - absent ou désactivé : rien ne change, seuls les noms de fichiers sont contrôlés ;
+- demandé dans `config.json` (`"gitleaks": true` ou un chemin) mais absent : le lot s'arrête avant le développement. C'est le réglage à choisir quand Gitleaks sert de porte avant publication ;
 - présent mais en échec : le lot s'arrête avant la relecture et le commit, sans nouvel appel d'IA. Le bilan compte `gitleaks failed`. Réparer l'outil ou le désactiver, puis reprendre : seule la validation est refaite ;
 - secret trouvé, ou échec, avec le pont MCP : ni le diff ni la réponse ne sont montrés.
 

@@ -126,6 +126,37 @@ class Workflow(test_audit_cost.Audit):
         self.go()  # Repaired: the same work is checked, reviewed and delivered.
         self.assertEqual([call.args[2] for call in engine.execute.call_args_list], ["research", "implement", "research"])
 
+    def test_a_required_search_that_is_absent_stops_before_the_developer(self):
+        with patch.object(tools, "program", return_value=None), patch.dict(tools.settings.TOOLS, gitleaks=True), \
+                self.assertRaisesRegex(workspace.Unprovable, "is absent"):
+            self.go()
+        self.assertNotIn("implement", [call.args[2] for call in engine.execute.call_args_list])
+        self.go()
+        self.assertEqual([call.args[2] for call in engine.execute.call_args_list], ["research", "implement", "research"])
+
+    def test_a_checkout_that_changed_after_the_review_is_not_delivered(self):
+        self.sync(commit=True)
+        with patch.object(c, "commit_lot", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
+            self.go()
+        state, head = store.progress("ticket"), process.git(self.repo, "rev-parse", "HEAD")
+        Path(self.repo, "answer").write_text("other\n")
+        with self.assertRaisesRegex(c.Blocked, "Checkout changed before delivery"):
+            c.commit_lot(self.repo, "ticket", self.policy, state)
+        self.assertEqual(process.git(self.repo, "rev-parse", "HEAD"), head)
+
+    def test_a_failure_that_comes_back_stops_the_work(self):
+        self.answers = ["no"] * 9
+        self.sync(commands=[[sys.executable, "-c", "raise SystemExit('always')"]])
+        with patch.object(engine.settings, "MAX_SESSION_AGENT_CALLS", 9), self.assertRaisesRegex(c.Blocked, "same failure happened three times"):
+            self.go()
+        self.assertEqual([call.args[2] for call in engine.execute.call_args_list].count("implement"), 3)
+
+    def test_the_reviewer_learns_that_a_search_was_incomplete(self):
+        with patch.object(validation, "uses", side_effect=validation.Incomplete):
+            self.go()
+        [(_, _, evidence)] = self.reviews()
+        self.assertTrue(evidence["incomplete_search"])
+
     def test_the_report_shows_the_tree_that_was_searched_once(self):
         with patch.object(tools, "program", side_effect=lambda name: os.path.abspath("gitleaks.exe") if name == "gitleaks" else None), \
                 patch.object(tools, "run", return_value="[]") as searched:

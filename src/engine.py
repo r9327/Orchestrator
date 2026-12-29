@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import uuid
 
 from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, quota_state, routing, settings, store, tools, validation, workspace
@@ -46,16 +47,24 @@ def validate_args(args, task_required=True):
     return task, path
 
 
-def personal_mcp_off():
-    """Codex has no option that ignores all its MCP servers, but each one can be turned off by name."""
-    variable, default = quota_state.PROFILES["codex"]
-    folder = os.environ.get(variable) or os.path.join(os.path.expanduser("~"), default)
-    servers = capabilities.read_config(Path(folder, "config.toml")).get("mcp_servers", {})
-    return [part for name in sorted(servers) if re.fullmatch(r"[\w-]+", name)
-            for part in ("-c", "mcp_servers.{}.enabled=false".format(name))]
+def personal_mcp_off(root=None):
+    """Codex has no option that ignores all its MCP servers, but each one can be turned off by name.
+
+    Those of the repository too: Codex starts them outside its sandbox. Their transport is replaced as well,
+    because Codex refuses a bare name when it does not trust the repository and so ignores its settings.
+    """
+    servers = capabilities.read_config(capabilities.codex_config()).get("mcp_servers", {})
+    changes = ["mcp_servers.{}.enabled=false".format(name) for name in sorted(servers) if re.fullmatch(r"[\w-]+", name)]
+    for folder in (Path(root), *Path(root).parents) if root else ():  # Codex reads each one up to the repository.
+        if (local := folder / ".codex/config.toml").is_file():
+            for name, server in tomllib.loads(local.read_text(encoding="utf-8")).get("mcp_servers", {}).items():
+                changes += ["mcp_servers.{}.enabled=false".format(name), 'mcp_servers.{}.{}="off"'.format(name, "url" if "url" in server else "command")]
+        if (folder / ".git").exists():
+            break
+    return [part for change in changes for part in ("-c", change)]
 
 
-def cli_command(agent, task, mode, profile=None, option=None):
+def cli_command(agent, task, mode, profile=None, option=None, root=None):
     if agent not in settings.available_agents():
         raise ValueError("unknown agent: {}".format(agent))
     if mode not in ("research", "implement"):
@@ -67,7 +76,7 @@ def cli_command(agent, task, mode, profile=None, option=None):
         values = []
         for part in parts:
             if part == "{personal_mcp_off}":
-                values.extend(personal_mcp_off())
+                values.extend(personal_mcp_off(root))
                 continue
             value = str(part).replace("{task}", task).replace("{model}", model).replace("{effort}", effort).replace("{agent}", agent).replace("{mode}", mode)
             values.append(value)
@@ -186,7 +195,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     before = routing.snapshot(agent)
     lot = int(task_id.partition("#")[2] or store.progress(task_id).get("index", 0))  # Lots can overlap: a cost names its own.
     try:
-        argv = cli_command(agent, task, mode, profile, option)
+        argv = cli_command(agent, task, mode, profile, option, cwd)
         if checkpoint is not None:
             argv = session_command(agent, argv, checkpoint.get("session"))
     except Exception:
@@ -425,13 +434,15 @@ def failure_report(failed):
                      + ["%d more failed checks" % (len(failed) - count)] * (count < len(failed)))
 
 
+NO_SEARCH = "Gitleaks failed or is absent: no change can be searched for secrets. Repair it, or set tools.gitleaks to false in config.json, then resume"
+
+
 def secret_check(worktree, base, tree):
-    """A failed check when the change holds a secret, else nothing. An absent tool changes nothing, a broken one stops the lot."""
+    """A failed check when the change holds a secret, else nothing. A tool that nobody asked for can be absent, not broken."""
     started = time.monotonic()
     found = tools.secrets(worktree, base, tree)
     if found is None:  # The developer cannot repair it: no call is spent.
-        raise workspace.Unprovable("Gitleaks failed: the change was not searched for secrets. Repair it, or set tools.gitleaks to false in "
-                                   "config.json, then resume")
+        raise workspace.Unprovable(NO_SEARCH)
     return [dict(name="gitleaks", status="FAIL", exit_code=1, required=True, seconds=round(time.monotonic() - started, 3),
                  tail="Secrets in the change. Remove them and read them from the environment:\n" + "\n".join(found))] if found else []
 
@@ -745,6 +756,8 @@ def implement_locked(request):
             lot.call = dict(code=0, output="Recovered completed CLI call. Review the saved worktree.", timed_out=False,
                             usage=saved.get("usage"), duration=saved.get("duration", 0.0),
                             attempt_id=previous.get("attempt_id"))
+        elif tools.unguarded():  # Known before the work: no call is spent.
+            raise workspace.Unprovable(NO_SEARCH)
         elif not develop(request, lot, context, request_hash):
             return process.CANCELLED + " Worktree: " + lot.worktree, False
         state, answer = judge_call(request, lot)

@@ -175,6 +175,13 @@ class Secrets(unittest.TestCase):
         with patch.object(tools, "program", return_value=None):
             self.assertEqual(self.scan("[{}]"), ([], {}))
 
+    def test_an_absent_gate_that_the_settings_ask_for_is_a_failure(self):
+        self.commit(old_py="a = 2\n")
+        for asked, found in ((None, []), (False, []), (True, None), ("D:/absent/gitleaks.exe", None)):
+            with self.subTest(asked), patch.object(tools, "program", return_value=None), \
+                    patch.dict(settings.TOOLS, {} if asked is None else {"gitleaks": asked}):
+                self.assertEqual((self.scan("[]")[0], tools.judge()), (found, None if found == [] else True))
+
 
 class Definitions(unittest.TestCase):
     def test_lines_of_a_diff(self):

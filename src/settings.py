@@ -16,14 +16,15 @@ DEFAULT_MAX_SESSION_PEERS = 3
 CODEX_RULES = 1024 * 1024  # Codex cuts the project rules after 32 KiB, or a personal limit: no rule may be cut.
 # Optional extensions stay installed, but a delegated call does not load them. The personal
 # settings are never written. Override "args" in config.json to load more.
-# {personal_mcp_off} turns off each MCP server of the personal Codex settings for this call only.
+# {personal_mcp_off} turns off each MCP server of the personal and repository Codex settings for this call only.
+# Claude reads the settings of the repository for its rules: a hook or a key program written there must not start.
 CODEX_MINIMAL = [part for setting in (
     "agents.enabled=false", "skills.include_instructions=false", "skills.bundled.enabled=false",
     "features.plugins=false", "features.apps=false", "features.memories=false", "features.hooks=false",
     "features.image_generation=false", "features.goals=false", "features.fast_mode=false",
     'service_tier="default"', "project_doc_max_bytes=%d" % CODEX_RULES) for part in ("-c", setting)] + ["{personal_mcp_off}"]
 CLAUDE_MINIMAL = ["--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
-                  "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false}',
+                  "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false,"disableAllHooks":true,"apiKeyHelper":""}',
                   "--disallowedTools", "Agent"]
 MAX_TURNS = ["--max-turns", "80"]  # Far above a normal lot. The session is kept. Codex has no such option.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
