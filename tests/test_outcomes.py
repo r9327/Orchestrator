@@ -134,6 +134,14 @@ class Workflow(test_audit_cost.Audit):
         [prompt] = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"]
         self.assertEqual(prompt.count("\n" + engine.SIMPLE), 1)
 
+    def test_another_rule_starts_another_session(self):
+        hashes = []
+        for name, rule in (("a", engine.SIMPLE), ("b", engine.SIMPLE), ("c", "Another rule.")):
+            with patch.object(engine, "SIMPLE", rule):
+                engine.implement("claude", "write answer", self.repo, task_id=name, session_id="s", acceptance_commands=self.policy["commands"])
+            hashes.append(store.progress(name)["context_hash"])
+        self.assertEqual([value == hashes[0] for value in hashes], [True, True, False])
+
     def test_a_name_never_loses_its_cause_and_the_rest_is_counted(self):
         for size in (1, 24, 30, 200):
             failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", output="cause %03d\n%s" % (number, "y" * 3000)) for number in range(size)]
@@ -256,6 +264,8 @@ class Workflow(test_audit_cost.Audit):
         engine.execute.side_effect = said
         self.go()
         [(_, prompt, _)] = self.reviews()
+        review = engine.execute.call_args_list[-1]
+        self.assertEqual((review.args[2], review.kwargs.get("checkpoint")), ("research", None))  # No former conversation either.
         self.assertEqual(store.progress("ticket")["plan"], "AUTHOR PLAN")
         self.assertNotIn("AUTHOR", prompt)
 

@@ -648,7 +648,7 @@ SIMPLE = ("Make the smallest change that is complete: reuse what this project, i
 
 def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
-    previous, context_hash = lot.previous, workspace.fingerprint(context)
+    previous, context_hash = lot.previous, workspace.fingerprint(SIMPLE + context)
     prompt = request.task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
                              "Summarize edits. ") + test_advice(request.agent, request.root, request.commands)
     if previous and previous["agent"] != request.agent:
