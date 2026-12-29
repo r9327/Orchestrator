@@ -101,7 +101,7 @@ def renamings(root, names):
                 nodes = ast.walk(ast.parse(Path(root, name).read_bytes()))
         except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
             continue
-        found[name] = {(one.name, one.asname, "." * node.level + (node.module or ""))
+        found[name] = {(one.name, one.asname, "./" * bool(node.level) + (node.module or "").replace(".", "/"))
                        for node in nodes if isinstance(node, ast.ImportFrom) for one in node.names if one.asname}
     output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths]) if 0 < len(paths) <= MAX_PARSED else None
     if output is None:
@@ -128,9 +128,7 @@ def renamings(root, names):
 
 def modules(source):
     """The words by which a declaration names its module: the whole last part, or its folder for a file that stands for it."""
-    parts = re.split(r"[/\\]", source.rstrip("/"))
-    if len(parts) == 1 and not source.startswith("@"):
-        parts = source.split(".") if not Path(source).suffix in FAMILIES[1] else parts
+    parts = source.rstrip("/").split("/")
     last = Path(parts[-1]).stem if Path(parts[-1]).suffix in FAMILIES[1] else parts[-1]
     folder = parts[-2] if len(parts) > 1 else ""
     return {folder if last in UNSPECIFIC and folder.strip(".") else last}
@@ -177,10 +175,18 @@ def gives(text, names):
     return False
 
 
+def text_of(path):
+    """None when another program holds the file since the tool read it."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as source:
+            return source.read()
+    except OSError:
+        return None
+
+
 def separators(path, items):
     """The blank lines that only stand between two definitions, or at an end of the file: elsewhere, one can be a part of a value."""
-    with open(path, encoding="utf-8", errors="replace") as source:
-        texts = source.read().split("\n")
+    texts = (text_of(path) or "").split("\n")
     starts, ends = {item[1] for item in items} | {len(texts) + 1}, {item[2] for item in items} | {0}
     found, before = set(), 0
     for number in range(1, len(texts) + 2):
@@ -219,21 +225,17 @@ def changed_definitions(diff, before, after):
         names, gaps = found.setdefault(name, set()), None
         if name in moved:
             names.update(item[0] for item in items)
-        try:
-            for line, text in touched.items():
-                around = sorted((item for item in items if item[1] <= line <= item[2]), key=lambda item: item[2] - item[1])
-                if around:  # The innermost one: a changed method does not name its class, unless its users only write this one.
-                    names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(Path(name).suffix + " " + around[0][0]))])
-                elif not document and line:
-                    loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
-            if names and Path(name).suffix in FAMILIES[1]:
-                with open(path, encoding="utf-8", errors="replace") as source:
-                    if gives(source.read(), names):
-                        loose.add(name)
-                        names.add(UNNAMED)
-        except OSError:  # Read by the tool, then held by another program.
-            loose.add(name)
-            names.add(UNNAMED)
+        for line, text in touched.items():
+            around = sorted((item for item in items if item[1] <= line <= item[2]), key=lambda item: item[2] - item[1])
+            if around:  # The innermost one: a changed method does not name its class, unless its users only write this one.
+                names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(Path(name).suffix + " " + around[0][0]))])
+            elif not document and line:
+                loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
+        if names and Path(name).suffix in FAMILIES[1]:
+            text = text_of(path)
+            if text is None or gives(text, names):
+                loose.add(name)
+                names.add(UNNAMED)
     return found, found.keys() - loose
 
 

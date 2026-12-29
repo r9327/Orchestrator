@@ -279,7 +279,7 @@ def named_in(stems, text):
 
     './tax-rates', './rates.service', './rates/helpers' and 'from rates.helpers import' name another one."""
     whole = r"(?:/(?:index|main)?)?(?:\.(?:%s))?['\"]" % "|".join(sorted(one[1:] for one in tools.IMPORTED_BY_NAME))
-    return re.search(r"(?<![\w-])(?:%s)(?![\w-]|(?!%s)[./][\w./-]*['\"]|\.[\w.]+[ \t]+import\b)" % ("|".join(map(re.escape, stems)), whole), text)
+    return re.search(r"(?<![\w-])(?:%s)(?![\w-]|(?!%s)[./][^\s'\"]*['\"]|\.[\w.]+(?:[ \t]|\\\r?\n)+import\b)" % ("|".join(map(re.escape, stems)), whole), text)
 
 
 def alike(one, other):
@@ -657,7 +657,10 @@ def graph_state(root, tree, checks):
     if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
         return None, b""
     import hashlib
-    raw = graph.read_bytes()
+    try:
+        raw = graph.read_bytes()
+    except OSError:  # Held by another program: the text search goes on without it.
+        return None, b""
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
     return workspace.fingerprint([sources, generator, hashlib.sha256(raw).hexdigest(),

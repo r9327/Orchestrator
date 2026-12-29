@@ -733,7 +733,8 @@ class Uses(test_audit_cost.Audit):
         for text, given in (("'./rates'", True), ("'./rates.js'", True), ("'./rates/index'", True), ("'../rates/index.js'", True), ("'./rates/'", True),
                             ("'./rates.service'", False), ("'./rates/helpers'", False), ("'./rates.service/helpers'", False), ("'./tax-rates'", False),
                             ("'../rates/tax/rates'", True), ("import rates", True), ("from billing.rates import rate", True),
-                            ("from .rates import rate", True), ("from rates.helpers import rate", False), ("rates.total()", True)):
+                            ("from .rates import rate", True), ("from rates.helpers import rate", False),
+                            ("'./rates/$helpers'", False), ("from rates.helpers \\\n    import rate", False), ("rates.total()", True)):
             with self.subTest(text):
                 self.assertEqual(bool(validation.named_in(["rates"], text)), given)
 
@@ -744,6 +745,13 @@ class Uses(test_audit_cost.Audit):
         diff = "--- a/rates.ts\n+++ b/rates.ts\n@@ -1 +1 @@\n-export function rate() { }\n+export function rate() {}\n"
         with patch.object(tools, "run", return_value=read), patch.object(tools, "open", side_effect=PermissionError(13, "held"), create=True):
             self.assertEqual(tools.changed_definitions(diff, None, self.repo), ({"rates.ts": {"rate", tools.UNNAMED}}, set()))
+            self.assertEqual(tools.separators("rates.ts", [("rate", 1, 1)]) & {2, 3}, set())
+
+    def test_a_graph_held_by_another_program_is_absent(self):
+        Path(self.repo, "graphify-out").mkdir()
+        Path(self.repo, "graphify-out", "graph.json").write_text("{}")
+        with patch.object(Path, "read_bytes", side_effect=PermissionError(13, "held")):
+            self.assertEqual(validation.graph_state(self.repo, "HEAD", []), (None, b""))
 
     def test_only_a_default_export_gives_without_a_name(self):
         for text, given in (("export { rate as default$ }", False), ("export { rate as default }", True), ("export { fee as default }", False),
@@ -753,8 +761,8 @@ class Uses(test_audit_cost.Audit):
 
     def test_a_module_is_named_by_its_whole_name(self):
         for source, names in (("./tax-rates", {"tax-rates"}), ("./rates", {"rates"}), ("../rates.js", {"rates"}), ("./rates.service", {"rates.service"}),
-                              ("./rates/index.js", {"rates"}), ("./index", {"index"}), ("../index", {"index"}), ("rates.js", {"rates"}), ("billing.rates", {"rates"}), (".rates", {"rates"}),
-                              (".", {""}), ("@billing/current", {"current"})):
+                              ("./rates/index.js", {"rates"}), ("./index", {"index"}), ("../index", {"index"}), ("rates.js", {"rates"}), ("billing/rates", {"rates"}), ("socket.io", {"socket.io"}),
+                              (".", {"."}), ("@billing/current", {"current"})):
             with self.subTest(source):
                 self.assertEqual(tools.modules(source), names)
 
