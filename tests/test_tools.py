@@ -246,7 +246,7 @@ class Definitions(unittest.TestCase):
                 Path(folder, name).write_text(text)
             self.assertEqual(tools.renamings(folder, ["a.ts", "b.tsx", "c.js", "d.vue", "e.ts"]), {
                 "a.ts": {("rate", "gross", "./rates"), ("Rate", "Fee", "./rates")}, "b.tsx": set(), "c.js": {("rate", "flat", "./rates")},
-                "e.ts": {("rate", "old", "./legacy"), ("rate", "own", ""), ("rate$", "live", ""), ("type", "kind", ""), ("as$", "Public", "")}})
+                "e.ts": {("rate", "old", "./legacy"), ("rate", "own", "./rates"), ("rate$", "live", ""), ("type", "kind", ""), ("as$", "Public", "")}})
             self.assertEqual(tools.renamings(folder, ["b.tsx"]), {"b.tsx": set()})
             self.assertEqual(tools.renamings(folder, ["f.js"]), {"f.js": {("rate", "gross", ""), ("rate", "gross", "./legacy.js")}})
 
@@ -734,7 +734,8 @@ class Uses(test_audit_cost.Audit):
                             ("'./rates.service'", False), ("'./rates/helpers'", False), ("'./rates.service/helpers'", False), ("'./tax-rates'", False),
                             ("'../rates/tax/rates'", True), ("import rates", True), ("from billing.rates import rate", True),
                             ("from .rates import rate", True), ("from rates.helpers import rate", False),
-                            ("'./rates/$helpers'", False), ("from rates.helpers \\\n    import rate", False), ("rates.total()", True)):
+                            ("'./rates/$helpers'", False), ("'./rates/fee table'", False), ("from rates . helpers import rate", False),
+                            ("'socket.rates'", False), ("'./tax.rates.js'", False), ("import billing.rates", True), ("from rates.helpers \\\n    import rate", False), ("rates.total()", True)):
             with self.subTest(text):
                 self.assertEqual(bool(validation.named_in(["rates"], text)), given)
 
@@ -747,11 +748,25 @@ class Uses(test_audit_cost.Audit):
             self.assertEqual(tools.changed_definitions(diff, None, self.repo), ({"rates.ts": {"rate", tools.UNNAMED}}, set()))
             self.assertEqual(tools.separators("rates.ts", [("rate", 1, 1)]) & {2, 3}, set())
 
+    def test_a_name_imported_then_given_keeps_its_module(self):
+        for name, text in {"rates.ts": "export function rate() {}\n", "legacy.ts": "export function rate() {}\n",
+                           "api.ts": "import { currency } from './rates'\nimport { rate } from './legacy'\nexport { rate as net }\n",
+                           "good.ts": "import { rate } from './rates'\nexport { rate as gross }\n",
+                           "old.ts": "import { net } from './api'\nnet()\n", "new.ts": "import { gross } from './good'\ngross()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        shown, leads, cut = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
+        self.assertEqual(("old.ts" in shown, "old.ts" in leads, "new.ts" in shown, cut), (False, True, True, False))
+        with patch.object(validation, "open", side_effect=PermissionError(13, "held"), create=True):
+            _, leads, cut = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
+        self.assertEqual(("good.ts" in leads, cut), (True, True))
+
     def test_a_graph_held_by_another_program_is_absent(self):
         Path(self.repo, "graphify-out").mkdir()
         Path(self.repo, "graphify-out", "graph.json").write_text("{}")
-        with patch.object(Path, "read_bytes", side_effect=PermissionError(13, "held")):
-            self.assertEqual(validation.graph_state(self.repo, "HEAD", []), (None, b""))
+        for step in ("read_bytes", "is_file"):
+            with self.subTest(step), patch.object(Path, step, side_effect=PermissionError(13, "held")):
+                self.assertEqual(validation.graph_state(self.repo, "HEAD", []), (None, b""))
 
     def test_only_a_default_export_gives_without_a_name(self):
         for text, given in (("export { rate as default$ }", False), ("export { rate as default }", True), ("export { fee as default }", False),

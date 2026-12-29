@@ -112,14 +112,16 @@ def renamings(root, names):
         for file, place, text in sorted(entries, key=lambda entry: (entry[0], entry[1]["start"], -entry[1]["end"])):
             if file != end[0] or place["start"] >= end[1]:
                 end = file, place["end"]
-                declarations.append([paths[os.path.normpath(file)], [], ""])
+                declarations.append([paths[os.path.normpath(file)], [], "", text.startswith("import")])
             elif text[0] in "'\"":
                 declarations[-1][2] = text[1:-1]
-            elif match := RENAMED.match(text):
-                declarations[-1][1].append(match.groups())
+            else:
+                match = RENAMED.match(text)
+                declarations[-1][1].append(match.groups() if match else (text.split()[-1],) * 2)
         read = {name: set() for name in paths.values()}
-        for name, pairs, source in declarations:
-            read[name].update((*pair, source) for pair in pairs)
+        given = {(name, here): source for name, pairs, source, imported in declarations if imported for _, here in pairs}
+        for name, pairs, source, _ in declarations:  # A name can be imported by a declaration and given by another.
+            read[name].update((one, other, source or given.get((name, one), "")) for one, other in pairs if one != other)
     except (ValueError, KeyError, TypeError):
         with metrics.span("ast-grep failed"):
             return found

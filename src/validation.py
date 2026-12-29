@@ -277,9 +277,11 @@ def related(root, files, changed, graph=None):
 def named_in(stems, text):
     """Whether a text names one of these modules: './rates', './rates.js' and './rates/index' do.
 
-    './tax-rates', './rates.service', './rates/helpers' and 'from rates.helpers import' name another one."""
+    './tax-rates', 'tax.rates', './rates.service', './rates/helpers' and 'from rates.helpers import' name another one."""
+    stems = "|".join(map(re.escape, stems))
     whole = r"(?:/(?:index|main)?)?(?:\.(?:%s))?['\"]" % "|".join(sorted(one[1:] for one in tools.IMPORTED_BY_NAME))
-    return re.search(r"(?<![\w-])(?:%s)(?![\w-]|(?!%s)[./][^\s'\"]*['\"]|\.[\w.]+(?:[ \t]|\\\r?\n)+import\b)" % ("|".join(map(re.escape, stems)), whole), text)
+    return re.search(r"(?<![\w-])(?!(?<=\w\.)(?:%s)%s)(?:%s)(?![\w-]|(?!%s)[./][^\n'\"]*['\"]|[ \t]*\.(?:[\w. \t]|\\\r?\n)+\bimport\b)" % (
+        stems, whole, stems, whole), text)
 
 
 def alike(one, other):
@@ -304,6 +306,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                     texts[name] = source.read(MAX_NAMING)
             except OSError:  # Git could read it, not this process: it stays a lead.
                 texts[name] = ""
+                unread.add(name)
         return texts[name]
 
     hidden = {}
@@ -654,12 +657,12 @@ def graph_sources(root, tree, patterns):
 def graph_state(root, tree, checks):
     """The key of the graph on the disk, made of its sources, its generator and itself, and its content. (None, b"") without any."""
     graph = Path(root, "graphify-out", "graph.json")
-    if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
-        return None, b""
     import hashlib
     try:
-        raw = graph.read_bytes()
-    except OSError:  # Held by another program: the text search goes on without it.
+        raw = b"" if graph.is_symlink() or not graph.is_file() else graph.read_bytes()
+    except OSError:  # Held or replaced by another program: the text search goes on without it.
+        raw = b""
+    if not raw:
         return None, b""
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
