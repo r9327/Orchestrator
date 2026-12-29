@@ -99,6 +99,26 @@ Claude et Codex ne lancent pas ces outils eux-mêmes : le moteur les lance et le
 
 Appelants réels nommés au relecteur, calculés à part avec l'AST Python sur 20 changements : 131 sur 131 avec ast-grep, avant et après la simplification ; 17 sur 131 sans lui.
 
+### Essais de charge et de panne
+
+`python scripts/stress_tools.py` lance les vrais programmes sur des dépôts jetables, sans IA ni réseau. Le 29/12/2026, sur `ede5f3f` : 31 cas, 0 échec.
+
+| Essai | Résultat | Temps |
+|---|---|---|
+| ast-grep, 80 fichiers et 4 000 fonctions | Toutes trouvées | 0,13 s |
+| ast-grep, 81 fichiers, ou réponse trop longue | Repli sur la recherche de texte | 0,03 s et 0,53 s |
+| Gitleaks, 500 faux jetons dans 500 fichiers | 500 trouvés, au bon fichier et à la bonne ligne | 2,8 s, commit compris |
+| Gitleaks, 1 000 fichiers propres, puis 100 000 fonctions dans un fichier | Aucune fausse alerte | 3,0 s et 2,2 s, commit compris |
+| Programme qui plante, se bloque, répond n'importe quoi, rien, ou 5 Mo | ast-grep : repli. Gitleaks : refus, jamais « aucun secret » | Délai du cas bloqué respecté |
+| Les deux outils, huit fois chacun en même temps | 16 bonnes réponses sur 16 | 0,8 s |
+| Gitleaks, 50 fois, quatre à la fois | 50 sur 50, aucun dossier temporaire laissé | 7,2 s |
+| Context7 simulé : muet, refusé, réponse énorme | Travail poursuivi, texte borné | Délai respecté |
+| Ruff et Graphify sur ce dépôt entier | PASS | 0,2 s et 8,2 s |
+
+Scénario construit : une fonction modifiée, 10 vrais utilisateurs parmi 60 fichiers qui importent son module. Avec ast-grep, le relecteur reçoit les 10 ; sans lui, une liste des 60.
+
+Ce banc a trouvé deux tests laissés en double par une fusion, dont une copie ne tournait pas. Corrigé.
+
 ## Mesures
 
 Sans IA, sur le même PC. Le dossier du relecteur est recalculé sur 20 anciens changements du dépôt.
@@ -122,16 +142,40 @@ Cinq versions du moteur, IA simulées, sans outils. Médianes de trois ou quatre
 
 #19 ne va donc pas plus vite que #18 et n'est pas plus lent : les étendues se recouvrent. Son gain est dans la taille et la simplicité du code. #16 reste le plus rapide, car il garde moins de preuves.
 
-Un lot simulé avec les outils prend 2,4 s, dont 1,7 s pour 36 commandes Git de 45 ms environ. Git coûte autant lancé seul : le moteur n'ajoute rien.
+Coût des outils sur un lot simulé (`scripts/benchmark.py --bounded`, avec et sans `--tools`), médianes de trois passages alternés :
+
+| Lot | Sans outils, ms | Avec outils, ms | Écart |
+|---|---|---|---|
+| Simple | 2 126 (2 123-2 310) | 2 688 (2 669-2 694) | + 0,56 s |
+| Deux fichiers | 2 196 (2 188-2 231) | 2 741 (2 732-2 798) | + 0,55 s |
+| Avec correction | 3 374 (3 372-3 389) | 4 415 (4 388-4 544) | + 1,04 s |
+
+L'écart vient surtout de Gitleaks, dont le programme met 0,37 s à répondre même pour une ligne. Appels, texte envoyé et mémoire sont identiques : ces lots sont trop petits pour qu'ast-grep y gagne quelque chose. Son gain n'apparaît que sur un vrai dépôt (32 % de caractères en moins, ci-dessus).
+
+L'essentiel du reste est Git : 36 commandes de 45 ms environ. Git coûte autant lancé seul : le moteur n'ajoute rien.
+
+## Audits de Codex
+
+Lecture seule, `gpt-6.2-sol`, effort élevé.
+
+| Candidat | Périmètre | Verdict | Entrée (cache) | Sortie |
+|---|---|---|---|---|
+| `e73f1c8` | Transversal | FAIL 9,05 : 5 majeurs | 4 951 314 (4 722 032) | 17 531 |
+| `600b504` | Dépôt entier | FAIL 9,01 : 7 majeurs | 7 685 938 (7 389 975) | 21 961 |
+| `48ec2a3` | Corrections | FAIL 9,40 | 1 146 186 (1 051 984) | 6 894 |
+| `73d6e60` | Corrections | FAIL 9,45 | 526 272 (483 527) | 5 751 |
+| `73d6e60` | Tests | 8/10 : 3 preuves manquantes, ajoutées | 4 853 764 (4 634 684) | 8 262 |
+
+Les défauts majeurs confirmés sont corrigés. Il manque un audit final, qui doit donner PASS.
 
 ## Suivi
 
 | Étape | État |
 |---|---|
-| Audit intégral | PARTIAL |
-| Outils en situation | DONE |
-| Corrections et simplifications | DONE, avant l'audit de Codex |
+| Audit intégral | DONE : tout le dépôt lu, par Claude et par Codex |
+| Outils en situation, charge et pannes | DONE |
+| Corrections et simplifications | DONE |
 | Campagne native E6, E7 | NOT_RUN, accord de facturation du mainteneur nécessaire |
-| Audit transversal Codex | NOT_DONE |
+| Audit transversal Codex | PARTIAL : corrections faites, PASS final attendu |
 | Suite complète | DONE sur `f21c607` : 723 tests, 0 échec, 9 ignorés, 307 s. À refaire sur le candidat final |
 | CI Windows | NOT_DONE |
