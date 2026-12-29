@@ -259,6 +259,10 @@ def related(root, files, changed, graph=False):
     found, linked, cut = set(), set(), len(words) > MAX_WORDS
     try:
         found = mentions(root, sorted(words)[:MAX_WORDS])
+        for name in found.intersection(files):  # Its own name proves nothing.
+            named = words - {tools.module(name), Path(name).stem}
+            if not named or not named_in(named, Path(root, name).read_text(encoding="utf-8", errors="replace")):
+                found.remove(name)
     except Incomplete:
         cut = True
     if graph:
@@ -284,10 +288,10 @@ def alike(one, other):
     return len(kinds) == 1 or any(kinds <= family for family in tools.FAMILIES)
 
 
-def search_uses(root, changed, files, found, leads, texts, renamed=False, unsure=()):
+def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False):
     """Add to found the lines that hold these names, and to leads the files to read. Give the other names that files give to them.
 
-    The names that an unsure file gives may be of something else: their users are only leads.
+    unsure holds the (file, name) that may be of something else: their users are only leads.
     found holds {file: (rank, {line number: [text, whether it also names the module, {(definition, whether it is called)}]})}.
     """
     lines, others = {}, {}
@@ -326,13 +330,18 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False, unsure
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code = alike(name, origin)
+            doubt = all((origin, match[0]) in unsure for _, text, _ in hits for match in used.finditer(text)) if renamed else bool(
+                named and name != origin and not named_in(named, text_of(name)))
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
+                unsure.update((name, alias) for alias in aliases if doubt)
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
-            if origin in unsure or named and name != origin and not named_in(named, text_of(name)):
-                if code:  # A name of one or two letters is common: it says less.
-                    leads[name] = min(leads.get(name, True), all(len(match[0]) < 3 for _, text, _ in hits for match in used.finditer(text)))
+            if doubt or named and name != origin and not named_in(named, text_of(name)):
+                if code:  # A name of one or two letters is common: it says less, unless it is imported or called from a module.
+                    leads[name] = min(leads.get(name, True), not any(
+                        len(match[0]) > 2 or re.search(r"\b(?:import|export|require)\b|\.%s\s*\(|^\W*%s\W*$" % ((re.escape(match[0]),) * 2), text)
+                        for _, text, _ in hits for match in used.finditer(text)))
                 continue
             rank, kept = found.get(name, ((True, True), {}))
             for number, text, start in hits:
@@ -355,11 +364,11 @@ def uses(root, changed, files):
     word are only leads. A second search follows the other names that these files give to a definition, once. The surest
     files and lines come first. A file can be both: another definition, or a call that its first MAX_SHOWN lines do not hold.
     """
-    found, leads, texts, cut = {}, {}, {}, False
-    others = search_uses(root, changed, files, found, leads, texts)
+    found, leads, texts, unsure, cut = {}, {}, {}, set(), False
+    others = search_uses(root, changed, files, found, leads, texts, unsure)
     try:
         if others:
-            search_uses(root, others, files, found, leads, texts, renamed=True, unsure=leads.keys() - found.keys())
+            search_uses(root, others, files, found, leads, texts, unsure, renamed=True)
     except Incomplete:
         cut = True
         leads.update(dict.fromkeys(others.keys() - set(files), False))

@@ -466,6 +466,42 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), ({}, ["api.ts", "view.tsx"], False))
 
+    def test_a_sure_use_does_not_make_an_export_sure(self):
+        for name, text in {"prices.ts": "export function total() {}\n", "rates.ts": "export function rate() {}\n",
+                           "api.ts": "import { total } from './prices'\nexport { rate as dailyRate } from '@billing/current'\ntotal()\n",
+                           "view.tsx": "import { dailyRate } from './api'\ndailyRate()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        shown, leads, _ = validation.uses(self.repo, {"prices.ts": {"total"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
+        self.assertEqual((list(shown), leads), (["api.ts"], ["api.ts", "view.tsx"]))
+
+    def test_a_common_short_name_does_not_hide_its_import(self):
+        for name, text in {"rates.ts": "export function rate() {}\n", "api.ts": "export { rate as id } from './rates'\n",
+                           "view.tsx": "import * as billing from '@billing/current'\nbilling.id()\n",
+                           "wide.tsx": "import {\n  id,\n} from '@billing/current'\n", "a.ts": "type A = { id: string }\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])[1], ["view.tsx", "wide.tsx", "a.ts"])
+
+    def test_a_changed_constructor_names_its_class(self):
+        self.add(shapes_py="class Box:\n    def __init__(self):\n        self.x = 1\n", use_py="from shapes import Box\nBox()\n")
+        evidence = self.change(shapes_py="class Box:\n    def __init__(self, size):\n        self.x = 1\n")
+        self.assertEqual(evidence["uses"], {"use.py": ["1: from shapes import Box", "2: Box()"]})
+
+    def test_a_diff_too_long_to_send_hides_no_use(self):
+        body = "".join("x%d = %d\n" % (i, i) for i in range(700))
+        self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n" + body)
+        evidence = self.change(prices_py="def total(): return 2\n", shop_py="import prices\nprices.total()\n" + body.replace(" = ", " =  "))
+        self.assertIn("files", evidence)
+        self.assertEqual(evidence["uses"]["shop.py"], ["2: prices.total()"])
+
+    def test_without_the_tool_a_changed_user_stays_a_lead(self):
+        long = "x = 1\n" * 3000
+        self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n" + long)
+        with patch.object(tools, "run", return_value=None):
+            evidence = self.change(prices_py="def total(): return 2\n", shop_py="import prices\nprices.total()\n" + long + "y = 1\n")
+        self.assertEqual(evidence["unread"], ["shop.py"])
+
     def test_a_use_that_a_partial_diff_does_not_show_is_given(self):
         long = "x = 1\n" * 3000
         self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n" + long + "def other(): return 1\n")
