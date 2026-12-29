@@ -143,11 +143,14 @@ def named_by(path):
 def same_module(origin, name, source):
     """Whether the module that a declaration of this file names is this changed file: by its place when it is relative, else by its last word."""
     entry = "__init__" if origin.endswith(".py") else "index"
-    changed = bare(origin, entry)
-    if source.startswith("."):
-        place = os.path.normpath(os.path.join(os.path.dirname(name), source)).replace("\\", "/")
-        return bare("" if place == "." else place, entry) == changed
-    return bare(source, entry).rpartition("/")[2] == changed.rpartition("/")[2]
+    if not source.startswith("."):
+        return bare(source, entry).rpartition("/")[2] == bare(origin, entry).rpartition("/")[2]
+    stem, kind = os.path.splitext(origin)
+    folder, _, last = stem.rpartition("/")
+    names = {origin, stem} | ({folder or "."} if last == entry else set())
+    if "ts" in kind:  # TypeScript imports the file that it will give.
+        names |= {stem + kind.replace("ts", "js"), stem + kind.replace("ts", "js").rstrip("x")}
+    return os.path.normpath(os.path.join(os.path.dirname(name), source)).replace("\\", "/") in names
 
 
 def module(name):

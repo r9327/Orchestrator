@@ -823,6 +823,14 @@ class Uses(test_audit_cost.Audit):
             with self.subTest(text):
                 self.assertEqual(tools.gives(text, {"rate"}), given)
 
+    def test_a_definition_given_under_another_name_is_the_one_of_its_file(self):
+        for name, text in {"rates.ts": "export function rate() {}\nexport { rate as fee }\n", "shop.ts": "import { net } from './api'\nnet()\n",
+                           "api.ts": "import { currency } from './rates'\nfunction rate() {}\nexport { rate as net }\n", "till.ts": "import { fee } from './rates'\nfee()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        shown, leads, _ = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
+        self.assertEqual(("shop.ts" in shown, "shop.ts" in leads, "till.ts" in shown), (False, True, True))
+
     def test_a_module_is_named_by_its_whole_name(self):
         for source, name in (("./tax-rates", "tax-rates"), ("./rates", "rates"), ("../rates.js", "rates"), ("./rates.service", "rates.service"),
                              ("./rates/index.js", "rates"), ("./index", "index"), ("../index", "index"), (".", "index"), ("socket.io", "socket.io"), ("@billing/current", "current")):
@@ -833,7 +841,10 @@ class Uses(test_audit_cost.Audit):
         for origin, name, source, same in (
                 ("pkg/index.ts", "pkg/shop.ts", "./index", True), ("pkg/index.js", "pkg/shop.ts", "./index.js", True), ("pkg/index.ts", "pkg/shop.ts", ".", True),
                 ("pkg/index.ts", "pkg/deep/shop.ts", "..", True), ("other/index.ts", "pkg/shop.ts", "./index", False), ("index.ts", "shop.ts", "./index", True),
-                ("index.ts", "shop.ts", ".", True), ("pkg/index.ts", "shop.ts", "./pkg", True), ("a/rates.ts", "b/shop.ts", "./rates", False),
+                ("index.ts", "shop.ts", ".", True), ("pkg/index.ts", "shop.ts", "./pkg", True),
+                ("rates.js", "shop.js", "./rates/index.js", False), ("rates/index.js", "shop.js", "./rates.js", False), ("rates.mjs", "shop.js", "./rates.cjs", False),
+                ("rates.mts", "shop.ts", "./rates.mjs", True), ("view.tsx", "shop.ts", "./view.js", True), ("view.tsx", "shop.ts", "./view.jsx", True),
+                ("search/index/index.ts", "search/shop.ts", "./index", True), ("search/index.ts", "search/shop.ts", "./index", True), ("a/rates.ts", "b/shop.ts", "./rates", False),
                 ("a/rates.ts", "b/shop.ts", "../a/rates.js", True), ("a/rates.ts", "b/shop.ts", "@a/rates", True), ("io.ts", "shop.ts", "socket.io", False),
                 ("rates.service.ts", "shop.ts", "./rates.service", True), ("pkg/index/__init__.py", "shop.py", "pkg/index", True),
                 ("pkg/__init__.py", "shop.py", "pkg/index", False), ("pkg/index.py", "pkg/shop.py", "./__init__", False), ("pkg/index.py", "shop.py", "pkg/index", True),

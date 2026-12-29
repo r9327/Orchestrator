@@ -356,8 +356,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 others.setdefault(name, set()).update(alias for alias, _ in pairs)
                 # A file can take two definitions of the same name from two modules: each declaration says which one.
                 given_names.update((name, alias) for alias, _ in pairs)
-                confirmed.update((name, alias) for alias, source in pairs if (
-                    tools.same_module(origin, name, source) if source else near and path.suffix in parsed))
+                confirmed.update((name, alias) for alias, source in pairs if (tools.same_module(origin, name, source) if source else name == origin))
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
