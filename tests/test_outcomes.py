@@ -173,10 +173,11 @@ class Workflow(test_audit_cost.Audit):
             self.setUp()
 
     def test_a_saved_verdict_is_not_the_one_of_another_program(self):
-        """The version can be unreadable for a moment: only what the test runs makes another question."""
-        script = Path(self.repo).parent / "qa.py"
+        """The version can be unreadable for a moment. The question is another one as soon as the tests run again."""
+        script = Path(self.repo).parent / ".agent-orchestrator" / "worktrees" / "qa.py"
+        script.parent.mkdir(parents=True)
         script.write_text("pass")
-        self.sync(commands=[[sys.executable, "-c", "import sys; exec(open(sys.argv[1][7:]).read())", "--test=" + str(script)]])
+        self.sync(commands=[[sys.executable, "-c", "import sys; exec(open(sys.argv[1]).read())", "../qa.py"], ["git", "diff", "--check"]])
         answer = engine.execute.side_effect
 
         def stopped(agent, prompt, mode, *args, **kwargs):
