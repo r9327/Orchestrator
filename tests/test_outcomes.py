@@ -327,6 +327,10 @@ class Workflow(test_audit_cost.Audit):
         for said in ("first-line-of-it\r\nsecond-line-of-it", r"first-line-of-it\nsecond-line-of-it"):  # Windows ends, then a repr.
             self.assertNotIn("line-of-it", settings.masked(said))
 
+    def test_a_password_whose_name_only_says_auth_is_masked(self):
+        os.environ.update(REDISCLI_AUTH="value-of-the-cache")
+        self.assertEqual(settings.masked("requirepass value-of-the-cache"), "requirepass [REDISCLI_AUTH]")
+
     def test_a_password_that_a_program_decoded_is_masked(self):
         os.environ.update(SHOP_URL="https://me:first%40part-of-it@shop.example/")
         self.assertEqual(settings.masked("refused: first@part-of-it"), "refused: [SHOP_URL]")
