@@ -24,12 +24,11 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 UNNAMED = "*"
+SPACE = r"(?:\s|//.*|/\*[\s\S]*?\*/)+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
-DEFAULT = re.compile(r"\b(?:export\s+default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)\s+as\s+default\b")
+DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
-# There, only such a list gives another name with "as": elsewhere, it reads a value as a type.
-LISTED = re.compile(r"(?<![\w$.])(?:import|export)\s*(?:type\s*|[\w$]+\s*,\s*)?\{([^{}]*)\}")
-QUOTED = re.compile(r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|/\*[\s\S]*?\*/|//.*""")
+RENAMED = re.compile(r"(?:type\s+(?!as\b))?([\w$]+)\b[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -55,7 +54,7 @@ def run(name, args, timeout=20):
     try:
         with metrics.span(name):  # Started beside its binary: a settings file of the repository is not read.
             code, output, _ = process.run_local([binary, *args], os.path.dirname(binary), timeout, None, None, separate=True)
-        if not code and not output.startswith("...[earlier output truncated]"):
+        if (not code or code == 1 and output.strip() == "[]") and not output.startswith("...[earlier output truncated]"):  # 1: nothing found.
             return output
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -80,6 +79,25 @@ def definitions(paths):
                 (item["name"], item["range"]["start"]["line"] + 1, item["range"]["end"]["line"] + 1)
                 for top in items for item in (top, *top.get("members", ()))]
     except (ValueError, KeyError, TypeError, AttributeError):
+        with metrics.span("ast-grep failed"):
+            return {}
+    return found
+
+
+def renamings(root, names):
+    """{file: {(name, other name)}} of the import and export lists of these JavaScript files. A file that is not understood is absent."""
+    paths = {os.path.abspath(os.path.join(root, name)): name for name in names if not name.endswith(".vue")}
+    if not 0 < len(paths) <= MAX_PARSED:
+        return {}
+    output = run("ast-grep", ["run", "--kind", "import_specifier, export_specifier", "--json=compact", *paths])
+    if output is None:
+        return {}
+    found = {name: set() for name in paths.values()}
+    try:
+        for entry in json.loads(output):
+            if match := RENAMED.match(entry["text"]):
+                found[paths[os.path.normpath(entry["file"])]].add(match.groups())
+    except (ValueError, KeyError, TypeError):
         with metrics.span("ast-grep failed"):
             return {}
     return found
@@ -117,14 +135,9 @@ def changed_lines(diff):
     return found
 
 
-def bare(text):
-    """A JavaScript text without its comments nor what its strings say."""
-    return QUOTED.sub(lambda match: " " if match[0][0] == "/" else '""', text)
-
-
 def gives(text, names):
-    """Whether a JavaScript module may give one of these definitions without its name. In doubt, as without a semicolon, it does."""
-    for match in DEFAULT.finditer(bare(text)):
+    """Whether a JavaScript module may give one of these definitions without its name. In doubt, as without a semicolon or in a comment, it does."""
+    for match in DEFAULT.finditer(text):
         named = match if match[2] else NAMED.match(match[1])
         if not named or named[named.lastindex] in names:
             return True

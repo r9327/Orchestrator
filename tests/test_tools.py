@@ -3,6 +3,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,10 @@ def outline(name, args, timeout=20):
     """What ast-grep answers, from the Python parser: the CI has no tool."""
     def item(node):
         return dict(symbolType="any", name=node.name, range=dict(start=dict(line=node.lineno - 1), end=dict(line=node.end_lineno - 1)))
+    if args[0] == "run":
+        texts = {path: re.sub(r"/\*[\s\S]*?\*/|(?m:^//.*)", "", Path(path).read_text(encoding="utf-8")) for path in args[4:]}
+        return json.dumps([dict(file=path.replace("\\", "/"), text=one.strip()) for path, text in texts.items()
+                           for listed in re.findall(r"\b(?:import|export)\s*{([^{}]*)}", text) for one in listed.split(",") if one.strip()])
     kinds, found = (ast.FunctionDef, ast.ClassDef), []
     for path in args[args.index("structure") + 1:]:
         if path.endswith(".md"):
@@ -220,6 +225,18 @@ class Definitions(unittest.TestCase):
             self.assertNotIn("ast-grep skipped", metrics.report()["spans"])
             self.assertEqual(tools.definitions(["missing.py"]), {})
         started.assert_not_called()
+
+    @unittest.skipUnless(tools.program("ast-grep"), "ast-grep is not installed")
+    def test_the_installed_tool_reads_the_lists_of_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in {
+                    "a.ts": "const no = /[/*]/\nexport { rate as gross, kept /* rate as lost */, type Rate as Fee } from './rates'\n/* API */\n",
+                    "b.tsx": "const text = `export { rate as fake } from './rates'`\nconst one = rate as Money\n",
+                    "c.js": "import'./it//s';import all, {\n  rate /* as told */ as\n    flat,\n} from'./rates'\n", "d.vue": ""}.items():
+                Path(folder, name).write_text(text)
+            self.assertEqual(tools.renamings(folder, ["a.ts", "b.tsx", "c.js", "d.vue"]), {
+                "a.ts": {("rate", "gross"), ("Rate", "Fee")}, "b.tsx": set(), "c.js": {("rate", "flat")}})
+            self.assertEqual(tools.renamings(folder, ["b.tsx"]), {"b.tsx": set()})
 
     @unittest.skipUnless(tools.program("ast-grep"), "ast-grep is not installed")
     def test_the_installed_tool_keeps_its_contract(self):
@@ -531,7 +548,8 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         line = dict(start=dict(line=0), end=dict(line=0))
         def answer(name, args, timeout=20):
-            return json.dumps([dict(path=path, language="TypeScript", items=[dict(name="total", range=line)]) for path in args[args.index("structure") + 1:]])
+            return outline(name, args) if args[0] == "run" else json.dumps([
+                dict(path=path, language="TypeScript", items=[dict(name="total", range=line)]) for path in args[args.index("structure") + 1:]])
         with patch.object(tools, "run", side_effect=answer):
             evidence = c.change_evidence(self.repo, before, process.git(self.repo, "write-tree").strip(), ["prices.ts"], self.policy, "codex",
                                          before=self.repo)
@@ -617,6 +635,18 @@ class Uses(test_audit_cost.Audit):
             with self.subTest(changed):
                 shown, _, incomplete = validation.uses(self.repo, changed, list(changed))
                 self.assertEqual((shown, incomplete), (found, cut))
+
+    def test_a_renaming_that_cannot_be_read_is_told(self):
+        for name, text in {"rates.ts": "export function rate() {}\n", "api.ts": "export { rate as gross } from './rates'\n",
+                           "shop.vue": "<script>\nimport { rate as cost } from './rates'\n</script>\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", "api.ts", "rates.ts")
+        with patch.object(tools, "run", return_value=None):
+            shown, _, incomplete = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
+        self.assertEqual((list(shown), incomplete), (["api.ts"], True))
+        self.assertFalse(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])[2])
+        process.git(self.repo, "add", ".")
+        self.assertTrue(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])[2])
 
     def test_an_entry_point_that_hands_a_definition_over_is_named_by_its_file(self):
         Path(self.repo, "src").mkdir(exist_ok=True)

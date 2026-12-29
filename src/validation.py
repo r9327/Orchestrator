@@ -284,13 +284,14 @@ def alike(one, other):
     return len(kinds) == 1 or any(kinds <= family for family in tools.FAMILIES)
 
 
-def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False):
+def search_uses(root, changed, files, found, leads, texts, unsure, unread, renamed=False):
     """Add to found the lines that hold these names, and to leads the files to read. Give the other names that files give to them.
 
+    unread receives the files whose renamings could not be read.
     unsure holds the (file, name) that may be of something else: their users are only leads.
     found holds {file: (rank, {line number: [text, whether it also names the module, {(definition, whether it is called)}]})}.
     """
-    lines, others = {}, {}
+    lines, others, renames = {}, {}, {}
 
     def text_of(name):
         if name not in texts:
@@ -308,6 +309,11 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
             raise Incomplete("unknown answer of the text search")
         if text:
             lines.setdefault(name, []).append((int(number), text.strip()))
+    if not renamed:  # In JavaScript, "as" also reads a value as a type: only the lists of names count.
+        given = re.compile(r"(?<![\w$])(?:%s)%sas\b" % ("|".join(map(re.escape, sorted(set().union(*changed.values())))) or "(?!)", tools.SPACE))
+        asked = [name for name in lines if Path(name).suffix in tools.FAMILIES[1] and given.search(text_of(name))]
+        renames = tools.renamings(root, asked)
+        unread.update(set(asked) - renames.keys())
     for origin, names in changed.items():
         if not names:
             continue
@@ -329,9 +335,9 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
-            listed = tools.LISTED.findall(tools.bare(text_of(name))) if path.suffix in tools.FAMILIES[1] else (
-                text for _, text, _ in hits if not text.startswith("#"))
-            if aliases := {match[1] for text in listed for match in other.finditer(text)} - names if code else ():
+            pairs = renames.get(name, ()) if path.suffix in tools.FAMILIES[1] else (
+                (None, match[1]) for _, text, _ in hits if not text.startswith("#") for match in other.finditer(text))
+            if aliases := {alias for one, alias in pairs if one is None or one in names} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
                 unsure.update((name, alias) for alias in aliases if not near)
             if name in files:  # The reviewer has it: only the names that it gives count.
@@ -365,14 +371,16 @@ def uses(root, changed, files):
     word are only leads. A second search follows the other names that these files give to a definition, once. The surest
     files and lines come first. A file can be both: another definition, or a call that its first MAX_SHOWN lines do not hold.
     """
-    found, leads, texts, unsure, cut = {}, {}, {}, set(), any(tools.UNNAMED in names for names in changed.values())
-    others = search_uses(root, {name: names - {tools.UNNAMED} for name, names in changed.items()}, files, found, leads, texts, unsure)
-    for aliases in (names for name, names in others.items() if Path(name).suffix in tools.FAMILIES[1]):  # The users of a default export choose its name: the reviewer is told to look for them.
+    found, leads, texts, unsure, unread, cut = {}, {}, {}, set(), set(), any(tools.UNNAMED in names for names in changed.values())
+    others = search_uses(root, {name: names - {tools.UNNAMED} for name, names in changed.items()}, files, found, leads, texts, unsure, unread)
+    # The users of a default export choose its name: the reviewer is told to look for them.
+    for aliases in (names for name, names in others.items() if Path(name).suffix in tools.FAMILIES[1]):
         cut = cut or "default" in aliases
         aliases.discard("default")
+    cut = cut or bool(unread)
     try:
         if others:
-            search_uses(root, others, files, found, leads, texts, unsure, renamed=True)
+            search_uses(root, others, files, found, leads, texts, unsure, unread, renamed=True)
     except Incomplete:
         cut = True
         leads.update(dict.fromkeys(others.keys() - set(files), False))

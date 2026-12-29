@@ -380,5 +380,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `adfeb6e` | FAIL, 9,4 | 341 710 (304 709) | 6 000 | Limite `./index` acceptée. Cinq mineurs sur `as` et `default` ; trois corrigés, et le relecteur est toujours averti des homonymes et des renommages manqués |
 | L01 | `2eb553e` | FAIL, 9,4 | 626 813 (585 587) | 8 339 | Limites acceptées. Deux mineurs : assertion de type sans point-virgule, ré-export après un commentaire. Les listes `import` et `export` sont lues au lieu des lignes |
 | L01 | `be728b6` | FAIL, 9,4 | 528 009 (487 537) | 6 981 | Trois mineurs, tous dus aux commentaires ou à une écriture compacte. Les commentaires JavaScript sont retirés une fois, avant toute lecture d'un export |
+| L01 | `66ac7ff` | FAIL, 9,4 | 483 629 (433 144) | 6 335 | Trois mineurs : expression régulière ou gabarit pris pour un commentaire ou un export, lecture répétée. ast-grep, déjà présent à cette étape, lit maintenant les listes `import` et `export` ; les motifs sont retirés |
 
 @@SUITE@@
