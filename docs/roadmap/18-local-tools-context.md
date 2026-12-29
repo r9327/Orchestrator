@@ -397,5 +397,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `3919c25` | FAIL, 9,4 | 458 998 (406 458) | 5 960 | Deux mineurs autour d'`index`, en Python et en JavaScript : un import relatif est maintenant comparé par son vrai chemin |
 | L01 | `fecd542` | FAIL, 9,4 | 471 125 (416 128) | 5 857 | Trois mineurs : `rates.js` et `rates/index.js` confondus, dossier nommé `index`, définition locale homonyme donnée sous un autre nom |
 | L01 | `eb384fc` | FAIL, 9,4 | 511 740 (472 186) | 5 154 | Trois mineurs rares : `./rates/` pris pour `rates.ts` et suffixes `?` ou `#`, corrigés ; `.mjs` à côté d'un `.mts` et `%20`, déclarés comme limites |
+| L01 | `8e1064e` | FAIL, 9,4 | 587 597 (529 094) | 6 507 | Dernier contre-audit du lot. Deux mineurs rares (`./rates.js/`, `?` et `#` sans renommage), corrigés avec un test. Aucun défaut critique ou majeur ouvert : lot validé fonctionnellement selon la consigne du mainteneur du 29 décembre, sans PASS formel de Codex ; critères 8 et 10 à rejuger par l'audit transversal |
 
 @@SUITE@@

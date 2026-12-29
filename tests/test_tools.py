@@ -833,7 +833,7 @@ class Uses(test_audit_cost.Audit):
 
     def test_a_module_is_named_by_its_whole_name(self):
         for source, name in (("./tax-rates", "tax-rates"), ("./rates", "rates"), ("../rates.js", "rates"), ("./rates.service", "rates.service"),
-                             ("./rates/index.js", "rates"), ("./index", "index"), ("../index", "index"), (".", "index"), ("socket.io", "socket.io"), ("@billing/current", "current")):
+                             ("./rates/index.js", "rates"), ("./index", "index"), ("../index", "index"), (".", "index"), ("./rates.mjs?v=1#eu", "rates"), ("socket.io", "socket.io"), ("@billing/current", "current")):
             with self.subTest(source):
                 self.assertEqual(tools.named_by(source), name)
 
@@ -844,7 +844,7 @@ class Uses(test_audit_cost.Audit):
                 ("index.ts", "shop.ts", ".", True), ("pkg/index.ts", "shop.ts", "./pkg", True),
                 ("rates.js", "shop.js", "./rates/index.js", False), ("rates/index.js", "shop.js", "./rates.js", False), ("rates.mjs", "shop.js", "./rates.cjs", False),
                 ("rates.mts", "shop.ts", "./rates.mjs", True),
-                ("rates.ts", "shop.ts", "./rates/", False), ("rates/index.ts", "shop.ts", "./rates/", True), ("rates.js", "shop.js", "./rates.js?raw#eu", True), ("view.tsx", "shop.ts", "./view.js", True), ("view.tsx", "shop.ts", "./view.jsx", True),
+                ("rates.ts", "shop.ts", "./rates/", False), ("rates.ts", "shop.ts", "./rates.js/", False), ("rates/index.ts", "shop.ts", "./rates/", True), ("rates.js", "shop.js", "./rates.js?raw#eu", True), ("view.tsx", "shop.ts", "./view.js", True), ("view.tsx", "shop.ts", "./view.jsx", True),
                 ("search/index/index.ts", "search/shop.ts", "./index", True), ("search/index.ts", "search/shop.ts", "./index", True), ("a/rates.ts", "b/shop.ts", "./rates", False),
                 ("a/rates.ts", "b/shop.ts", "../a/rates.js", True), ("a/rates.ts", "b/shop.ts", "@a/rates", True), ("io.ts", "shop.ts", "socket.io", False),
                 ("rates.service.ts", "shop.ts", "./rates.service", True), ("pkg/index/__init__.py", "shop.py", "pkg/index", True),
