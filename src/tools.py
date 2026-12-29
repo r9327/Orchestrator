@@ -25,7 +25,7 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 # What a JavaScript module gives without a name: its users choose one.
 DEFAULT = re.compile(r"\bexport\s+default\b(.*)|\bexport\s*=(.*)|\bmodule\.exports\s*=(?!\s*\{)(.*)|([\w$]+)\s+as\s+default\b")
-NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|\(?\s*([\w$]+)\s*\)?\s*;?\s*(?://.*|/\*.*)?$)")
+NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|\(?\s*([\w$]+)\s*\)?\s*;?\s*(?://.*)?$)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -169,7 +169,9 @@ def changed_definitions(diff, before, after):
                 loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
         if names and Path(name).suffix in FAMILIES[1]:
             with open(path, encoding="utf-8", errors="replace") as source:
-                loose |= {name} if gives(source.read(), names) else set()
+                if gives(source.read(), names):
+                    loose.add(name)
+                    names.add("default")  # Another file can hand it over: export { default as total } from "./prices".
     return found, found.keys() - loose
 
 

@@ -301,7 +301,9 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
                 texts[name] = ""
         return texts[name]
 
-    for entry in grep(root, set().union(*changed.values()), "-n").split("\n"):
+    # Alone, this word is everywhere: only the lines that rename it and name the module count.
+    words = {"default as" if name == "default" else name for name in set().union(*changed.values())}
+    for entry in grep(root, words, "-n").split("\n"):
         name, _, rest = entry.partition("\0")
         number, _, text = rest.partition("\0")
         if rest and not number.isdigit():
@@ -316,7 +318,8 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
         other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
-            hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
+            hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))
+            and (match[0] != "default" or named_in([tools.module(origin)], text))])}
 
         def seen(text):
             return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part) if one not in dubious}
@@ -406,20 +409,22 @@ def sources(root, names, rules=()):
     """
     root, names = Path(root).resolve(), [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
 
-    def text_of(name):
+    left, places = MAX_SOURCES, MAX_RELATED
+
+    def fits(name):
         path = (root / name).resolve()
-        if not path.is_relative_to(root) or not path.is_file() or name not in rules and (
-                path != root / name or path.stat().st_size > MAX_SOURCES or not sendable(name)):
-            return None
+        return path.is_relative_to(root) and path.is_file() and (name in rules or (
+            path == root / name and path.stat().st_size <= left and sendable(name)))
+
+    def text_of(name):
         try:
-            return path.read_bytes().decode("utf-8")
+            return (root / name).read_bytes().decode("utf-8")
         except ValueError:
             return None
 
-    found = {name: text for name in rules if (text := text_of(name)) is not None}
-    left, places = MAX_SOURCES, MAX_RELATED
+    found = {name: text for name in rules if fits(name) and (text := text_of(name)) is not None}
     for start in range(0, len(names), MAX_RELATED):  # A file that is not sent takes the place of no other.
-        some = [name for name in names[start:start + MAX_RELATED] if name not in found]
+        some = [name for name in names[start:start + MAX_RELATED] if name not in found and fits(name)]
         entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *some).split("\0") if some else []
         tracked = [name for mode, _, name in (entry.partition("\t") for entry in entries) if mode.startswith("100")]
         texts = [(len(text.encode("utf-8")), name, text) for name in tracked if (text := text_of(name)) is not None]

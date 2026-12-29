@@ -502,6 +502,7 @@ class Uses(test_audit_cost.Audit):
         for text, loose in (("export default function total() {}", True), ("function total() {} module.exports = total", True),
                             ("function total() {} export { total as default }", True), ("function total() {} export default (total)", True),
                             ("function total() {}\nexport = total;", True), ("function total() {}\nexport default memo(total)", True),
+                            ("function total() {}\nexport default preferred /* ours */ ?? total;", True),
                             ("function total() {} module.exports = { total }", False), ("export function total() {}", False),
                             ("export function total() {}; export default other", False),
                             ("export function total() {}\nexport default other; // Required by the router", False),
@@ -510,7 +511,7 @@ class Uses(test_audit_cost.Audit):
             answer = json.dumps([dict(path=str(Path(self.repo, "prices.ts")), language="TypeScript", items=[dict(name="total", range=line)])])
             with self.subTest(text), patch.object(tools, "run", side_effect=[answer]):
                 found, explained = tools.changed_definitions("+++ b/prices.ts\n@@ -0,0 +1 @@\n+" + text + "\n", None, self.repo)
-                self.assertEqual((found, explained), ({"prices.ts": {"total"}}, set() if loose else {"prices.ts"}))
+                self.assertEqual((found, explained), ({"prices.ts": {"total", "default"}}, set()) if loose else ({"prices.ts": {"total"}}, {"prices.ts"}))
 
     def test_the_user_of_a_default_export_reaches_the_reviewer(self):
         old, new = "function total() { return 1 }\nexport { total as default }\n", "function total() { return 2 }\nexport { total as default }\n"
@@ -584,6 +585,24 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"prices.ts": {"total"}}, ["prices.ts"]), (
             {"api.ts": ["1: export { total as default } from './prices'"]}, ["shop.ts"], False))
+
+    def test_a_default_export_given_a_name_by_another_file_is_followed(self):
+        for name, text in {"prices.ts": "export default function total() {}\n", "api.ts": "export { default as calculate } from './prices'\nexport { default as Page } from './page'\n",
+                           "all.ts": "export { default as View } from './view'\nView(Page)\n",
+                           "shop.ts": "import { calculate } from './api'\ncalculate()\n",
+                           "other.ts": "switch (one) { default: two() }\nexport default one\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"prices.ts": {"total", "default"}}, ["prices.ts"]), (
+            {"api.ts": ["1: export { default as calculate } from './prices'"],
+             "shop.ts": ["1: import { calculate } from './api'", "2: calculate()"]}, [], False))
+
+    def test_files_too_large_for_what_is_left_are_not_read(self):
+        names = ["m%02d.py" % number for number in range(50)]
+        self.add(**{name.replace(".", "_"): "x" * 40 for name in names})
+        with patch.object(validation, "MAX_SOURCES", 60), patch.object(process, "git", wraps=process.git) as git:
+            self.assertEqual(list(validation.sources(self.repo, names)), names[:1])
+        self.assertEqual(git.call_count, 1)
 
     def test_a_file_already_shown_takes_no_place_of_a_whole_one(self):
         self.add(prices_py="def total(): return 1\n", rates_py="LIMIT = 1\n", a_both_py="import prices, rates\nprices.total()\nrates.LIMIT\n",
