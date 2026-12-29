@@ -311,7 +311,20 @@ class Workflow(test_audit_cost.Audit):
         self.assertIn("[SHOP_TOKEN]", kept)
         self.assertNotIn("value-of-the-token", Path(kept.splitlines()[0].removeprefix("Full output: ")).read_text(encoding="utf-8"))
         os.environ.update(PIP_EXTRA_INDEX_URL="https://me:pass-of-the-first@a.example/ https://me:pass-of-the-second@b.example/")
-        self.assertEqual(settings.masked("https://me:pass-of-the-second@b.example/"), "https://me:[PIP_EXTRA_INDEX_URL]@b.example/")
+        self.assertEqual(settings.masked("https://me:pass-of-the-second@b.example/"), "https://[PIP_EXTRA_INDEX_URL]@b.example/")
+
+    def test_a_password_that_holds_an_at_sign_is_masked_whole(self):
+        os.environ.update(SHOP_URL="https://me:first@part-of-it@shop.example/a@b")
+        self.assertEqual(settings.masked("refused: first@part-of-it, me:first@part-of-it"), "refused: [SHOP_URL], [SHOP_URL]")
+
+    def test_a_token_without_a_password_is_masked(self):
+        os.environ.update(SHOP_URL="https://token-of-the-shop@shop.example/", ORIGIN="ssh://git@host.example/project.git")
+        self.assertEqual(settings.masked("refused: token-of-the-shop"), "refused: [SHOP_URL]")
+        self.assertEqual(settings.masked("ssh://git@host.example/project.git"), "ssh://git@host.example/project.git")
+
+    def test_a_password_that_a_program_decoded_is_masked(self):
+        os.environ.update(SHOP_URL="https://me:first%40part-of-it@shop.example/")
+        self.assertEqual(settings.masked("refused: first@part-of-it"), "refused: [SHOP_URL]")
 
     def test_a_graph_of_another_form_leaves_the_text_search(self):
         for graph in (b'{"nodes":[1]}', b'[]', b'{"nodes":[{"id":1}],"links":[2]}'):

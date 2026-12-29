@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+from urllib.parse import unquote
 
 HOME = os.path.realpath(os.path.expanduser("~"))
 ACCEPTANCE_TIMEOUT = 900
@@ -123,9 +124,11 @@ def masked(output):
     """
     kept, hidden = clean_environment(), {}
     for name, value in os.environ.items():
+        users = re.findall(r"://([^/\s]*)@", value)  # A token or name:password, up to the last @. A list of addresses has several.
+        secrets = [*users, *(user.partition(":")[2] for user in users)]
         if name not in kept or SECRET_ADDRESS.search(value):  # An agent needs its proxy, not to read its password.
-            passwords = re.findall(r"://[^:/\s@]*:([^/\s@]+)@", value)  # A list of addresses has several.
-            hidden.update({secret: name for secret in (value, *passwords) if len(secret) >= 8})
+            secrets.append(value)
+        hidden.update({form: name for secret in secrets for form in (secret, unquote(secret)) if len(form) >= 8})
     for secret in sorted(hidden, key=len, reverse=True):
         output = output.replace(secret, "[%s]" % hidden[secret])
     return output

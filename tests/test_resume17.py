@@ -79,6 +79,7 @@ class Diagnostics(unittest.TestCase):
         self.assertIn("authorized working branch", reason(json.dumps(dict(self.policy, branch="main"))))
         text = cli.cause(ValueError("https://me:pw@host/x ghp_abcdefghijkl Bearer abc"))
         self.assertEqual(text, "https://***@host/x *** ***")
+        self.assertEqual(cli.cause(ValueError("https://me:p@w@host/x")), "https://***@host/x")
 
     def test_scope_error_is_named(self):
         self.policy["paths"] = ["other"]
