@@ -24,7 +24,7 @@ Aucune API payante ni dépense hors abonnement. Les campagnes E6 et E7 appellent
 
 ## Surconsommation : cause et correction
 
-Relevé des 62 audits Codex de #18 qui ont donné un décompte : 36,6 M de tokens en entrée, dont 33,2 M en cache, et 381 000 en sortie.
+Relevé des 62 premiers audits Codex de #18 qui ont donné un décompte (les cinq derniers, de clôture, ajoutent 3,8 M en entrée, dont 3,4 M en cache) : 36,6 M de tokens en entrée, dont 33,2 M en cache, et 381 000 en sortie.
 
 | Lot | Audits | Entrée | Part |
 |---|---|---|---|
@@ -43,6 +43,7 @@ Relevé des 62 audits Codex de #18 qui ont donné un décompte : 36,6 M de token
 |---|---|
 | Suivi des noms à travers les modules : partie la plus complexe du moteur (`search_uses`, complexité 60) | Retiré. Un nom changé est annoncé, pas suivi |
 | `validation.py` mêlait règles, contrôles et recherches de texte | Recherches dans `search.py`, sans lien avec les règles |
+| Une réponse payée non lue était rapprochée des entrées des tests, avec un nouveau cas limite à chaque audit | Retiré dans #18 : elle est abandonnée quand les tests repartent |
 | Même lecture de la base écrite quatre fois dans `quota_state.py` | `store.select` |
 | `config.json` lu et contrôlé par deux codes différents | `settings.user_file` |
 | Imports inutilisés dans `capabilities.py`, `engine.py`, `validation.py` | Retirés |
@@ -114,5 +115,5 @@ Un lot simulé avec les outils prend 2,4 s, dont 1,7 s pour 36 commandes Git de 
 | Corrections et simplifications | DONE, avant l'audit de Codex |
 | Campagne native E6, E7 | NOT_RUN, accord de facturation du mainteneur nécessaire |
 | Audit transversal Codex | NOT_DONE |
-| Suite complète | DONE sur `4a4a252` : 723 tests, 0 échec, 9 ignorés, 312 s |
+| Suite complète | DONE sur `f21c607` : 723 tests, 0 échec, 9 ignorés, 307 s. À refaire sur le candidat final |
 | CI Windows | NOT_DONE |
