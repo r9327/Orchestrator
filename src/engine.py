@@ -408,7 +408,9 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
         store.progress(task_id, graph_key=key)
     stage = "batch" if config.get("targeted") and intermediate else "final"
     results.extend(validation.run(worktree, checks, files, stage, request_id, cancel_event, results))
-    return validation.passed(results), json.dumps(results, ensure_ascii=False)
+    # The name comes last: a long output is cut from its start.
+    return validation.passed(results), "\n".join(
+        ("" if row["status"] == "PASS" else row.get("tail", "").strip() + "\n") + row["name"] + ": " + row["status"] for row in results)
 
 
 @metrics.span("validation")

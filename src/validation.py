@@ -16,6 +16,7 @@ MAX_RELATED = 20
 MAX_USES = 4000
 MAX_LINE = 160
 IMPORTED_BY_NAME = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".java", ".kt", ".rb", ".php", ".vue"}
+EXPORT = re.compile(r"\s*(?:from\b.*\bimport\b|export\b.*\bfrom\b|pub use\b|require_relative\b)")
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
@@ -146,7 +147,7 @@ def context(root, data, located=(), agent=None, objective=""):
         sections.append("Acceptance criteria " + json.dumps(criteria, ensure_ascii=False))
     if located and any(p.endswith("/") for p in paths):
         near = rules_for(root, data, [*located, *(p for p in paths if not p.endswith("/"))], private)
-        sections.append("Files that use the names of this request: " + json.dumps(list(located)))
+        sections.append("Files that define or use the names of this request: " + json.dumps(list(located)))
     known = preloaded(root, agent)
     sections.extend(name + "\n" + path.read_bytes().decode("utf-8") for path, (name, _) in near.items() if name not in known)
     unread = sorted({name for path in near if not path.name.startswith("AGENTS") for name, target, _ in imports(
@@ -161,6 +162,10 @@ def context(root, data, located=(), agent=None, objective=""):
     return "\n".join(sections)
 
 
+class Incomplete(RuntimeError):
+    """A reading hint could not be computed whole. The work goes on without it."""
+
+
 @metrics.span("git")
 def mentions(root, words, *paths):
     """Tracked files that contain one of these words."""
@@ -168,11 +173,19 @@ def mentions(root, words, *paths):
 
 
 def grep(root, words, form, *paths):
-    """Search whole words in the tracked files of this checkout. Reading them is faster than reading the Git index."""
+    """Search whole words in the tracked files of this checkout. Reading them is faster than reading the Git index.
+
+    A search that is cut or too long raises Incomplete: a part of the answer would look like the whole.
+    """
     if not words:
         return ""
-    code, output, _ = process.run_local(["git", "-C", str(root), "grep", form, "-I", "-z", "-w", "-F", *(
-        part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
+    try:
+        code, output, _ = process.run_local(["git", "-C", str(root), "grep", form, "-I", "-z", "-w", "-F", *(
+            part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
+    except subprocess.TimeoutExpired as exc:
+        raise Incomplete("text search too long") from exc
+    if output.startswith("...[earlier output truncated]"):
+        raise Incomplete("too many results")
     return output if not code else ""
 
 
@@ -191,7 +204,11 @@ def locate(root, paths, objective):
     code = {name for name in names if re.search(r"\w_\w|[a-z][A-Z]", name)
             or re.search(r"`%s`|\b%s\(" % (name, name), objective)}
     tracked = process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
-    named, using = {name for name in tracked if Path(name).stem in names}, mentions(root, code, *folders)
+    named = {name for name in tracked if Path(name).stem in names}
+    try:
+        using = mentions(root, code, *folders)
+    except Incomplete:
+        return []
     if len(named | using) > SHORT_PLAN_FILES >= len(named):
         paths = {os.path.normpath(os.path.join(root, name)): name for name in using}
         defined = [(name, paths.get(path)) for path, items in tools.definitions(paths).items() for name, _, _ in items]
@@ -216,9 +233,22 @@ def related(root, files, graph=False):
             if ends & names:
                 found |= ends
     else:
-        found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
+        try:
+            found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
+        except Incomplete:
+            return []
     kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
     return sorted(found - names - {"", None}, key=lambda name: (Path(name).suffix not in kinds, name))[:MAX_RELATED]
+
+
+def module(name):
+    """The word that imports a file: its name, or its folder for the file that stands for it."""
+    path = Path(name)
+    return path.parent.name if path.stem in UNSPECIFIC and path.parent.name else path.stem
+
+
+def named_in(stems, text):
+    return re.search(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, stems)), text)
 
 
 @metrics.span("context")
@@ -226,31 +256,36 @@ def uses(root, changed, files):
     """{file: ["line: text"]} of the lines outside these files that use a changed definition, the surest files first.
 
     A text search: an indirect use is not there. Where a file is imported by its name, only the files that hold
-    this name count, and a line that holds both names is better than the others.
+    this name count, or the one of a file that exports the definition again. A line that holds both names is better.
     """
     lines, texts, found = {}, {}, {}
     for entry in grep(root, set().union(*changed.values()), "-n").split("\n"):
         name, _, rest = entry.partition("\0")
         number, _, text = rest.partition("\0")
         if text and name not in files:
-            lines.setdefault(name, []).append((int(number), text.strip()[:MAX_LINE]))
+            lines.setdefault(name, []).append((int(number), text.strip()))
     for origin, names in changed.items():
         if not names:
             continue
         path = Path(origin)
-        used = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, sorted(names))))
-        named = re.compile(r"\b%s\b" % re.escape(path.stem)) if path.suffix in IMPORTED_BY_NAME and path.stem not in UNSPECIFIC else None
+        used = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, sorted(names))))
+        named = None
+        if path.suffix in IMPORTED_BY_NAME and path.stem not in UNSPECIFIC:
+            exporting = {module(name) for name, held in lines.items() if any(
+                used.search(text) and named_in([path.stem], text) and EXPORT.match(text) for _, text in held)}
+            named = [path.stem, *exporting]
         for name, held in lines.items():
-            hits = [hit for hit in held if used.search(hit[1])]
+            hits = [(number, text, match.start()) for number, text in held if (match := used.search(text))]
             if hits and named:
                 if name not in texts:
                     texts[name] = Path(root, name).read_text(encoding="utf-8", errors="replace")
-                exact = [hit for hit in hits if named.search(hit[1])]
-                hits = exact or hits if named.search(texts[name]) else []
+                exact = [hit for hit in hits if named_in(named, hit[1])]
+                hits = exact or hits if named_in(named, texts[name]) else []
             if hits:
                 code = Path(name).suffix == path.suffix
                 rank, kept = found.get(name, ((True, True), set()))
-                found[name] = min(rank, (not code, not (named and exact))), kept | set(hits)
+                found[name] = min(rank, (not code, not (named and exact))), kept | {
+                    (number, text[max(0, start - MAX_LINE // 2):][:MAX_LINE]) for number, text, start in hits}
     return {name: ["%d: %s" % hit for hit in sorted(kept)] for name, (_, kept) in sorted(
         found.items(), key=lambda item: (item[1][0], item[0]))}
 
@@ -427,7 +462,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 output = str(exc)
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
-                            required=check.get("required", True), tail=output[-2048:],
+                            required=check.get("required", True), tail=output[-process.MAX_FAILURE:],
                             seconds=round(time.monotonic() - start, 3)))
     return results
 

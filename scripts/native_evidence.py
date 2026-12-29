@@ -88,12 +88,35 @@ def label(call):
     return PHASES.get(call.get("phase") or ("implement" if call.get("mode") == "implement" else "plan"), "Autre")
 
 
+def labels(calls):
+    """The phase of each call, in order. An audit that follows a correction judges it: it is a counter-audit."""
+    found, corrected = [], False
+    for call in calls:
+        name = label(call)
+        corrected = name == "Correction" or corrected and name == "Audit"
+        found.append("Contre-audit" if corrected and name == "Audit" else name)
+    return found
+
+
+def quota(calls):
+    """Change of each subscription window around these calls. Other uses of the account are in it."""
+    windows = {}
+    for call in calls:
+        for row in call.get("quota") or ():
+            windows.setdefault((call["agent"], row["window"]), []).append(row.get("change"))
+    parts = []
+    for (agent, window), changes in windows.items():
+        value, known = total(changes)
+        parts.append("%s %s %s" % (agent, window, "UNKNOWN" if value is None else "%+g (%d/%d)" % (value, known, len(changes))))
+    return ", ".join(parts) or "UNKNOWN"
+
+
 def phases(info):
     """Cost of each phase. Reading, writing and self-review of one call cannot be told apart, so they stay together."""
     groups = {}
-    for call in info["calls"]:
+    for name, call in zip(labels(info["calls"]), info["calls"]):
         model = " ".join(filter(None, (call.get("model"), call.get("effort"))))
-        groups.setdefault((label(call), call["agent"], model), []).append(call)
+        groups.setdefault((name, call["agent"], model), []).append(call)
     names = [name for name, *_ in groups]
     rows = {}
     for (name, agent, model), calls in groups.items():
@@ -101,7 +124,7 @@ def phases(info):
             "duration_seconds")}.get(key) for call in calls) for key in COUNTERS}
         rows[name if names.count(name) == 1 else "%s (%s %s)" % (name, agent, model)] = dict(
             agent=agent, model=model, observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
-            calls=len(calls), failed=sum(map(failed, calls)), partial={
+            calls=len(calls), failed=sum(map(failed, calls)), quota=quota(calls), partial={
                 key: known for key, (_, known) in sums.items() if 0 < known < len(calls)},
             **{key: value for key, (value, _) in sums.items()})
     for span, name in LOCAL.items():
@@ -186,7 +209,13 @@ def recommendations(info):
                + (", ".join(sorted(used)) or "aucun"),
                "Inconnu : leur part du contexte n'est pas exposée", "Un outil retiré peut manquer au développeur",
                "Comparer un appel avec --tools limité avant de changer le profil")
-    local = {name: row["seconds"] for name, row in operations(info).items() if name != "provider"}
+    work = operations(info)
+    for name in work:
+        if name.endswith(" failed"):
+            advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu", "%s : %d fois" % (name[:-7], work[name]["count"]),
+                   "Un contexte plus court et plus exact", "Aucun : le moteur a utilisé son propre moyen",
+                   "Vérifier sa version, ou le désactiver dans config.json")
+    local = {name: row["seconds"] for name, row in work.items() if name != "provider"}
     worst = max(local, key=local.get, default=None)
     if worst and local[worst] > LOCAL_COST * whole:
         advise("local", "moyenne", FACT, "Une opération locale pèse sur la durée",
@@ -215,13 +244,13 @@ def render(info):
     lines = []
     for name, row in phases(info).items():
         if row["agent"] == "local":
-            lines.append((name, "local", "-", "-", 0, shown(row["seconds"]), *["-"] * (len(COUNTERS) - 1)))
+            lines.append((name, "local", "-", "-", 0, shown(row["seconds"]), *["-"] * len(COUNTERS)))
             continue
         count = row["calls"]
         lines.append((name, row["agent"], row["model"] or "-", ", ".join(row["observed"]) or "-",
                       "%d dont %d en échec" % (count, row["failed"]) if row["failed"] else count,
-                      *(shown(row[key], row["partial"].get(key, count), count) for key in COUNTERS)))
-    parts = [table(("Phase", "IA", "Modèle et effort demandés", "Modèle observé", "Appels", *COUNTERS.values()), *lines)]
+                      *(shown(row[key], row["partial"].get(key, count), count) for key in COUNTERS), row["quota"]))
+    parts = [table(("Phase", "IA", "Modèle et effort demandés", "Modèle observé", "Appels", *COUNTERS.values(), "Quota (points)"), *lines)]
     runs = info.get("runs") or []
     if runs:
         parts.append("Contrôleur : %.1f s de CPU, %s Mio au plus. %d exécution(s), %.1f s." % (
@@ -243,13 +272,36 @@ def render(info):
     return "\n\n".join(parts)
 
 
+def compare(info, other):
+    """Two tasks phase by phase. Only the same model and effort for the same work make figures equivalent."""
+    sides, lines = [phases(info), phases(other)], []
+    for name in dict.fromkeys([*sides[0], *sides[1]]):
+        rows = [side.get(name) for side in sides]
+        known = all(rows)
+        cells = []
+        for key in ("calls", "seconds", "fresh", "cache_read", "output"):
+            values = [row and row.get(key) for row in rows]
+            gap = known and None not in values and values[0] and not any(row.get("partial", {}).get(key) for row in rows)
+            cells.append("%s / %s%s" % (*("-" if not row else shown(value) for row, value in zip(rows, values)),
+                                        " (%+.0f %%)" % (100 * (values[1] / values[0] - 1)) if gap else ""))
+        same = known and (rows[0]["agent"], rows[0].get("model")) == (rows[1]["agent"], rows[1].get("model"))
+        lines.append((name, "équivalents" if same else "indicatif : IA, modèle ou effort différents" if known else "absente d'un côté", *cells))
+    return table(("Phase", "Rôles", "Appels", "Durée (s)", "Entrée non cachée", "Cache lu", "Sortie"), *lines) + (
+        "\n\nPremière tâche / seconde tâche (écart). Des rôles équivalents ne suffisent pas : l'objectif, la base, les tests et "
+        "l'état du cache doivent aussi être les mêmes pour attribuer un écart au moteur. Aucun chiffre ne mesure le quota.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task")
     parser.add_argument("--bilan", action="store_true", help="phases, opérations locales et recommandations")
+    parser.add_argument("--avec", metavar="ID", help="comparer à une autre tâche, phase par phase")
     options = parser.parse_args()
     result = evidence(options.task)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    print(render(result) if options.bilan and result["status"] != "NOT_RUN" else json.dumps(result, indent=2))
-    sys.exit(3 if result["status"] == "NOT_RUN" else 0)
+    found = [result, *([evidence(options.avec)] if options.avec else [])]
+    if any(item["status"] == "NOT_RUN" for item in found):
+        print(json.dumps({"status": "NOT_RUN"}, indent=2))
+        sys.exit(3)
+    print(compare(*found) if options.avec else render(result) if options.bilan else json.dumps(result, indent=2))

@@ -291,10 +291,10 @@ requirements, including Doctor where mandatory, remain in the host policy.
 Both use the approved commands above: the engine has no code of its own for them. Neither is needed.
 
 Ruff fits a check of a Python project that already has its rules. It reads the settings of the
-project and must not rewrite files, so leave out `--fix` and `format` without `--check`:
+project and must not rewrite files, even when these settings ask for it:
 
 ```json
-{"name":"ruff","stage":"always","paths":["*.py"],"argv":["ruff","check","--no-cache","."]}
+{"name":"ruff","stage":"always","paths":["*.py"],"argv":["ruff","check","--no-fix","--no-cache","."]}
 ```
 
 Testmon fits a project that already uses pytest and has a slow suite. Put it before the whole suite, never
@@ -379,7 +379,7 @@ A tool is looked for in `~/.local/share/agent-orchestrator/tools`, then in the P
 {"tools": {"ast-grep": "D:/tools/ast-grep.exe", "context7": false}}
 ```
 
-ast-grep receives file paths only, runs outside the repository, never rewrites and has 20 seconds. A failure, an
+The search also follows one level of re-export. ast-grep receives file paths only, runs outside the repository, never rewrites and has 20 seconds. A failure, an
 unknown answer or more than 80 files means no answer, and the costs of the run then count an `ast-grep failed`
 operation. The lines come from a text search: an indirect use is not among them. [Windows installation](windows.md#outils-locaux-facultatifs).
 
@@ -395,7 +395,7 @@ These words are the only thing sent: never the objective, code, paths, a diff or
 The library is the path of its page on context7.com. No key is used, so the free limit of the
 service applies. An answer is kept for seven days in `~/.local/share/agent-orchestrator/docs`. The developer gets at
 most 6000 characters, with the source and the date, as data. When the service fails, an older copy is used and named, else
-nothing is added. `--status` shows the state of each request in `docs`.
+nothing is added. A redirection is refused. `--status` shows the state of each request in `docs`.
 
 ### Required capabilities
 

@@ -65,8 +65,8 @@ def definitions(paths):
 
 
 def changed_lines(diff):
-    """{file: (removed lines, added lines)} of a Git diff. A quoted name is left out."""
-    found, sides, old, new, left = {}, None, 0, 0, [0, 0]
+    """{file: (removed lines, added lines)} of a Git diff, each under the name of its side. A quoted name is left out."""
+    found, sides, old, new, left = {}, (), 0, 0, [0, 0]
     names = [None, None]
     for line in diff.split("\n"):
         if left[0] > 0 or left[1] > 0:  # Inside a hunk, whatever a line looks like.
@@ -85,7 +85,7 @@ def changed_lines(diff):
         elif match := HUNK.match(line):
             old, count, new, added = (int(value or 1) for value in match.groups())
             left = [count, added]
-            sides = found.setdefault(names[1] or names[0], (set(), set()))
+            sides = [found.setdefault(name, (set(), set()))[side] for side, name in enumerate(names)]
     found.pop(None, None)
     return found
 
@@ -93,7 +93,8 @@ def changed_lines(diff):
 def changed_definitions(diff, before, after):
     """{file: names} that the change adds, edits or removes. before and after are folders with both versions.
 
-    A file that no tool understands is absent. One that changed outside its definitions has no name.
+    A file that no tool understands is absent, and so is one that only changed outside its definitions. Documents
+    have no name: nothing uses their titles.
     """
     lines = changed_lines(diff)
     paths = {os.path.normpath(os.path.join(folder, name)): (name, touched[side])
@@ -103,9 +104,11 @@ def changed_definitions(diff, before, after):
         if path not in paths:
             return {}
         name, touched = paths[path]
-        names = found.setdefault(name, set())
+        names = set()
         for line in touched:
             around = [item for item in items if item[1] <= line <= item[2]]
             if around:  # The innermost one: a changed method does not name its class.
                 names.add(min(around, key=lambda item: item[2] - item[1])[0])
+        if names or name.lower().endswith((".md", ".mdx", ".markdown")):
+            found.setdefault(name, set()).update(names)
     return found

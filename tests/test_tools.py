@@ -86,7 +86,8 @@ class Definitions(unittest.TestCase):
             "diff --git a/old.py b/new.py", "--- a/old.py", "+++ b/new.py", "@@ -5 +5 @@", "-a", "+b",
             "diff --git \"a/\\303\\251.py\" \"b/\\303\\251.py\"", "--- \"a/\\303\\251.py\"", "+++ \"b/\\303\\251.py\"", "@@ -1 +1 @@", "-a", "+b", ""))
         self.assertEqual(tools.changed_lines(diff), {
-            "a.py": ({2, 9}, {2, 9, 10}), "gone.py": ({1, 2}, set()), "new.py": ({5}, {5})})
+            "a.py": ({2, 9}, {2, 9, 10}), "gone.py": ({1, 2}, set()),
+            "old.py": ({5}, set()), "new.py": (set(), {5})})
 
     def test_an_answer_that_is_not_understood_is_no_answer(self):
         for answer in (None, "not json", "{}", '[{"path": 1}]', '[{"path": "a", "language": "Python", "items": [{}]}]', "[1]"):
@@ -164,6 +165,45 @@ class Uses(test_audit_cost.Audit):
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"a.go": {"Total"}}, ["a.go"]), {"b.go": ["1: x := shop.Total()"]})
+
+    def test_a_use_far_in_a_long_line_is_shown(self):
+        self.add(a_py="x", b_py="import a; " + "y = 1; " * 100 + "a.total() # end")
+        [[line]] = validation.uses(self.repo, {"a.py": {"total"}}, ["a.py"]).values()
+        self.assertIn("a.total()", line)
+        self.assertLessEqual(len(line), validation.MAX_LINE + 5)
+
+    def test_an_incomplete_search_is_no_answer_and_stops_nothing(self):
+        self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n")
+        real = process.run_local
+        for failure in (subprocess.TimeoutExpired("git", 30), (0, "...[earlier output truncated]\nrong.py\x001\0total()\n", "")):
+            def search(argv, *args, **kwargs):
+                if "grep" not in argv:
+                    return real(argv, *args, **kwargs)
+                if isinstance(failure, tuple):
+                    return failure
+                raise failure
+            with self.subTest(failure), patch.object(process, "run_local", side_effect=search):
+                self.assertRaises(validation.Incomplete, validation.uses, self.repo, {"prices.py": {"total"}}, [])
+                self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige `total`"), [])
+                self.assertEqual(validation.related(self.repo, ["prices.py"]), [])
+                self.assertEqual(set(c.change_evidence(self.repo, "HEAD", "HEAD", ["prices.py"], self.policy, "codex")), {"whole_files"})
+
+    def test_a_change_outside_the_definitions_keeps_the_text_search(self):
+        self.add(prices_py="LIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.LIMIT\n")
+        self.assertEqual(list(self.change(prices_py="LIMIT = 2\ndef total(): return 1\n")["sources"]), ["shop.py"])
+
+    def test_a_definition_that_is_exported_again_is_followed(self):
+        self.add(prices_py="def total(): return 1\n", api_py="from prices import total\n", shop_py="from api import total\ntotal()\n",
+                 other_py="total = 1\n")
+        evidence = self.change(prices_py="def total(): return 2\n")
+        self.assertEqual(evidence["uses"], {"api.py": ["1: from prices import total"], "shop.py": ["1: from api import total"]})
+
+    def test_the_users_of_a_moved_file_name_the_old_one(self):
+        body = "def total():\n    return 1\n" + "".join("def f%d():\n    return %d\n" % (i, i) for i in range(9))
+        self.add(prices_py=body, shop_py="import prices\nprices.total()\n")
+        evidence = self.change(prices_py=None, amounts_py=body.replace("return 1\n", "return 2\n", 1))
+        self.assertIn("rename from", evidence["diff"])
+        self.assertEqual(evidence["uses"], {"shop.py": ["2: prices.total()"]})
 
     def test_a_file_that_no_tool_understands_keeps_the_text_search(self):
         self.add(caller_py="open('answer')")

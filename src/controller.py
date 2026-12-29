@@ -282,7 +282,9 @@ def renew_audit(task):
 
 
 def check_statuses(state):
-    return [[check["name"], check["status"]] for check in state.get("checks", [])]
+    """What the reviewer knew of each result. A command that no longer runs any test does not prove the same thing."""
+    return [[check["name"], check["status"]] for check in state.get("checks", [])] + [
+        ["command %d" % (index + 1), "no test"] for index, result in enumerate(state.get("validation") or []) if result.get("no_test")]
 
 
 def shown_uses(found):
@@ -312,7 +314,10 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     whole = whole and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
     changed = tools.changed_definitions(diff, before, cwd)
-    shown, unread = shown_uses(validation.uses(cwd, changed, files))
+    try:
+        shown, unread = shown_uses(validation.uses(cwd, changed, files))
+    except validation.Incomplete:
+        changed, shown, unread = {}, {}, []
     others = [name for name in files if name not in changed]
     related = [name for name in validation.related(cwd, others, graph=graph) if name not in files and name not in shown] if others else []
     texts = validation.sources(cwd, related, rules)
@@ -515,13 +520,13 @@ def recheck(root, task, policy):
             pass
         named = workspace.outside_key(state["worktree"], raw, ignored=())
         early = validation.run(state["worktree"], validation.freeze(raw), [], "before")
-        _, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early, named,
+        records, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early, named,
                                                       state.get("index", 0) + 1 < len(policy.get("batches", [])))
         if not proof:
             raise Blocked("The approved checks no longer pass. Nothing was committed: " + report[-500:])
         # The reviewer also judged the optional checks. The last result of each one counts. A check made before the work
         # says nothing about the finished one.
-        seen, now = dict(check_statuses(state)), dict(check_statuses(dict(checks=results)))
+        seen, now = dict(check_statuses(state)), dict(check_statuses(dict(checks=results, validation=records)))
         changed = [name for name in {**seen, **now} if seen.get(name) != now.get(name) and name not in early_checks(policy)]
         if changed:
             raise Blocked("Checks gave another result since the review. Nothing was committed. Restore their inputs, then "

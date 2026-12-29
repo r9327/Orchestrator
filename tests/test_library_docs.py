@@ -1,8 +1,10 @@
 """Public documentation on request: nothing private leaves, and nothing depends on the network."""
 import io
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.parse
@@ -15,9 +17,8 @@ ITEM = dict(library="/pallets/flask", version="3.0.0", topic="Register a bluepri
 
 
 class Answer(io.BytesIO):
-    def __init__(self, text, address=docs.ADDRESS):
+    def __init__(self, text):
         super().__init__(text.encode())
-        self.geturl = lambda: address
 
 
 class Offline(unittest.TestCase):
@@ -27,7 +28,7 @@ class Offline(unittest.TestCase):
         super().setUp()
         self.enterContext(patch.object(docs, "FOLDER", self.enterContext(tempfile.TemporaryDirectory())))
         self.enterContext(patch.dict(settings.TOOLS, clear=True))
-        self.web = self.enterContext(patch.object(docs.urllib.request, "urlopen", side_effect=lambda *a, **k: Answer("Use register_blueprint")))
+        self.web = self.enterContext(patch.object(docs.OPENER, "open", side_effect=lambda *a, **k: Answer("Use register_blueprint")))
 
 
 class Client(Offline):
@@ -54,8 +55,7 @@ class Client(Offline):
         self.addCleanup(limit.close)
         for failure, state in ((limit, "unavailable: HTTP 429"), (urllib.error.URLError("offline"), "unavailable: URLError"),
                                (TimeoutError(), "unavailable: TimeoutError"), (Answer(" "), "unavailable: ValueError"),
-                               (Answer("x" * (docs.MAX_ANSWER + 1)), "unavailable: ValueError"),
-                               (Answer("text", "https://elsewhere.example/"), "unavailable: ValueError")):
+                               (Answer("x" * (docs.MAX_ANSWER + 1)), "unavailable: ValueError")):
             with self.subTest(state):
                 self.web.side_effect = [failure]
                 self.assertEqual(docs.gather([ITEM]), ("", [dict(ITEM, state=state)]))
@@ -66,6 +66,7 @@ class Client(Offline):
         with patch.object(docs, "FRESH", 0):
             text, states = docs.gather([ITEM])
         self.assertIn("register_blueprint", text)
+        self.assertIn(", old copy: URLError]", text)
         self.assertEqual(states[0]["state"], "old copy: URLError")
 
     def test_a_damaged_copy_is_fetched_again(self):
@@ -97,6 +98,30 @@ class Client(Offline):
                       [dict(ITEM, topic="two\nlines")], [dict(ITEM, topic="x" * 201)], [dict(ITEM, version=3)], [dict(ITEM, version="1/2")]):
             with self.subTest(wrong), self.assertRaisesRegex(ValueError, "docs must list"):
                 freeze(wrong)
+
+
+class Redirection(unittest.TestCase):
+    def test_the_question_never_follows_a_redirection(self):
+        asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(302)
+                self.send_header("Location", "/elsewhere" + self.path)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with patch.object(docs, "ADDRESS", "http://127.0.0.1:%d/api" % server.server_port), \
+                self.assertRaises(urllib.error.HTTPError) as caught:
+            docs.download("/pallets/flask", "topic")
+        caught.exception.close()
+        self.assertEqual((caught.exception.code, len(asked)), (302, 1))
 
 
 class Workflow(Offline, test_audit_cost.Audit):
