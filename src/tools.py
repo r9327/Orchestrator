@@ -25,11 +25,11 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 UNNAMED = "*"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
-SPACE = r"(?:\s|//.*|/\*[\s\S]*?\*/)+"
-DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
+DEFAULT = re.compile(r"\b(?:export\s+default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)\s+as\s+default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
 # There, only such a list gives another name with "as": elsewhere, it reads a value as a type.
-LISTED = re.compile(r"^[ \t]*(?:/\*.*?\*/[ \t]*)*(?:import|export)\s+(?:type\s+|[\w$]+\s*,\s*)?\{([^{}]*)\}", re.M)
+LISTED = re.compile(r"(?<![\w$.])(?:import|export)\s*(?:type\s*|[\w$]+\s*,\s*)?\{([^{}]*)\}")
+QUOTED = re.compile(r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|/\*[\s\S]*?\*/|//.*""")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -117,9 +117,14 @@ def changed_lines(diff):
     return found
 
 
+def bare(text):
+    """A JavaScript text without its comments nor what its strings say."""
+    return QUOTED.sub(lambda match: " " if match[0][0] == "/" else '""', text)
+
+
 def gives(text, names):
     """Whether a JavaScript module may give one of these definitions without its name. In doubt, as without a semicolon, it does."""
-    for match in DEFAULT.finditer(text):
+    for match in DEFAULT.finditer(bare(text)):
         named = match if match[2] else NAMED.match(match[1])
         if not named or named[named.lastindex] in names:
             return True

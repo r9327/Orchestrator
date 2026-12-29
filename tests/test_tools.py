@@ -594,7 +594,9 @@ class Uses(test_audit_cost.Audit):
                            "now.ts": "export { rate /* taxed */ as taxed } from './rates'\n", "rates.ts": "export function rate() {}\n",
                            "end.ts": "import { former } from './old'\nimport { taxed } from './now'\nformer(taxed())\n",
                            "typed.ts": "import { rate } from './rates'\nexport const amount = rate as Money\nexport const all = [rate as Money, 0]\n",
-                           "split.ts": "/* Public */ export {\n  rate\n    as gross,\n} from './rates'\n",
+                           "split.ts": "/* Public\n*/ export /* API */ {\n  /* {stable} */ rate\n    as gross,\n  kept /* rate as lost */,\n} from './rates'\n",
+                           "flat.ts": "import'./it//s';export{rate as flat}from'./rates'\n", "level.ts": "import { flat } from './flat'\n",
+                           "lost.ts": "import { lost } from './split'\n",
                            "paid.ts": "import { gross } from './split'\n",
                            "money.ts": "import { Money } from './typed'\n",
                            "last.ts": "import { former } from './old'\nformer()\n",
@@ -609,7 +611,9 @@ class Uses(test_audit_cost.Audit):
                                                               "end.ts": ["2: import { taxed } from './now'", "3: former(taxed())"],
                                                               "typed.ts": ["1: import { rate } from './rates'", "2: export const amount = rate as Money",
                                                                            "3: export const all = [rate as Money, 0]"],
-                                                              "split.ts": ["2: rate", "3: as gross,"], "paid.ts": ["1: import { gross } from './split'"]}, False)):
+                                                              "split.ts": ["3: /* {stable} */ rate", "4: as gross,", "5: kept /* rate as lost */,"],
+                                                              "flat.ts": ["1: import'./it//s';export{rate as flat}from'./rates'"],
+                                                              "level.ts": ["1: import { flat } from './flat'"], "paid.ts": ["1: import { gross } from './split'"]}, False)):
             with self.subTest(changed):
                 shown, _, incomplete = validation.uses(self.repo, changed, list(changed))
                 self.assertEqual((shown, incomplete), (found, cut))

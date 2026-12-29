@@ -316,7 +316,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         word = "(?<!%s)(?:%s)(?!%s)" % (edge, "|".join(map(re.escape, sorted(names))), edge)
         dubious = {one for one in names if (origin, one) in unsure}
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
-        other = re.compile(word + tools.SPACE + "as" + tools.SPACE + r"([\w$]+)")
+        other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
 
@@ -329,7 +329,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
-            listed = tools.LISTED.findall(text_of(name)) if path.suffix in tools.FAMILIES[1] else (
+            listed = tools.LISTED.findall(tools.bare(text_of(name))) if path.suffix in tools.FAMILIES[1] else (
                 text for _, text, _ in hits if not text.startswith("#"))
             if aliases := {match[1] for text in listed for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
