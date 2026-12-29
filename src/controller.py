@@ -279,9 +279,12 @@ def read_audit(text, tree, references, changed, red=()):
 
 
 def expire_validation(task, state):
-    """Run the tests again without any provider call. A passed audit is set aside, not lost."""
+    """Run the tests again without any provider call. A passed audit is set aside, not lost.
+
+    An answer that nobody read yet is about the former run: only a stop just after it can leave one.
+    """
     kept = dict(audit=state["audit"], checks=check_statuses(state), untested=untested(state["validation"])) if validation.audit_passed(state) else None
-    store.progress(task, phase="checking", audit=None, audit_kept=kept)
+    store.progress(task, phase="checking", audit=None, audit_kept=kept, answer=None)
 
 
 def renew_audit(task):
@@ -453,8 +456,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
         prompt = audit_prompt(evidence)
         question = audit_prompt(dict({name: value for name, value in evidence.items() if name not in HINTS}, tests=[
-            {name: value for name, value in test.items() if name != "version"} for test in evidence["tests"]],
-            inputs=[workspace.tools_key(settings.approved_commands(policy), cwd), state["outside"]]))  # The version can be unreadable for a moment, not the program.
+            {name: value for name, value in test.items() if name != "version"} for test in evidence["tests"]]))
         paid = paid_answer(reviewer, question, task) is not None
         if state.get("answer") and not paid:
             store.progress(task, answer=None)
@@ -564,7 +566,9 @@ def recheck(root, task, policy):
         # The reviewer also judged the optional checks. The last result of each one counts. A check made before the work
         # says nothing about the finished one.
         seen, now = dict(check_statuses(state)), dict(check_statuses(dict(checks=results)))
-        changed = [name for name in {**seen, **now} if seen.get(name) not in (now.get(name), "FAIL") and name not in early_checks(policy)]  # Older versions saved no finding.
+        # An older version saved no finding: its approval was about the status alone.
+        changed = [name for name in {**seen, **now} if seen.get(name) != now.get(name) and name not in early_checks(policy)
+                   and not (seen.get(name) == "FAIL" and now.get(name, "").startswith("FAIL"))]
         if untested(records) != untested(state.get("validation")):
             changed.append("approved commands, one ran no test")
         if changed:
