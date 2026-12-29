@@ -91,6 +91,17 @@ Sans IA, sur le même PC. Le dossier du relecteur est recalculé sur 20 anciens 
 
 ast-grep réduit donc ce dossier de 32 %. Ce sont des caractères, pas un gain de quota prouvé.
 
+Cinq versions du moteur, IA simulées, sans outils. Médianes de trois ou quatre passages alternés, étendue entre parenthèses.
+
+| Mesure | #15 | #16 | #17 | #18 | #19 |
+|---|---|---|---|---|---|
+| Lot simple, ms | 2 504 (2 503-2 508) | 1 912 (1 912-1 933) | 2 142 (2 108-2 232) | 2 138 (2 098-2 497) | 2 148 (2 103-2 299) |
+| Lot avec correction, ms | 3 254 (3 252-3 323) | 2 908 (2 846-2 927) | 3 292 (3 263-3 339) | 3 342 (3 309-3 358) | 3 414 (3 314-3 466) |
+| Texte envoyé, lot simple | 19 120 | 10 293 | 10 293 | 10 562 | 10 562 |
+| Mémoire au plus, lot simple, Mio | 36,3 | 34,7 | 34,5 | 33,8 | 34,2 |
+
+#19 ne va donc pas plus vite que #18 et n'est pas plus lent : les étendues se recouvrent. Son gain est dans la taille et la simplicité du code. #16 reste le plus rapide, car il garde moins de preuves.
+
 Un lot simulé avec les outils prend 2,4 s, dont 1,7 s pour 36 commandes Git de 45 ms environ. Git coûte autant lancé seul : le moteur n'ajoute rien.
 
 ## Suivi
