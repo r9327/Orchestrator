@@ -188,7 +188,7 @@ def plan(task, roles, objective):
 def audit_references(state):
     """Return what an audit can cite, and which of these names belong to the change.
 
-    A check counts only when it passed: a missing or red one supports no approval.
+    A check counts only when it passed: a missing or red one supports no approval, nor does one that ran no test.
     """
     cwd = state["worktree"]
 
@@ -197,7 +197,7 @@ def audit_references(state):
     changed = names(workspace.changed_files(cwd, state["base"], state["tree"]))
     # A check made before the work says nothing about the audited tree.
     before = early_checks(settings.trusted_policy())
-    checks = {item["name"] for item in state.get("checks", []) if item["status"] == "PASS"} - before
+    checks = {item["name"] for item in state.get("checks", []) if item["status"] == "PASS" and not item.get("no_test")} - before
     return changed | names(workspace.index_entries(cwd)) | checks, changed
 
 
@@ -541,7 +541,7 @@ def recheck(root, task, policy):
         records, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early, named,
                                                       state.get("index", 0) + 1 < len(policy.get("batches", [])))
         if not proof:
-            raise Blocked("The approved checks no longer pass. Nothing was committed: " + report[-500:])
+            raise Blocked("The approved checks no longer pass. Nothing was committed: " + process.excerpt(report, process.MAX_FAILURE))
         # The reviewer also judged the optional checks. The last result of each one counts. A check made before the work
         # says nothing about the finished one.
         seen, now = dict(check_statuses(state)), dict(check_statuses(dict(checks=results)))
@@ -747,7 +747,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     if failed.get("phase") == "blocked":
         raise Blocked("The same failure happened three times. Worktree preserved: " + failed["worktree"])
     if failed.get("phase") != "failed":
-        raise Blocked("Work stopped in phase %s: %s" % (failed.get("phase"), report[-500:]))
+        raise Blocked("Work stopped in phase %s: %s" % (failed.get("phase"), process.excerpt(report, process.MAX_FAILURE)))
     if unfinished:
         return False, detail
     if failed.get("validation_error"):

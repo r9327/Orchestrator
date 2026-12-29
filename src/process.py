@@ -18,11 +18,11 @@ SHUTDOWN_GRACE_SECONDS = 5.0
 MAX_ACCEPTANCE_OUTPUT = 8000
 MAX_FAILURE = 4000  # What a developer gets of the failed checks. With 1500, five failures of unittest showed one cause.
 # A runner can succeed without any test: an empty folder, a wrong filter, or every test skipped.
-NO_TEST = re.compile(r"^(?:\S*[ \t]*pass 0$|[ \t]*0 passing\b|Ran 0 tests\b|test result: ok\. 0 passed|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
+NO_TEST = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass 0(?: -->)?$|[ \t]*0 passing\b|Ran 0 tests\b|test result: ok\. 0 passed|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
                      r"|[ \t]*Tests:?[ \t]+\d+ (?:skipped|todo)\b(?!.* passed)"
                      r"|.*\[no test files\]|ok[ \t].*\[no tests to run\]|=*[ \t]*\d+ skipped(?:, \d+ (?:deselected|warnings?))* in [\d.]+s"
                      r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\)|(\d+) tests found, \2 run, \2 skipped,)", re.MULTILINE | re.IGNORECASE)
-TESTED = re.compile(r"^(?:\S*[ \t]*pass [1-9]|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(][^\[\n]*$|[ \t]*[1-9]\d* passing \("
+TESTED = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass [1-9]|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(][^\[\n]*$|[ \t]*[1-9]\d* passing \("
                     r"|(?:=*[ \t]*|test result: ok\. |[ \t]*Tests:?[ \t]+)(?:\d+ \w+(?:, | \| ))*[1-9]\d* passed\b"
                     r"|Ran (?!0 )(\d+) tests? in .*\s+OK(?! \(skipped=\1\))|\d+ tests found, (?!0 )(\d+) run, (?!\2 )\d+ skipped,)", re.MULTILINE)
 ACTIVE_CHILD_GROUPS = set()
@@ -39,7 +39,8 @@ def redacted(text):
 
 
 def hollow(text):
-    """Whether a runner that succeeded says that it ran no test."""
+    """Whether a runner that succeeded says that it ran no test. Colours and the ends of Windows lines are not words."""
+    text = re.sub(r"\x1b\[[\d;]*m|\r(?=\n)", "", text)
     return bool(NO_TEST.search(text) and not TESTED.search(text))
 
 
@@ -137,8 +138,9 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
 
     Return (records, passed, output). The records suit the call journal: argv, exit code and duration, without any
     output. no_test marks a success that ran no test: it proves nothing, whatever the exit code says.
-    output is what the failed command said, or all of them, for the host. The commands after a failure are recorded as
-    skipped: running them would cost time for a refused work, but the journal must show the whole check.
+    output is all that the failed command said, or an excerpt of each one that passed, for the host. The commands after
+    a failure are recorded as skipped: running them would cost time for a refused work, but the journal must show the
+    whole check.
     """
     records, output, passed = [], "", bool(commands)
     for argv in commands:
@@ -157,11 +159,14 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
             code, text = 127, "{}: {}".format(argv[0], exc)
         record.update(exit_code=code, duration_seconds=round(time.monotonic() - started, 3))
         passed = code == 0
-        shown = "$ {}\n{}".format(" ".join(argv), text)
-        output = output + shown if passed else shown  # What passed before does not explain a failure.
+        title = "$ " + excerpt(" ".join(argv), 200)  # A long command must not take the place of its first cause.
+        if passed:
+            output += "{}\n{}\n".format(title, excerpt(text, MAX_ACCEPTANCE_OUTPUT))
+        else:  # What passed before does not explain a failure.
+            output = "{} ({})\n{}".format(title, "timeout" if record["timed_out"] else "exit code %d" % code, text)
         if passed and hollow(text):
             record["no_test"] = True
-    return records, passed, excerpt(output, MAX_ACCEPTANCE_OUTPUT)
+    return records, passed, output if records and not passed else excerpt(output, MAX_ACCEPTANCE_OUTPUT)
 
 
 def register_child(request_id, pid):

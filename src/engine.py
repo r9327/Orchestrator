@@ -345,7 +345,7 @@ def revalidate(root, task_id, state, policy):
         settings.validate_acceptance(json.loads(policy)["commands"]), state["timeout"], state.get("profile"),
         validate_only=True))
     if not ok:
-        raise RuntimeError("The local checks no longer pass: " + report[-500:])
+        raise RuntimeError("The local checks no longer pass: " + process.excerpt(report, process.MAX_FAILURE))
     return store.progress(task_id)
 
 
@@ -431,18 +431,31 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
     stage = "batch" if config.get("targeted") and intermediate else "final"
     results.extend(validation.run(worktree, checks, files, stage, request_id, cancel_event, results))
     failed = [row for row in results if row["status"] != "PASS"]
-    return validation.passed(results), failure_report(failed) if failed else "\n".join(row["name"] + ": PASS" for row in results)
+    passed = validation.passed(results)
+    names = [row["name"] + ": PASS" for row in results if passed and row["status"] == "PASS"]
+    return passed, "\n".join(([failure_report(failed, keep_output(worktree, failed))] if failed else []) + names)
 
 
-def failure_report(failed):
-    """What the developer gets of these checks: each one with its name and an equal part for its cause."""
+def keep_output(worktree, failed):
+    """Save all that the failed checks said, since a check with effects cannot run again to be read. Return where.
+
+    The private Git folder of the worktree is outside its tree, and goes away with it."""
+    path = os.path.normpath(process.git(worktree, "rev-parse", "--absolute-git-dir").strip() + "/failed-checks.log")
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("\n".join("%s (%s)\n%s" % (row["name"], row["status"], row.get("output", "")) for row in failed))
+    return "Full output: %s\n" % path
+
+
+def failure_report(failed, start=""):
+    """What the developer gets of these checks after start: each one with its name and an equal part for its cause."""
     failed = sorted(failed, key=lambda row: not row.get("required", True))  # What blocks the delivery comes first.
-    titles = ["%s (%s):\n" % (process.excerpt(row["name"], 200), row["status"]) for row in failed]
-    room, count = process.MAX_FAILURE - 40, len(failed)
+    titles = ["%s (%s%s):\n" % (process.excerpt(row["name"], 200), row["status"], ", exit code %s" % row["exit_code"] if row.get("exit_code") else "")
+              for row in failed]
+    room, count = process.MAX_FAILURE - 40 - len(start), len(failed)
     while count > 1 and room - sum(map(len, titles[:count])) < 60 * count:  # A cause cut shorter would say nothing.
         count -= 1
     share = (room - sum(map(len, titles[:count]))) // count - 1
-    return "\n".join([title + process.excerpt(row.get("tail", ""), share) for title, row in zip(titles[:count], failed)]
+    return start + "\n".join([title + process.excerpt(row.get("output", ""), share) for title, row in zip(titles[:count], failed)]
                      + ["%d more failed checks" % (len(failed) - count)] * (count < len(failed)))
 
 
@@ -456,7 +469,7 @@ def secret_check(worktree, base, tree):
     if found is None:  # The developer cannot repair it: no call is spent.
         raise workspace.Unprovable(NO_SEARCH)
     return [dict(name="gitleaks", status="FAIL", exit_code=1, required=True, seconds=round(time.monotonic() - started, 3),
-                 tail="Secrets in the change. Remove them and read them from the environment:\n" + "\n".join(found))] if found else []
+                 output="Secrets in the change. Remove them and read them from the environment:\n" + "\n".join(found))] if found else []
 
 
 @metrics.span("validation")
@@ -474,6 +487,8 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, named, interm
     commands = settings.validate_acceptance(config["commands"])
     records, passed, output = process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
+    if records and not passed:
+        output = keep_output(worktree, [dict(name="acceptance", status="FAIL", output=output)]) + output
     secrets = secret_check(worktree, base, tree) if passed else []
     if secrets:  # Before the review, which another provider does, and before any commit.
         results += secrets
@@ -707,7 +722,7 @@ def check_lot(request, lot, state):
         intermediate = request.planner and state.get("index", 0) + 1 < len(lot.config.get("batches", []))
         records, results, report, proof = run_checks(request.git, task_id, state, lot.policy, lot.start_tree, lot.results,
                                                      lot.named, intermediate, request.request_id, request.cancel_event)
-        store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
+        store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "output"} for r in results])
         if workspace.observe(request.git, request.root, lot.source_branch).clean() != lot.base:
             raise RuntimeError("Source repository changed during implementation")
         if workspace.approved_policy(request.root, request.commands)[1] != lot.policy:
@@ -722,7 +737,7 @@ def check_lot(request, lot, state):
                    validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
                                     seconds=r["duration_seconds"], **{k: r[k] for k in ("no_test",) if k in r}) for r in records],
                    profile=request.profile, attempt_metrics=None, **(proof if valid else {}))
-    return (process.excerpt(report, process.MAX_FAILURE) if request.planner else host_report(request, lot, len(records), report)), valid
+    return (process.excerpt(report, process.MAX_FAILURE) if request.planner or request.validate_only else host_report(request, lot, len(records), report)), valid
 
 
 def host_report(request, lot, commands, report):
@@ -737,7 +752,7 @@ def host_report(request, lot, commands, report):
     return (f"Agent: {request.agent}\nExit code: {lot.call['code']}\nWorktree: {lot.worktree}\nBranch: {lot.branch}\n"
             f"Base commit: {lot.base}\nTree: {lot.tree}\nTask ID: {request.task_id}\nDiff:\n{diff}\n"
             f"Acceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
-            f"{report}\nAgent response:\n{lot.call['output']}")
+            f"{process.excerpt(report, process.MAX_ACCEPTANCE_OUTPUT)}\nAgent response:\n{lot.call['output']}")
 
 
 def implement_locked(request):

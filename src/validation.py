@@ -608,13 +608,13 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                     if isinstance(payload, dict) and payload.get("status") in (
                             ("READY", "PASS") if name == "plan" else ("PASS",)):
                         status = "PASS"
-            except subprocess.TimeoutExpired:
-                status = "TIMEOUT"
+            except subprocess.TimeoutExpired as exc:
+                status, output = "TIMEOUT", (exc.output or b"").decode("utf-8", errors="replace")
             except (OSError, ValueError) as exc:
                 output = str(exc)
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
-                            required=check.get("required", True), tail=process.excerpt(output, process.MAX_FAILURE),
+                            required=check.get("required", True), output="" if status == "PASS" else output,
                             seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True})))
     return results
 
@@ -648,7 +648,7 @@ def build_graph(root, execute):
             aside.unlink()
         else:
             aside.replace(graph)
-            result.update(status="UNVERIFIED", tail="The generator did not write a graph for this tree")
+            result.update(status="UNVERIFIED", output="The generator did not write a graph for this tree")
     return result
 
 

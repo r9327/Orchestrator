@@ -1,5 +1,6 @@
 """What a check says reaches the agents: every cause of a failure, and a success that proves nothing."""
 import contextlib
+import json
 from pathlib import Path
 import os
 import sys
@@ -12,12 +13,13 @@ import test_audit_cost
 
 class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
-        hollow = ("no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n", "=== 1 skipped, 1 deselected, 1 warning in 0.01s ===\n",
+        hollow = ("# tests 0\r\n# pass 0\r\n# fail 0\r\n", "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n", "\t<!-- tests 0 -->\n\t<!-- pass 0 -->\n</testsuites>\n",
+                  "no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n", "=== 1 skipped, 1 deselected, 1 warning in 0.01s ===\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
                   "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n",
                   "ok  \tshop\t0.01s [no tests to run]\n", "No tests found\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n")
-        real = ("ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
+        real = ("\x1b[34mℹ pass 4\x1b[39m\r\n", "\t<!-- pass 3 -->\n", "ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
                 "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Tests:       1 skipped, 2 passed, 3 total\n", "  0 passing (1ms)\n  4 passing (1ms)\n", "Build succeeded\n", "", "10 passed in 1s\n", "No tests ran\n==== 1 failed, 2 passed in 1s ====\n", " Tests  1 skipped | 2 passed (3)\n",
                 "13 tests found, 13 run, 3 skipped, 0 failed groups, 1 s\n",
                 "No tests found\nRan 12 tests in 0.0s\n\nOK\n", "Ran 0 tests in 0.0s\n\nOK\nRan 5 tests in 0.1s\n\nOK (skipped=1)\n", "ok  \tshop\t(cached)\nok  \tcmd\t0.01s [no tests to run]\n",
@@ -61,14 +63,14 @@ class Workflow(test_audit_cost.Audit):
     def test_a_failed_check_gives_its_first_cause_and_its_name(self):
         code = "import sys; sys.exit('first cause\\n' + 'x' * 9000 + '\\nlast words')"
         results = validation.run(self.repo, [dict(name="lint", stage="always", argv=[sys.executable, "-c", code])], [], "final")
-        self.assertIn("first cause", results[0]["tail"])
-        self.assertIn("last words", results[0]["tail"])
-        rows = [dict(name="types", status="FAIL", required=True, tail="short cause\n" + "y" * 2800), *results, dict(name="unit", status="PASS", required=True, tail="quiet")]
+        self.assertIn("first cause", results[0]["output"])
+        self.assertIn("last words", results[0]["output"])
+        rows = [dict(name="types", status="FAIL", required=True, output="short cause\n" + "y" * 2800), *results, dict(name="unit", status="PASS", required=True, output="quiet")]
         with patch.object(validation, "run", return_value=rows):
             ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
         self.assertFalse(ok)
         self.assertNotIn("quiet", text)
-        for expected in ("types (FAIL):\n", "lint (FAIL):\n", "short cause", "first cause", "last words"):
+        for expected in ("types (FAIL):\n", "lint (FAIL, exit code 1):\n", "short cause", "first cause", "last words"):
             self.assertIn(expected, text)
         self.assertLessEqual(len(text), process.MAX_FAILURE)  # Nothing is cut later.
 
@@ -81,8 +83,51 @@ class Workflow(test_audit_cost.Audit):
         self.go()
         [_, corrected] = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"]
         for name in names:
-            self.assertIn(name + " (FAIL)", corrected)
+            self.assertIn(name + " (FAIL", corrected)
             self.assertIn("cause of " + name[:12], corrected)
+
+    def test_a_failure_says_how_it_ended_and_keeps_its_first_cause_after_a_long_command(self):
+        long = "import sys\n" + "# padding\n" * 200 + "sys.exit('first cause\\n' + 'frame\\n' * 5000 + 'last cause')"
+        for code, expected in ((long, ("exit code 1", "first cause", "last cause")), ("raise SystemExit(3)", ("exit code 3",))):
+            records, passed, output = process.run_acceptance_commands(self.repo, [[sys.executable, "-c", code]], 60)
+            self.assertFalse(passed)
+            for text in expected:
+                self.assertIn(text, process.excerpt(output, process.MAX_FAILURE))
+        sleep = "import time; print('waiting for the port', flush=True); time.sleep(60)"
+        _, _, output = process.run_acceptance_commands(self.repo, [[sys.executable, "-c", sleep]], 3)
+        self.assertIn("(timeout)\nwaiting for the port", output)
+        [row] = validation.run(self.repo, [dict(name="server", stage="always", timeout=3, argv=[sys.executable, "-c", sleep])], [], "final")
+        self.assertEqual((row["status"], row["output"].strip()), ("TIMEOUT", "waiting for the port"))
+
+    def test_the_whole_output_of_a_failure_stays_readable_without_running_it_again(self):
+        code = "import sys; sys.exit(open('answer').read() == 'no' and 'a' * 9000 + 'hidden' + ' cause' + 'z' * 9000)"
+        self.answers = ["no"] * 2
+        for place in ("commands", "checks"):
+            with self.subTest(place):
+                call = [sys.executable, "-c", code, place]
+                self.sync(commands=[call] if place == "commands" else [[sys.executable, "-c", "pass"]],
+                          checks=[dict(name="lint", stage="final", argv=call)] if place == "checks" else [])
+                text = engine.implement("claude", "write answer", self.repo, task_id=place, session_id="s", acceptance_commands=self.policy["commands"])[0]
+                self.assertNotIn("hidden cause", text)
+                path = Path(text.split("Full output: ")[1].splitlines()[0])
+                self.assertIn("hidden cause", path.read_text(encoding="utf-8"))
+                state = store.progress(place)
+                self.assertNotIn("hidden cause", json.dumps(state))
+                self.assertNotIn("failed-checks", process.git(state["worktree"], "status", "--short", "--ignored"))
+
+    def test_a_check_without_any_test_supports_no_approval(self):
+        state = dict(worktree=self.repo, base="HEAD", tree="HEAD^{tree}")
+        for extra, cited in (({}, True), (dict(no_test=True), False)):
+            names, _ = c.audit_references(dict(state, checks=[dict(name="unit", status="PASS", **extra)]))
+            self.assertEqual("unit" in names, cited)
+
+    def test_an_optional_failure_does_not_hide_what_passed(self):
+        rows = [dict(name="unit", status="PASS", required=True), dict(name="lint", status="FAIL", required=False, output="cause")]
+        with patch.object(validation, "run", return_value=rows):
+            ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
+        self.assertTrue(ok)
+        self.assertIn("unit: PASS", text)
+        self.assertIn("cause", text)
 
     def test_the_developer_is_asked_for_the_smallest_complete_change(self):
         self.go()
@@ -91,7 +136,7 @@ class Workflow(test_audit_cost.Audit):
 
     def test_a_name_never_loses_its_cause_and_the_rest_is_counted(self):
         for size in (1, 24, 30, 200):
-            failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", tail="cause %03d\n%s" % (number, "y" * 3000)) for number in range(size)]
+            failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", output="cause %03d\n%s" % (number, "y" * 3000)) for number in range(size)]
             text = engine.failure_report(failed)
             self.assertLessEqual(len(text), process.MAX_FAILURE)
             shown = text.count("(FAIL):\ncause ")
@@ -165,7 +210,7 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(searched.call_count, 1)
 
     def test_what_blocks_comes_first(self):
-        failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", required=number == 29, tail="y" * 3000) for number in range(30)]
+        failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", required=number == 29, output="y" * 3000) for number in range(30)]
         self.assertTrue(engine.failure_report(failed).startswith("component-029"))
 
     def test_a_secret_goes_back_to_the_developer_before_any_review(self):
