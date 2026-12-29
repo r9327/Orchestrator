@@ -293,12 +293,18 @@ PLAIN = [part for setting in ("core.fsmonitor=false", "core.quotePath=false", "c
                               "diff.srcPrefix=a/", "diff.dstPrefix=b/") for part in ("-c", setting)]
 
 
+class TooLong(RuntimeError):
+    """An answer of Git was cut: a part of it would look like the whole."""
+
+
 @metrics.span("git")
 def git(path, *args, request_id=None, cancel_event=None, env=None):
     # Reading a checkout must not write in it, and a file monitor could answer in place of the folder.
     code, stdout, stderr = run_local(["git", "--no-optional-locks", *PLAIN, "-C", path, *args], None, 30,
                                      request_id, cancel_event, env=env, separate=True)
-    if code or stdout.startswith("...[earlier output truncated]"):
+    if not code and stdout.startswith("...[earlier output truncated]"):
+        raise TooLong("git {} exceeded the output limit".format(args[0]))
+    if code:
         raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))
     return stdout
 

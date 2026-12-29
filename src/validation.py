@@ -1,5 +1,6 @@
 """Deterministic local checks. Only trusted host configuration supplies argv."""
 from fnmatch import fnmatchcase
+from itertools import zip_longest
 import json
 import os
 import posixpath
@@ -15,6 +16,7 @@ MAX_SOURCES = 12000
 MAX_RELATED = 20
 MAX_USES = 4000
 MAX_LINE = 160
+MAX_SHOWN = 3  # Lines shown of each file.
 MAX_NAMING = 1_000_000  # Characters read to see whether a file names a module. After them, it is only a lead.
 
 
@@ -247,37 +249,45 @@ def locate(root, paths, objective):
 
 
 @metrics.span("context")
-def related(root, files, graph=False):
-    """Name the tracked files that mention the changed ones: a fresh graph completes Git.
+def related(root, files, changed, graph=False):
+    """The tracked files that may use these ones, and whether a search was cut. changed holds what the reviewer already gets.
 
-    This is a reading hint, never a proof. It costs no call.
+    Git finds those that name a module, and a fresh graph the linked ones. This is a reading hint, never a proof. It costs no call.
     """
-    names, linked = set(files), set()
-    found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - tools.UNSPECIFIC if len(stem) > 2)[:20])
+    found, linked, cut = set(), set(), False
+    try:
+        found = mentions(root, sorted({tools.module(name) for name in files} - tools.UNSPECIFIC)[:20])
+    except Incomplete:
+        cut = True
     if graph:
         data = json.loads(Path(root, "graphify-out", "graph.json").read_text(encoding="utf-8"))
         source = {node.get("id"): str(node.get("source_file") or "").replace("\\", "/") for node in data["nodes"]}
         for link in data.get("links") or data.get("edges") or ():
             ends = {source.get(link.get("source")), source.get(link.get("target"))}
-            if ends & names:
+            if ends & set(files):
                 linked |= ends
     kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
-    return sorted((found | linked) - names - {"", None}, key=lambda name: (name not in linked, Path(name).suffix not in kinds, name))[:MAX_RELATED]
+    sides = [sorted(side - {*changed, "", None}, key=lambda name: (Path(name).suffix not in kinds, name)) for side in (linked, found)]
+    # One of each in turn: no search takes all the places.
+    return list(dict.fromkeys(name for pair in zip_longest(*sides) for name in pair if name))[:MAX_RELATED], cut
 
 
 def named_in(stems, text):
     return re.search(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, stems)), text)
 
 
-@metrics.span("context")
-def uses(root, changed, files):
-    """{file: ["line: text"]} of the lines outside these files that use a changed definition, and weaker leads.
+def alike(one, other):
+    """Whether these two files can be written in the same language."""
+    kinds = {Path(one).suffix, Path(other).suffix}
+    return len(kinds) == 1 or any(kinds <= family for family in tools.FAMILIES)
 
-    A text search: an indirect use is not there. Where a file is imported by its name, only the files that hold this
-    name count, or the one of a file that hands the definition over. A line that holds both names comes first. The
-    other files of the same language that hold the word are only leads. The surest files come first.
+
+def search_uses(root, changed, files, found, texts, renamed=False):
+    """Add to found the lines that hold these names. Give the weaker leads, and the other names that files give to them.
+
+    found holds {file: (rank, {line number: [text, whether it also names the module, definitions that it calls]})}.
     """
-    lines, texts, found, leads = {}, {}, {}, set()
+    lines, leads, others = {}, set(), {}
 
     def text_of(name):
         if name not in texts:
@@ -300,31 +310,59 @@ def uses(root, changed, files):
             continue
         path, word = Path(origin), "(?<!\\w)(?:%s)(?!\\w)" % "|".join(map(re.escape, sorted(names)))
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
-        renamed = re.compile(word + r"\s+as\s+(\w+)")
+        other = re.compile(word + r"\s+as\s+(\w+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
-        named = None
-        if path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
+        named = [tools.module(origin)] if renamed else None
+        if not renamed and path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
             named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
-            code = Path(name).suffix == path.suffix
-            if aliases := {match[1] for _, text, _ in hits for match in renamed.finditer(text)} if Path(name).suffix in tools.IMPORTED_BY_NAME else ():
-                alias = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(aliases))
-                hits += [(number, text.strip(), match.start()) for number, text in enumerate(text_of(name).split("\n"), 1)
-                         if (match := alias.search(text.strip())) and not used.search(text)]
-            exact = [hit for hit in hits if named and named_in(named, hit[1])]
-            if named and not named_in(named, text_of(name)):
+            code = alike(name, origin)
+            if named and name != origin and not named_in(named, text_of(name)):
                 leads |= {name} if code else set()
                 continue
+            if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
+                others.setdefault(name, set()).update(aliases)
             rank, kept = found.get(name, ((True, True), {}))
-            for hit in hits:
-                number, text, start = hit
-                line = number, text[max(0, start - MAX_LINE // 2):][:MAX_LINE]
-                kept[line] = kept.get(line, True) and hit not in exact
-            found[name] = min(rank, (not code, not exact)), kept
-    return {name: ["%d: %s" % line for line in sorted(kept, key=lambda line: (kept[line], line))] for name, (_, kept) in sorted(
-        found.items(), key=lambda item: (item[1][0], item[0]))}, sorted(leads - found.keys())
+            for number, text, start in hits:
+                exact, calls = bool(named and named_in(named, text)), {(origin, one) for one in used.findall(handed.sub("", text))}
+                rank = min(rank, (not code, not exact))
+                line = kept.setdefault(number, [text[max(0, start - MAX_LINE // 2):][:MAX_LINE], exact, set()])
+                line[1:] = line[1] or exact, line[2] | calls
+            found[name] = rank, kept
+    return leads, others
+
+
+@metrics.span("context")
+def uses(root, changed, files):
+    """{file: ["line: text"]} of the lines outside these files that use a changed definition, and weaker leads.
+
+    A text search: an indirect use is not there. Where a file is imported by its name, only the files that hold this
+    name count, or the one of a file that hands the definition over. The other files of the same language that hold the
+    word are only leads. A second search follows the other names that these files give to a definition, once. The surest
+    files and lines come first, and a file whose first MAX_SHOWN lines cannot hold a call of each definition is also a lead.
+    """
+    found, texts, partial = {}, {}, set()
+    leads, others = search_uses(root, changed, files, found, texts)
+    try:
+        if others:
+            search_uses(root, others, files, found, texts, renamed=True)
+    except Incomplete:
+        partial.update(others)
+    answer = {}
+    for name, (_, kept) in sorted(found.items(), key=lambda item: (item[1][0], item[0])):
+        numbers = sorted(kept, key=lambda number: (not kept[number][1], number))
+        if len(numbers) > MAX_SHOWN:
+            calls = {}
+            for number in numbers:
+                for one in kept[number][2]:
+                    calls.setdefault(one, number)
+            first = sorted(set(calls.values()))
+            numbers = list(dict.fromkeys(first + numbers))
+            partial |= {name} if len(first) > MAX_SHOWN else set()
+        answer[name] = ["%d: %s" % (number, kept[number][0]) for number in numbers]
+    return answer, sorted(leads - found.keys() | partial)
 
 
 def sources(root, names, rules=()):

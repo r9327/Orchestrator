@@ -296,7 +296,7 @@ def shown_uses(found):
     """The first lines of each file, within a fixed size, and the files that did not fit."""
     shown, left = {}, validation.MAX_USES
     for name, lines in found.items():
-        kept = lines[:3] + (["and %d more lines" % (len(lines) - 3)] if len(lines) > 3 else [])
+        kept = lines[:validation.MAX_SHOWN] + ["and %d more lines" % (len(lines) - validation.MAX_SHOWN)] * (len(lines) > validation.MAX_SHOWN)
         left -= len(name) + sum(map(len, kept))
         if left < 0:
             break
@@ -314,12 +314,15 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     rules = [name for name, _ in validation.rules_for(cwd, policy, files, ignored).values() if name not in loaded]
     whole = sum(os.path.getsize(path) for path in (os.path.join(cwd, name) for name in files)
                 if os.path.isfile(path)) <= MAX_AUDIT_DIFF
-    diff = process.git(cwd, "diff", "--no-ext-diff", "-M", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
+    try:
+        diff = process.git(cwd, "diff", "--no-ext-diff", "-M", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
+    except process.TooLong:  # A huge file was deleted: the reviewer reads what it needs.
+        diff = None
     # A binary file or a new mode has no hunk: its content is not in the diff.
-    whole = whole and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
-    change = dict(diff=diff, whole_files=whole) if len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
-    changed, explained = tools.changed_definitions(diff, before, cwd)
-    shown, unread, related, incomplete = {}, [], [], False
+    whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
+    change = dict(diff=diff, whole_files=whole) if diff is not None and len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
+    changed, explained = tools.changed_definitions(diff or "", before, cwd)
+    shown, unread, incomplete = {}, [], False
     try:
         found, leads = validation.uses(cwd, changed, files)
         shown, unread = shown_uses(found)
@@ -327,14 +330,11 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     except validation.Incomplete:
         explained, incomplete = (), True
     others = [name for name in files if name not in explained]
-    try:
-        related = [name for name in validation.related(cwd, others, graph=graph) if name not in files] if others else []
-    except validation.Incomplete:
-        incomplete = True
+    related, cut = validation.related(cwd, others, files, graph=graph) if others else ([], False)
     # A file shown for one definition can also use what changed outside of them: it stays a lead.
     texts = validation.sources(cwd, [name for name in related if name not in shown], rules)
     unread = [name for name in dict.fromkeys([*unread, *related]) if name not in texts]
-    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread[:validation.MAX_RELATED], incomplete_search=incomplete, **change)
+    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread[:validation.MAX_RELATED], incomplete_search=incomplete or cut, **change)
     return {name: value for name, value in evidence.items() if value}
 
 
@@ -393,8 +393,8 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
                     checks=[check for check in checks if check["name"] not in early],
                     checks_before_work=[check for check in checks if check["name"] in early])
     evidence.update({name: found for name, found in optional.items() if found})
-    evidence.update(change_evidence(cwd, state["base"], state["tree"], files, policy, reviewer, ignored, graph=any(
-        check["name"] == "Graphify" and check["status"] == "PASS" for check in checks), before=state.get("root")))
+    evidence.update(change_evidence(cwd, state["base"], state["tree"], files, policy, reviewer, ignored, graph=bool(
+        state.get("graph_key")) and state["graph_key"] == validation.graph_key(cwd, state["tree"], policy.get("checks", [])), before=state.get("root")))
     return evidence
 
 

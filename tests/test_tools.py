@@ -40,6 +40,15 @@ class Program(unittest.TestCase):
             self.assertEqual(os.path.normcase(tools.program("ast-grep")), os.path.normcase(sys.executable))
             self.assertEqual(tools.describe()["ast-grep"], "AVAILABLE")
 
+    @unittest.skipUnless(os.name == "nt", "PATHEXT")
+    def test_a_script_does_not_hide_the_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("one/ast-grep.cmd", "two/ast-grep.exe"):
+                Path(folder, name).parent.mkdir()
+                Path(folder, name).write_text("")
+            with patch.object(tools, "FOLDER", folder), patch.dict(os.environ, PATH=os.pathsep.join([folder + "/one", folder + "/two"])):
+                self.assertTrue(tools.program("ast-grep").endswith("ast-grep.exe"))
+
     def test_the_repository_cannot_supply_a_tool_nor_a_script_replace_it(self):
         for found in (None, ".\\ast-grep.EXE", os.path.abspath("ast-grep.cmd")):
             with patch.dict(settings.TOOLS, clear=True), patch.object(tools.shutil, "which", return_value=found):
@@ -59,7 +68,7 @@ class Program(unittest.TestCase):
     def test_the_folder_of_the_orchestrator_comes_before_the_path(self):
         with patch.dict(settings.TOOLS, clear=True), patch.object(
                 tools.shutil, "which", side_effect=lambda name, path=None: os.path.join(path or os.path.abspath("path"), name)):
-            self.assertEqual(tools.program("ast-grep"), os.path.join(tools.FOLDER, "ast-grep"))
+            self.assertEqual(tools.program("ast-grep"), os.path.join(tools.FOLDER, "ast-grep" + ".exe" * (os.name == "nt")))
 
     def test_a_failure_is_no_answer_and_stays_visible(self):
         with patch.object(tools, "program", return_value=sys.executable):
@@ -339,12 +348,19 @@ class Uses(test_audit_cost.Audit):
         self.assertEqual((evidence["uses"], evidence["unread"]), ({"shop.py": ["2: prices.total()"]}, ["shop.py"]))
 
     def test_a_blank_line_alone_calls_nobody(self):
-        self.add(prices_py="import os\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
-        self.assertEqual(set(self.change(prices_py="import os\n\ndef total(): return 1\n")), {"diff", "whole_files"})
+        self.add(prices_py="def rate(): return 1\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
+        self.assertEqual(set(self.change(prices_py="def rate(): return 1\n\ndef total(): return 1\n")), {"diff", "whole_files"})
 
     def test_a_blank_line_in_a_value_can_change_it(self):
         self.add(prices_py='NOTE = """\na\nb\n"""\ndef total(): return 1\n', shop_py="from prices import NOTE\n")
         self.assertEqual(list(self.change(prices_py='NOTE = """\na\n\nb\n"""\ndef total(): return 1\n')["sources"]), ["shop.py"])
+
+    def test_a_blank_line_after_a_definition_can_be_in_a_value(self):
+        items = [("helper", 1, 1), ("later", 6, 6)]
+        for text, blank in (("function helper() {} register(`\n\ntext`)\n\n\nlater", set()), ("helper\n\n\n\n\nlater\n\n", {2, 3, 4, 5, 7, 8})):
+            path = Path(self.repo, "gaps.ts")
+            path.write_text(text)
+            self.assertEqual(tools.separators(path, items), blank)
 
     def test_a_closing_mark_can_change_a_value(self):
         self.add(prices_py="LIMIT = (\n1\n)\ndef total(): return 1\n", shop_py="from prices import LIMIT\n")
@@ -382,6 +398,64 @@ class Uses(test_audit_cost.Audit):
             "prices/__init__.py": None, "rates.ts": None}, {
             "shop.py": ["1: from prices import total as t", "2: t()"], "prices/__init__.py": None, "rates.ts": None,
             "view.tsx": ["1: import { rate as r } from './rates'", "2: r()"]})
+
+    def test_a_definition_exported_under_another_name_is_followed(self):
+        self.add(prices_py="def total(): return 1\n", api_py="from prices import total as amount\n", shop_py="from api import amount\namount()\n",
+                 other_py="amount = 1\n")
+        self.assertEqual(self.change(prices_py="def total(): return 2\n")["uses"], {
+            "api.py": ["1: from prices import total as amount"], "shop.py": ["1: from api import amount", "2: amount()"]})
+
+    def test_a_second_search_that_is_cut_leaves_a_lead(self):
+        self.add(prices_py="def total(): return 1\n", shop_py="from prices import total as t\nt()\n")
+        real = validation.grep
+        def cut(root, words, *args):
+            if words == {"t"}:
+                raise validation.Incomplete("too many results")
+            return real(root, words, *args)
+        with patch.object(validation, "grep", side_effect=cut):
+            evidence = self.change(prices_py="def total(): return 2\n")
+        self.assertEqual((evidence["uses"], evidence["unread"]), ({"shop.py": ["1: from prices import total as t"]}, ["shop.py"]))
+
+    def test_an_import_by_a_configured_path_stays_a_lead(self):
+        for name, text in {"rates.ts": "export function rate() {}\n", "view.tsx": "import { rate as r } from '@billing/current'\nr()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), ({}, ["view.tsx"]))
+
+    def test_a_call_of_each_definition_is_among_the_lines_shown(self):
+        self.add(prices_py="def total(): return 1\ndef rate(): return 1\n",
+                 shop_py="from prices import total\nfrom prices import rate\n" + "total()\n" * 3 + "rate()\n")
+        evidence = self.change(prices_py="def total(): return 2\ndef rate(): return 2\n")
+        self.assertEqual(evidence["uses"], {"shop.py": ["3: total()", "6: rate()", "1: from prices import total", "and 3 more lines"]})
+
+    def test_the_users_of_a_package_are_found_by_its_folder(self):
+        Path(self.repo, "ui").mkdir()
+        for name, text in {"ui/__init__.py": "LIMIT = 1\n", "shop.py": "from ui import LIMIT\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.related(self.repo, ["ui/__init__.py"], ["ui/__init__.py"]), (["shop.py"], False))
+
+    def test_the_graph_of_this_tree_is_used(self, key="current"):
+        self.policy["checks"] = [dict(name="Graphify", stage="before", argv=[sys.executable, "-c", "pass"])]
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
+        with patch.object(validation, "preflight", return_value=([], key)), patch.object(validation, "graph_key", return_value="current"), \
+                patch.object(c, "change_evidence", return_value={}) as change:
+            self.go()
+        self.assertEqual(change.call_args.kwargs["graph"], key == "current")
+
+    def test_a_graph_of_an_earlier_tree_is_not_used(self):
+        self.test_the_graph_of_this_tree_is_used("former")
+
+    def test_a_change_that_git_cannot_show_whole_is_still_reviewed(self):
+        self.add(prices_py="LIMIT = 1\n", shop_py="from prices import LIMIT\n")
+        real = process.git
+        def cut(path, *args, **kwargs):
+            if args[0] == "diff" and "--no-ext-diff" in args:
+                raise process.TooLong("git diff answered too much")
+            return real(path, *args, **kwargs)
+        with patch.object(process, "git", side_effect=cut):
+            evidence = self.change(prices_py=None)
+        self.assertEqual((evidence["files"], list(evidence["sources"])), (["prices.py"], ["shop.py"]))
 
     def test_a_constant_removed_during_a_move_keeps_the_text_search(self):
         body = "".join("def f%d():\n    return %d\n" % (i, i) for i in range(9))

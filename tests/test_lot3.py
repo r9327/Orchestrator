@@ -797,11 +797,14 @@ class AuditContext(test_lot2.Repository):
         Path(self.repo, "graphify-out/graph.json").write_text(json.dumps(dict(
             nodes=[dict(id="a", source_file="src\\a.py"), dict(id="b", source_file="src/b.py"), dict(id="c", source_file="c.py")],
             links=[dict(source="a", target="b"), dict(source="b", target="c")])))
-        self.assertEqual(validation.related(self.repo, ["src/a.py"], graph=True), ["src/b.py"])
-        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=True), (["src/b.py"], False))
         Path(self.repo, "a_user.py").write_text("import prices")
         process.git(self.repo, "add", "a_user.py")
-        self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], graph=True), ["src/b.py", "a_user.py"])
+        self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], ["src/a.py"], graph=True), (["src/b.py", "a_user.py"], False))
+        with patch.object(validation, "MAX_RELATED", 2), patch.object(validation, "mentions", return_value={"x.py", "y.py"}):
+            self.assertEqual(validation.related(self.repo, ["src/b.py"], ["src/b.py"], graph=True)[0], ["c.py", "x.py"])
+        with patch.object(validation, "mentions", side_effect=validation.Incomplete):
+            self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=True), (["src/b.py"], True))
 
 
 if __name__ == "__main__":

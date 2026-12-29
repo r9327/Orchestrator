@@ -287,7 +287,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 ### Ce qui change dans le moteur
 
-1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export. Périmètre de lecture : tous les fichiers suivis par Git, sauf ceux dont le nom peut cacher un secret. `paths` limite l'écriture ; un appelant oublié parce qu'il est ailleurs serait justement la régression à trouver. Limite : la recherche est textuelle. Elle suit un import renommé par `as`, pas un appel dynamique, une affectation à un autre nom ni une chaîne de ré-exports ; le relecteur en est averti.
+1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export. Périmètre de lecture : tous les fichiers suivis par Git, sauf ceux dont le nom peut cacher un secret. `paths` limite l'écriture ; un appelant oublié parce qu'il est ailleurs serait justement la régression à trouver. Limite : la recherche est textuelle. Elle suit un import ou un ré-export renommé par `as`, une fois, pas un appel dynamique, une affectation à un autre nom ni une chaîne de ré-exports ; le relecteur en est averti.
 2. **Appel de planification évité (L01).** Un nom utilisé par plus de trois fichiers est localisé par sa définition. Les droits d'écriture ne changent pas.
 3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500. Avec plusieurs contrôles en échec, chacun garde son nom, le début et la fin de sa cause, les contrôles obligatoires d'abord. Au-delà d'environ trente échecs, les suivants sont comptés.
 4. **Succès sans test signalé (L03).** `node --test` dans un dossier vide, ou une suite entièrement ignorée, rend 0. Le relecteur le sait, et un audit n'est pas conservé si une commande cesse de tester.
@@ -298,7 +298,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **8 596 (−37 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **8 615 (−37 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
@@ -360,5 +360,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `03e341f` | FAIL, 9,2 | 236 984 (189 601) | 3 343 | Appel par alias après un déplacement ; `diff.renames=false` ; fermeture suivie de code prise pour une ligne sans effet. Rejet du quatrième constat accepté |
 | L01 | `465a7be` | FAIL, 9,2 | 330 749 (278 156) | 3 978 | Constante retirée pendant un déplacement ; ligne de ponctuation qui change une valeur ; définition importée sous un autre nom ; localisation sur une réponse partielle |
 | L01 | `2ed3b80` | FAIL, 9,2 | 275 230 (235 589) | 4 282 | Ligne vide dans une valeur ; alias depuis un paquet ou entre `.ts` et `.tsx` ; graphe incomplet qui remplaçait la recherche ; réponse partielle sur deux langages |
+| L01 | `18fbb28` | FAIL, 9,1 | 540 729 (493 491) | 6 883 | Dix cas demandés d'un coup : graphe d'avant le développement, ré-export renommé, import par chemin configuré, paquet, diff de plus de 2 Mio, places prises par le graphe, appel masqué par les premières lignes, ligne vide, coupure de Git, script du même nom |
 
 @@SUITE@@

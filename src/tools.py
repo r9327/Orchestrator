@@ -16,7 +16,9 @@ from . import metrics, process, settings
 NAMES = ("ast-grep", "gitleaks")
 FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Installed for the engine alone.
 MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
-IMPORTED_BY_NAME = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".java", ".kt", ".rb", ".php", ".vue"}
+# Files that import each other by name, by family.
+FAMILIES = ({".py"}, {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".vue"}, {".java", ".kt"}, {".rb"}, {".php"})
+IMPORTED_BY_NAME = set().union(*FAMILIES)
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -25,7 +27,8 @@ HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 def program(name):
     """Path of a tool: the configured one, else the one of FOLDER or of the PATH. None when it is absent or turned off."""
     chosen = settings.TOOLS.get(name, True)
-    found = shutil.which(chosen) if isinstance(chosen, str) else chosen and (shutil.which(name, path=FOLDER) or shutil.which(name))
+    file = name + ".exe" * (os.name == "nt")  # A script of the same name, earlier in the PATH, must not hide it.
+    found = shutil.which(chosen) if isinstance(chosen, str) else chosen and (shutil.which(file, path=FOLDER) or shutil.which(file))
     # Windows also looks in the current folder, which can be the repository.
     return found if found and os.path.isabs(found) and not found.lower().endswith((".cmd", ".bat", ".ps1")) else None
 
@@ -105,13 +108,18 @@ def changed_lines(diff):
     return found
 
 
-def separates(path, line, items):
-    """Whether a blank line only stands before or after a definition: elsewhere, it can be a part of a value."""
+def separators(path, items):
+    """The blank lines that only stand between two definitions, or at an end of the file: elsewhere, one can be a part of a value."""
     with open(path, encoding="utf-8", errors="replace") as source:
         texts = source.read().split("\n")
-    before = next((number for number in range(line - 1, 0, -1) if texts[number - 1].strip()), 0)
-    after = next((number for number in range(line + 1, len(texts) + 1) if texts[number - 1].strip()), 0)
-    return any(item[2] == before or item[1] == after for item in items)
+    starts, ends = {item[1] for item in items} | {len(texts) + 1}, {item[2] for item in items} | {0}
+    found, before = set(), 0
+    for number in range(1, len(texts) + 2):
+        if number > len(texts) or texts[number - 1].strip():
+            if before in ends and number in starts:
+                found.update(range(before + 1, number))
+            before = number
+    return found
 
 
 def changed_definitions(diff, before, after):
@@ -136,15 +144,15 @@ def changed_definitions(diff, before, after):
     for path, items in known.items():
         name, touched = paths[path]
         document = name.lower().endswith((".md", ".mdx", ".markdown"))
-        names = found.setdefault(name, set())
+        names, gaps = found.setdefault(name, set()), None
         if name in moved:
             names.update(item[0] for item in items)
         for line, text in touched.items():
             around = [item for item in items if item[1] <= line <= item[2]]
             if around:  # The innermost one: a changed method does not name its class.
                 names.add(min(around, key=lambda item: item[2] - item[1])[0])
-            elif not document and line and (text.strip() or not separates(path, line, items)):
-                loose.add(name)
+            elif not document and line:
+                loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
     return found, found.keys() - loose
 
 
