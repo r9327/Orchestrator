@@ -117,13 +117,41 @@ def check_rules(root, data, files):
         raise RuntimeError("Protected project rule changed: " + ", ".join(sorted(changed)))
 
 
+def untrusted(root):
+    """Whether Codex ignores the rules of this folder: the user marked it, or its main repository, as untrusted.
+
+    Codex looks at these two folders only, whatever the case of their names.
+    """
+    marked = capabilities.read_config(capabilities.codex_config()).get("untrusted")
+    if not marked:
+        return False
+    folders = [os.path.realpath(root)]
+    try:
+        folders.append(os.path.dirname(process.git(folders[0], "rev-parse", "--path-format=absolute", "--git-common-dir").strip()))
+    except RuntimeError:  # Outside a repository.
+        pass
+    return bool({os.path.normcase(os.path.normpath(path.removeprefix("\\\\?\\"))) for path in marked}
+                & {os.path.normcase(os.path.normpath(path)) for path in folders})
+
+
+def with_rules(task, root, agent):
+    """The task of a direct consultation, after the rules that Codex would not load here by itself."""
+    if agent != "codex" or not untrusted(root):
+        return task
+    try:
+        top = workspace.top_folder(root)
+    except RuntimeError:  # Outside a repository.
+        return task
+    return context(top, dict(paths=[os.path.relpath(root, top).replace("\\", "/")]), agent=agent) + "\n\n" + task
+
+
 def preloaded(root, agent):
     """The root rules, when this CLI surely puts them whole in its own context. Claude gives no such certainty."""
     rules = Path(root, "AGENTS.md")
     whole = (agent == "codex" and rules.is_file() and rules.stat().st_size <= settings.CODEX_RULES
              and all("project_doc_max_bytes=%d" % settings.CODEX_RULES in args for args in settings.AGENTS[agent]["args"].values())
              and not os.path.lexists(Path(root, "AGENTS.override.md"))
-             and not capabilities.read_config(capabilities.codex_config()).get("distrust"))
+             and not untrusted(root))
     return {"AGENTS.md"} if whole else set()
 
 
@@ -301,7 +329,7 @@ def sources(root, names, rules=()):
     """Text of small files, the smallest first, so that a reviewer need not open them one by one.
 
     Only the approved rules and the regular files of the validated tree are sent: never an untracked file,
-    a link, a name that could hold a secret, nor a file that is not plain text.
+    a link, a name that could hold a secret, nor a file that is not plain text. A rule is sent whatever its size.
     """
     root, sized = Path(root).resolve(), []
     names = [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
@@ -313,15 +341,15 @@ def sources(root, names, rules=()):
             sized.append((path.stat().st_size, name, path))
     found, left = {}, MAX_SOURCES
     for size, name, path in sorted(sized):
-        if size > left:
-            break
+        if name not in rules and size > left:
+            continue
         try:
             if name not in rules:
                 workspace.check_paths([name], {})
             found[name] = path.read_bytes().decode("utf-8")
         except (RuntimeError, ValueError):
             continue
-        left -= size
+        left -= size * (name not in rules)
     return found
 
 

@@ -68,7 +68,7 @@ A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. Fo
 
 An agent does not receive the variables of the host that hold a billing setting or whose name holds a word such as TOKEN, SECRET, PASSWORD, CREDENTIALS, KEY, PASS or PAT, nor one whose value is an address with a password, such as `DATABASE_URL`. A proxy keeps its address, since the CLI needs it to connect. A secret under another name is not recognized. The approved checks keep the whole environment. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
 
-MCP servers written in your personal Codex `config.toml`, and those of a repository's own `.codex/config.toml`, are turned off by name for each call. If a project is marked `untrusted` in your Codex settings, Codex ignores its `AGENTS.md`: the engine then sends the rules itself.
+MCP servers written in your personal Codex `config.toml`, and those of a repository's own `.codex/config.toml`, are turned off by name for each call. If a project is marked `untrusted` in your Codex settings, Codex ignores its `AGENTS.md`: the engine then sends the rules itself, for a consultation as well as for a development or a review. The other projects are not affected.
 
 A Claude call is stopped when a model other than the approved one answers. Codex does not report which model answered, so a substitution cannot be detected there.
 

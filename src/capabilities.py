@@ -36,8 +36,8 @@ def _catalog(path, mtime, size, inode, ctime):
                        item.get("enabled", True) if isinstance(item, dict) and item else None
                        for name, item in entries.items()}
     projects = value.get("projects")  # Codex gives no rule of a project that the user marked so.
-    result["distrust"] = isinstance(projects, dict) and any(
-        isinstance(item, dict) and item.get("trust_level") == "untrusted" for item in projects.values())
+    result["untrusted"] = [path for path, item in (projects if isinstance(projects, dict) else {}).items()
+                           if isinstance(item, dict) and item.get("trust_level") == "untrusted"]
     return result
 
 

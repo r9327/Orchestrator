@@ -15,7 +15,7 @@ if __name__ == "__main__":
     from src.agent_orchestrator import main
     sys.exit(main())
 
-from . import engine, process, routing, settings, store
+from . import engine, process, routing, settings, store, validation
 
 MAX_CONSULTANTS = 3
 OUTCOME_VERDICTS = ("accepted", "rejected", "needs_rework")
@@ -269,14 +269,15 @@ def consult(args, request_id=None, cancel_event=None):
     choices = {a: routing.usable(a, settings.model_options(a, profile, "research")) for a in agents}
     refusals = {a: engine.launch_refusal(a, cancel_event, path, choices[a][0]) for a in agents}
     ready = [a for a in agents if not refusals[a]]
+    prompt = task + "\n\nRead-only consultation: do not edit files or run commands that change project state. Give reasoning, risks, and a recommended approach."
+    prompts = {a: validation.with_rules(prompt, path, a) for a in ready}
     if ready:
         # One atomic reservation: either every available consultant starts or none does.
         store.reserve_agent_calls(task_id, ready)
-    prompt = task + "\n\nRead-only consultation: do not edit files or run commands that change project state. Give reasoning, risks, and a recommended approach."
     outputs = {a: "### {} — not started\n{}".format(a, refusal[1]) for a, refusal in refusals.items() if refusal}
     statuses = {a: (refusal[0], False) for a, refusal in refusals.items() if refusal}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(agents)) as pool:
-        futures = {pool.submit(engine.execute, a, prompt, "research", path, engine.CONSULT_TIMEOUT, profile,
+        futures = {pool.submit(engine.execute, a, prompts[a], "research", path, engine.CONSULT_TIMEOUT, profile,
                                task_id, request_id, cancel_event, admitted=choices[a],
                                usage_extra={"session_id": session_id, "profile": profile or settings.DEFAULT_PROFILE}): a for a in ready}
         for future in concurrent.futures.as_completed(futures):
@@ -331,7 +332,7 @@ def call_tool(name, args, request_id=None, cancel_event=None):
     task_id = store.required_task_id(args)
     session_id = store.required_session_id(args)
     code, output, timed_out, usage, saved = engine.execute(
-        agent, task, mode, path, engine.CONSULT_TIMEOUT, profile, task_id, request_id, cancel_event, reserve=True,
+        agent, validation.with_rules(task, path, agent), mode, path, engine.CONSULT_TIMEOUT, profile, task_id, request_id, cancel_event, reserve=True,
         usage_extra={"session_id": session_id, "profile": profile or settings.DEFAULT_PROFILE})
     return text_result("Task ID: {} (usage record {})\nAgent: {}\nExit code: {}{}\n{}".format(task_id, "saved" if saved else "not saved", agent, code, " (timed out)" if timed_out else "", output), code != 0 or timed_out)
 

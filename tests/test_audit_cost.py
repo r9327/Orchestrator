@@ -51,6 +51,11 @@ class Sources(Audit):
         self.assertEqual(list(evidence["sources"]), ["b.py"])
         self.assertEqual(evidence["unread"], ["a.py"])
 
+    def test_a_rule_is_sent_whole_beyond_the_size_of_the_other_files(self):
+        self.add(AGENTS_md="long rule " * 1300, small_py="answer")
+        found = validation.sources(self.repo, ["small.py"], ["AGENTS.md"])
+        self.assertEqual({name: len(text) for name, text in found.items()}, {"small.py": 6, "AGENTS.md": 13000})
+
     def test_secret_and_binary_files_are_never_sent(self):
         Path(self.repo, "blob.bin").write_bytes(b"\xff\x00answer")
         self.add(credentials_py="answer = 'hidden'", ok_py="answer")

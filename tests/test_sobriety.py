@@ -104,9 +104,38 @@ class Context(test_audit_cost.Audit):
         """Codex gives no rule of a project marked untrusted, and does not say it."""
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         with patch.dict(os.environ, CODEX_HOME=str(home)):
-            for level, expected in (("trusted", {"AGENTS.md"}), ("untrusted", set())):
-                Path(home, "config.toml").write_text('[projects."C:/x"]\ntrust_level = "%s"\n' % level)
-                self.assertEqual(validation.preloaded(self.repo, "codex"), expected)
+            tree = str(home / "tree")
+            process.git(self.repo, "worktree", "add", tree)
+            Path(tree, "sub").mkdir()
+
+            def ignored(path, folder, level="untrusted"):
+                Path(home, "config.toml").write_text("[projects.%s]\ntrust_level = '%s'\n" % (json.dumps(str(path)), level))
+                sent = "exact test rule" in validation.with_rules("task", folder, "codex")
+                self.assertTrue(validation.with_rules("task", folder, "codex").endswith("task"))
+                self.assertEqual(validation.with_rules("task", folder, "claude"), "task")
+                self.assertEqual(sent, validation.untrusted(folder))
+                return sent
+            # What the real Codex 0.179.0 did in each case, against a local listener.
+            for path, folder, expected in ((self.repo, self.repo, True), (self.repo, tree, True), (tree, tree, True),
+                                           (self.repo.upper() if os.name == "nt" else self.repo, tree, True),
+                                           (self.repo, os.path.join(tree, "sub"), True),
+                                           (tree, os.path.join(tree, "sub"), False), (home, tree, False), (home / "other", tree, False)):
+                self.assertEqual(ignored(path, folder), expected, (path, folder))
+            self.assertFalse(ignored(self.repo, self.repo, "trusted"))
+            self.assertEqual(validation.preloaded(self.repo, "codex"), {"AGENTS.md"})
+            ignored(self.repo, self.repo)
+            self.assertEqual(validation.preloaded(tree, "codex"), set())
+
+    def test_a_direct_call_to_codex_gets_the_rules_that_it_would_ignore(self):
+        from src import agent_orchestrator
+        ids = dict(cwd=self.repo, task="What is this?", task_id="direct", session_id="chat")
+        with patch.object(validation, "untrusted", return_value=True), patch.object(settings, "HOME", os.path.realpath(self.repo)), patch.object(
+                settings, "available_agents", return_value=settings.AGENTS), patch.object(engine, "launch_refusal", return_value=None), patch.object(
+                engine, "execute", return_value=(0, "done", False, {}, True)) as execute:
+            agent_orchestrator.call_tool("delegate_agent", dict(ids, agent="codex", mode="research"))
+            agent_orchestrator.call_tool("consult_agents", dict(ids, agents=["codex", "claude"]))
+        sent = [(call.args[0], "exact test rule" in call.args[1]) for call in execute.call_args_list]
+        self.assertEqual(sorted(sent), [("claude", False), ("codex", True), ("codex", True)])
 
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
         store.progress("ticket", identity="i")
