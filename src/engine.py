@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 
-from . import capabilities, cli_events, metrics, process, quota_sources, quota_state, routing, settings, store, validation, workspace
+from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, quota_state, routing, settings, store, validation, workspace
 
 MAX_TASK = 20000
 MAX_OUTPUT = 18000
@@ -585,7 +585,11 @@ def develop(request, lot, context, request_hash):
     if previous and not resumed:
         previous["session"] = None
     evidence = [(r["name"], r["status"]) for r in lot.results]
-    prompt += ("" if resumed else "\n" + context) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
+    documents = ""
+    if not resumed and lot.config.get("docs"):
+        documents, states = library_docs.gather(lot.config["docs"])
+        store.progress(request.task_id, docs=states)
+    prompt += ("" if resumed else "\n" + context + documents) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
     if request.planner:
         instructions = request.planner(lot.worktree, evidence)
         if not resumed or previous.get("plan") != instructions:
@@ -658,9 +662,9 @@ def check_lot(request, lot, state):
                    failure=failure, repeats=repeats, diff_hash=outcome["diff_hash"],
                    key=lot.key(request, proof) if valid and not lot.checks else None,
                    validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
-                                    seconds=r["duration_seconds"]) for r in records],
+                                    seconds=r["duration_seconds"], **{k: r[k] for k in ("no_test",) if k in r}) for r in records],
                    profile=request.profile, attempt_metrics=None, **(proof if valid else {}))
-    return (report[-1500:] if request.planner else host_report(request, lot, len(records), report)), valid
+    return (report[-process.MAX_FAILURE:] if request.planner else host_report(request, lot, len(records), report)), valid
 
 
 def host_report(request, lot, commands, report):

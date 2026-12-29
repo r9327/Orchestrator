@@ -14,6 +14,12 @@ from . import metrics
 MAX_RAW_OUTPUT = 2 * 1024 * 1024
 SHUTDOWN_GRACE_SECONDS = 5.0
 MAX_ACCEPTANCE_OUTPUT = 8000
+MAX_FAILURE = 4000  # What a developer gets of a failed check. With 1500, five failures of unittest showed one cause.
+# A runner can succeed without any test: an empty folder, a wrong filter, or every test skipped.
+NO_TEST = re.compile(r"^(?:\S*[ \t]*tests 0$|[ \t]*0 passing\b|Ran 0 tests\b|running 0 tests$|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
+                     r"|.*\[no test files\]|=*[ \t]*\d+ skipped(?:, \d+ warnings?)? in [\d.]+s"
+                     r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\))", re.MULTILINE | re.IGNORECASE)
+TESTED = re.compile(r"^(?:\S*[ \t]*tests [1-9]|running [1-9]\d* tests?|ok[ \t]+\S+[ \t]+[\d.(]|.*\b[1-9]\d* passed)", re.MULTILINE)
 ACTIVE_CHILD_GROUPS = set()
 ACTIVE_CHILDREN_BY_REQUEST = {}
 MCP_REQUESTS = {}
@@ -105,7 +111,8 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
     """Run the approved commands in order in workdir, until the first failure.
 
     Return (records, passed, output). The records suit the call journal: argv, exit code and duration, without any
-    output. output is the end of what the commands said, for the host. The commands after a failure are recorded as
+    output. no_test marks a success that ran no test: it proves nothing, whatever the exit code says.
+    output is the end of what the commands said, for the host. The commands after a failure are recorded as
     skipped: running them would cost time for a refused work, but the journal must show the whole check.
     """
     records, output, passed = [], "", bool(commands)
@@ -126,6 +133,8 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
         record.update(exit_code=code, duration_seconds=round(time.monotonic() - started, 3))
         output += "$ {}\n{}".format(" ".join(argv), text)
         passed = code == 0
+        if passed and NO_TEST.search(text) and not TESTED.search(text):
+            record["no_test"] = True
     return records, passed, output[-MAX_ACCEPTANCE_OUTPUT:]
 
 

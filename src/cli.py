@@ -56,7 +56,7 @@ def summary(task):
     if not data:
         return {}
     fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning",
-              "call_details", "provider_wait", "provider_issue", "quota_wait_seconds")
+              "call_details", "docs", "provider_wait", "provider_issue", "quota_wait_seconds")
     report = {key: data[key] for key in fields if key in data}
     report.update(calls_reserved=store.used_slots(task)[0], quotas=routing.status())
     if data.get("audit"):
@@ -101,7 +101,7 @@ def main(args=None):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
-    from . import (capabilities, controller, metrics, routing, settings, store, validation, workspace)
+    from . import (capabilities, controller, metrics, routing, settings, store, tools, validation, workspace)
     metrics.start()
     started = False
     task = opts.status or opts.resume or uuid.uuid4().hex
@@ -147,7 +147,7 @@ def main(args=None):
                               cli={agent: installed(agent) for agent in routing.AGENTS}, ecc=ecc,
                               authentication="NOT_RUN", budget=settings.MAX_SESSION_AGENT_CALLS,
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
-                              capabilities=found, paths=policy["paths"], located=located,
+                              capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
             controller.check_budget(task, policy, located)

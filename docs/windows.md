@@ -53,6 +53,21 @@ révision avant la mise à jour, puis réinstaller en précisant `-Policy`.
 la transmission du texte au contrôle de revue, sans prouver son interprétation
 par le modèle. Voir [configuration](configuration.md#ecc) et [audit](archive/selective-audit.md).
 
+## Outils locaux facultatifs
+
+Le moteur fonctionne sans eux. Rien n'est téléchargé ni installé automatiquement. Un seul binaire est utile, ast-grep (MIT), version testée 0.51.4 :
+
+```powershell
+$dossier = "$HOME\.local\share\agent-orchestrator\tools"
+New-Item -ItemType Directory -Force $dossier | Out-Null
+gh release download 0.51.4 --repo ast-grep/ast-grep --pattern "*x86_64-pc-windows-msvc.zip" --dir $env:TEMP
+Get-FileHash "$env:TEMP\app-x86_64-pc-windows-msvc.zip"
+Expand-Archive "$env:TEMP\app-x86_64-pc-windows-msvc.zip" "$env:TEMP\ast-grep" -Force
+Copy-Item "$env:TEMP\ast-grep\ast-grep.exe" $dossier
+```
+
+L'empreinte attendue est `815abb95d923b4468dc5cae419b8e5af337de2622711cff51545539294114295`. Ce dossier n'est pas dans le PATH : seul Orchestrator voit l'outil. `winget install ast-grep.ast-grep` convient aussi, l'outil est alors trouvé par le PATH. La simulation (`-DryRun`) affiche ensuite `"tools": {"ast-grep": "AVAILABLE"}`. Pour désactiver ou choisir un autre chemin : [configuration](configuration.md#optional-local-tools).
+
 ## Invocation explicite
 
 ```powershell

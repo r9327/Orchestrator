@@ -286,6 +286,29 @@ No graph tool is installed automatically. For a Python project use
 after verifying the project's interpreter and entry points. Project-specific
 requirements, including Doctor where mandatory, remain in the host policy.
 
+### Ruff and pytest-testmon
+
+Both use the approved commands above: the engine has no code of its own for them. Neither is needed.
+
+Ruff fits a check of a Python project that already has its rules. It reads the settings of the
+project and must not rewrite files, so leave out `--fix` and `format` without `--check`:
+
+```json
+{"name":"ruff","stage":"always","paths":["*.py"],"argv":["ruff","check","--no-cache","."]}
+```
+
+Testmon fits a project that already uses pytest and has a slow suite. Put it before the whole suite, never
+instead of it. The commands stop at the first failure, so a correction fails sooner:
+
+```json
+{"commands":[["python","-m","pytest","-q","--testmon"],["python","-m","pytest","-q"]]}
+```
+
+Testmon follows Python code only. In our trial it missed a test broken by a data file, which the whole suite
+found. Its `.testmondata` file must be ignored by Git. When it selects no test it still succeeds, and the reviewer is told
+that this command ran no test. The same is true of any command that succeeds without a test: an empty `node --test`,
+or a suite where every test is skipped.
+
 ### Python packages installed in editable mode
 
 An editable install points to the main checkout, so the tests of a worktree could
@@ -338,6 +361,41 @@ nothing else on the machine is inspected.
 
 Files that Git ignores can help a test and are never delivered: the reviewer gets the first 30 names and the number of the others, except caches.
 One that another program changes while a test runs is not noticed, since the normal caches of the tests change too.
+
+### Optional local tools
+
+The engine runs these tools itself, so no agent installs or loads one. Without them it does the same work, less
+precisely. The dry run shows the state of each one: `AVAILABLE`, `ABSENT` or `DISABLED`.
+
+| Tool | What it adds | Without it |
+|---|---|---|
+| [ast-grep](https://github.com/ast-grep/ast-grep) 0.51.4, MIT | The reviewer gets the exact lines that use a changed definition. A request about a widely used name is located by its definition, without a planning call. | A search of the file names, then small related files |
+| [Context7](https://context7.com) | Public documentation of a library that the policy names | Nothing is sent, nothing is fetched |
+
+A tool is looked for in `~/.local/share/agent-orchestrator/tools`, then in the PATH. The `tools` object of
+`config.json` turns one off or gives its path:
+
+```json
+{"tools": {"ast-grep": "D:/tools/ast-grep.exe", "context7": false}}
+```
+
+ast-grep receives file paths only, runs outside the repository, never rewrites and has 20 seconds. A failure, an
+unknown answer or more than 80 files means no answer, and the costs of the run then count an `ast-grep failed`
+operation. The lines come from a text search: an indirect use is not among them. [Windows installation](windows.md#outils-locaux-facultatifs).
+
+### Library documentation
+
+Context7 is a remote service. It is only contacted when the approved policy has a `docs` list, with at most three requests:
+
+```json
+{"docs": [{"library": "/pallets/flask", "version": "3.0.0", "topic": "Register a blueprint with a URL prefix"}]}
+```
+
+These words are the only thing sent: never the objective, code, paths, a diff or an account. Write a public question.
+The library is the path of its page on context7.com. No key is used, so the free limit of the
+service applies. An answer is kept for seven days in `~/.local/share/agent-orchestrator/docs`. The developer gets at
+most 6000 characters, with the source and the date, as data. When the service fails, an older copy is used and named, else
+nothing is added. `--status` shows the state of each request in `docs`.
 
 ### Required capabilities
 

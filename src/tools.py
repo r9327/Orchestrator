@@ -1,0 +1,111 @@
+"""Optional local programs that spare work to the agents. Without them the engine does the same work, less precisely.
+
+The engine runs them, so no agent installs or loads one. Their output is data: it never changes a right or a verdict.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+
+from . import metrics, process, settings
+
+NAMES = ("ast-grep",)
+FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Installed for the engine alone.
+MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def program(name):
+    """Path of a tool: the configured one, else the one of FOLDER or of the PATH. None when it is absent or turned off."""
+    chosen = settings.TOOLS.get(name, True)
+    found = shutil.which(chosen) if isinstance(chosen, str) else chosen and (shutil.which(name, path=FOLDER) or shutil.which(name))
+    # Windows also looks in the current folder, which can be the repository.
+    return found if found and os.path.isabs(found) and not found.lower().endswith((".cmd", ".bat", ".ps1")) else None
+
+
+def describe():
+    """State of each tool, without starting any."""
+    return {name: "DISABLED" if settings.TOOLS.get(name) is False else "AVAILABLE" if program(name) else "ABSENT" for name in NAMES}
+
+
+def run(name, args, timeout=20):
+    """Output of a tool, or None: the caller then uses its own means. A failure stays visible in the costs of the run."""
+    binary = program(name)
+    if not binary:
+        return None
+    try:
+        with metrics.span(name):  # Started beside its binary: a settings file of the repository is not read.
+            code, output, _ = process.run_local([binary, *args], os.path.dirname(binary), timeout, None, None, separate=True)
+        if not code and not output.startswith("...[earlier output truncated]"):
+            return output
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    with metrics.span(name + " failed"):
+        return None
+
+
+def definitions(paths):
+    """{path: [(name, first line, last line)]} of these absolute paths. A file that is not understood is absent."""
+    paths = [path for path in paths if os.path.isfile(path)]
+    if not paths or len(paths) > MAX_PARSED:
+        return {}
+    output = run("ast-grep", ["outline", "--json=compact", "--items", "structure", *paths])
+    found = {}
+    try:
+        for entry in json.loads(output or "[]"):
+            items = () if entry["language"] == "Markdown" else entry["items"]  # Its titles are not used elsewhere.
+            found[os.path.normpath(entry["path"])] = [
+                (item["name"], item["range"]["start"]["line"] + 1, item["range"]["end"]["line"] + 1)
+                for top in items for item in (top, *top.get("members", ()))]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        with metrics.span("ast-grep failed"):
+            return {}
+    return found
+
+
+def changed_lines(diff):
+    """{file: (removed lines, added lines)} of a Git diff. A quoted name is left out."""
+    found, sides, old, new, left = {}, None, 0, 0, [0, 0]
+    names = [None, None]
+    for line in diff.split("\n"):
+        if left[0] > 0 or left[1] > 0:  # Inside a hunk, whatever a line looks like.
+            mark = line[:1]
+            if mark in ("-", "+"):
+                side = mark == "+"
+                sides[side].add(new if side else old)
+            if mark != "+" and mark != "\\":
+                old, left[0] = old + 1, left[0] - 1
+            if mark != "-" and mark != "\\":
+                new, left[1] = new + 1, left[1] - 1
+        elif line.startswith(("--- a/", "+++ b/", "--- /dev/null", "+++ /dev/null")):
+            names[line[0] == "+"] = line[6:].rstrip("\t") if line[4:6] in ("a/", "b/") else None
+        elif line.startswith("diff --git "):
+            names = [None, None]
+        elif match := HUNK.match(line):
+            old, count, new, added = (int(value or 1) for value in match.groups())
+            left = [count, added]
+            sides = found.setdefault(names[1] or names[0], (set(), set()))
+    found.pop(None, None)
+    return found
+
+
+def changed_definitions(diff, before, after):
+    """{file: names} that the change adds, edits or removes. before and after are folders with both versions.
+
+    A file that no tool understands is absent. One that changed outside its definitions has no name.
+    """
+    lines = changed_lines(diff)
+    paths = {os.path.normpath(os.path.join(folder, name)): (name, touched[side])
+             for name, touched in lines.items() for side, folder in enumerate((before, after)) if folder and touched[side]}
+    found = {}
+    for path, items in definitions(paths).items():
+        if path not in paths:
+            return {}
+        name, touched = paths[path]
+        names = found.setdefault(name, set())
+        for line in touched:
+            around = [item for item in items if item[1] <= line <= item[2]]
+            if around:  # The innermost one: a changed method does not name its class.
+                names.add(min(around, key=lambda item: item[2] - item[1])[0])
+    return found

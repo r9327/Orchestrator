@@ -1,0 +1,213 @@
+"""Optional local tools: they make the context smaller and exact, and nothing depends on them."""
+import ast
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from src import controller as c, metrics, process, settings, tools, validation
+import test_audit_cost
+import test_lot3
+
+
+def outline(name, args, timeout=20):
+    """What ast-grep answers, from the Python parser: the CI has no tool."""
+    def item(node):
+        return dict(symbolType="any", name=node.name, range=dict(start=dict(line=node.lineno - 1), end=dict(line=node.end_lineno - 1)))
+    kinds, found = (ast.FunctionDef, ast.ClassDef), []
+    for path in args[args.index("structure") + 1:]:
+        if path.endswith(".md"):
+            found.append(dict(path=path, language="Markdown", items=[dict(name="Title", range=dict(start=dict(line=0), end=dict(line=9)))]))
+        elif path.endswith(".py"):
+            body = ast.parse(Path(path).read_text(encoding="utf-8")).body
+            found.append(dict(path=path.replace("\\", "/"), language="Python", items=[
+                dict(item(node), members=[item(child) for child in getattr(node, "body", ()) if isinstance(child, kinds)])
+                for node in body if isinstance(node, kinds)]))
+    return json.dumps(found)
+
+
+class Program(unittest.TestCase):
+    def test_a_tool_can_be_turned_off_or_named(self):
+        with patch.dict(settings.TOOLS, {"ast-grep": False}):
+            self.assertIsNone(tools.program("ast-grep"))
+            self.assertEqual(tools.describe()["ast-grep"], "DISABLED")
+        with patch.dict(settings.TOOLS, {"ast-grep": sys.executable}):
+            self.assertEqual(os.path.normcase(tools.program("ast-grep")), os.path.normcase(sys.executable))
+            self.assertEqual(tools.describe()["ast-grep"], "AVAILABLE")
+
+    def test_the_repository_cannot_supply_a_tool_nor_a_script_replace_it(self):
+        for found in (None, ".\\ast-grep.EXE", os.path.abspath("ast-grep.cmd")):
+            with patch.dict(settings.TOOLS, clear=True), patch.object(tools.shutil, "which", return_value=found):
+                self.assertIsNone(tools.program("ast-grep"))
+                self.assertEqual(tools.describe()["ast-grep"], "ABSENT")
+
+    def test_settings_are_checked(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory()), "config.json")
+        self.assertEqual(settings.load_tools(str(path)), {})
+        for value, valid in (({"rtk": False}, True), ({"rtk": "C:/rtk.exe"}, True), ({"rtk": 1}, False), ({"rtk": ""}, False), ([], False)):
+            path.write_text(json.dumps(dict(tools=value)))
+            if valid:
+                self.assertEqual(settings.load_tools(str(path)), value)
+            else:
+                self.assertRaises(ValueError, settings.load_tools, str(path))
+
+    def test_the_folder_of_the_orchestrator_comes_before_the_path(self):
+        with patch.dict(settings.TOOLS, clear=True), patch.object(
+                tools.shutil, "which", side_effect=lambda name, path=None: os.path.join(path or os.path.abspath("path"), name)):
+            self.assertEqual(tools.program("ast-grep"), os.path.join(tools.FOLDER, "ast-grep"))
+
+    def test_a_failure_is_no_answer_and_stays_visible(self):
+        with patch.object(tools, "program", return_value=sys.executable):
+            self.assertEqual(tools.run("ast-grep", ["-c", "print(1)"]).strip(), "1")
+            for answer in ((2, "partial", "error"), (0, "...[earlier output truncated]\n[]", ""), OSError("gone"),
+                           subprocess.TimeoutExpired("x", 1)):
+                metrics.start()
+                with patch.object(process, "run_local", side_effect=[answer]):
+                    self.assertIsNone(tools.run("ast-grep", []))
+                self.assertIn("ast-grep failed", metrics.report()["spans"])
+
+    def test_a_tool_never_runs_inside_the_repository(self):
+        with patch.object(tools, "program", return_value=sys.executable), \
+                patch.object(process, "run_local", return_value=(0, "", "")) as launched:
+            tools.run("ast-grep", [])
+        self.assertEqual(launched.call_args.args[1], os.path.dirname(sys.executable))
+
+
+class Definitions(unittest.TestCase):
+    def test_lines_of_a_diff(self):
+        diff = "\n".join((
+            "diff --git a/a.py b/a.py", "--- a/a.py", "+++ b/a.py", "@@ -1,3 +1,3 @@ def f():", " x", "--- a/looks.py", "+++ b/like.py", " y",
+            "@@ -9 +9,2 @@", "-old", "\\ No newline at end of file", "+new", "+more",
+            "diff --git a/gone.py b/gone.py", "deleted file mode 100644", "--- a/gone.py", "+++ /dev/null", "@@ -1,2 +0,0 @@", "-a", "-b",
+            "diff --git a/old.py b/new.py", "--- a/old.py", "+++ b/new.py", "@@ -5 +5 @@", "-a", "+b",
+            "diff --git \"a/\\303\\251.py\" \"b/\\303\\251.py\"", "--- \"a/\\303\\251.py\"", "+++ \"b/\\303\\251.py\"", "@@ -1 +1 @@", "-a", "+b", ""))
+        self.assertEqual(tools.changed_lines(diff), {
+            "a.py": ({2, 9}, {2, 9, 10}), "gone.py": ({1, 2}, set()), "new.py": ({5}, {5})})
+
+    def test_an_answer_that_is_not_understood_is_no_answer(self):
+        for answer in (None, "not json", "{}", '[{"path": 1}]', '[{"path": "a", "language": "Python", "items": [{}]}]', "[1]"):
+            with patch.object(tools, "run", return_value=answer):
+                self.assertEqual(tools.definitions([__file__]), {}, answer)
+
+    def test_too_many_or_missing_files_start_nothing(self):
+        with patch.object(tools, "run") as started:
+            self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
+            self.assertEqual(tools.definitions(["missing.py"]), {})
+        started.assert_not_called()
+
+    @unittest.skipUnless(tools.program("ast-grep"), "ast-grep is not installed")
+    def test_the_installed_tool_keeps_its_contract(self):
+        found = tools.definitions([__file__])[os.path.normpath(__file__)]
+        self.assertLessEqual({"outline", "Definitions", "test_lines_of_a_diff"}, {name for name, _, _ in found})
+
+
+class Uses(test_audit_cost.Audit):
+    """The reviewer gets the exact callers of what changed, instead of files that share a word."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(tools, "run", side_effect=outline))
+
+    def change(self, **files):
+        """Evidence of a change from the commit of these files, with the real base folder."""
+        base = process.git(self.repo, "rev-parse", "HEAD").strip()
+        before = str(Path(self.repo).parent / "before")
+        process.git(self.repo, "worktree", "add", "-q", "--detach", before, base)
+        for name, text in files.items():
+            path = Path(self.repo, name.replace("_py", ".py").replace("_md", ".md"))
+            path.unlink() if text is None else path.write_text(text)
+        process.git(self.repo, "add", "-A")
+        tree = process.git(self.repo, "write-tree").strip()
+        changed = process.git(self.repo, "diff", "--name-only", "--no-renames", base, tree).split()
+        return c.change_evidence(self.repo, base, tree, changed, self.policy, "codex", before=before)
+
+    def test_only_the_users_of_the_changed_definition_are_shown(self):
+        self.add(prices_py="def total(): return 1\ndef other(): return 2\n", shop_py="import prices\nx = 1\nprices.total()\n",
+                 far_py="import prices\nprices.other()\n", word_py="total = 'no link'\n", alias_py="import prices as p\np.total()\n",
+                 notes_md="prices: call total\n")
+        evidence = self.change(prices_py="def total(): return 3\ndef other(): return 2\n")
+        self.assertEqual(evidence["uses"], {"shop.py": ["3: prices.total()"], "alias.py": ["2: p.total()"],
+                                            "notes.md": ["1: prices: call total"]})
+        self.assertNotIn("sources", evidence)
+        self.assertNotIn("unread", evidence)
+
+    def test_removed_and_renamed_definitions_still_have_users(self):
+        self.add(prices_py="def total(): return 1\n", tax_py="def rate(): return 1\n", shop_py="import prices, tax\nprices.total(); tax.rate()\n")
+        evidence = self.change(prices_py="def amount(): return 1\n", tax_py=None)
+        self.assertEqual(evidence["uses"], {"shop.py": ["2: prices.total(); tax.rate()"]})
+
+    def test_a_method_does_not_name_its_class(self):
+        self.add(shapes_py="class Box:\n    def area(self):\n        return 1\n    def side(self):\n        return 1\n",
+                 use_py="from shapes import Box\nBox().side()\n", area_py="from shapes import Box\nBox().area()\n")
+        evidence = self.change(shapes_py="class Box:\n    def area(self):\n        return 2\n    def side(self):\n        return 1\n")
+        self.assertEqual(evidence["uses"], {"area.py": ["2: Box().area()"]})
+
+    def test_a_secret_is_named_and_never_shown(self):
+        self.add(prices_py="def total(): return 1\n", credentials_py="import prices\nprices.total('hidden')\n")
+        evidence = self.change(prices_py="def total(): return 2\n")
+        self.assertEqual(evidence["unread"], ["credentials.py"])
+        self.assertNotIn("hidden", json.dumps(evidence))
+
+    def test_lines_are_bounded_and_the_rest_is_named(self):
+        self.add(prices_py="def total(): return 1\n", many_py="import prices\n" + "prices.total()\n" * 9, wide_py="import prices\nprices.total()\n")
+        with patch.object(validation, "MAX_USES", 80):
+            evidence = self.change(prices_py="def total(): return 2\n")
+        self.assertEqual(evidence["uses"], {"many.py": ["2: prices.total()", "3: prices.total()", "4: prices.total()", "and 6 more lines"]})
+        self.assertEqual(evidence["unread"], ["wide.py"])
+
+    def test_a_language_that_imports_folders_keeps_every_user(self):
+        for name, text in (("a.go", "func Total() {}"), ("b.go", "x := shop.Total()")):
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"a.go": {"Total"}}, ["a.go"]), {"b.go": ["1: x := shop.Total()"]})
+
+    def test_a_file_that_no_tool_understands_keeps_the_text_search(self):
+        self.add(caller_py="open('answer')")
+        self.go()
+        evidence = self.reviews()[0][2]
+        self.assertEqual(evidence["sources"], {"caller.py": "open('answer')"})
+        self.assertNotIn("uses", evidence)
+
+    def test_without_the_tool_the_evidence_is_the_former_one(self):
+        self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n")
+        with patch.object(tools, "run", return_value=None):
+            evidence = self.change(prices_py="def total(): return 2\n")
+        self.assertEqual(list(evidence["sources"]), ["shop.py"])
+        self.assertNotIn("uses", evidence)
+
+    def test_the_prompt_says_what_the_lines_are_worth(self):
+        said = "blind to indirect uses"
+        self.assertIn(said, c.audit_prompt(dict(tree="t", uses={"a": ["1: b"]})))
+        self.assertNotIn(said, c.audit_prompt(dict(tree="t")))
+
+
+@test_lot3.only_own_tests
+class Locate(test_lot3.NaturalScope):
+    """A name that many files use is located by its definition: no separate planning call."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(tools, "run", side_effect=outline))
+        users = {name: "from src.prices import total_price\ntotal_price()" for name in ("one", "two", "three")}
+        self.sources(prices="def total_price(): pass", **users)
+
+    def test_the_definition_locates_a_widely_used_name(self):
+        self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), ["src/prices.py"])
+        self.target = "src/prices.py"
+        code, out, err = self.cli("Corrige l'arrondi de total_price", criteria=["done"], commit=False)
+        self.assertEqual((code, out[0]["budget_needed"]["minimum"], out[0]["paths"]), (0, 2, ["setup.cfg", "src/"]), err)
+
+    def test_an_unknown_or_ambiguous_definition_keeps_the_plan(self):
+        self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price et `pass`"), [])
+        self.sources(**{name: "def total_price(): pass" for name in ("one", "two", "three")})
+        self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
+        with patch.object(tools, "run", return_value=None):
+            self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

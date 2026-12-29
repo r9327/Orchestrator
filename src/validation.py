@@ -8,11 +8,14 @@ import re
 import subprocess
 import time
 
-from . import metrics, process, routing, settings, workspace
+from . import library_docs, metrics, process, routing, settings, tools, workspace
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
 MAX_RELATED = 20
+MAX_USES = 4000
+MAX_LINE = 160
+IMPORTED_BY_NAME = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".java", ".kt", ".rb", ".php", ".vue"}
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
@@ -160,12 +163,17 @@ def context(root, data, located=(), agent=None, objective=""):
 
 @metrics.span("git")
 def mentions(root, words, *paths):
-    """Tracked files that contain one of these words, from the Git index."""
+    """Tracked files that contain one of these words."""
+    return set(filter(None, grep(root, words, "-l", *paths).split("\0")))
+
+
+def grep(root, words, form, *paths):
+    """Search whole words in the tracked files of this checkout. Reading them is faster than reading the Git index."""
     if not words:
-        return set()
-    code, output, _ = process.run_local(["git", "-C", str(root), "grep", "--cached", "-I", "-l", "-z", "-w", "-F", *(
+        return ""
+    code, output, _ = process.run_local(["git", "-C", str(root), "grep", form, "-I", "-z", "-w", "-F", *(
         part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
-    return set(filter(None, output.split("\0"))) if not code else set()
+    return output if not code else ""
 
 
 @metrics.span("context")
@@ -173,7 +181,8 @@ def locate(root, paths, objective):
     """Find the few files that a request without a path is about, from the names that it uses. No call.
 
     A file name counts, and so does a word written like code. An ordinary word proves nothing. This never
-    changes what may be written: it only tells whether the request is narrow. Too many files is no answer.
+    changes what may be written: it only tells whether the request is narrow. When too many files use a name,
+    those that define it are the answer. Too many files, or a name without a known definition, is no answer.
     """
     folders = [p for p in paths if p.endswith("/")]
     if not folders:
@@ -182,7 +191,12 @@ def locate(root, paths, objective):
     code = {name for name in names if re.search(r"\w_\w|[a-z][A-Z]", name)
             or re.search(r"`%s`|\b%s\(" % (name, name), objective)}
     tracked = process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
-    found = {name for name in tracked if Path(name).stem in names} | mentions(root, code, *folders)
+    named, using = {name for name in tracked if Path(name).stem in names}, mentions(root, code, *folders)
+    if len(named | using) > SHORT_PLAN_FILES >= len(named):
+        paths = {os.path.normpath(os.path.join(root, name)): name for name in using}
+        defined = [(name, paths.get(path)) for path, items in tools.definitions(paths).items() for name, _, _ in items]
+        using = {path for name, path in defined if name in code} if code <= {name for name, _ in defined} else using
+    found = named | using
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 
 
@@ -203,7 +217,42 @@ def related(root, files, graph=False):
                 found |= ends
     else:
         found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
-    return sorted(found - names - {"", None})[:MAX_RELATED]
+    kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
+    return sorted(found - names - {"", None}, key=lambda name: (Path(name).suffix not in kinds, name))[:MAX_RELATED]
+
+
+@metrics.span("context")
+def uses(root, changed, files):
+    """{file: ["line: text"]} of the lines outside these files that use a changed definition, the surest files first.
+
+    A text search: an indirect use is not there. Where a file is imported by its name, only the files that hold
+    this name count, and a line that holds both names is better than the others.
+    """
+    lines, texts, found = {}, {}, {}
+    for entry in grep(root, set().union(*changed.values()), "-n").split("\n"):
+        name, _, rest = entry.partition("\0")
+        number, _, text = rest.partition("\0")
+        if text and name not in files:
+            lines.setdefault(name, []).append((int(number), text.strip()[:MAX_LINE]))
+    for origin, names in changed.items():
+        if not names:
+            continue
+        path = Path(origin)
+        used = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, sorted(names))))
+        named = re.compile(r"\b%s\b" % re.escape(path.stem)) if path.suffix in IMPORTED_BY_NAME and path.stem not in UNSPECIFIC else None
+        for name, held in lines.items():
+            hits = [hit for hit in held if used.search(hit[1])]
+            if hits and named:
+                if name not in texts:
+                    texts[name] = Path(root, name).read_text(encoding="utf-8", errors="replace")
+                exact = [hit for hit in hits if named.search(hit[1])]
+                hits = exact or hits if named.search(texts[name]) else []
+            if hits:
+                code = Path(name).suffix == path.suffix
+                rank, kept = found.get(name, ((True, True), set()))
+                found[name] = min(rank, (not code, not (named and exact))), kept | set(hits)
+    return {name: ["%d: %s" % hit for hit in sorted(kept)] for name, (_, kept) in sorted(
+        found.items(), key=lambda item: (item[1][0], item[0]))}
 
 
 def sources(root, names, rules=()):
@@ -300,6 +349,7 @@ def freeze(policy):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
     check_lots(data)
+    library_docs.check(data.get("docs", []))
     efforts = data.get("efforts", [])
     if not isinstance(efforts, list) or set(map(str, efforts)) - set(settings.EFFORTS):
         raise ValueError("efforts must be a list among " + ", ".join(settings.EFFORTS))
