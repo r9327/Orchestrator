@@ -57,6 +57,7 @@ class Client(Offline):
         for failure, state in ((limit, "unavailable: HTTP 429"), (urllib.error.URLError("offline"), "unavailable: URLError"),
                                (TimeoutError(), "unavailable: TimeoutError"), (Answer(" "), "unavailable: ValueError"),
                                (Answer("x" * (docs.MAX_ANSWER + 1)), "unavailable: ValueError"),
+                               (Answer("é" * (docs.MAX_ANSWER // 2 + 1)), "unavailable: ValueError"),
                                (http.client.IncompleteRead(b"half"), "unavailable: IncompleteRead")):
             with self.subTest(state):
                 self.web.side_effect = [failure]

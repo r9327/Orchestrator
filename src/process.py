@@ -36,11 +36,12 @@ def redacted(text):
 
 def excerpt(text, limit):
     """The start and the end of a long text: a cause comes first in some reports and last in others."""
-    text, cut = text.strip(), "\n...[cut]...\n"
+    text, cut = text.strip(), "\n...\n"
     if len(text) <= limit:
         return text
-    start = max(0, limit - len(cut)) // 3
-    return text[:start] + cut + text[len(text) - max(0, limit - len(cut) - start):] if limit > len(cut) else ""
+    kept = max(0, limit - len(cut))
+    start = min(kept // 2, 1000)
+    return text[:start] + cut + text[len(text) - kept + start:] if kept else ""
 
 
 class NotLaunched(OSError):
@@ -122,7 +123,7 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
 
     Return (records, passed, output). The records suit the call journal: argv, exit code and duration, without any
     output. no_test marks a success that ran no test: it proves nothing, whatever the exit code says.
-    output is the end of what the commands said, for the host. The commands after a failure are recorded as
+    output is what the failed command said, or all of them, for the host. The commands after a failure are recorded as
     skipped: running them would cost time for a refused work, but the journal must show the whole check.
     """
     records, output, passed = [], "", bool(commands)
@@ -141,11 +142,12 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
         except OSError as exc:
             code, text = 127, "{}: {}".format(argv[0], exc)
         record.update(exit_code=code, duration_seconds=round(time.monotonic() - started, 3))
-        output += "$ {}\n{}".format(" ".join(argv), text)
         passed = code == 0
+        shown = "$ {}\n{}".format(" ".join(argv), text)
+        output = output + shown if passed else shown  # What passed before does not explain a failure.
         if passed and NO_TEST.search(text) and not TESTED.search(text):
             record["no_test"] = True
-    return records, passed, output[-MAX_ACCEPTANCE_OUTPUT:]
+    return records, passed, excerpt(output, MAX_ACCEPTANCE_OUTPUT)
 
 
 def register_child(request_id, pid):

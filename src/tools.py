@@ -1,16 +1,17 @@
 """Optional local programs that spare work to the agents. Without them the engine does the same work, less precisely.
 
-The engine runs them, so no agent installs or loads one. Their output is data: it never changes a right or a verdict.
+The engine runs them, so no agent installs or loads one. Their output is data: it gives no right and approves nothing.
 """
 import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 from . import metrics, process, settings
 
-NAMES = ("ast-grep",)
+NAMES = ("ast-grep", "gitleaks")
 FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Installed for the engine alone.
 MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
 # A changed line outside every definition that no other file can depend on: blank, comment or closing mark.
@@ -118,3 +119,31 @@ def changed_definitions(diff, before, after):
             elif not document and not INERT.match(text):
                 loose.add(name)
     return found, {name for name in lines if name in found and name not in loose}
+
+
+def secrets(root, base, tree):
+    """The rule, file and line of each secret that a change adds, never its value.
+
+    Gitleaks only reads the added lines, at their own numbers, in a private copy. So a former secret does not stop
+    another work, and the change cannot bring the rules that judge it: they are those of gitleaks.toml beside the program.
+    """
+    binary = program("gitleaks")
+    if not binary:
+        return []
+    try:
+        diff = process.git(root, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", base, tree)
+        with tempfile.TemporaryDirectory() as folder:
+            for name, (_, added) in changed_lines(diff).items():
+                if added:
+                    path = os.path.join(folder, "change", name)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "w", encoding="utf-8", newline="\n") as target:
+                        target.write("\n".join(added.get(number, "") for number in range(1, max(added) + 1)))
+            rules = os.path.join(os.path.dirname(binary), "gitleaks.toml")
+            output = run("gitleaks", ["dir", "--no-banner", "--redact", "--ignore-gitleaks-allow", "--exit-code", "0", "--log-level", "error",
+                                      "--report-format", "json", "--report-path", "-", *(["--config", rules] if os.path.isfile(rules) else []), folder])
+            return sorted({"%s:%d %s" % (os.path.relpath(item["File"], os.path.join(folder, "change")).replace(os.sep, "/"), item["StartLine"],
+                                         item["RuleID"]) for item in json.loads(output or "[]")})
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+        with metrics.span("gitleaks failed"):
+            return []

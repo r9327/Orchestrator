@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, store, validation, workspace
+from src import controller as c, engine, process, store, tools, validation, workspace
 import test_audit_cost
 
 
@@ -64,12 +64,12 @@ class Workflow(test_audit_cost.Audit):
             ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
         self.assertFalse(ok)
         self.assertNotIn("quiet", text)
-        for expected in ("Failed checks: types (FAIL), lint (FAIL)\n", "short cause", "first cause", "last words"):
+        for expected in ("Failed checks: 1. types (FAIL), 2. lint (FAIL)\n", "short cause", "first cause", "last words"):
             self.assertIn(expected, text)
         self.assertLessEqual(len(text), process.MAX_FAILURE)  # Nothing is cut later.
 
     def test_the_developer_reads_the_name_and_the_cause_of_many_failed_checks(self):
-        names = ["component-%02d" % number for number in range(24)]
+        names = ["component-%02d-%s" % (number, "platform-" * 6) for number in range(24)]
         code = "import sys, os; sys.exit(os.path.exists('answer') and open('answer').read() == 'no' and 'cause of ' + sys.argv[1] + '\\n' + 'x' * 2800)"
         self.sync(checks=[dict(name=name, stage="final", argv=[sys.executable, "-c", code, name]) for name in names],
                   commands=[[sys.executable, "-c", "pass"]])
@@ -78,12 +78,32 @@ class Workflow(test_audit_cost.Audit):
         [_, corrected] = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"]
         for name in names:
             self.assertIn(name + " (FAIL)", corrected)
-            self.assertIn("cause of " + name, corrected)
+            self.assertIn("cause of " + name[:12], corrected)
 
     def test_the_developer_is_asked_for_the_smallest_complete_change(self):
         self.go()
         [prompt] = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"]
-        self.assertEqual(prompt.count(engine.SIMPLE), 1)
+        self.assertEqual(prompt.count("\n" + engine.SIMPLE), 1)
+
+    def test_a_secret_goes_back_to_the_developer_before_any_review(self):
+        self.answers = ["no", "yes"]
+        self.sync(commands=[[sys.executable, "-c", "pass"]])
+        with patch.object(tools, "secrets", side_effect=[["answer:1 github-pat"], []]):
+            self.go()
+        order = [call.args[2] for call in engine.execute.call_args_list if "audit" in str(call.kwargs.get("phase")) or call.args[2] == "implement"]
+        self.assertEqual(order, ["implement", "implement", "research"])
+        corrected = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"][1]
+        self.assertIn("answer:1 github-pat", corrected)
+
+    def test_a_long_failure_keeps_its_first_cause_and_its_end(self):
+        code = "import sys; sys.exit(open('answer').read() == 'no' and 'first cause\\n' + 'x' * 20000 + '\\nlast words')"
+        self.answers = ["no", "yes"]
+        self.sync(commands=[[sys.executable, "-c", "print('passed before' * 900)"], [sys.executable, "-c", code]])
+        self.go()
+        corrected = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"][1]
+        self.assertIn("first cause", corrected)
+        self.assertIn("last words", corrected)
+        self.assertNotIn("passed beforepassed before", corrected)
 
     def test_the_reviewer_never_reads_the_words_of_the_developer(self):
         """A fresh context: the request, the change and its proofs, without the plan nor the report of the author."""

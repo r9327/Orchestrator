@@ -93,6 +93,8 @@ def labels(calls):
     found, lots = [], {}
     for call in calls:
         name, lot = label(call), call.get("lot")
+        if lot is not None and None in lots:  # An older version did not name the lot: its last one goes on.
+            lots.setdefault(lot, lots.pop(None))
         audited, corrected = (False, False) if name in ("Planification", "Développement") else lots.get(lot, (False, False))
         corrected = corrected or audited and name == "Correction"
         lots[lot] = audited or name == "Audit", corrected
@@ -294,6 +296,8 @@ def compare(info, other):
             state = "absente d'un côté"
         elif rows[0].get("observed") != rows[1].get("observed"):
             state = "indicatif : modèles observés différents"
+        elif len(rows[0].get("observed") or ()) > 1:
+            state = "indicatif : plusieurs modèles observés"
         else:  # A local phase has no model.
             state = "équivalents" if all(row.get("named", 0) == row["calls"] for row in rows) else "mêmes demandes, modèle observé incomplet"
         lines.append((key[0], " ".join(filter(None, key[1:])), state, *cells))

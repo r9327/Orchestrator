@@ -48,10 +48,10 @@ def download(library, topic):
     query = urllib.parse.urlencode(dict(libraryId=library, query=topic))
     request = urllib.request.Request(ADDRESS + "?" + query, headers={"User-Agent": "agent-orchestrator"})
     with metrics.span("context7"), OPENER.open(request, timeout=10) as answer:
-        text = answer.read(MAX_ANSWER + 1).decode("utf-8")
-    if not text.strip() or len(text) > MAX_ANSWER:
+        raw = answer.read(MAX_ANSWER + 1)
+    if not raw.strip() or len(raw) > MAX_ANSWER:
         raise ValueError("empty or too long answer")
-    return text
+    return raw.decode("utf-8")
 
 
 def fetch(item):

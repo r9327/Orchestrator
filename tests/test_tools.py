@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from src import controller as c, metrics, process, settings, tools, validation
+from fixtures import seed_repository
 import test_audit_cost
 import test_lot3
 
@@ -75,6 +76,51 @@ class Program(unittest.TestCase):
                 patch.object(process, "run_local", return_value=(0, "", "")) as launched:
             tools.run("ast-grep", [])
         self.assertEqual(launched.call_args.args[1], os.path.dirname(sys.executable))
+
+
+class Secrets(unittest.TestCase):
+    def setUp(self):
+        self.repo = seed_repository(Path(self.enterContext(tempfile.TemporaryDirectory())) / "repo", "work", {
+            "old.py": "KEY = 'former'\na = 1\n"})
+        self.enterContext(patch.object(tools, "program", return_value=os.path.abspath("gitleaks.exe")))
+
+    def scan(self, answer):
+        """The files that the tool can read, by name, and what the engine makes of its answer."""
+        seen = {}
+
+        def run(name, args):
+            folder = Path(args[-1])
+            seen.update({path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8") for path in folder.rglob("*") if path.is_file()})
+            seen["args"] = args
+            return answer(folder) if callable(answer) else answer
+        with patch.object(tools, "run", side_effect=run):
+            return tools.secrets(self.repo, "HEAD^", "HEAD"), seen
+
+    def commit(self, **files):
+        for name, text in files.items():
+            Path(self.repo, name.replace("_", ".")).write_text(text, encoding="utf-8")
+        process.git(self.repo, "add", "-A")
+        process.git(self.repo, "commit", "-qm", "change")
+
+    def test_only_the_added_lines_are_read_at_their_own_numbers(self):
+        self.commit(old_py="KEY = 'former'\na = 1\nTOKEN = 'new'\n", **{"é_py": "b = 2\n", "_gitleaks_toml": "[allowlist]\n"})
+        found, seen = self.scan(lambda folder: json.dumps([dict(
+            File=str(folder / "change" / "old.py"), StartLine=3, RuleID="generic-api-key", Secret="REDACTED")]))
+        self.assertEqual(found, ["old.py:3 generic-api-key"])
+        self.assertEqual(seen["change/old.py"], "\n\nTOKEN = 'new'")
+        self.assertEqual(seen["change/é.py"], "b = 2")
+        self.assertNotIn(".gitleaks.toml", seen)  # The change does not bring its own rules.
+        self.assertIn("--ignore-gitleaks-allow", seen["args"])
+        self.assertIn("--redact", seen["args"])
+
+    def test_a_failure_finds_nothing_and_stays_visible(self):
+        self.commit(old_py="a = 2\n")
+        self.assertEqual(self.scan("[]")[0], [])
+        metrics.start()
+        self.assertEqual(self.scan("not json")[0], [])
+        self.assertIn("gitleaks failed", metrics.report()["spans"])
+        with patch.object(tools, "program", return_value=None):
+            self.assertEqual(self.scan("[{}]"), ([], {}))
 
 
 class Definitions(unittest.TestCase):
@@ -181,7 +227,7 @@ class Uses(test_audit_cost.Audit):
     def test_an_incomplete_search_is_no_answer_and_stops_nothing(self):
         self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n")
         real = process.run_local
-        for failure in (subprocess.TimeoutExpired("git", 30), (0, "...[earlier output truncated]\nrong.py\x001\0total()\n", "")):
+        for failure in (subprocess.TimeoutExpired("git", 30), process.NotLaunched("The filename or extension is too long"), (0, "...[earlier output truncated]\nrong.py\x001\0total()\n", "")):
             def search(argv, *args, **kwargs):
                 if "grep" not in argv:
                     return real(argv, *args, **kwargs)

@@ -77,6 +77,7 @@ Le moteur cherche dans ce dossier, puis dans le PATH. L'objet `tools` de `config
 | Outil | Apport | Sans lui |
 |---|---|---|
 | [ast-grep](https://github.com/ast-grep/ast-grep) | Le relecteur reçoit les lignes exactes qui utilisent une définition modifiée. Un nom très utilisé est localisé par sa définition, sans appel de planification | Recherche des noms de fichiers, puis petits fichiers voisins |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | Un secret dans les lignes ajoutées arrête le lot avant la relecture et le commit | Seuls les noms de fichiers sont contrôlés |
 | [Context7](https://context7.com) | Documentation publique d'une bibliothèque nommée par la politique | Rien n'est envoyé ni reçu |
 
 ast-grep ne reçoit que des chemins de fichiers, travaille hors du dépôt, ne réécrit rien et dispose de 20 secondes. En cas d'échec, le moteur reprend sa propre recherche et le bilan compte `ast-grep failed`, ou `ast-grep skipped` au-delà de 80 fichiers. Les lignes viennent d'une recherche de texte : un usage indirect n'y figure pas.
@@ -111,13 +112,11 @@ Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cass�
 
 ### Gitleaks
 
-Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur contenu. [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 (MIT, archive `gitleaks_8.30.1_windows_x64.zip`, SHA-256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`) complète cette protection par un contrôle approuvé :
+Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur contenu. [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 complète cette protection (MIT, archive `gitleaks_8.30.1_windows_x64.zip`, SHA-256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`). Il s'installe et se désactive comme ast-grep, sous le nom `gitleaks`.
 
-```json
-{"name":"gitleaks","stage":"always","argv":["D:/tools/gitleaks.exe","dir","--no-banner","--no-color","--redact","--ignore-gitleaks-allow","-v","."]}
-```
+Après les commandes approuvées, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien.
 
-Il lit le worktree du lot, nouveaux fichiers compris, avant la relecture par l'autre IA et avant le commit. Avec `--redact`, le développeur reçoit la règle, le fichier et la ligne, jamais la valeur. Un secret trouvé, un programme absent ou un échec bloque la livraison. Un secret déjà présent dans le dépôt la bloque aussi : le traiter d'abord. Pour une fausse alerte, ajouter soi-même la règle dans `.gitleaks.toml` ou l'empreinte dans `.gitleaksignore`. Le relecteur voit tout changement de ces fichiers dans le diff.
+Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Sans Gitleaks, ou s'il échoue, la livraison continue ; le bilan compte `gitleaks failed`.
 
 ## Invocation explicite
 

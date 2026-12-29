@@ -534,7 +534,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertEqual([record["exit_code"] for record in records], [0, 3, None])
         self.assertTrue(records[2]["skipped"])
-        self.assertIn("ok", output)
+        self.assertTrue(output.startswith("$ ") and "sys.exit(3)" in output and "print('ok')" not in output)  # Only the failure.
 
     def test_run_acceptance_timeout_is_a_failure(self):
         sleep = [sys.executable, "-c", "import time; time.sleep(30)"]

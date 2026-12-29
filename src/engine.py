@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 
-from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, quota_state, routing, settings, store, validation, workspace
+from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, quota_state, routing, settings, store, tools, validation, workspace
 
 MAX_TASK = 20000
 MAX_OUTPUT = 18000
@@ -184,6 +184,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if refusal:
         return (*refusal, False, {}, False)
     before = routing.snapshot(agent)
+    lot = int(task_id.partition("#")[2] or store.progress(task_id).get("index", 0))  # Lots can overlap: a cost names its own.
     try:
         argv = cli_command(agent, task, mode, profile, option)
         if checkpoint is not None:
@@ -232,7 +233,6 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
         store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
                  attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
-    lot = int(task_id.partition("#")[2] or store.progress(task_id).get("index", 0))  # Lots can overlap: a cost names its own.
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
                    prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
@@ -410,13 +410,23 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
     stage = "batch" if config.get("targeted") and intermediate else "final"
     results.extend(validation.run(worktree, checks, files, stage, request_id, cancel_event, results))
     failed = [row for row in results if row["status"] != "PASS"]
-    if not failed:
-        return True, "\n".join(row["name"] + ": PASS" for row in results)
-    # What the developer gets: every name first, then an equal part for each cause.
-    names = process.excerpt("Failed checks: " + ", ".join("%s (%s)" % (row["name"], row["status"]) for row in failed), process.MAX_FAILURE // 2)
-    share = (process.MAX_FAILURE - len(names)) // len(failed)
-    causes = ["\n%s:\n%s" % (row["name"], process.excerpt(row.get("tail", ""), share - len(row["name"]) - 3)) for row in failed]
-    return validation.passed(results), names + "".join(causes)[:process.MAX_FAILURE - len(names)]
+    return validation.passed(results), failure_report(failed) if failed else "\n".join(row["name"] + ": PASS" for row in results)
+
+
+def failure_report(failed):
+    """What the developer gets of these checks: every name with a number, then an equal part for each cause."""
+    names = process.excerpt("Failed checks: " + ", ".join(
+        "%d. %s (%s)" % (number, row["name"], row["status"]) for number, row in enumerate(failed, 1)), process.MAX_FAILURE // 2)
+    share = (process.MAX_FAILURE - len(names)) // len(failed) - 7
+    return names + "".join("\n[%d] %s" % (number, process.excerpt(row.get("tail", ""), share)) for number, row in enumerate(failed, 1))
+
+
+def secret_check(worktree, base, tree):
+    """A failed check when the change holds a secret, else nothing: a tool that is absent proves nothing."""
+    started = time.monotonic()
+    found = tools.secrets(worktree, base, tree)
+    return [dict(name="gitleaks", status="FAIL", exit_code=1, required=True, seconds=round(time.monotonic() - started, 3),
+                 tail="Secrets in the change. Remove them and read them from the environment:\n" + "\n".join(found))] if found else []
 
 
 @metrics.span("validation")
@@ -434,7 +444,11 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, named, interm
     commands = settings.validate_acceptance(config["commands"])
     records, passed, output = process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
-    if checks and passed:
+    secrets = secret_check(worktree, base, tree) if passed else []
+    if secrets:  # Before the review, which another provider does, and before any commit.
+        results += secrets
+        passed, output = False, failure_report(secrets)
+    elif checks and passed:
         passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
                                               workspace.changed_files(worktree, base, tree), config, intermediate,
                                               request_id, cancel_event)
@@ -603,7 +617,7 @@ def develop(request, lot, context, request_hash):
     if not resumed and lot.config.get("docs"):
         documents, states = library_docs.gather(lot.config["docs"])
         store.progress(request.task_id, docs=states)
-    prompt += ("" if resumed else SIMPLE + "\n" + context + documents) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
+    prompt += ("" if resumed else "\n" + SIMPLE + "\n" + context + documents) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
     if request.planner:
         instructions = request.planner(lot.worktree, evidence)
         if not resumed or previous.get("plan") != instructions:
@@ -678,7 +692,7 @@ def check_lot(request, lot, state):
                    validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
                                     seconds=r["duration_seconds"], **{k: r[k] for k in ("no_test",) if k in r}) for r in records],
                    profile=request.profile, attempt_metrics=None, **(proof if valid else {}))
-    return (report[-process.MAX_FAILURE:] if request.planner else host_report(request, lot, len(records), report)), valid
+    return (process.excerpt(report, process.MAX_FAILURE) if request.planner else host_report(request, lot, len(records), report)), valid
 
 
 def host_report(request, lot, commands, report):
