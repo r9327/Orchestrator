@@ -102,7 +102,7 @@ Ruff convient aux projets Python qui ont déjà leurs règles. Le contrôle ne d
 {"name":"ruff","stage":"always","paths":["*.py"],"argv":["ruff","check","--no-fix","--no-cache","."]}
 ```
 
-Un contrôle `always` tourne à chaque lot : son champ `paths` ne le limite pas. Avec `target`, il ne tourne que si un fichier correspond.
+Un contrôle `always` tourne à chaque lot : son champ `paths` ne le limite pas. Avec `target`, un lot intermédiaire ne le lance que si un fichier correspond ou si un fichier de configuration change ; le dernier lot le lance toujours.
 
 Testmon convient aux projets qui utilisent déjà pytest et dont la suite est lente. Le placer avant la suite complète, jamais à sa place : les commandes s'arrêtent au premier échec, une correction échoue donc plus tôt.
 
@@ -114,7 +114,7 @@ Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cass�
 
 ### Autres contrôles d'un projet
 
-Tout outil qui se lance en ligne de commande passe par les contrôles approuvés : le moteur n'a pas de code pour lui et n'installe rien. Un outil absent donne NOT_RUN, un dépassement TIMEOUT. Un contrôle obligatoire bloque alors le lot. Un contrôle facultatif (`"required": false`) ne le bloque jamais, même s'il trouve un défaut : le relecteur reçoit sa sortie et doit dire si le défaut vient du changement. Pour un contrôle qui doit empêcher la livraison, garder `required`. Un changement de fichier de configuration (`.yml`, `.toml`, `.json`...) sélectionne tous les contrôles, y compris `final`. Exemples essayés sur Windows avec un cas valide et un défaut :
+Tout outil qui se lance en ligne de commande passe par les contrôles approuvés : le moteur n'a pas de code pour lui et n'installe rien. Un outil absent donne NOT_RUN, un dépassement TIMEOUT. Un contrôle obligatoire bloque alors le lot. Un contrôle facultatif (`"required": false`) ne le bloque jamais, même s'il trouve un défaut : le relecteur reçoit sa sortie et doit dire si le défaut vient du changement. L'approbation porte sur son état, pas sur son texte : si ses données changent avant la livraison et qu'il échoue encore, le lot est livré sans nouvelle relecture. Pour un contrôle qui doit empêcher la livraison, garder `required`. Un changement de fichier de configuration (`.yml`, `.toml`, `.json`...) sélectionne tous les contrôles, y compris `final`. Exemples essayés sur Windows avec un cas valide et un défaut :
 
 ```json
 {"checks":[

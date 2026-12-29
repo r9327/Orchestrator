@@ -250,12 +250,13 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     finished = code == 0 and not timed_out
     if keep and finished:
         keep(output)
+    duration = time.monotonic() - started  # Without the reading of the quota, for a recovered call too.
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
                    prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
     if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
         session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
         store.progress(task_id, checkpoint.get("attempt"), call_details=details, session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
-                 attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
+                 attempt_metrics=dict(usage=usage, duration=duration) if finished else None)
     details["quota"] = routing.consumption(before, routing.measure(agent), observation_started)
     if checkpoint is not None:
         store.progress(task_id, checkpoint.get("attempt"), call_details=details)
@@ -263,7 +264,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if not defer_store:
         try:
             store.store_usage(task_id, agent, model or "cli-default", mode, code, timed_out,
-                        time.monotonic() - started, usage, details=details, **(usage_extra or {}))
+                        duration, usage, details=details, **(usage_extra or {}))
             saved = True
         except (sqlite3.Error, OSError):
             print("Unable to save usage metrics", file=sys.stderr)
@@ -534,8 +535,9 @@ def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request
     code, output, timed_out, usage, _ = execute(
         agent, prompt, "implement", cwd, DELEGATE_TIMEOUT, profile, task_id,
         request_id, cancel_event, defer_store=True, checkpoint=dict(previous, attempt=attempt), reserve=True, phase=phase)
+    measured = store.progress(task_id).get("attempt_metrics") or {}
     return authors, dict(code=code, output=output, timed_out=timed_out, usage=usage,
-                         duration=time.monotonic() - started, attempt_id=attempt)
+                         duration=measured.get("duration", time.monotonic() - started), attempt_id=attempt)
 
 
 def developed(state):
@@ -643,12 +645,13 @@ def preflight(request, lot):
     lot.results, graph_key = validation.preflight(lot.worktree, lot.checks, lot.start_tree, lot.previous.get("graph_key"),
                                                   request.request_id, request.cancel_event)
     store.progress(request.task_id, graph_key=graph_key)
+    failed = [row for row in lot.results if row["status"] != "PASS"]
+    # A resumed work can hold a secret that no validation has searched yet. An optional check that shows it is kept until the end.
+    if failed and lot.start_tree != process.git(lot.worktree, "rev-parse", lot.base + "^{tree}").strip() and (
+            tools.secrets(lot.worktree, lot.base, lot.start_tree) != []):
+        for row in failed:
+            row["output"] = "Not shown: the change held a secret, or it could not be searched"
     if not validation.passed(lot.results):
-        # A resumed work can hold a secret that no validation has searched yet.
-        clean = lot.start_tree == process.git(lot.worktree, "rev-parse", lot.base + "^{tree}").strip() or (
-            tools.secrets(lot.worktree, lot.base, lot.start_tree) == [])
-        failed = [row if clean else dict(row, output="Not shown: the change holds a secret, or it cannot be searched")
-                  for row in lot.results if row["status"] != "PASS"]
         raise RuntimeError("Preflight failed: " + failure_report(failed))
     ran = any(not result.get("reused") for result in lot.results)
     if ran and lot.snapshot(request) != lot.start_tree:

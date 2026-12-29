@@ -245,7 +245,7 @@ def recommendations(info):
         if name == "gitleaks failed":
             advise("secrets", "haute", FACT, "La recherche de secrets a échoué pendant la tâche", "gitleaks : %d échec(s), depuis le début" % work[name]["count"],
                    "Un secret arrêté avant la relecture et le commit", "Aucun : un changement non contrôlé n'est ni relu ni livré",
-                   "Aucune, la livraison a suivi un contrôle réussi" if info.get("sha") or info.get("delivery") == "STAGED" else "Si la tâche est arrêtée, vérifier le programme et gitleaks.toml, puis reprendre")
+                   "Aucune pour cette tâche livrée, sauf si gitleaks a été désactivé avant la livraison : son changement n'a alors pas été contrôlé" if info.get("sha") or info.get("delivery") == "STAGED" else "Si la tâche est arrêtée, vérifier le programme et gitleaks.toml, puis reprendre")
         elif outcome in ("failed", "skipped"):
             advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu" if outcome == "failed" else "Trop de fichiers pour un outil local",
                    "%s : %d fois" % (tool, work[name]["count"]), "Un contexte plus court et plus exact",

@@ -191,7 +191,7 @@ class Recommendations(unittest.TestCase):
         self.assertIn("vérifier le programme", n.render(dict(calls=[CLAUDE], runs=[run])))
         self.assertIn("vérifier le programme", n.render(dict(calls=[], runs=[run])))  # Stopped before any call.
         self.assertIn("vérifier le programme", n.render(dict(calls=[CLAUDE], runs=[run], audit=True)))  # A later check failed.
-        self.assertIn("a suivi un contrôle réussi", n.render(dict(calls=[CLAUDE], runs=[run], audit=True, sha="1")))
+        self.assertIn("sauf si gitleaks a été désactivé", n.render(dict(calls=[CLAUDE], runs=[run], audit=True, sha="1")))
 
     def test_calls_that_overlap_promise_no_time(self):
         run = dict(RUN, spans=dict(provider=dict(count=2, seconds=100.0, total=100.0, wall=60.0)))

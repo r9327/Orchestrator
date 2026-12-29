@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import os
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -130,13 +131,13 @@ class Workflow(test_audit_cost.Audit):
 
         def killed(task, *args, **changes):
             state = real(task, *args, **changes)
-            if str(changes.get("feedback")).startswith(c.FAILED):
+            if changes.get(self.stop, "").startswith(("failed", c.FAILED)):
                 raise KeyboardInterrupt
             return state
 
         def found(root, *args):
             return ["answer:1 github-pat"] if self.leaks and Path(root, "answer").read_text() == "no" else []
-        for self.leaks, cause in ((False, "the real cause"), (True, "answer:1 github-pat")):
+        for self.leaks, cause, self.stop in ((False, "the real cause", "feedback"), (True, "answer:1 github-pat", "phase")):
             with self.subTest(cause):
                 self.sync(commands=[[sys.executable, "-c", "import sys; sys.exit(open('answer').read() == 'no' and 'the real cause')"]])
                 self.answers = ["no", "yes"]
@@ -151,6 +152,7 @@ class Workflow(test_audit_cost.Audit):
 
     def test_fewer_hints_do_not_lose_a_paid_verdict(self):
         evidence = c.change_evidence
+        self.enterContext(patch.object(workspace, "tool_version", side_effect=("1.%d" % number for number in range(99))))
         for changed, again in ((dict(uses={"a.py": ["1: x"]}, incomplete_search=True), 0), (dict(rules=["other"]), 1)):
             with self.subTest(changed):
                 answer = engine.execute.side_effect
@@ -177,6 +179,30 @@ class Workflow(test_audit_cost.Audit):
         saved = store.progress("cut")
         self.assertTrue(saved["attempt_metrics"])
         self.assertEqual((saved["call_details"]["phase"], saved["call_details"]["quota"]), ("correction", []))
+
+    def test_an_early_check_never_keeps_the_secret_that_a_correction_removes(self):
+        show = [sys.executable, "-c", "import sys; text = open('answer').read(); sys.exit(text == 'no' and 'value of the secret')"]
+        self.sync(commands=[[sys.executable, "-c", "import sys; sys.exit(open('answer').read() == 'no')"]], checks=[
+            dict(name="early", stage="before", required=False, argv=show),
+            dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])
+        self.answers = ["no", "yes"]
+        with patch.object(tools, "secrets", side_effect=lambda root, *a: ["answer:1 rule"] if Path(root, "answer").read_text() == "no" else []):
+            self.assertEqual(self.go()["delivery"], "COMMITTED")
+        text = json.dumps([call.args[1] for call in engine.execute.call_args_list]) + "".join(
+            path.read_text(encoding="utf-8") for path in Path(self.repo, ".git").rglob("failed-checks.log"))
+        self.assertNotIn("value of the secret", text)
+        self.assertIn("unsafe call", text)
+
+    def test_a_recovered_call_has_the_same_duration(self):
+        def slow(agent):
+            time.sleep(.5)
+            return []
+        answer = '{"type": "result", "subtype": "success", "is_error": false, "result": "done"}'
+        with patch.object(engine, "run_cli", return_value=(0, answer, False, None)), patch.object(engine, "launch_refusal", return_value=None), \
+                patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
+            _, call = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
+        self.assertEqual(call["duration"], store.progress("ticket")["attempt_metrics"]["duration"])
+        self.assertLess(call["duration"], .4)
 
     def test_the_reviewer_reads_what_an_optional_check_found(self):
         self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])

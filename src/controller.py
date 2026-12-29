@@ -30,7 +30,8 @@ class AuditRefused(Blocked):
     """The answer has no usable proof. This says nothing about the code, so only the audit runs again."""
 
 
-# Reading hints of an audit. They follow from its tree, but a local tool that fails gives fewer of them.
+# Reading hints of an audit. They follow from its tree, but a local tool that fails gives fewer of them. The version of a
+# program is asked again too: the proof already covers the program itself.
 HINTS = ("uses", "sources", "unread", "incomplete_search")
 
 
@@ -448,7 +449,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         if repair:
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
         prompt = audit_prompt(evidence)
-        question = audit_prompt({name: value for name, value in evidence.items() if name not in HINTS})
+        question = audit_prompt(dict({name: value for name, value in evidence.items() if name not in HINTS}, tests=[
+            {name: value for name, value in test.items() if name != "version"} for test in evidence["tests"]]))
         paid = paid_answer(reviewer, question, task) is not None
         if state.get("answer") and not paid:
             store.progress(task, answer=None)
@@ -718,7 +720,17 @@ def current_state(task, validated_here):
         except workspace.StaleProof:
             expire_validation(task, state)
             return store.progress(task)
+    if state.get("phase") == "failed" and not any(state.get(name) for name in ("audit", "exit_code", "validation_error")):
+        return name_failures(task, state)  # A stop can come between the verdict of the checks and this note.
     return state
+
+
+def name_failures(task, state):
+    """Persist actionable check names, not raw test output."""
+    failures = [r["name"] for r in state.get("checks") or () if r["status"] != "PASS"]
+    failures.extend(r["command"] for r in state.get("validation") or () if r["exit_code"])
+    feedback = FAILED + ", ".join(failures)
+    return store.progress(task, feedback=feedback) if failures and state.get("feedback") != feedback else state
 
 
 def develop(root, task, policy, state, roles, objective, detail, validating):
@@ -767,10 +779,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
         return False, detail
     if failed.get("validation_error"):
         raise Blocked("Invalid validation evidence: " + failed.get("error", "unknown cause"))
-    # Persist actionable check names, not raw test output.
-    failures = [r["name"] for r in failed.get("checks", []) if r["status"] != "PASS"]
-    failures.extend(r["command"] for r in failed["validation"] if r["exit_code"])
-    store.progress(task, feedback=FAILED + ", ".join(failures))
+    name_failures(task, failed)
     return False, report
 
 
