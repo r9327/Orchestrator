@@ -177,5 +177,5 @@ Les défauts majeurs confirmés sont corrigés. Il manque un audit final, qui do
 | Corrections et simplifications | DONE |
 | Campagne native E6, E7 | NOT_RUN, accord de facturation du mainteneur nécessaire |
 | Audit transversal Codex | PARTIAL : corrections faites, PASS final attendu |
-| Suite complète | DONE sur `f21c607` : 723 tests, 0 échec, 9 ignorés, 307 s. À refaire sur le candidat final |
+| Suite complète | DONE sur `ede5f3f` : 736 tests, 0 échec, 12 ignorés, 337 s, sans outil ni IA ; 110 tests avec les outils et le lanceur PowerShell réussis. Seul ce cahier a changé depuis |
 | CI Windows | NOT_DONE |
