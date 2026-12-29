@@ -261,13 +261,15 @@ def related(root, files, changed, graph=None):
         found = mentions(root, sorted(words)[:MAX_WORDS])
     except Incomplete:
         cut = True
-    if graph:
-        data, asked = json.loads(graph), set(files)
+    try:
+        data, asked = json.loads(graph or b'{"nodes": []}'), set(files)
         source = {node.get("id"): str(node.get("source_file") or "").replace("\\", "/") for node in data["nodes"]}
         for link in data.get("links") or data.get("edges") or ():
             ends = {source.get(link.get("source")), source.get(link.get("target"))}
             if ends & asked:
                 linked |= ends
+    except (ValueError, KeyError, TypeError, AttributeError):  # Another form of graph: the text search is enough.
+        cut = True
     kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
     sides = [sorted(side - {*changed, "", None}, key=lambda name: (Path(name).suffix not in kinds, name)) for side in (linked, found)]
     # One of each in turn: no search takes all the places.
@@ -615,7 +617,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 output = (output + "\n" + str(exc)).lstrip()  # A report that is not JSON still says what it found.
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
-                            required=check.get("required", True), output="" if status == "PASS" else output,
+                            required=check.get("required", True), output="" if status == "PASS" else settings.masked(output),
                             seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True}),
                             # The part that was cut can hold another finding: this output equals no other.
                             **({"found": workspace.fingerprint([output, time.time_ns() if output.startswith("...[earlier output truncated]") else 0])[:12]} if status == "FAIL" else {})))

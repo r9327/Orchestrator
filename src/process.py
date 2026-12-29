@@ -158,6 +158,7 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
             record["timed_out"] = True
         except OSError as exc:
             code, text = 127, "{}: {}".format(argv[0], exc)
+        text = settings.masked(text)
         record.update(exit_code=code, duration_seconds=round(time.monotonic() - started, 3))
         passed = code == 0
         title = "$ " + excerpt(" ".join(argv), 200)  # A long command must not take the place of its first cause.
