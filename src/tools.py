@@ -28,9 +28,8 @@ SPACE = r"(?:\s|//.*|/\*[\s\S]*?\*/)+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
 DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
-RENAMED = re.compile(r"(?:type" + SPACE + r"(?!as\b))?([\w$]+)(?![\w$])[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
-LISTS = "import_statement, export_statement:has(export_clause), import_specifier, export_specifier"
-SOURCE = re.compile(r"\bfrom(?:" + SPACE + r""")?["']([^"']+)""")
+RENAMED = re.compile(r"(?:type" + SPACE + r"(?!as(?![\w$])))?([\w$]+)(?![\w$])[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
+LISTS = "import_statement, export_statement:has(export_clause), import_specifier, export_specifier, import_statement > string, export_statement > string"
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -97,12 +96,17 @@ def renamings(root, names):
     found = {name: set() for name in paths.values()}
     try:
         entries = [(entry["file"], entry["range"]["byteOffset"], entry["text"]) for entry in json.loads(output)]
-        declaration = None, 0, ""
+        declared = None, 0, []  # The names come before the module.
         for file, place, text in sorted(entries, key=lambda entry: (entry[0], entry[1]["start"], -entry[1]["end"])):
-            if file != declaration[0] or place["start"] >= declaration[1]:
-                declaration = file, place["end"], (SOURCE.findall(text) or [""])[-1]
+            given = found[paths[os.path.normpath(file)]]
+            if file != declared[0] or place["start"] >= declared[1]:
+                declared = file, place["end"], []
+            elif text[0] in "'\"":
+                given.difference_update(declared[2])
+                given.update((*pair[:2], text[1:-1]) for pair in declared[2])
             elif match := RENAMED.match(text):
-                found[paths[os.path.normpath(file)]].add((*match.groups(), declaration[2]))
+                declared[2].append((*match.groups(), ""))
+                given.add(declared[2][-1])
     except (ValueError, KeyError, TypeError):
         with metrics.span("ast-grep failed"):
             return {}

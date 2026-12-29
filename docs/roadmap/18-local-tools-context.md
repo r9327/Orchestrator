@@ -382,5 +382,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `be728b6` | FAIL, 9,4 | 528 009 (487 537) | 6 981 | Trois mineurs, tous dus aux commentaires ou à une écriture compacte. Les commentaires JavaScript sont retirés une fois, avant toute lecture d'un export |
 | L01 | `66ac7ff` | FAIL, 9,4 | 483 629 (433 144) | 6 335 | Trois mineurs : expression régulière ou gabarit pris pour un commentaire ou un export, lecture répétée. ast-grep, déjà présent à cette étape, lit maintenant les listes `import` et `export` ; les motifs sont retirés |
 | L01 | `216442f` | FAIL, 9,4 | 499 826 (447 164) | 6 320 | Anciens constats fermés, critères 6 et 9 à 1. Quatre mineurs : `rate$`, `type` suivi d'un commentaire, module d'origine d'un ré-export, fichier de plus d'un million de caractères |
+| L01 | `acdbaeb` | FAIL, 9,4 | 499 592 (446 731) | 6 745 | Quatre mineurs : module d'origine lu dans un commentaire, `as$`, façade Python, deux modules modifiés qui se déclassent |
 
 @@SUITE@@

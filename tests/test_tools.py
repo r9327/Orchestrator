@@ -28,6 +28,7 @@ def outline(name, args, timeout=20):
             text = re.sub(r"/\*[\s\S]*?\*/|(?m:^//.*)", "", Path(path).read_text(encoding="utf-8"))
             for match in re.finditer(r"\b(?:import|export)\s*{([^{}]*)}(?:\s*from\s*'[^']*')?", text):
                 found.append(entry(path, match[0], match.start()))
+                found += [entry(path, one[0], match.start() + one.start()) for one in re.finditer(r"'[^']*'", match[0])]
                 found += [entry(path, one[0], match.start(1) + one.start()) for one in re.finditer(r"[\w$][^,]*[\w$]", match[1])]
         return json.dumps(found)
     kinds, found = (ast.FunctionDef, ast.ClassDef), []
@@ -237,13 +238,14 @@ class Definitions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for name, text in {
                     "a.ts": "const no = /[/*]/\nexport { rate as gross, kept /* rate as lost */, type/* a */ Rate as Fee } from './rates'\n/* API */\n",
-                    "e.ts": "import { rate } from './rates'\nexport { rate as old } from './legacy'\nexport { rate as own, rate$ as live, type as kind }\n",
+                    "e.ts": "import { rate } from './rates'\nexport { rate as old } from './legacy' /* once from './rates' */\n"
+                            "export { rate as own, rate$ as live, type as kind, type as$ as Public }\n",
                     "b.tsx": "const text = `export { rate as fake } from './rates'`\nconst one = rate as Money\n",
-                    "c.js": "import'./it//s';import all, {\n  rate /* as told */ as\n    flat,\n} from'./rates'\n", "d.vue": ""}.items():
+                    "c.js": "import'./it//s';import all, {\n  rate /* as told */ as\n    flat,\n} from'./rates' with { type: 'json' }\n", "d.vue": ""}.items():
                 Path(folder, name).write_text(text)
             self.assertEqual(tools.renamings(folder, ["a.ts", "b.tsx", "c.js", "d.vue", "e.ts"]), {
                 "a.ts": {("rate", "gross", "./rates"), ("Rate", "Fee", "./rates")}, "b.tsx": set(), "c.js": {("rate", "flat", "./rates")},
-                "e.ts": {("rate", "old", "./legacy"), ("rate", "own", ""), ("rate$", "live", ""), ("type", "kind", "")}})
+                "e.ts": {("rate", "old", "./legacy"), ("rate", "own", ""), ("rate$", "live", ""), ("type", "kind", ""), ("as$", "Public", "")}})
             self.assertEqual(tools.renamings(folder, ["b.tsx"]), {"b.tsx": set()})
 
     @unittest.skipUnless(tools.program("ast-grep"), "ast-grep is not installed")
@@ -664,6 +666,11 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         shown, leads, _ = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
         self.assertEqual((sorted(shown), leads), (["api.ts", "new.ts"], ["api.ts", "legacy.ts", "old.ts"]))
+        shown, leads, _ = validation.uses(self.repo, {name: {"rate"} for name in ("legacy.ts", "rates.ts")}, ["legacy.ts", "rates.ts"])
+        self.assertEqual((sorted(shown), leads), (["api.ts", "new.ts", "old.ts"], []))
+        self.add(rates_py="", legacy_py="", api_py="from rates import rate\nfrom legacy import rate as sum\n", old_py="import api\napi.sum()\n")
+        shown, leads, _ = validation.uses(self.repo, {"rates.py": {"rate"}}, ["rates.py"])
+        self.assertEqual(("api.py" in shown, "old.py" in shown, "old.py" in leads), (True, False, True))
         with patch.object(validation, "MAX_NAMING", 40):  # The end of a huge file is read by the tool alone.
             Path(self.repo, "api.ts").write_text("//" + "x" * 60 + "\nexport { rate as net } from './rates'\n")
             self.assertIn("new.ts", validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])[0])

@@ -291,7 +291,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
     unsure holds the (file, name) that may be of something else: their users are only leads.
     found holds {file: (rank, {line number: [text, whether it also names the module, {(definition, whether it is called)}]})}.
     """
-    lines, others, renames = {}, {}, {}
+    lines, others, renames, given_names, confirmed = {}, {}, {}, set(), set()
 
     def text_of(name):
         if name not in texts:
@@ -337,12 +337,13 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
             pairs = renames.get(name, ()) if path.suffix in tools.FAMILIES[1] else (
-                (match[1], match[2], "") for _, text, _ in hits if not text.startswith("#") for match in other.finditer(text))
+                (match[1], match[2], (re.match(r"from\s+(\S+)\s+import\b", text) or ("", ""))[1])
+                for _, text, _ in hits if not text.startswith("#") for match in other.finditer(text))
             if pairs := [(alias, source) for one, alias, source in pairs if one in names and alias not in names] if code else ():
                 others.setdefault(name, set()).update(alias for alias, _ in pairs)
                 # A file can take two definitions of the same name from two modules: each declaration says which one.
-                unsure.update({(name, alias) for alias, _ in pairs} - {
-                    (name, alias) for alias, source in pairs if (near if not named or not source else named_in(named, source))})
+                given_names.update((name, alias) for alias, _ in pairs)
+                confirmed.update((name, alias) for alias, source in pairs if (near if not named or not source else named_in(named, source)))
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
@@ -362,6 +363,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 if seen(text) - line[2]:
                     leads[name] = False
             found[name] = rank, kept
+    unsure.update(given_names - confirmed)  # One changed module that surely gives the name is enough.
     return others
 
 
