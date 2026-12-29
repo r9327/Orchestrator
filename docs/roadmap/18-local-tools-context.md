@@ -1,5 +1,24 @@
 # 18 — V1.1 : outils de contexte locaux, puis statistiques
 
+## Consigne de clôture (périmètre gelé)
+
+Rédigée par Claude à la demande du mainteneur le 29/12/2026. Elle prime sur la suite du cahier en cas d'écart de périmètre ; les garanties, autorisations et contraintes de sécurité restent inchangées. Avancer sans validation intermédiaire, sauf au point 7.
+
+1. Aucun nouvel outil, module ni dépendance.
+2. L05a et L05c : classer chaque candidat PROFIL, REPORTÉ ou REJETÉ avec une ligne de motif. Aucun code, aucune installation.
+3. Fusionner ce commit, puis pousser la branche `roadmap/18-local-tools-context` maintenant et après chaque étape. Ne pas toucher à `main`, ne pas fusionner la PR.
+4. Un seul audit Codex, ciblé sur L01, L03, L05 et L07, sur le commit exact. Corriger les défauts confirmés avec un test, puis un seul contre-audit limité à ces corrections. S'il reste un FAIL, s'arrêter et l'expliquer. Ne pas réauditer les lots en PASS dont le code n'a pas changé.
+5. Mettre à jour le tableau des lots (encore TODO partout) et remplacer `@@SUITE@@` par les résultats réels.
+6. Suite complète, `compileall`, `test-launcher.ps1`, `git diff --check`, puis une seule CI Windows sur le candidat final.
+7. Préparer le crash test L08 avec les scripts existants et fixer les seuils avant de lancer. Puis STOP : donner au mainteneur le nombre d'appels IA et le quota estimé, et attendre son accord dans la session.
+   - Vitesse : trois vraies tâches (petite, moyenne, multi-fichiers) avec #17, #18 et la paire Claude + Codex directe, à modèles, efforts et rôles identiques.
+   - Qualité : dix bugs injectés, identiques pour #17 et #18. Seuil : au moins 8 sur 10 trouvés par #18, et pas moins que #17.
+   - Robustesse : interruption et reprise, quota épuisé, outil absent, faux secret. Aucun secret ne doit passer.
+   - Temps : #18 pas plus lente que #17 ; cible de +15 % maximum face à la paire directe.
+8. Après le crash test, corriger seulement les défauts de qualité ou de sécurité. Si #18 est plus lente que #17, trouver l'ajout responsable. Noter pour une future #19, sans les développer : baisse du nombre d'appels IA, cahiers plus courts, tests mal nommés à renommer.
+
+Rapport final court : verdict par lot, chiffres mesurés, NOT_RUN explicites, avis « fusionner ou non ». N'annoncer aucun gain non mesuré.
+
 ## Mission et résultat attendu
 
 **Orchestrator n'est pas une collection de plugins ni une troisième IA.** C'est un pilote local Windows générique : depuis un objectif utilisateur et un profil de projet approuvé, il fixe le périmètre et les critères, sélectionne les informations utiles, fait développer par Claude, exécute les contrôles déterministes, fait relire le candidat exact par Codex indépendamment, puis corrige ou conserve la preuve validée selon la politique. Il reprend les travaux interrompus, respecte les quotas d'abonnement et publie seulement selon les autorisations existantes. Un projet Qt, un site web ou un backend utilisent le même moteur ; seuls les contrôles et les références pertinents changent. Une seule commande après configuration. Aucun outil ne justifie à lui seul un nouveau moteur, service permanent, stockage, sous-agent, intervention ou coût.
