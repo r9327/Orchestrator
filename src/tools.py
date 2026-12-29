@@ -102,7 +102,7 @@ def renamings(root, names):
         except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
             continue
         folders = Path(name).parts  # Where a relative import starts from.
-        found[name] = {(one.name, one.asname, "/".join([*folders[:-node.level or -len(folders)], *(node.module or "").split(".")]).rstrip("/"))
+        found[name] = {(one.name, one.asname, "/".join([*folders[:-node.level or -len(folders)], *(node.module or "__init__").split(".")]))
                        for node in nodes if isinstance(node, ast.ImportFrom) for one in node.names if one.asname}
     output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths]) if 0 < len(paths) <= MAX_PARSED else None
     if output is None:
@@ -129,12 +129,11 @@ def renamings(root, names):
     return {**found, **read}
 
 
-def modules(source):
-    """The word by which a path names its module: its whole last part, or its folder for a file that stands for it."""
-    parts = source.rstrip("/").split("/")
-    last = Path(parts[-1]).stem if Path(parts[-1]).suffix in FAMILIES[1] else parts[-1]
-    folder = parts[-2] if len(parts) > 1 else ""
-    return {folder if last in UNSPECIFIC and folder.strip(".") else last}
+def named_by(path):
+    """The word by which a path names a module: its whole last part, or its folder for the file that stands for it."""
+    *folders, last = path.rstrip("/").split("/")
+    last = Path(last).stem if Path(last).suffix in IMPORTED_BY_NAME else last
+    return folders[-1] if last in ("__init__", "index") and folders and folders[-1].strip(".") else last
 
 
 def module(name):

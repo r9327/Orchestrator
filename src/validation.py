@@ -280,7 +280,7 @@ IMPORTS, PACKAGES = re.compile(r"(?m)^\s*(?:from|import)\b[^\n;(]*"), re.compile
 def named_in(stems, name, text):
     """Whether the text of this file names one of these modules: a path in quotes in JavaScript, else a word, without the packages before it."""
     if Path(name).suffix in tools.FAMILIES[1]:
-        return any(tools.modules(path) & set(stems) for path in re.findall(r"(?=['\"`]([^'\"`\n]+)['\"`])", text))
+        return any(tools.named_by(path) in stems for path in re.findall(r"(?=['\"`]([^'\"`\n]+)['\"`])", text))
     text = IMPORTS.sub(lambda line: PACKAGES.sub("", line[0]), re.sub(r"\\\r?\n", " ", text))
     return bool(re.search(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, stems)), text))
 
@@ -357,7 +357,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 # A file can take two definitions of the same name from two modules: each declaration says which one.
                 given_names.update((name, alias) for alias, _ in pairs)
                 confirmed.update((name, alias) for alias, source in pairs if (
-                    tools.modules(source) & {tools.module(origin), path.stem} if source else near))
+                    tools.named_by(source) == tools.named_by(origin) if source else near and path.suffix in parsed))
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]

@@ -790,6 +790,26 @@ class Uses(test_audit_cost.Audit):
         shown, _, _ = validation.uses(self.repo, {"pkg/__init__.py": {"rate"}}, [])
         self.assertEqual({name: len(lines) for name, lines in shown.items()}, {"pkg/__init__.py": 1, "pkg/shop.py": 2, "pkg/deep/till.py": 2, "pkg/deep/desk.py": 1})
 
+    def test_a_package_named_main_is_not_its_parent(self):
+        for name, text in {"pkg/__init__.py": "def rate(): pass\n", "pkg/main/__init__.py": "def rate(): pass\n",
+                           "pkg/main/views.py": "from . import rate as net\nnet()\n", "shop.py": "from pkg.main import rate as fee\nfee()\n"}.items():
+            Path(self.repo, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        for changed, lines in (("pkg/main/__init__.py", 2), ("pkg/__init__.py", 1)):
+            with self.subTest(changed):
+                shown, _, _ = validation.uses(self.repo, {changed: {"rate"}}, [])
+                self.assertEqual((len(shown["pkg/main/views.py"]), len(shown["shop.py"])), (lines, lines))
+
+    def test_an_alias_whose_module_is_not_read_stays_a_lead(self):
+        for name, text in {"billing/Rates.kt": "class Rates\nfun rate() = 1\n",
+                           "Shop.kt": "import billing.Rates\nimport legacy.rate as net\nfun total() = net()\n", "Till.kt": "import x.net\nfun pay() = net()\n"}.items():
+            Path(self.repo, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        shown, leads, _ = validation.uses(self.repo, {"billing/Rates.kt": {"rate"}}, ["billing/Rates.kt"])
+        self.assertEqual((shown, leads), ({"Shop.kt": ["2: import legacy.rate as net"]}, ["Shop.kt", "Till.kt"]))
+
     def test_a_graph_held_by_another_program_is_absent(self):
         Path(self.repo, "graphify-out").mkdir()
         Path(self.repo, "graphify-out", "graph.json").write_text("{}")
@@ -804,11 +824,11 @@ class Uses(test_audit_cost.Audit):
                 self.assertEqual(tools.gives(text, {"rate"}), given)
 
     def test_a_module_is_named_by_its_whole_name(self):
-        for source, names in (("./tax-rates", {"tax-rates"}), ("./rates", {"rates"}), ("../rates.js", {"rates"}), ("./rates.service", {"rates.service"}),
-                              ("./rates/index.js", {"rates"}), ("./index", {"index"}), ("../index", {"index"}), ("rates.js", {"rates"}), ("billing/rates", {"rates"}), ("socket.io", {"socket.io"}),
-                              (".", {"."}), ("@billing/current", {"current"})):
+        for source, name in (("./tax-rates", "tax-rates"), ("./rates", "rates"), ("../rates.js", "rates"), ("./rates.service", "rates.service"),
+                              ("./rates/index.js", "rates"), ("./index", "index"), ("../index", "index"), ("rates.js", "rates"), ("billing/rates", "rates"), ("socket.io", "socket.io"),
+                              (".", "."), ("@billing/current", "current")):
             with self.subTest(source):
-                self.assertEqual(tools.modules(source), names)
+                self.assertEqual(tools.named_by(source), name)
 
     def test_an_entry_point_that_hands_a_definition_over_is_named_by_its_file(self):
         Path(self.repo, "src").mkdir(exist_ok=True)

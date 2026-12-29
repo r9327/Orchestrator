@@ -393,5 +393,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `f842959` | FAIL, 9,4 | 594 552 (537 186) | 7 026 | Cinq mineurs : chemin avec espace, ligne d'import de `socket.io`, nom importé d'un module puis donné sous un autre nom, fichier ou graphe devenu illisible entre deux lectures |
 | L01 | `a132d42` | FAIL, 9,4 | 544 913 (485 703) | 6 140 | Six mineurs, dont quatre sur le motif qui reconnaît un module : remplacé par la comparaison du chemin cité entier. Les deux autres : fichier illisible au second passage, voisin supprimé pendant la préparation |
 | L01 | `262e92d` | FAIL, 9,4 | 725 347 (673 518) | 7 591 | Quatre mineurs : deux sur un filtre de lignes ajouté au tour précédent, retiré et remplacé par une limite déclarée ; `import os, rates.helpers` ; `from . import` depuis un paquet |
+| L01 | `84a3b50` | FAIL, 9,4 | 495 180 (444 190) | 6 368 | Limite déclarée acceptée. Deux mineurs : paquet Python nommé `main` pris pour son parent, alias Kotlin confirmé sans connaître son module. Suite complète sur ce commit : 719 tests, 0 échec |
 
 @@SUITE@@
