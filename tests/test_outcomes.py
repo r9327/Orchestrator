@@ -64,7 +64,7 @@ class Workflow(test_audit_cost.Audit):
             ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
         self.assertFalse(ok)
         self.assertNotIn("quiet", text)
-        for expected in ("Failed checks: 1. types (FAIL), 2. lint (FAIL)\n", "short cause", "first cause", "last words"):
+        for expected in ("types (FAIL):\n", "lint (FAIL):\n", "short cause", "first cause", "last words"):
             self.assertIn(expected, text)
         self.assertLessEqual(len(text), process.MAX_FAILURE)  # Nothing is cut later.
 
@@ -84,6 +84,29 @@ class Workflow(test_audit_cost.Audit):
         self.go()
         [prompt] = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"]
         self.assertEqual(prompt.count("\n" + engine.SIMPLE), 1)
+
+    def test_a_name_never_loses_its_cause_and_the_rest_is_counted(self):
+        for size in (1, 24, 30, 200):
+            failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", tail="cause %03d\n%s" % (number, "y" * 3000)) for number in range(size)]
+            text = engine.failure_report(failed)
+            self.assertLessEqual(len(text), process.MAX_FAILURE)
+            shown = text.count("(FAIL):\ncause ")
+            self.assertEqual("%d more failed checks" % (size - shown) in text, shown < size)
+            self.assertGreaterEqual(shown, min(size, 24))
+
+    def test_a_check_without_test_is_told_and_compared(self):
+        check = [dict(name="unit", stage="always", argv=[sys.executable, "-c", "print('Ran 0 tests in 0s')"])]
+        results = validation.run(self.repo, check, [], "final")
+        self.assertEqual(c.check_statuses(dict(checks=results)), [["unit", "PASS without test"]])
+        self.assertIn("it proves nothing", c.audit_prompt(dict(tree="t", checks=results)))
+
+    def test_the_host_never_reads_a_found_secret(self):
+        with patch.object(tools, "secrets", return_value=["answer:1 github-pat"]):
+            report, ok = engine.implement("claude", "write answer", self.repo, task_id="host", session_id="s",
+                                          acceptance_commands=self.policy["commands"])
+        self.assertFalse(ok)
+        self.assertIn("answer:1 github-pat", report)
+        self.assertNotIn("+yes", report)
 
     def test_a_secret_goes_back_to_the_developer_before_any_review(self):
         self.answers = ["no", "yes"]

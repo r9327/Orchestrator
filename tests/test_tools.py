@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, metrics, process, settings, tools, validation
+from src import controller as c, metrics, process, settings, tools, validation, workspace
 from fixtures import seed_repository
 import test_audit_cost
 import test_lot3
@@ -112,6 +112,31 @@ class Secrets(unittest.TestCase):
         self.assertNotIn(".gitleaks.toml", seen)  # The change does not bring its own rules.
         self.assertIn("--ignore-gitleaks-allow", seen["args"])
         self.assertIn("--redact", seen["args"])
+
+    def test_the_git_settings_of_the_user_hide_nothing(self):
+        for setting, value in (("diff.noprefix", "true"), ("color.diff", "always"), ("diff.mnemonicPrefix", "true")):
+            process.git(self.repo, "config", setting, value)
+        self.commit(old_py="KEY = 'former'\na = 1\nTOKEN = 'new'\n")
+        self.assertEqual(self.scan("[]")[1]["change/old.py"], "\n\nTOKEN = 'new'")
+
+    def test_a_moved_file_adds_no_secret(self):
+        process.git(self.repo, "config", "diff.renames", "false")
+        process.git(self.repo, "mv", "old.py", "new.py")
+        self.commit()
+        self.assertEqual([name for name in self.scan("[]")[1] if name != "args"], [])
+
+    def test_a_proof_does_not_outlive_the_program_nor_its_rules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder, "gitleaks.exe")
+            binary.write_text("1")
+            with patch.object(tools, "program", return_value=None):
+                keys = [workspace.environment_key(self.repo, '{"commands": []}')]
+            with patch.object(tools, "program", return_value=str(binary)):
+                keys.append(workspace.environment_key(self.repo, '{"commands": []}'))
+                Path(folder, "gitleaks.toml").write_text("[extend]")
+                keys.append(workspace.environment_key(self.repo, '{"commands": []}'))
+                self.assertEqual(workspace.environment_key(self.repo, '{"commands": []}'), keys[-1])
+        self.assertEqual(len(set(keys)), 3)
 
     def test_a_failure_finds_nothing_and_stays_visible(self):
         self.commit(old_py="a = 2\n")
@@ -240,6 +265,12 @@ class Uses(test_audit_cost.Audit):
                 evidence = c.change_evidence(self.repo, "HEAD", "HEAD", ["prices.py"], self.policy, "codex")
                 self.assertEqual(set(evidence), {"whole_files", "incomplete_search"})
                 self.assertIn("look for them yourself", c.audit_prompt(dict(evidence, tree="t")))
+
+    def test_a_coloured_git_is_read_as_well(self):
+        self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n")
+        for setting, value in (("color.grep", "always"), ("grep.column", "true")):
+            process.git(self.repo, "config", setting, value)
+        self.assertEqual(self.change(prices_py="def total(): return 2\n")["uses"], {"shop.py": ["2: prices.total()"]})
 
     def test_a_change_outside_the_definitions_keeps_the_text_search(self):
         self.add(prices_py="LIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.LIMIT\n")

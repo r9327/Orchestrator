@@ -283,7 +283,8 @@ def renew_audit(task):
 
 
 def check_statuses(state):
-    return [[check["name"], check["status"]] for check in state.get("checks", [])]
+    """What the reviewer knew of each check: a success without any test is not the same proof."""
+    return [[check["name"], check["status"] + " without test" * bool(check.get("no_test"))] for check in state.get("checks", [])]
 
 
 def untested(records):
@@ -356,7 +357,7 @@ def audit_prompt(evidence):
             "The orchestrator ran the listed tests and checks on this exact tree: their results are real. "
             "Being unable to run them again is not a defect. "
             + ("no_test marks a command that succeeded without running any test: it proves nothing. "
-               if any(test.get("no_test") for test in evidence.get("tests", ())) else "")
+               if any(test.get("no_test") for kind in ("tests", "checks") for test in evidence.get(kind, ())) else "")
             + ("not_delivered names files that Git ignores: these tests could read them, users will not get them. "
                if "not_delivered" in evidence else "")
             + ("checks_before_work ran on an earlier tree and prove nothing here. " if "checks_before_work" in evidence else "")

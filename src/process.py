@@ -34,6 +34,11 @@ def redacted(text):
     return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
 
 
+def hollow(text):
+    """Whether a runner that succeeded says that it ran no test."""
+    return bool(NO_TEST.search(text) and not TESTED.search(text))
+
+
 def excerpt(text, limit):
     """The start and the end of a long text: a cause comes first in some reports and last in others."""
     text, cut = text.strip(), "\n...\n"
@@ -145,7 +150,7 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
         passed = code == 0
         shown = "$ {}\n{}".format(" ".join(argv), text)
         output = output + shown if passed else shown  # What passed before does not explain a failure.
-        if passed and NO_TEST.search(text) and not TESTED.search(text):
+        if passed and hollow(text):
             record["no_test"] = True
     return records, passed, excerpt(output, MAX_ACCEPTANCE_OUTPUT)
 
@@ -274,10 +279,15 @@ def drain_reader(reader, pid):
             reader.join(timeout=0.5)
 
 
+# The settings of a user change how Git writes what the engine reads.
+PLAIN = [part for setting in ("core.fsmonitor=false", "core.quotePath=false", "color.diff=false", "diff.noprefix=false", "diff.mnemonicPrefix=false",
+                              "diff.srcPrefix=a/", "diff.dstPrefix=b/") for part in ("-c", setting)]
+
+
 @metrics.span("git")
 def git(path, *args, request_id=None, cancel_event=None, env=None):
     # Reading a checkout must not write in it, and a file monitor could answer in place of the folder.
-    code, stdout, stderr = run_local(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, *args], None, 30,
+    code, stdout, stderr = run_local(["git", "--no-optional-locks", *PLAIN, "-C", path, *args], None, 30,
                                      request_id, cancel_event, env=env, separate=True)
     if code or stdout.startswith("...[earlier output truncated]"):
         raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))

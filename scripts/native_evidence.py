@@ -89,16 +89,22 @@ def label(call):
 
 
 def labels(calls):
-    """The phase of each call, in order. An audit that follows a correction asked by another audit of its lot is a counter-audit."""
+    """The phase of each call, in order. An audit that follows a correction asked by another audit of its lot is a counter-audit.
+
+    The calls of an older version do not name their lot. When a lot goes on after them, its past is not known.
+    """
     found, lots = [], {}
     for call in calls:
         name, lot = label(call), call.get("lot")
-        if lot is not None and None in lots:  # An older version did not name the lot: its last one goes on.
-            lots.setdefault(lot, lots.pop(None))
-        audited, corrected = (False, False) if name in ("Planification", "Développement") else lots.get(lot, (False, False))
-        corrected = corrected or audited and name == "Correction"
-        lots[lot] = audited or name == "Audit", corrected
-        found.append("Contre-audit" if corrected and name == "Audit" else name)
+        past = "?" if lot is not None and None in lots else ""
+        reviews = "" if name in ("Planification", "Développement") else lots.get(lot, past)
+        if name == "Correction" and reviews.endswith("A"):
+            reviews += "C"
+        elif name == "Audit":
+            name = "Contre-audit" if "AC" in reviews else "Audit (rang inconnu)" if "?" in reviews else name
+            reviews += "A"
+        lots[lot] = reviews
+        found.append(name)
     return found
 
 
@@ -217,7 +223,11 @@ def recommendations(info):
     work = operations(info)
     for name in work:
         tool, _, outcome = name.rpartition(" ")
-        if outcome in ("failed", "skipped"):
+        if name == "gitleaks failed":
+            advise("secrets", "haute", FACT, "Le contenu des changements n'a pas été contrôlé", "gitleaks : %d échec(s)" % work[name]["count"],
+                   "Un secret arrêté avant la relecture et le commit", "Seuls les noms de fichiers ont été contrôlés",
+                   "Vérifier le programme et gitleaks.toml, puis relancer")
+        elif outcome in ("failed", "skipped"):
             advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu" if outcome == "failed" else "Trop de fichiers pour un outil local",
                    "%s : %d fois" % (tool, work[name]["count"]), "Un contexte plus court et plus exact",
                    "Aucun : le moteur a utilisé son propre moyen", "Vérifier sa version, ou le désactiver dans config.json"

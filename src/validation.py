@@ -179,7 +179,7 @@ def grep(root, words, form, *paths):
     if not words:
         return ""
     try:
-        code, output, _ = process.run_local(["git", "-C", str(root), "grep", form, "-I", "-z", "-w", "-F", *(
+        code, output, _ = process.run_local(["git", "-C", str(root), "grep", "--no-color", "--no-column", form, "-I", "-z", "-w", "-F", *(
             part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
     except (subprocess.TimeoutExpired, process.NotLaunched) as exc:  # Windows refuses a command with too many words.
         raise Incomplete("text search not done") from exc
@@ -259,6 +259,8 @@ def uses(root, changed, files):
     for entry in grep(root, set().union(*changed.values()), "-n").split("\n"):
         name, _, rest = entry.partition("\0")
         number, _, text = rest.partition("\0")
+        if rest and not number.isdigit():
+            raise Incomplete("unknown answer of the text search")
         if text and name not in files:
             lines.setdefault(name, []).append((int(number), text.strip()))
     for origin, names in changed.items():
@@ -438,7 +440,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
         start = time.monotonic()
         cwd = (Path(root) / check.get("cwd", ".")).resolve()
         name = check["name"]
-        status, code, output = "NOT_RUN", None, ""
+        status, code, output, proven = "NOT_RUN", None, "", True
         if (cwd.is_relative_to(Path(root).resolve()) and cwd.is_dir()
                 and all(statuses.get(n) == "PASS" for n in check.get("needs", ()))
                 and not (cancel and cancel.is_set())):
@@ -447,6 +449,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                     code, output, _ = process.run_local(check["argv"], str(cwd),
                         check.get("timeout", 900), request, cancel, env=environment)
                 status = "FAIL" if code else "PASS"
+                proven = code or not process.hollow(output)
                 if not code and check.get("json"):
                     status = "FAIL"
                     payload = json.loads(output)
@@ -460,7 +463,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
                             required=check.get("required", True), tail=process.excerpt(output, process.MAX_FAILURE),
-                            seconds=round(time.monotonic() - start, 3)))
+                            seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True})))
     return results
 
 

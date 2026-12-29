@@ -73,7 +73,9 @@ class Phases(unittest.TestCase):
         calls = [dict(CLAUDE, phase=phase, lot=lot) for phase, lot in (("audit", 0), ("implement", 1), ("correction", 0), ("audit", 0), ("audit", 1))]
         self.assertEqual(n.labels(calls)[-2:], ["Contre-audit", "Audit"])
         resumed = [dict(CLAUDE, phase="audit"), dict(CLAUDE, phase="correction", lot=0), dict(CLAUDE, phase="audit", lot=0)]
-        self.assertEqual(n.labels(resumed)[-1], "Contre-audit")  # The first one comes from an older version.
+        self.assertEqual(n.labels(resumed)[-1], "Audit (rang inconnu)")  # The first one comes from an older version.
+        self.assertEqual(n.labels([*resumed, *resumed[1:]])[-1], "Contre-audit")
+        self.assertEqual(n.labels([resumed[0], dict(CLAUDE, phase="implement", lot=1), dict(CLAUDE, phase="audit", lot=1)])[-1], "Audit")
 
     def test_the_quota_is_a_sum_of_known_changes(self):
         moved, blind = dict(window="primary", change=2.0), dict(window="primary", change=None)
@@ -109,6 +111,8 @@ class Recommendations(unittest.TestCase):
         self.assertIn("ast-grep : 2 fois", n.render(dict(calls=[CLAUDE], runs=[run])))
         run["spans"] = {"ast-grep skipped": run["spans"]["ast-grep failed"]}
         self.assertIn("Découper le changement", n.render(dict(calls=[CLAUDE], runs=[run])))
+        run["spans"] = {"gitleaks failed": run["spans"]["ast-grep skipped"]}
+        self.assertIn("n'a pas été contrôlé", n.render(dict(calls=[CLAUDE], runs=[run])))
 
     def test_each_one_has_a_cause_a_proof_and_an_action(self):
         busy = dict(CLAUDE, activity=dict(steps=7, refused=3, files_read=3, files_reread=2, tools={"Read": 5}),

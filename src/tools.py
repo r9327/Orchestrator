@@ -121,6 +121,15 @@ def changed_definitions(diff, before, after):
     return found, {name for name in lines if name in found and name not in loose}
 
 
+def judge():
+    """What decides of a secret besides the change: a saved proof does not outlive it."""
+    binary = program("gitleaks")
+    if not binary:
+        return None
+    rules = os.path.join(os.path.dirname(binary), "gitleaks.toml")
+    return [[path, os.path.getsize(path), os.stat(path).st_mtime_ns] for path in (binary, rules) if os.path.isfile(path)]
+
+
 def secrets(root, base, tree):
     """The rule, file and line of each secret that a change adds, never its value.
 
@@ -131,9 +140,12 @@ def secrets(root, base, tree):
     if not binary:
         return []
     try:
-        diff = process.git(root, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", base, tree)
+        diff = process.git(root, "diff", "--no-ext-diff", "--no-textconv", "-M", "-U0", base, tree)
+        lines = changed_lines(diff)
+        if "\n@@ " in diff and not lines:
+            raise ValueError("unknown diff")
         with tempfile.TemporaryDirectory() as folder:
-            for name, (_, added) in changed_lines(diff).items():
+            for name, (_, added) in lines.items():
                 if added:
                     path = os.path.join(folder, "change", name)
                     os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -414,11 +414,14 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
 
 
 def failure_report(failed):
-    """What the developer gets of these checks: every name with a number, then an equal part for each cause."""
-    names = process.excerpt("Failed checks: " + ", ".join(
-        "%d. %s (%s)" % (number, row["name"], row["status"]) for number, row in enumerate(failed, 1)), process.MAX_FAILURE // 2)
-    share = (process.MAX_FAILURE - len(names)) // len(failed) - 7
-    return names + "".join("\n[%d] %s" % (number, process.excerpt(row.get("tail", ""), share)) for number, row in enumerate(failed, 1))
+    """What the developer gets of these checks: each one with its name and an equal part for its cause."""
+    titles = ["%s (%s):\n" % (process.excerpt(row["name"], 200), row["status"]) for row in failed]
+    room, count = process.MAX_FAILURE - 40, len(failed)
+    while count > 1 and room - sum(map(len, titles[:count])) < 60 * count:  # A cause cut shorter would say nothing.
+        count -= 1
+    share = (room - sum(map(len, titles[:count]))) // count - 1
+    return "\n".join([title + process.excerpt(row.get("tail", ""), share) for title, row in zip(titles[:count], failed)]
+                     + ["%d more failed checks" % (len(failed) - count)] * (count < len(failed)))
 
 
 def secret_check(worktree, base, tree):
@@ -523,6 +526,7 @@ class Lot:
     tree: str  # The current one.
     results: list = field(default_factory=list)
     named: str | None = None  # The inputs outside Git that the commands name, before the first check.
+    secret: bool = False  # The change holds one: neither the diff nor the answer is shown.
     call: dict | None = None
     outcome: dict = field(default_factory=lambda: dict(diff_hash=None, acceptance_status="not_run", acceptance=None))
 
@@ -683,6 +687,7 @@ def check_lot(request, lot, state):
         if workspace.approved_policy(request.root, request.commands)[1] != lot.policy:
             raise RuntimeError("Policy changed")
         outcome.update(acceptance=records, acceptance_status="passed" if proof else "failed")
+        lot.secret = any(row["name"] == "gitleaks" and row["status"] == "FAIL" for row in results)
     valid = record_usage(request, lot) and outcome["acceptance_status"] == "passed"
     failure = workspace.fingerprint([tree, call["code"], outcome["acceptance_status"], [r["exit_code"] for r in records]])
     repeats = lot.previous.get("repeats", 0) + 1 if lot.previous.get("failure") == failure else 1
@@ -696,6 +701,8 @@ def check_lot(request, lot, state):
 
 
 def host_report(request, lot, commands, report):
+    if lot.secret:  # The change and the words of its author hold the value.
+        return "Worktree: {}\nTask ID: {}\nAcceptance: failed\n{}\nThe diff is not shown.".format(lot.worktree, request.task_id, report)
     diff = request.git(lot.worktree, "diff", lot.base, "--no-ext-diff", "--binary", "--full-index", "--")
     if len(diff) > MAX_OUTPUT:
         diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"

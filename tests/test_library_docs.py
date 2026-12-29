@@ -103,6 +103,18 @@ class Client(Offline):
                 freeze(wrong)
 
 
+class Copies(unittest.TestCase):
+    def test_a_failed_write_keeps_the_former_copy(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(docs, "FOLDER", folder), patch.object(docs, "FRESH", 0):
+            item = dict(library="/pallets/flask", topic="topic")
+            with patch.object(docs, "download", return_value="former"):
+                docs.fetch(item)
+            with patch.object(docs, "download", return_value="new"), patch.object(docs.json, "dump", side_effect=OSError("full")):
+                self.assertEqual(docs.fetch(item)[0], "new")
+            with patch.object(docs, "download", side_effect=OSError("offline")):
+                self.assertEqual(docs.fetch(item)[0], "former")
+
+
 class Redirection(unittest.TestCase):
     def test_the_question_never_follows_a_redirection(self):
         asked = []
