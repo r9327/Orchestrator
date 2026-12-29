@@ -341,6 +341,17 @@ La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une
 
 Mesuré sur `670336b`. Sans outil, #18 est au niveau de #17 : écarts de −1 à +2 %, et +4 % (140 ms) avec une correction, où une commande Git en plus conserve la sortie complète de l'échec. Les 269 caractères en plus viennent surtout de la consigne de simplicité. #16 reste le plus rapide, car #17 a ajouté des preuves. Cette mesure a révélé un surcoût de #18, 4 Mio et environ 50 ms dus à un module réseau chargé pour rien, corrigé ensuite.
 
+Dispersion des cinq passages : lot simple 2116 à 2152 ms pour #17 et 2137 à 2187 ms pour #18 ; avec correction 3310 à 3356 ms et 3360 à 3496 ms.
+
+**Coût des deux outils ensemble**, sur `ad387c7`, même banc, cinq passages alternés, médianes et étendue. Le changement simulé est trop petit pour que ast-grep raccourcisse quoi que ce soit : seul le surcoût apparaît ici. Le gain de contexte est mesuré plus haut, sur de vrais changements.
+
+| Mesure | Sans outil | ast-grep et Gitleaks actifs |
+|---|---:|---:|
+| Lot simple | 2 006 ms (1 994 à 2 106) | 2 542 ms (2 536 à 2 691), soit +0,5 s |
+| Lot avec correction | 3 243 ms (3 155 à 3 267) | 4 172 ms (4 142 à 4 256), soit +0,9 s |
+
+À rapporter aux 84,9 s du lot natif de #17 : environ 1 % de sa durée, si les appels d'IA durent autant.
+
 **Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−32 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
 
 | Porte V1 encore ouverte | Dernière mesure | #18 |
