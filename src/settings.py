@@ -128,7 +128,8 @@ def masked(output):
         secrets = [*users, *(user.partition(":")[2] for user in users)]
         if name not in kept or SECRET_ADDRESS.search(value):  # An agent needs its proxy, not to read its password.
             secrets.append(value)
-        hidden.update({form: name for secret in secrets for form in (secret, unquote(secret)) if len(form) >= 8})
+        # A key has several lines, whose ends change when a program prints them.
+        hidden.update({form: name for secret in secrets for form in (secret, unquote(secret), *secret.splitlines()) if len(form) >= 8})
     for secret in sorted(hidden, key=len, reverse=True):
         output = output.replace(secret, "[%s]" % hidden[secret])
     return output

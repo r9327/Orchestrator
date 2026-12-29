@@ -322,6 +322,11 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(settings.masked("refused: token-of-the-shop"), "refused: [SHOP_URL]")
         self.assertEqual(settings.masked("ssh://git@host.example/project.git"), "ssh://git@host.example/project.git")
 
+    def test_a_private_key_on_several_lines_is_masked(self):
+        os.environ.update(DEPLOY_KEY="-----BEGIN KEY-----\nfirst-line-of-it\nsecond-line-of-it\n")
+        for said in ("first-line-of-it\r\nsecond-line-of-it", r"first-line-of-it\nsecond-line-of-it"):  # Windows ends, then a repr.
+            self.assertNotIn("line-of-it", settings.masked(said))
+
     def test_a_password_that_a_program_decoded_is_masked(self):
         os.environ.update(SHOP_URL="https://me:first%40part-of-it@shop.example/")
         self.assertEqual(settings.masked("refused: first@part-of-it"), "refused: [SHOP_URL]")
