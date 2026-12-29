@@ -617,7 +617,8 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
         results.append(dict(name=name, status=status, exit_code=code,
                             required=check.get("required", True), output="" if status == "PASS" else output,
                             seconds=round(time.monotonic() - start, 3), **({} if proven else {"no_test": True}),
-                            **({"found": workspace.fingerprint(output)[:12]} if status == "FAIL" else {})))
+                            # The part that was cut can hold another finding: this output equals no other.
+                            **({"found": workspace.fingerprint([output, time.time_ns() if output.startswith("...[earlier output truncated]") else 0])[:12]} if status == "FAIL" else {})))
     return results
 
 

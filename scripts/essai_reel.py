@@ -278,7 +278,7 @@ def confirm_billing():
 
 
 def cut_review(proc, task, reviewer, killed):
-    """killed tells a review that was really cut from one that ended before."""
+    """killed holds one item when the program was stopped here: whether its review was still without an answer."""
     from src import store
 
     def reviewing():
@@ -292,8 +292,7 @@ def cut_review(proc, task, reviewer, killed):
         if reviewing():
             proc.kill()
             proc.wait()
-            if reviewing():
-                killed.append(True)
+            killed.append(reviewing())
 
 
 def wait_for_agent(repo):
@@ -347,9 +346,9 @@ def run_orchestrator(home, lot, previous, cut=False):
     if cutter:
         cutter.join()
     if killed:
-        print("  COUPURE pendant la relecture, puis reprise du même lot", flush=True)
+        print("  COUPURE " + ("pendant" if killed[0] else "juste après") + " la relecture, puis reprise du même lot", flush=True)
         wait_for_agent(repo)
-        return dict(run_orchestrator(home, lot, dict(task=task)), coupure=True)
+        return dict(run_orchestrator(home, lot, dict(task=task)), coupure=killed[0])
     info = evidence(task) if task else {}
     return dict(task=task, code=code, reason=reason, calls=info.get("calls", []), runs=info.get("runs", []),
                 lost_calls=info.get("lost_calls", 0),

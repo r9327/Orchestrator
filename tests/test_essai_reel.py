@@ -190,7 +190,13 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
                 if code == "pass":
                     proc.wait()
                 essai.cut_review(proc, "task", "codex", killed)
-                self.assertEqual((bool(killed), proc.wait() == 0), (cut, not cut))
+                self.assertEqual((killed, proc.wait() == 0), ([True] * cut, not cut))
+        # An answer saved at the very moment of the stop: the lot resumes, and no cut is claimed.
+        killed, proc = [], essai.subprocess.Popen([essai.sys.executable, "-c", "import time; time.sleep(60)"])
+        with patch.object(essai, "CUT_AFTER", 1), patch.object(store, "used_slots", return_value=(1, dict(codex=1))), \
+                patch.object(store, "progress", side_effect=[waiting, dict(waiting, answer="read")]):
+            essai.cut_review(proc, "task", "codex", killed)
+        self.assertEqual(killed, [False])
 
     def test_a_result_of_another_version_is_never_used(self):
         path = essai.paths(self.home, "1", "claude")[2]
