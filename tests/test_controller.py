@@ -47,9 +47,11 @@ class Workflow(unittest.TestCase):
                     text = "write answer"
                 else:
                     issue = self.defects.pop(0) if self.defects else ""
-                    text = json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"],
+                    given = json.loads(prompt.split("\n", 1)[1])
+                    red = "".join(", %s is not from the change" % row["name"] for row in given.get("checks", []) if row["status"] == "FAIL")
+                    text = json.dumps(dict(tree=given["tree"],
                         status="FAIL" if issue else "PASS", findings=issue,
-                        evidence={k: "answer checked against test for " + k for k in validation.AUDIT_AREAS}))
+                        evidence={k: "answer checked against test for " + k + red for k in validation.AUDIT_AREAS}))
             else:
                 value = self.answers.pop(0)
                 if value == "quota":

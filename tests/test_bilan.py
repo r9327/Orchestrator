@@ -10,9 +10,9 @@ from scripts import native_evidence as n
 from src import metrics
 
 CLAUDE = dict(agent="claude", model="sonnet", observed_model="claude-sonnet-5-6", effort="medium", phase="implement",
-              duration_seconds=15.55, exit_code=0, input_tokens=12, output_tokens=1913, cached_input_tokens=103575,
+              duration=15.55, duration_seconds=15.55, exit_code=0, input_tokens=12, output_tokens=1913, cached_input_tokens=103575,
               cache_write_tokens=6215, reasoning_tokens=None, quota=[])
-CODEX = dict(agent="codex", model="gpt-6.2-sol", effort="medium", phase="audit", duration_seconds=37.362, exit_code=0,
+CODEX = dict(agent="codex", model="gpt-6.2-sol", effort="medium", phase="audit", duration=37.362, duration_seconds=37.362, exit_code=0,
              input_tokens=81109, output_tokens=1066, cached_input_tokens=66673, cache_write_tokens=None,
              reasoning_tokens=95, quota=[dict(window="primary", before=53, after=53, change=0.0)])
 RUN = dict(seconds=58.0, rest=5.0, cpu_s=2.0, ram_mib=40, spans=dict(
@@ -143,6 +143,12 @@ class Phases(unittest.TestCase):
         self.assertIn("6215 / 12430 (+100 %)", written)
         partial = n.compare(dict(calls=[CODEX, dict(CODEX, output_tokens=None)]), dict(calls=[CODEX]))
         self.assertIn(">= 1066 (1/2) / 1066 |", partial)
+
+    def test_a_duration_that_could_hold_the_reading_of_the_quota_is_not_compared(self):
+        former = {name: value for name, value in CODEX.items() if name != "duration"}
+        text = n.compare(dict(calls=[former], audit=True), dict(calls=[dict(CODEX, duration_seconds=18.681)], audit=True))
+        self.assertIn("37.4 / 18.7 |", text)
+        self.assertIn("Écart de durée non calculé", text)
 
     def test_an_unproven_task_saves_nothing(self):
         whole = dict(calls=[CLAUDE, CLAUDE], audit=True, lost_calls=0)

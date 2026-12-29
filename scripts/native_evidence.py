@@ -153,7 +153,7 @@ def phases(info):
             "duration_seconds")}.get(key) for call in calls), max if key == "child_ram_mib" else sum) for key in COUNTERS}
         rows[name if names.count(name) == 1 else "%s (%s %s)" % (name, agent, model)] = dict(
             phase=name, agent=agent, model=model, asked=sorted({str(call.get("phase")) for call in calls}), observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
-            named=sum(bool(call.get("observed_model")) for call in calls), calls=len(calls), failed=sum(map(failed, calls)), quota=quota(calls), partial={
+            named=sum(bool(call.get("observed_model")) for call in calls), calls=len(calls), timed=all("duration" in call for call in calls), failed=sum(map(failed, calls)), quota=quota(calls), partial={
                 key: known for key, (_, known) in sums.items() if 0 < known < len(calls)},
             **{key: value for key, (value, _) in sums.items()})
     for span, name in LOCAL.items():
@@ -244,7 +244,7 @@ def recommendations(info):
         tool, _, outcome = name.rpartition(" ")
         if name == "gitleaks failed":
             advise("secrets", "haute", FACT, "La recherche de secrets a échoué pendant la tâche", "gitleaks : %d échec(s), depuis le début" % work[name]["count"],
-                   "Un secret arrêté avant la relecture et le commit", "Aucun : un changement non contrôlé n'est ni relu ni livré",
+                   "Un secret arrêté avant la relecture et le commit", "Aucun tant que gitleaks reste actif : un changement non contrôlé n'est alors ni relu ni livré",
                    "Aucune pour cette tâche livrée, sauf si gitleaks a été désactivé avant la livraison : son changement n'a alors pas été contrôlé" if info.get("sha") or info.get("delivery") == "STAGED" else "Si la tâche est arrêtée, vérifier le programme et gitleaks.toml, puis reprendre")
         elif outcome in ("failed", "skipped"):
             advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu" if outcome == "failed" else "Trop de fichiers pour un outil local",
@@ -323,7 +323,7 @@ def compare(info, other):
         for counter in ("calls", "seconds", "fresh", "cache_read", "cache_write", "output"):
             values = [row and row.get(counter) for row in rows]
             parts = [row and row.get("partial", {}).get(counter) for row in rows]
-            gap = proven and None not in values and values[0] and not any(parts)
+            gap = proven and None not in values and values[0] and not any(parts) and (counter != "seconds" or all(row.get("timed", True) for row in rows))
             cells.append("%s / %s%s" % (*("-" if not row else shown(value, part or 0, row["calls"] if part else 0)
                                           for row, value, part in zip(rows, values, parts)),
                                         " (%+.0f %%)" % (100 * (values[1] / values[0] - 1)) if gap else ""))
@@ -342,6 +342,8 @@ def compare(info, other):
         number, "valide" if task.get("audit") else "non validé", task.get("delivery", "NOT_RUN"), task.get("lost_calls", "UNKNOWN"))
         for number, task in enumerate((info, other), 1)]
     states += [] if proven else ["Écarts non calculés : une tâche n'est pas validée ou pas entièrement mesurée."]
+    states += ["Écart de durée non calculé pour une phase mesurée par une version antérieure : elle pouvait compter la lecture du quota."] if not all(
+        row.get("timed", True) for side in sides for row in side.values()) else []
     return "\n".join(states) + "\n\n" + table(
         ("Phase", "IA et modèle", "Rôles", "Appels", "Durée cumulée (s)", "Entrée non cachée", "Cache lu", "Cache écrit", "Sortie"), *lines) + (
         "\n\nPremière tâche / seconde tâche (écart). Des rôles équivalents ne suffisent pas : l'objectif, la base, les tests et "

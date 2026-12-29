@@ -245,8 +245,8 @@ def flat(value):
     return "" if value is None or isinstance(value, bool) else str(value).strip()
 
 
-def read_audit(text, tree, references, changed):
-    """Return status, findings and evidence, or name the exact defect of the answer."""
+def read_audit(text, tree, references, changed, red=()):
+    """Return status, findings and evidence, or name the exact defect of the answer. red names the optional checks that failed."""
     try:
         answer = audit_answer(text)
     except ValueError as exc:
@@ -272,6 +272,9 @@ def read_audit(text, tree, references, changed):
             len(validation.AUDIT_AREAS) - len(generic), ", ".join(generic)))
     if status == "PASS" and not any(cites(value, changed) for value in evidence.values()):
         raise ValueError("no area names a changed file")
+    silent = [name for name in red if status == "PASS" and not any(cites(value, [name]) for value in evidence.values())]
+    if silent:
+        raise ValueError("evidence does not say what the findings of these red checks are worth: " + ", ".join(silent))
     return status, issues, evidence
 
 
@@ -292,8 +295,8 @@ def renew_audit(task):
 
 
 def check_statuses(state):
-    """What the reviewer knew of each check: a success without any test is not the same proof."""
-    return [[check["name"], check["status"] + " without test" * bool(check.get("no_test"))] for check in state.get("checks", [])]
+    """What the reviewer knew of each check. A success without any test is not the same proof, nor is a red check that finds something else."""
+    return [[check["name"], check["status"] + " without test" * bool(check.get("no_test")) + check.get("found", "")] for check in state.get("checks", [])]
 
 
 def untested(records):
@@ -372,7 +375,7 @@ def audit_prompt(evidence):
             + ("not_delivered names files that Git ignores: these tests could read them, users will not get them. "
                if "not_delivered" in evidence else "")
             + ("checks_before_work ran on an earlier tree and prove nothing here. " if "checks_before_work" in evidence else "")
-            + ("failed_output is what the optional checks that did not pass said: say in evidence whether each defect that they name comes from the change. " if "failed_output" in evidence else "")
+            + ("failed_output is what the optional checks that did not pass said: name each of these checks in evidence and say there whether what it found comes from the change. " if "failed_output" in evidence else "")
             + "FAIL only when the change breaks an approved criterion, a project rule, a test, a caller of this "
             "repo or a public interface others can rely on, in realistic use, or adds a concrete security, data loss "
             "or delivery risk. Report every such defect at once. Hardening that nobody asked for and limits reached "
@@ -450,7 +453,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             evidence["refused_answer"] = dict(reason=refused["reason"], answer=refused["answer"][-6000:])
         prompt = audit_prompt(evidence)
         question = audit_prompt(dict({name: value for name, value in evidence.items() if name not in HINTS}, tests=[
-            {name: value for name, value in test.items() if name != "version"} for test in evidence["tests"]]))
+            {name: value for name, value in test.items() if name != "version"} for test in evidence["tests"]],
+            programs=workspace.tools_key(settings.approved_commands(policy), cwd)))  # The version can be unreadable for a moment, not the program.
         paid = paid_answer(reviewer, question, task) is not None
         if state.get("answer") and not paid:
             store.progress(task, answer=None)
@@ -466,7 +470,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
                 store.progress(task, answer=None)
                 raise Blocked("Audit modified checkout")
             try:
-                status, issues, observations = read_audit(result, tree, *audit_references(state))
+                status, issues, observations = read_audit(result, tree, *audit_references(state), red=[
+                    check["name"] for check in state.get("checks", []) if check["status"] == "FAIL" and check["name"] not in early_checks(policy)])
             except ValueError as exc:
                 # Keep the refused answer: the provider call is spent and may not be saved elsewhere.
                 tries = refused["tries"] + 1 if repair else 1
