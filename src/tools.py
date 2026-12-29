@@ -24,7 +24,8 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 # What a JavaScript module gives without a name: its users choose one.
-DEFAULT = re.compile(r"\b(?:export|as)\s+default\b|\bmodule\.exports\s*=\s*(?!\s|\{)")
+DEFAULT = re.compile(r"\bexport\s+default\b(.*)|\bexport\s*=(.*)|\bmodule\.exports\s*=(?!\s*\{)(.*)|([\w$]+)\s+as\s+default\b")
+NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|\(?\s*([\w$]+)\s*\)?\s*;?\s*$)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -112,6 +113,15 @@ def changed_lines(diff):
     return found
 
 
+def gives(text, names):
+    """Whether a JavaScript module gives one of these definitions without its name. What is not a plain name may do."""
+    for match in DEFAULT.finditer(text):
+        named = NAMED.match(match[match.lastindex])
+        if not named or named[named.lastindex] in names:
+            return True
+    return False
+
+
 def separators(path, items):
     """The blank lines that only stand between two definitions, or at an end of the file: elsewhere, one can be a part of a value."""
     with open(path, encoding="utf-8", errors="replace") as source:
@@ -159,7 +169,7 @@ def changed_definitions(diff, before, after):
                 loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
         if names and Path(name).suffix in FAMILIES[1]:
             with open(path, encoding="utf-8", errors="replace") as source:
-                loose |= {name} if DEFAULT.search(source.read()) else set()
+                loose |= {name} if gives(source.read(), names) else set()
     return found, found.keys() - loose
 
 

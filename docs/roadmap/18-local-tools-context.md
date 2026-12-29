@@ -298,7 +298,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 14 518 | **9 127 (−33 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 14 571 | **9 143 (−33 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
@@ -370,5 +370,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `6f2ef87` | FAIL, 9,4 | 309 336 (259 789) | 6 167 | Mineurs : place prise par un nom incertain, par les fichiers modifiés ou par un fichier protégé, `__repr__` pris pour un constructeur, graphe analysé deux fois. Un constat rejeté : les réglages Git de l'utilisateur sont déjà neutralisés, un test le prouve |
 | L01 | `9d3b528` | FAIL, 9,4 | 491 701 (445 975) | 6 552 | Mineurs : places prises avant les exclusions, `export default` importé sous un nom libre, graphe lu deux fois |
 | L01 | `38a4ac3` | FAIL, 9,4 | 311 767 (267 787) | 4 126 | Deux mineurs : places des fichiers déjà montrés ou trop gros ; `as default` et `export default (nom)` |
+| L01 | `a7c11ad` | FAIL, 9,4 | 345 731 (304 371) | 4 863 | Mineurs : place prise par un fichier illisible, ordre des pistes, repli trop large pour un autre export par défaut, `export =`, ré-export par défaut |
 
 @@SUITE@@

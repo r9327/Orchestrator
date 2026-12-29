@@ -330,6 +330,9 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
                 unsure.update((name, alias) for alias in aliases if not near)
+                if "default" in aliases:  # Its users choose the name: they are the ones of the module.
+                    others[name] = others[name] - {"default"} | {tools.module(name)}
+                    unsure.add((name, tools.module(name)))
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
@@ -395,35 +398,41 @@ def sendable(name):
     return True
 
 
-def fits(root, name):
-    """Whether this file could be sent whole."""
-    path = Path(root, name)
-    return sendable(name) and path.is_file() and path.stat().st_size <= MAX_SOURCES
-
-
 def sources(root, names, rules=()):
-    """Text of small files, the smallest first, so that a reviewer need not open them one by one.
+    """Text of the first MAX_RELATED small files, the smallest first, so that a reviewer need not open them one by one.
 
     Only the approved rules and the regular files of the validated tree are sent: never an untracked file,
     a link, a name that could hold a secret, nor a file that is not plain text. A rule is sent whatever its size.
     """
-    root, sized = Path(root).resolve(), []
-    names = [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
-    entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *names).split("\0") if names else []
-    tracked = {entry.partition("\t")[2] for entry in entries if entry.startswith("100")}
-    for name in [*rules, *(name for name in names if name in tracked)]:
+    root, names = Path(root).resolve(), [name for name in names if not Path(name).is_absolute() and ".." not in Path(name).parts]
+
+    def text_of(name):
         path = (root / name).resolve()
-        if path.is_relative_to(root) and path.is_file() and (name in rules or path == root / name):
-            sized.append((path.stat().st_size, name, path))
-    found, left = {}, MAX_SOURCES
-    for size, name, path in sorted(sized):
-        if name not in rules and (size > left or not sendable(name)):
-            continue
+        if not path.is_relative_to(root) or not path.is_file() or name not in rules and (
+                path != root / name or path.stat().st_size > MAX_SOURCES or not sendable(name)):
+            return None
         try:
-            found[name] = path.read_bytes().decode("utf-8")
+            return path.read_bytes().decode("utf-8")
         except ValueError:
-            continue
-        left -= size * (name not in rules)
+            return None
+
+    found = {name: text for name in rules if (text := text_of(name)) is not None}
+    small = {}
+    for start in range(0, len(names), MAX_RELATED):  # A file that cannot be sent takes the place of no other.
+        some = names[start:start + MAX_RELATED]
+        entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *some).split("\0")
+        tracked = {entry.partition("\t")[2] for entry in entries if entry.startswith("100")}
+        for name in some:
+            if len(small) < MAX_RELATED and name in tracked and name not in found and (text := text_of(name)) is not None:
+                small[name] = text
+        if len(small) == MAX_RELATED:
+            break
+    left = MAX_SOURCES
+    for size, name in sorted((len(text.encode("utf-8")), name) for name, text in small.items()):
+        if size > left:
+            break
+        found[name] = small[name]
+        left -= size
     return found
 
 

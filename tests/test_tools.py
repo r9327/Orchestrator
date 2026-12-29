@@ -501,7 +501,10 @@ class Uses(test_audit_cost.Audit):
         line = dict(start=dict(line=0), end=dict(line=0))
         for text, loose in (("export default function total() {}", True), ("function total() {} module.exports = total", True),
                             ("function total() {} export { total as default }", True), ("function total() {} export default (total)", True),
-                            ("function total() {} module.exports = { total }", False), ("export function total() {}", False)):
+                            ("function total() {}\nexport = total;", True), ("function total() {}\nexport default memo(total)", True),
+                            ("function total() {} module.exports = { total }", False), ("export function total() {}", False),
+                            ("export function total() {}; export default other", False),
+                            ("export function total() {}; export default function View() {}", False)):
             Path(self.repo, "prices.ts").write_text(text)
             answer = json.dumps([dict(path=str(Path(self.repo, "prices.ts")), language="TypeScript", items=[dict(name="total", range=line)])])
             with self.subTest(text), patch.object(tools, "run", side_effect=[answer]):
@@ -551,6 +554,27 @@ class Uses(test_audit_cost.Audit):
         with patch.object(validation, "MAX_RELATED", 1):
             evidence = self.change(a_one_py="X = 2\nimport a_one\n" + "x = 1\n" * 3000, a_two_py="X = 2\nimport a_one\n" + "x = 1\n" * 3000)
         self.assertEqual((list(evidence["sources"]), evidence["unread"][1:]), (["z_view.py"], ["and 4 more"]))
+
+    def test_a_file_that_cannot_be_read_takes_no_place(self):
+        self.add(main_py="LIMIT = 1\n", z_view_py="from main import LIMIT\n")
+        Path(self.repo, "a_old.py").write_bytes(b"from main import LIMIT  # \xe9\n")
+        process.git(self.repo, "add", ".")
+        process.git(self.repo, "commit", "-qm", "old")
+        with patch.object(validation, "MAX_RELATED", 1):
+            self.assertEqual(list(self.change(main_py="LIMIT = 2\n")["sources"]), ["z_view.py"])
+
+    def test_a_lead_without_any_line_comes_first(self):
+        self.add(prices_py="def total(): return 1\n", rates_py="LIMIT = 1\n", a_both_py="import prices, rates\nprices.total()\nrates.LIMIT\n",
+                 z_view_py="import rates\nrates.LIMIT\n" + "x = 1\n" * 3000)
+        self.assertEqual(self.change(prices_py="def total(): return 2\n", rates_py="LIMIT = 2\n")["unread"], ["z_view.py", "a_both.py"])
+
+    def test_the_user_of_a_definition_exported_again_by_default_is_a_lead(self):
+        for name, text in {"prices.ts": "export function total() {}\n", "api.ts": "export { total as default } from './prices'\n",
+                           "shop.ts": "import calculate from './api'\ncalculate()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"prices.ts": {"total"}}, ["prices.ts"]), (
+            {"api.ts": ["1: export { total as default } from './prices'"]}, ["shop.ts"], False))
 
     def test_a_file_already_shown_takes_no_place_of_a_whole_one(self):
         self.add(prices_py="def total(): return 1\n", rates_py="LIMIT = 1\n", a_both_py="import prices, rates\nprices.total()\nrates.LIMIT\n",
