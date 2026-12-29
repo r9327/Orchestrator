@@ -4,6 +4,7 @@
 - Construire un orchestrateur local-first, fiable, sobre et générique. Préférer la solution la plus simple qui satisfait réellement le besoin.
 - Corriger la cause racine. Responsabilités claires, dépendances acycliques, interfaces explicites et une seule source de vérité par décision. Mutualiser la logique réellement commune.
 - Supprimer le code mort, les doublons et les dépendances inutiles après vérification des usages directs et indirects. Éviter les abstractions, options et fichiers sans bénéfice démontré. Préserver les comportements et contrats utiles.
+- Porte de livraison permanente : [maîtrise de la complexité 10/10](docs/README.md#maîtrise-de-la-complexité--porte-de-livraison-1010), prouvée par lot puis audit indépendant global. Appliquer aux nouvelles capacités la priorité aux commandes/profils existants ; le catalogue n'est pas une liste d'installations obligatoires. Aucun PASS si un critère manque.
 - Écrire du code lisible, testable et maintenable ; les commentaires expliquent le pourquoi. Code, commentaires et messages en anglais ; cahiers et suivi en français. Optimiser sur des mesures, jamais au détriment de la fiabilité.
 
 ## Contexte et méthode
