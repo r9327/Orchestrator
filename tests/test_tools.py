@@ -504,6 +504,7 @@ class Uses(test_audit_cost.Audit):
                             ("function total() {}\nexport = total;", True), ("function total() {}\nexport default memo(total)", True),
                             ("function total() {} module.exports = { total }", False), ("export function total() {}", False),
                             ("export function total() {}; export default other", False),
+                            ("export function total() {}\nexport default other; // Required by the router", False),
                             ("export function total() {}; export default function View() {}", False)):
             Path(self.repo, "prices.ts").write_text(text)
             answer = json.dumps([dict(path=str(Path(self.repo, "prices.ts")), language="TypeScript", items=[dict(name="total", range=line)])])
@@ -562,6 +563,14 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "commit", "-qm", "old")
         with patch.object(validation, "MAX_RELATED", 1):
             self.assertEqual(list(self.change(main_py="LIMIT = 2\n")["sources"]), ["z_view.py"])
+
+    def test_a_file_too_large_for_what_is_left_takes_no_place(self):
+        self.add(a_py="a" * 40, b_py="b" * 40, c_py="c" * 10)
+        with patch.object(validation, "MAX_SOURCES", 60), patch.object(validation, "MAX_RELATED", 2):
+            self.assertEqual(list(validation.sources(self.repo, ["a.py", "b.py", "c.py"])), ["a.py", "c.py"])
+        with patch.object(validation, "MAX_USES", 30):
+            self.assertEqual(c.shown_uses({"a.js": ["1: a()"], "b.js": ["1: " + "b" * 40], "c.js": ["1: c()"]}),
+                             ({"a.js": ["1: a()"], "c.js": ["1: c()"]}, ["b.js"]))
 
     def test_a_lead_without_any_line_comes_first(self):
         self.add(prices_py="def total(): return 1\n", rates_py="LIMIT = 1\n", a_both_py="import prices, rates\nprices.total()\nrates.LIMIT\n",

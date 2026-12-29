@@ -300,10 +300,10 @@ def shown_uses(found):
         if not validation.sendable(name):
             continue
         kept = lines[:validation.MAX_SHOWN] + ["and %d more lines" % (len(lines) - validation.MAX_SHOWN)] * (len(lines) > validation.MAX_SHOWN)
-        left -= len(name) + sum(map(len, kept))
-        if left < 0:
-            break
-        shown[name] = kept
+        size = len(name) + sum(map(len, kept))
+        if size <= left:
+            shown[name] = kept
+            left -= size
     return shown, [name for name in found if name not in shown]
 
 

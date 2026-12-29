@@ -399,7 +399,7 @@ def sendable(name):
 
 
 def sources(root, names, rules=()):
-    """Text of the first MAX_RELATED small files, the smallest first, so that a reviewer need not open them one by one.
+    """Text of at most MAX_RELATED small files, the smallest first among neighbours, so that a reviewer need not open them one by one.
 
     Only the approved rules and the regular files of the validated tree are sent: never an untracked file,
     a link, a name that could hold a secret, nor a file that is not plain text. A rule is sent whatever its size.
@@ -417,22 +417,18 @@ def sources(root, names, rules=()):
             return None
 
     found = {name: text for name in rules if (text := text_of(name)) is not None}
-    small = {}
-    for start in range(0, len(names), MAX_RELATED):  # A file that cannot be sent takes the place of no other.
-        some = names[start:start + MAX_RELATED]
-        entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *some).split("\0")
-        tracked = {entry.partition("\t")[2] for entry in entries if entry.startswith("100")}
-        for name in some:
-            if len(small) < MAX_RELATED and name in tracked and name not in found and (text := text_of(name)) is not None:
-                small[name] = text
-        if len(small) == MAX_RELATED:
+    left, places = MAX_SOURCES, MAX_RELATED
+    for start in range(0, len(names), MAX_RELATED):  # A file that is not sent takes the place of no other.
+        some = [name for name in names[start:start + MAX_RELATED] if name not in found]
+        entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *some).split("\0") if some else []
+        tracked = [name for mode, _, name in (entry.partition("\t") for entry in entries) if mode.startswith("100")]
+        texts = [(len(text.encode("utf-8")), name, text) for name in tracked if (text := text_of(name)) is not None]
+        for size, name, text in sorted(texts):
+            if places and size <= left:
+                found[name] = text
+                left, places = left - size, places - 1
+        if not places or not left:
             break
-    left = MAX_SOURCES
-    for size, name in sorted((len(text.encode("utf-8")), name) for name, text in small.items()):
-        if size > left:
-            break
-        found[name] = small[name]
-        left -= size
     return found
 
 
