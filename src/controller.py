@@ -332,9 +332,11 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     others = [name for name in files if name not in explained]
     related, cut = validation.related(cwd, others, files, graph=graph) if others else ([], False)
     # A file shown for one definition can also use what changed outside of them: it stays a lead.
-    texts = validation.sources(cwd, [name for name in related if name not in shown], rules)
+    texts = validation.sources(cwd, [name for name in related[:validation.MAX_RELATED] if name not in shown], rules)
     unread = [name for name in dict.fromkeys([*unread, *related]) if name not in texts]
-    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread[:validation.MAX_RELATED], incomplete_search=incomplete or cut, **change)
+    if len(unread) > validation.MAX_RELATED:
+        unread[validation.MAX_RELATED:] = ["and %d more" % (len(unread) - validation.MAX_RELATED)]
+    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut, **change)
     return {name: value for name, value in evidence.items() if value}
 
 
@@ -346,7 +348,7 @@ def audit_prompt(evidence):
     """
     evidence = dict({key: value for key, value in evidence.items() if key != "tree"}, tree=evidence["tree"])
     return ("Read-only technical audit. Inspect "
-            + ("the supplied diff" if "diff" in evidence else "git diff HEAD TREE, where TREE is the last field below")
+            + ("the supplied diff" if "diff" in evidence else "git diff HEAD TREE -- PATH for the paths in files, where TREE is the last field below")
             + ", rules, callers, tests. "
             + ("The diff shows the changed files whole: do not read them again. " if "whole_files" in evidence else "")
             + ("sources holds whole files: do not read them again. " if "sources" in evidence else "")

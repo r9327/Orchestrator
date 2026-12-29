@@ -790,7 +790,7 @@ class AuditContext(test_lot2.Repository):
             self.go()
         prompt, evidence = self.evidence()
         self.assertNotIn("diff", evidence)
-        self.assertRegex(prompt, "Inspect git diff HEAD TREE, where TREE is the last field below,")
+        self.assertRegex(prompt, "Inspect git diff HEAD TREE -- PATH for the paths in files, where TREE is the last field below,")
 
     def test_fresh_graph_completes_the_text_search(self):
         Path(self.repo, "graphify-out").mkdir()
@@ -801,8 +801,8 @@ class AuditContext(test_lot2.Repository):
         Path(self.repo, "a_user.py").write_text("import prices")
         process.git(self.repo, "add", "a_user.py")
         self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], ["src/a.py"], graph=True), (["src/b.py", "a_user.py"], False))
-        with patch.object(validation, "MAX_RELATED", 2), patch.object(validation, "mentions", return_value={"x.py", "y.py"}):
-            self.assertEqual(validation.related(self.repo, ["src/b.py"], ["src/b.py"], graph=True)[0], ["c.py", "x.py"])
+        with patch.object(validation, "mentions", return_value={"x.py", "y.py"}):
+            self.assertEqual(validation.related(self.repo, ["src/b.py"], ["src/b.py"], graph=True)[0][:2], ["c.py", "x.py"])
         with patch.object(validation, "mentions", side_effect=validation.Incomplete):
             self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=True), (["src/b.py"], True))
 

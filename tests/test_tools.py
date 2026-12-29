@@ -422,6 +422,28 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), ({}, ["view.tsx"]))
 
+    def test_a_confirmed_use_does_not_hide_an_uncertain_one(self):
+        for name, text in {"prices.ts": "export function total() {}\n", "rates.ts": "export function rate() {}\n",
+                           "view.tsx": "import { total } from './prices'\nimport { rate as r } from '@billing/current'\ntotal(r())\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        shown, leads = validation.uses(self.repo, {"prices.ts": {"total"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
+        self.assertEqual((list(shown), leads), (["view.tsx"], ["view.tsx"]))
+
+    def test_an_export_imported_by_a_configured_path_stays_a_lead(self):
+        for name, text in {"rates.ts": "export function rate() {}\n", "api.ts": "export { rate as dailyRate } from './rates'\n",
+                           "view.tsx": "import {\n  dailyRate,\n} from '@billing/current'\ndailyRate()\n", "other.ts": "f(dailyRate)\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), (
+            {"api.ts": ["1: export { rate as dailyRate } from './rates'"]}, ["view.tsx"]))
+
+    def test_leads_left_out_are_counted(self):
+        self.add(main_py="LIMIT = 1\n", **{"user%02d_py" % i: "from main import LIMIT\n" + "#" * 3000 for i in range(30)})
+        evidence = self.change(main_py="LIMIT = 2\n")
+        self.assertTrue(evidence["sources"])
+        self.assertEqual(evidence["unread"][20:], ["and %d more" % (30 - 20 - len(evidence["sources"]))])
+
     def test_a_call_of_each_definition_is_among_the_lines_shown(self):
         self.add(prices_py="def total(): return 1\ndef rate(): return 1\n",
                  shop_py="from prices import total\nfrom prices import rate\n" + "total()\n" * 3 + "rate()\n")
