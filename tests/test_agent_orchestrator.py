@@ -101,7 +101,7 @@ class CommandTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, profiles, default = settings.load_config(path)[:3]
+            agents, profiles, default = settings.load_config(settings.user_file(path))[:3]
         self.assertEqual(default, "native")
         self.assertEqual(agents["my-agent"]["preferred_models"]["research"], "model-x")
         self.assertIn("native", profiles)
@@ -202,7 +202,7 @@ class UsageTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, _, _ = settings.load_config(path)[:3]
+            agents, _, _ = settings.load_config(settings.user_file(path))[:3]
         with mock.patch.object(settings, "AGENTS", agents):
             answer, usage = decoded("my-claude", '{"result":"OK","usage":{"input_tokens":5,"output_tokens":2}}')
         self.assertEqual(answer, "OK")
@@ -338,13 +338,13 @@ class BudgetTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump({"max_session_calls": 8, "max_session_peers": 4}, output)
-            _, _, _, max_calls, max_peers = settings.load_config(path)
+            _, _, _, max_calls, max_peers = settings.load_config(settings.user_file(path))
             self.assertEqual((max_calls, max_peers), (8, 4))
 
             with open(path, "w", encoding="utf-8") as output:
                 json.dump({"max_session_calls": 0}, output)
             with self.assertRaisesRegex(ValueError, "positive integer"):
-                settings.load_config(path)
+                settings.load_config(settings.user_file(path))
 
 
 class ProtocolTests(unittest.TestCase):

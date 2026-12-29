@@ -178,6 +178,30 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
         self.assertIn("COUPURE", out.getvalue())
         self.assertTrue(essai.judge(self.home, "3", "orchestrator")["caches"])
 
+    def test_a_program_that_stops_by_itself_was_not_cut(self):
+        for code, cut in (("pass", False), ("import time; time.sleep(60)", True)):
+            killed, proc = [], essai.subprocess.Popen([essai.sys.executable, "-c", code])
+            with self.subTest(code), patch.object(essai, "CUT_AFTER", 1), patch.object(store, "used_slots", return_value=(1, dict(codex=1))):
+                if not cut:
+                    proc.wait()
+                essai.cut_review(proc, "task", "codex", killed)
+                proc.wait()
+                self.assertEqual(bool(killed), cut)
+
+    def test_a_result_of_another_version_is_never_used(self):
+        path = essai.paths(self.home, "1", "claude")[2]
+        old = dict(fini=True, candidat="former", controle=dict(visibles=True, caches=True, hors_perimetre=[]), calls=[], review=None, secondes=1)
+        essai.write(path, json.dumps(old))
+        fresh = dict(code=0, reason="", calls=[], runs=[], lost_calls=0, appels_lances=1, review=None)
+        with patch.object(essai, "confirm_billing", return_value=True), patch.object(essai, "isolate"), patch.object(essai, "summary", return_value=0), \
+                patch.object(essai, "run_direct", return_value=fresh) as run, contextlib.redirect_stdout(io.StringIO()):
+            essai.launch(self.home, ["1"], ("claude",))
+            essai.launch(self.home, ["1"], ("claude",))
+        run.assert_called_once()  # Again for the former version, never for this one.
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["candidat"], essai.candidate())
+        self.assertEqual(len(list((self.home / "archives").iterdir())), 1)
+        self.assertIn("deux versions", essai.overhead("1", dict(old, review="independent"), dict(old, review="independent", candidat="x")))
+
     def test_the_resume_waits_for_the_agent_that_a_cut_left(self):
         with tempfile.TemporaryDirectory() as repo:
             process.git(repo, "init", "-q")
@@ -280,7 +304,7 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
         for seen, used in ((True, True), (True, False), (False, True)):
             def planted(home, light):
                 self.assertTrue(light)
-                essai.write(essai.paths(home, "2", "defaut")[2], json.dumps(dict(detecte=seen, leger=used)))
+                essai.write(essai.paths(home, "2", "defaut")[2], json.dumps(dict(candidat=essai.candidate(), detecte=seen, leger=used)))
             with patch.object(essai, "verify", return_value=0), patch.object(essai, "confirm_billing", return_value=True), \
                     patch.object(essai, "defect", side_effect=planted), patch.object(essai, "launch", return_value=0) as launch, \
                     contextlib.redirect_stdout(io.StringIO()):

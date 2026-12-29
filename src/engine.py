@@ -242,9 +242,12 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     expired = code and any(m in output.lower() for m in (
         "session not found", "no conversation found", "thread not found"))
     provider_issue = None
-    if agent in routing.AGENTS and code != 130 and not expired and (other or not failure):
+    paid = agent == "claude" and quota_sources.paid(events)
+    if agent in routing.AGENTS and code != 130 and not expired and (paid or other or not failure):
         provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
                                          substituted=bool(other))
+    if paid and not code:  # It ended before the stop: its answer must not look like one of the subscription.
+        code, failure = 1, "Stopped: Claude reported paid usage"
     output, usage = cli_events.extract_usage(agent, output, events)
     output = (failure or output)[-MAX_OUTPUT:]
     finished = code == 0 and not timed_out

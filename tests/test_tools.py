@@ -70,13 +70,13 @@ class Program(unittest.TestCase):
 
     def test_settings_are_checked(self):
         path = Path(self.enterContext(tempfile.TemporaryDirectory()), "config.json")
-        self.assertEqual(settings.load_tools(str(path)), {})
+        self.assertEqual(settings.load_tools(settings.user_file(str(path))), {})
         for value, valid in (({"rtk": False}, True), ({"rtk": "C:/rtk.exe"}, True), ({"rtk": 1}, False), ({"rtk": ""}, False), ([], False)):
             path.write_text(json.dumps(dict(tools=value)))
             if valid:
-                self.assertEqual(settings.load_tools(str(path)), value)
+                self.assertEqual(settings.load_tools(settings.user_file(str(path))), value)
             else:
-                self.assertRaises(ValueError, settings.load_tools, str(path))
+                self.assertRaises(ValueError, settings.load_tools, settings.user_file(str(path)))
 
     def test_the_folder_of_the_orchestrator_comes_before_the_path(self):
         with patch.dict(settings.TOOLS, clear=True), patch.object(
@@ -258,7 +258,8 @@ class Definitions(unittest.TestCase):
     def test_too_many_or_missing_files_start_nothing(self):
         with patch.object(tools, "run") as started:
             metrics.start()
-            self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
+            with patch.object(tools, "program", return_value="ast-grep"):
+                self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
             self.assertIn("ast-grep skipped", metrics.report()["spans"])
             metrics.start()
             with patch.object(tools, "program", return_value=None):
@@ -713,8 +714,8 @@ class Uses(test_audit_cost.Audit):
 
     def test_the_prompt_says_what_the_lines_are_worth(self):
         said = "can show namesakes and miss renamed or indirect uses"
-        self.assertIn(said, c.audit_prompt(dict(tree="t", uses={"a": ["1: b"]})))
-        self.assertNotIn(said, c.audit_prompt(dict(tree="t")))
+        for evidence in (dict(tree="t", uses={"a": ["1: b"]}), dict(tree="t")):  # No line found proves nothing either.
+            self.assertIn(said, c.audit_prompt(evidence))
 
 
 @test_lot3.only_own_tests

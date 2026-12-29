@@ -164,9 +164,8 @@ def user_file(path):
     return user
 
 
-def load_config(path=CONFIG_PATH):
-    """The agents, the profiles and the limits, checked."""
-    user = user_file(path)
+def load_config(user):
+    """The agents, the profiles and the limits of these user settings, checked."""
     for key in ("agents", "profiles"):
         if not isinstance(user.get(key, {}), dict):
             raise ValueError("config {!r} must be an object".format(key))
@@ -224,16 +223,16 @@ def check_phases(name, phases, agents):
                 raise ValueError("agent {!r} needs model_args and effort_args for phase {!r}".format(agent, phase))
 
 
-def load_tools(path=CONFIG_PATH):
+def load_tools(user):
     """Optional local tools of the user: false turns one off, a text gives its path. The others come from the PATH."""
-    tools = user_file(path).get("tools", {})
+    tools = user.get("tools", {})
     if not isinstance(tools, dict) or not all(isinstance(value, (bool, str)) and value != "" for value in tools.values()):
         raise ValueError("config 'tools' must map tool names to true, false or a path")
     return tools
 
 
-AGENTS, PROFILES, DEFAULT_PROFILE, MAX_SESSION_AGENT_CALLS, MAX_SESSION_PEERS = load_config()
-TOOLS = load_tools()
+AGENTS, PROFILES, DEFAULT_PROFILE, MAX_SESSION_AGENT_CALLS, MAX_SESSION_PEERS = load_config(USER := user_file(CONFIG_PATH))
+TOOLS = load_tools(USER)
 
 # The host that loaded this MCP server is the orchestrator. Excluding it avoids
 # recursive calls while leaving every other installed CLI available.

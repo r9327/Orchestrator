@@ -58,7 +58,7 @@ Relevé des 62 premiers audits Codex de #18 qui ont donné un décompte (les cin
 
 | Ensemble | État |
 |---|---|
-| `src/` (22 modules), `scripts/`, `Orchestrator.ps1`, CI, manifestes | Lus en entier |
+| `src/` (20 modules Python), `scripts/`, `Orchestrator.ps1`, CI, manifestes | Lus en entier |
 | Guides, README, sécurité, contribution, skill | Lus en entier |
 | `tests/` | Analyse automatique de tous les fichiers : corps en double, tests sans assertion, tests ignorés. Lecture entière de `test_tools.py` seulement |
 | `site/`, `.impeccable/`, automatisations amont, archives | Vérifiés : liens, usages, contradictions |

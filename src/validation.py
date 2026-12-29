@@ -334,9 +334,15 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
     return results
 
 
+DURATION = re.compile(r"\b(?:(?:tests?|passed|failed|skipped|deselected|errors?|warnings?|finished|done) in|duration_ms:?) +\d+(?:\.\d+)? ?(?:ms|s|seconds?)?(?![\w.])", re.IGNORECASE)
+
+
 def said(output):
-    """Fingerprint what a red check found, without the durations, which change at each run."""
-    return workspace.fingerprint(re.sub(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|seconds?|minutes?)\b", "", output))[:12]
+    """Fingerprint what a red check found, without how long the usual test runners say that they took.
+
+    Any other time is a finding: a measured latency, for instance.
+    """
+    return workspace.fingerprint(DURATION.sub("", output))[:12]
 
 
 def passed(results):

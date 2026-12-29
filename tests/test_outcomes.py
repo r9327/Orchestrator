@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, search, store, tools, validation, workspace
+from src import controller as c, engine, process, search, settings, store, tools, validation, workspace
 import test_audit_cost
 
 REAL_EXECUTE = engine.execute
@@ -195,12 +195,12 @@ class Workflow(test_audit_cost.Audit):
 
     def test_an_approval_does_not_cover_another_finding(self):
         """An optional check that stays red can find something else, once its own inputs changed."""
-        for later, again in (("ADV-1 minor, in 7.25 s", 0), ("ADV-1 minor, ADV-2 serious, in 3.5 s", 1)):
+        for later, again in (("ADV-1 minor. Done in 7.25 s", 0), ("ADV-1 minor, ADV-2 serious. Done in 3.5 s", 1)):
             with self.subTest(later):
                 advisories = Path(self.repo).parent / "advisories"
                 code = "import sys; sys.exit(open(%r).read())" % str(advisories)
                 self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", code])])
-                advisories.write_text("ADV-1 minor, in 3.5 s")
+                advisories.write_text("ADV-1 minor. Done in 3.5 s")
                 with patch.object(c, "deliver", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
                     self.go()
                 advisories.write_text(later)
@@ -218,7 +218,9 @@ class Workflow(test_audit_cost.Audit):
             self.setUp()
 
     def test_only_the_durations_of_a_finding_are_left_out(self):
-        self.assertEqual(validation.said("F821 in 3.5s"), validation.said("F821 in 12 ms"))
+        for text in ("Ran 5 tests in %ss", "=== 1 failed, 2 passed in %ss ===", "# duration_ms %s", "  duration_ms: %s", "Finished in %s seconds"):
+            self.assertEqual(validation.said("F821\n" + text % "0.12"), validation.said("F821\n" + text % "33.4"), text)
+        self.assertNotEqual(validation.said("p95 = 120 ms (budget = 100 ms)"), validation.said("p95 = 900 ms (budget = 100 ms)"))
         self.assertNotEqual(validation.said("app.py:12:34: F821"), validation.said("app.py:23:45: F821"))
 
     def test_a_batch_integrated_by_an_older_version_keeps_the_rule_of_its_approval(self):
@@ -248,6 +250,7 @@ class Workflow(test_audit_cost.Audit):
 
     def test_a_stop_during_the_quota_reading_keeps_the_details_of_the_call(self):
         with patch.object(engine, "run_cli", return_value=(0, '{"type": "result", "subtype": "success", "is_error": false, "result": "done"}', False, None)), patch.object(engine, "launch_refusal", return_value=None), \
+                patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             REAL_EXECUTE("claude", "work", "implement", self.repo, 5, task_id="cut", phase="correction", checkpoint={})
         saved = store.progress("cut")
@@ -273,15 +276,27 @@ class Workflow(test_audit_cost.Audit):
             return []
         answer = '{"type": "result", "subtype": "success", "is_error": false, "result": "done"}'
         with patch.object(engine, "run_cli", return_value=(0, answer, False, None)), patch.object(engine, "launch_refusal", return_value=None), \
+                patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
             _, call = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
         self.assertEqual(call["duration"], store.progress("ticket")["attempt_metrics"]["duration"])
         self.assertLess(call["duration"], .4)
         with patch.object(engine, "run_cli", return_value=(1, "broken", False, None)), patch.object(engine, "launch_refusal", return_value=None), \
+                patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
             _, failed = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
         self.assertEqual(failed["code"], 1)
         self.assertLess(failed["duration"], .4)
+
+    def test_a_finished_call_that_was_paid_gives_no_answer(self):
+        """The provider can end with a success just before it is stopped."""
+        events = [dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY"), dict(type="result", subtype="success", is_error=False, result="done")]
+        kept = []
+        with patch.object(engine, "run_cli", return_value=(0, "\n".join(map(json.dumps, events)), False, None)), patch.object(engine, "launch_refusal", return_value=None), \
+                patch.object(settings, "agent_binary", return_value="claude"), patch.object(engine.routing, "measure", return_value=[]):
+            code, output, *_ = REAL_EXECUTE("claude", "work", "research", self.repo, 5, task_id="paid", keep=kept.append)
+        self.assertEqual((code, output, kept), (1, "Stopped: Claude reported paid usage", []))
+        self.assertIn("billing", [reason for reason, _ in engine.quota_state.health("claude")])
 
     def test_the_reviewer_reads_what_an_optional_check_found(self):
         self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])

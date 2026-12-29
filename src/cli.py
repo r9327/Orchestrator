@@ -142,7 +142,8 @@ def main(args=None):
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
         if lacking:  # One provider develops and the other reviews: both are needed.
             raise controller.Blocked(controller.capability_reason(lacking))
-        located = search.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
+        saved = store.progress(task) if opts.resume else None
+        located = saved.get("located") or [] if saved else search.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,

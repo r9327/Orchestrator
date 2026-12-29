@@ -140,13 +140,13 @@ class Settings(unittest.TestCase):
                 with self.subTest(reason, value=value):
                     path.write_text(json.dumps(value))
                     with self.assertRaisesRegex(ValueError, reason):
-                        settings.load_config(str(path))
+                        settings.load_config(settings.user_file(str(path)))
 
     def test_a_disabled_agent_is_absent_and_its_built_in_choices_are_ignored(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "config.json")
             path.write_text(json.dumps(dict(agents=dict(codex=dict(enabled=False)))))
-            self.assertNotIn("codex", settings.load_config(str(path))[0])
+            self.assertNotIn("codex", settings.load_config(settings.user_file(str(path)))[0])
         self.assertIn("codex", settings.DEFAULT_AGENTS)
 
     def test_an_unknown_profile_or_a_missing_program_starts_nothing(self):
