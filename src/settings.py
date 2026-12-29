@@ -124,8 +124,8 @@ def masked(output):
     kept, hidden = clean_environment(), {}
     for name, value in os.environ.items():
         if name not in kept or SECRET_ADDRESS.search(value):  # An agent needs its proxy, not to read its password.
-            found = re.search(r"://[^:/\s@]*:([^/\s@]+)@", value)
-            hidden.update({secret: name for secret in (value, found and found[1]) if secret and len(secret) >= 8})
+            passwords = re.findall(r"://[^:/\s@]*:([^/\s@]+)@", value)  # A list of addresses has several.
+            hidden.update({secret: name for secret in (value, *passwords) if len(secret) >= 8})
     for secret in sorted(hidden, key=len, reverse=True):
         output = output.replace(secret, "[%s]" % hidden[secret])
     return output

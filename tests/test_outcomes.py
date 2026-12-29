@@ -305,7 +305,11 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(settings.masked("by http://me:pass-of-the-proxy:42@proxy.example, pass-of-the-proxy:42"), "by [HTTPS_PROXY], [HTTPS_PROXY]")
         with patch.object(settings, "masked", side_effect=lambda text: text):  # The log of an older version.
             engine.keep_output(self.repo, [dict(name="scan", status="FAIL", output="value-of-the-token")])
-        self.assertIn("[SHOP_TOKEN]", engine.kept_output(self.repo))
+        kept = engine.kept_output(self.repo)
+        self.assertIn("[SHOP_TOKEN]", kept)
+        self.assertNotIn("value-of-the-token", Path(kept.splitlines()[0].removeprefix("Full output: ")).read_text(encoding="utf-8"))
+        os.environ.update(PIP_EXTRA_INDEX_URL="https://me:pass-of-the-first@a.example/ https://me:pass-of-the-second@b.example/")
+        self.assertEqual(settings.masked("https://me:pass-of-the-second@b.example/"), "https://me:[PIP_EXTRA_INDEX_URL]@b.example/")
 
     def test_a_graph_of_another_form_leaves_the_text_search(self):
         for graph in (b'{"nodes":[1]}', b'[]', b'{"nodes":[{"id":1}],"links":[2]}'):

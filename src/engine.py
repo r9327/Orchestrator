@@ -455,8 +455,14 @@ def kept_output(worktree):
     """The start and the end of what keep_output saved, and where, or nothing."""
     path = os.path.normpath(process.git(worktree, "rev-parse", "--absolute-git-dir").strip() + "/failed-checks.log")
     try:
-        with open(path, encoding="utf-8") as file:
-            return "Full output: %s\n%s" % (path, process.excerpt(settings.masked(file.read()), process.MAX_FAILURE))  # An older version wrote it whole.
+        with open(path, "r+", encoding="utf-8") as file:
+            said = file.read()
+            shown = settings.masked(said)
+            if shown != said:  # An older version wrote it whole, and an agent can open this path.
+                file.seek(0)
+                file.truncate()
+                file.write(shown)
+        return "Full output: %s\n%s" % (path, process.excerpt(shown, process.MAX_FAILURE))
     except OSError:
         return ""
 
