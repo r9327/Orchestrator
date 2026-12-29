@@ -8,9 +8,11 @@ import re
 import tomllib
 from functools import lru_cache
 
+from . import settings
+
 
 def codex_config():
-    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex", "config.toml")
+    return Path(settings.profile_folder("codex"), "config.toml")
 
 
 def read_config(path):
@@ -59,7 +61,7 @@ def inventory(root, agent, requests):
         catalogs = dict(mcp=(files, "mcp_servers"), plugin=(files, "plugins"))
         skills = [home / ".agents/skills", root / ".agents/skills", config / "skills"]
     else:
-        config = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
+        config = Path(settings.profile_folder("claude"))
         catalogs = dict(mcp=([home / ".claude.json", root / ".mcp.json"], "mcpServers"),
                         plugin=([config / "settings.json", root / ".claude/settings.json",
                                  root / ".claude/settings.local.json"], "enabledPlugins"))

@@ -18,7 +18,7 @@ import uuid
 from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, quota_state, routing, settings, store, tools, validation, workspace
 
 MAX_TASK = 20000
-MAX_COMMAND = 32000  # Windows starts no process whose command line passes 32,767 characters.
+MAX_COMMAND = 32000  # Windows starts no process whose command line passes 32,767 units of UTF-16.
 MAX_OUTPUT = 18000
 DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
@@ -158,7 +158,8 @@ def stop_reason(agent, code, model, stream, events):
 
 def from_stdin(agent, argv):
     """Both CLIs read a prompt that is too long for a command line on their standard input. Return the command and this text."""
-    if agent not in routing.AGENTS or argv[-2:-1] != ["--"] or len(subprocess.list2cmdline(argv)) <= MAX_COMMAND:
+    if agent not in routing.AGENTS or argv[-2:-1] != ["--"] or (
+            len(subprocess.list2cmdline(argv).encode("utf-16-le", "surrogatepass")) // 2 <= MAX_COMMAND):
         return argv, None
     return argv[:-2] + ["-"] * (agent == "codex"), argv[-1]
 

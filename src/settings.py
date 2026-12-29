@@ -91,6 +91,14 @@ CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 CONFIG_PATH = os.path.join(CONFIG_ROOT, "agent-orchestrator", "config.json")
 DATA_ROOT = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
 
+FOLDERS = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
+
+
+def profile_folder(agent, env=None):
+    """The personal folder that this CLI reads: the same one for its settings, its quota and its launch."""
+    variable, default = FOLDERS[agent]
+    return os.path.realpath(os.path.expanduser((os.environ if env is None else env).get(variable) or os.path.join("~", default)))
+
 
 # Variables that can make a CLI pay, or answer from another service than the subscription.
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",

@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from . import metrics
+from . import metrics, settings
 
 MAX_RAW_OUTPUT = 2 * 1024 * 1024
 SHUTDOWN_GRACE_SECONDS = 5.0
@@ -76,9 +76,9 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
     for variable in REPOSITORY:
         if variable in env and env[variable] == os.environ.get(variable):  # Inherited, not chosen by the caller.
             del env[variable]
-    for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+    for agent, (variable, _) in settings.FOLDERS.items():
         if env.get(variable):
-            env[variable] = os.path.realpath(os.path.expanduser(env[variable]))
+            env[variable] = settings.profile_folder(agent, env)
     # git replace shows other objects, here only. Agents and checks must see the ones that are captured and delivered.
     env.update(GIT_NO_REPLACE_OBJECTS="1", NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
                ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")

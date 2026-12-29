@@ -572,6 +572,11 @@ class Launch(unittest.TestCase):
         before = config.read_bytes()
         with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
             command = engine.cli_command("codex", "x", "research")
+        with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(  # The CLI starts with this folder expanded.
+                os.environ, CODEX_HOME="~/profile", HOME=self.root, USERPROFILE=self.root):
+            Path(self.root, "profile").mkdir()
+            Path(self.root, "profile/config.toml").write_text('[mcp_servers.work]\ncommand = "a"\n')
+            self.assertIn("mcp_servers.work.enabled=false", engine.cli_command("codex", "x", "research"))
         self.assertIn("mcp_servers.alpha.enabled=false", command)
         self.assertIn("mcp_servers.beta.enabled=false", command)
         self.assertNotIn("{personal_mcp_off}", command)

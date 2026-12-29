@@ -125,11 +125,8 @@ def untrusted(root):
     marked = capabilities.read_config(capabilities.codex_config()).get("untrusted")
     if not marked:
         return False
-    folders = [os.path.realpath(root)]
-    try:
-        folders.append(os.path.dirname(process.git(folders[0], "rev-parse", "--path-format=absolute", "--git-common-dir").strip()))
-    except RuntimeError:  # Outside a repository.
-        pass
+    _, shared = workspace.checkout_of(root)
+    folders = [os.path.realpath(root)] + ([shared.parent] if shared else [])
     return bool({os.path.normcase(os.path.normpath(path.removeprefix("\\\\?\\"))) for path in marked}
                 & {os.path.normcase(os.path.normpath(path)) for path in folders})
 
@@ -138,10 +135,10 @@ def with_rules(task, root, agent):
     """The task of a direct consultation, after the rules that Codex would not load here by itself."""
     if agent != "codex" or not untrusted(root):
         return task
-    try:
-        top = workspace.top_folder(root)
-    except RuntimeError:  # Outside a repository.
-        return task
+    top, _ = workspace.checkout_of(root)
+    if not top:  # Outside a repository, only this folder can give rules, and Git ignores none of them.
+        root = Path(root).resolve()
+        return "\n\n".join([*(path.read_bytes().decode("utf-8") for path in folder_rules(root, root, lambda path: False)), task])
     return context(top, dict(paths=[os.path.relpath(root, top).replace("\\", "/")])) + "\n\n" + task
 
 

@@ -122,6 +122,8 @@ class Context(test_audit_cost.Audit):
                                            (os.path.join(tree, "sub"), os.path.join(tree, "sub"), True),
                                            (tree, os.path.join(tree, "sub"), False), (home, tree, False), (home / "other", tree, False)):
                 self.assertEqual(ignored(path, folder), expected, (path, folder))
+            Path(home, "AGENTS.md").write_text("exact test rule")
+            self.assertTrue(ignored(home, home))  # A consultation can run outside any repository.
             self.assertFalse(ignored(self.repo, self.repo, "trusted"))
             self.assertEqual(validation.preloaded(self.repo, "codex"), {"AGENTS.md"})
             ignored(self.repo, self.repo)

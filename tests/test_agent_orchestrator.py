@@ -729,7 +729,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
         show = "import json, sys; print(json.dumps([sys.argv[1:], len(sys.stdin.buffer.read().decode('utf-8'))]))"
         long = "é\"\n" * 11000
         for agent, prompt, expected in (("codex", "short", [["--", "short"], 0]), ("codex", long, [["-"], len(long)]),
-                                        ("claude", long, [[], len(long)])):
+                                        ("codex", "\U0001F600" * 20000, [["-"], 20000]), ("claude", long, [[], len(long)])):
             with self.subTest(agent, size=len(prompt)):
                 code, output, _, failure = engine.run_cli(agent, [sys.executable, "-c", show, "--", prompt], None, 30, None, None,
                                                           cli_events.EventStream(), None, None)

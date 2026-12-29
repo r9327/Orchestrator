@@ -44,8 +44,7 @@ _LOGINS = {}
 
 def _login_files(agent, binary):
     """What decides the login: the CLI and its saved credentials. None: this cannot be observed."""
-    variable, default = quota_state.PROFILES[agent]
-    folder = os.environ.get(variable) or os.path.join(os.path.expanduser("~"), default)
+    folder = settings.profile_folder(agent)
     try:
         return [(path, stat.st_size, max(stat.st_mtime, stat.st_ctime)) for path in (
             binary, os.path.join(folder, "auth.json" if agent == "codex" else ".credentials.json")) for stat in [os.stat(path)]]
