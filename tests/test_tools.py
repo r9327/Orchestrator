@@ -506,6 +506,7 @@ class Uses(test_audit_cost.Audit):
                             ("function total() {} module.exports = { total }", False), ("export function total() {}", False),
                             ("export function total() {}; export default other", False),
                             ("export function total() {}\nexport default other; // Required by the router", False),
+                            ("export function total() {}\nexport default other; /* Used by the router */", False),
                             ("export function total() {}; export default function View() {}", False)):
             Path(self.repo, "prices.ts").write_text(text)
             answer = json.dumps([dict(path=str(Path(self.repo, "prices.ts")), language="TypeScript", items=[dict(name="total", range=line)])])
@@ -597,12 +598,25 @@ class Uses(test_audit_cost.Audit):
             {"api.ts": ["1: export { default as calculate } from './prices'"],
              "shop.ts": ["1: import { calculate } from './api'", "2: calculate()"]}, [], False))
 
+    def test_a_default_export_is_followed_from_a_block_and_from_an_entry_point(self):
+        Path(self.repo, "src").mkdir(exist_ok=True)
+        for name, text in {"src/main.ts": "export default function total() {}\n",
+                           "src/api.ts": "export {\n  default as calculate,\n} from './main'\n", "src/line.ts": "export { default as sum } from './main'\n",
+                           "src/shop.ts": "import { calculate } from './api'\nimport { sum } from './line'\ncalculate(sum())\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        found, leads, _ = validation.uses(self.repo, {"src/main.ts": {"total", "default"}}, ["src/main.ts"])
+        self.assertEqual((sorted(found), leads), (["src/api.ts", "src/line.ts", "src/shop.ts"], []))
+
     def test_files_too_large_for_what_is_left_are_not_read(self):
         names = ["m%02d.py" % number for number in range(50)]
         self.add(**{name.replace(".", "_"): "x" * 40 for name in names})
         with patch.object(validation, "MAX_SOURCES", 60), patch.object(process, "git", wraps=process.git) as git:
             self.assertEqual(list(validation.sources(self.repo, names)), names[:1])
         self.assertEqual(git.call_count, 1)
+        with patch.object(validation, "MAX_SOURCES", 60), patch.object(Path, "read_bytes", return_value=b"x" * 40) as read:
+            validation.sources(self.repo, names)
+        self.assertEqual(read.call_count, 1)
 
     def test_a_file_already_shown_takes_no_place_of_a_whole_one(self):
         self.add(prices_py="def total(): return 1\n", rates_py="LIMIT = 1\n", a_both_py="import prices, rates\nprices.total()\nrates.LIMIT\n",

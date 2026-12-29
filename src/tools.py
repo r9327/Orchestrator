@@ -25,7 +25,7 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 # What a JavaScript module gives without a name: its users choose one.
 DEFAULT = re.compile(r"\bexport\s+default\b(.*)|\bexport\s*=(.*)|\bmodule\.exports\s*=(?!\s*\{)(.*)|([\w$]+)\s+as\s+default\b")
-NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|\(?\s*([\w$]+)\s*\)?\s*;?\s*(?://.*)?$)")
+NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|\(?\s*([\w$]+)\s*\)?\s*;?\s*(?://.*|/\*(?:(?!\*/).)*\*/\s*)?$)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 

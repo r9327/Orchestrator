@@ -301,7 +301,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
                 texts[name] = ""
         return texts[name]
 
-    # Alone, this word is everywhere: only the lines that rename it and name the module count.
+    # Alone, this word is everywhere: only the lines that rename it from this module count.
     words = {"default as" if name == "default" else name for name in set().union(*changed.values())}
     for entry in grep(root, words, "-n").split("\n"):
         name, _, rest = entry.partition("\0")
@@ -319,7 +319,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))
-            and (match[0] != "default" or named_in([tools.module(origin)], text))])}
+            and (match[0] != "default" or named_in([tools.module(origin), path.stem], text if " from " in text else text_of(name)))])}
 
         def seen(text):
             return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part) if one not in dubious}
@@ -427,9 +427,8 @@ def sources(root, names, rules=()):
         some = [name for name in names[start:start + MAX_RELATED] if name not in found and fits(name)]
         entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *some).split("\0") if some else []
         tracked = [name for mode, _, name in (entry.partition("\t") for entry in entries) if mode.startswith("100")]
-        texts = [(len(text.encode("utf-8")), name, text) for name in tracked if (text := text_of(name)) is not None]
-        for size, name, text in sorted(texts):
-            if places and size <= left:
+        for size, name in sorted((os.path.getsize(root / name), name) for name in tracked):
+            if places and size <= left and (text := text_of(name)) is not None:
                 found[name] = text
                 left, places = left - size, places - 1
         if not places or not left:
