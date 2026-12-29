@@ -382,7 +382,7 @@ def consumption(before, after, started):
         known = (old and row["observed"] >= started and row["observed"] > old["observed"]
                  and started - old["observed"] <= FRESH_SECONDS
                  and abs((old["reset"] or 0) - (row["reset"] or 0)) <= 120)
-        result.append(dict(window=row["window"], model=row["model"], before=old and old["used"], after=row["used"],
+        result.append(dict(group=row["group"], window=row["window"], model=row["model"], before=old and old["used"], after=row["used"],
                            before_at=old and old["observed"], after_at=row["observed"], reset=row["reset"],
                            change=round(row["used"] - old["used"], 2) if known else None))
     return result

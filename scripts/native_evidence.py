@@ -89,25 +89,28 @@ def label(call):
 
 
 def labels(calls):
-    """The phase of each call, in order. An audit that follows a correction judges it: it is a counter-audit."""
-    found, corrected = [], False
-    for call in calls:
-        name = label(call)
-        corrected = name == "Correction" or corrected and name == "Audit"
+    """The phase of each call, in order. An audit that follows a correction asked by another audit is a counter-audit."""
+    found, audited, corrected = [], False, False
+    for name in map(label, calls):
+        if name in ("Planification", "Développement"):
+            audited = corrected = False
+        corrected = corrected or audited and name == "Correction"
+        audited = audited or name == "Audit"
         found.append("Contre-audit" if corrected and name == "Audit" else name)
     return found
 
 
 def quota(calls):
-    """Change of each subscription window around these calls. Other uses of the account are in it."""
+    """Change of each subscription counter around these calls. Other uses of the account are in it."""
     windows = {}
     for call in calls:
         for row in call.get("quota") or ():
-            windows.setdefault((call["agent"], row["window"]), []).append(row.get("change"))
+            name = " ".join(dict.fromkeys(filter(None, (call["agent"], row.get("group"), row["window"]))))
+            windows.setdefault(name, []).append(row.get("change"))
     parts = []
-    for (agent, window), changes in windows.items():
+    for name, changes in windows.items():
         value, known = total(changes)
-        parts.append("%s %s %s" % (agent, window, "UNKNOWN" if value is None else "%+g (%d/%d)" % (value, known, len(changes))))
+        parts.append("%s %s" % (name, "UNKNOWN" if value is None else "%+g (%d/%d)" % (value, known, len(calls))))
     return ", ".join(parts) or "UNKNOWN"
 
 
@@ -123,13 +126,13 @@ def phases(info):
         sums = {key: total({**call, **(call.get("activity") or {}), **tokens(call), "seconds": call.get(
             "duration_seconds")}.get(key) for call in calls) for key in COUNTERS}
         rows[name if names.count(name) == 1 else "%s (%s %s)" % (name, agent, model)] = dict(
-            agent=agent, model=model, observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
+            phase=name, agent=agent, model=model, observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
             calls=len(calls), failed=sum(map(failed, calls)), quota=quota(calls), partial={
                 key: known for key, (_, known) in sums.items() if 0 < known < len(calls)},
             **{key: value for key, (value, _) in sums.items()})
     for span, name in LOCAL.items():
         found = [run["spans"][span]["total"] for run in info.get("runs") or () if span in run["spans"]]
-        rows[name] = dict(agent="local", calls=0, seconds=total(found)[0])
+        rows[name] = dict(phase=name, agent="local", model="", calls=0, seconds=total(found)[0])
     return rows
 
 
@@ -211,10 +214,12 @@ def recommendations(info):
                "Comparer un appel avec --tools limité avant de changer le profil")
     work = operations(info)
     for name in work:
-        if name.endswith(" failed"):
-            advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu", "%s : %d fois" % (name[:-7], work[name]["count"]),
-                   "Un contexte plus court et plus exact", "Aucun : le moteur a utilisé son propre moyen",
-                   "Vérifier sa version, ou le désactiver dans config.json")
+        tool, _, outcome = name.rpartition(" ")
+        if outcome in ("failed", "skipped"):
+            advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu" if outcome == "failed" else "Trop de fichiers pour un outil local",
+                   "%s : %d fois" % (tool, work[name]["count"]), "Un contexte plus court et plus exact",
+                   "Aucun : le moteur a utilisé son propre moyen", "Vérifier sa version, ou le désactiver dans config.json"
+                   if outcome == "failed" else "Découper le changement en lots plus petits")
     local = {name: row["seconds"] for name, row in work.items() if name != "provider"}
     worst = max(local, key=local.get, default=None)
     if worst and local[worst] > LOCAL_COST * whole:
@@ -274,19 +279,21 @@ def render(info):
 
 def compare(info, other):
     """Two tasks phase by phase. Only the same model and effort for the same work make figures equivalent."""
-    sides, lines = [phases(info), phases(other)], []
-    for name in dict.fromkeys([*sides[0], *sides[1]]):
-        rows = [side.get(name) for side in sides]
-        known = all(rows)
-        cells = []
-        for key in ("calls", "seconds", "fresh", "cache_read", "output"):
-            values = [row and row.get(key) for row in rows]
-            gap = known and None not in values and values[0] and not any(row.get("partial", {}).get(key) for row in rows)
-            cells.append("%s / %s%s" % (*("-" if not row else shown(value) for row, value in zip(rows, values)),
+    sides = [{(row["phase"], row["agent"], row["model"]): row for row in phases(task).values()} for task in (info, other)]
+    lines = []
+    for key in dict.fromkeys([*sides[0], *sides[1]]):
+        rows, cells = [side.get(key) for side in sides], []
+        for counter in ("calls", "seconds", "fresh", "cache_read", "output"):
+            values = [row and row.get(counter) for row in rows]
+            parts = [row and row.get("partial", {}).get(counter) for row in rows]
+            gap = None not in values and values[0] and not any(parts)
+            cells.append("%s / %s%s" % (*("-" if not row else shown(value, part or 0, row["calls"] if part else 0)
+                                          for row, value, part in zip(rows, values, parts)),
                                         " (%+.0f %%)" % (100 * (values[1] / values[0] - 1)) if gap else ""))
-        same = known and (rows[0]["agent"], rows[0].get("model")) == (rows[1]["agent"], rows[1].get("model"))
-        lines.append((name, "équivalents" if same else "indicatif : IA, modèle ou effort différents" if known else "absente d'un côté", *cells))
-    return table(("Phase", "Rôles", "Appels", "Durée (s)", "Entrée non cachée", "Cache lu", "Sortie"), *lines) + (
+        state = "absente d'un côté" if not all(rows) else "équivalents" if rows[0].get("observed") == rows[1].get(
+            "observed") else "indicatif : modèles observés différents"
+        lines.append((key[0], " ".join(filter(None, key[1:])), state, *cells))
+    return table(("Phase", "IA et modèle", "Rôles", "Appels", "Durée (s)", "Entrée non cachée", "Cache lu", "Sortie"), *lines) + (
         "\n\nPremière tâche / seconde tâche (écart). Des rôles équivalents ne suffisent pas : l'objectif, la base, les tests et "
         "l'état du cache doivent aussi être les mêmes pour attribuer un écart au moteur. Aucun chiffre ne mesure le quota.")
 

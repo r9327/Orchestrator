@@ -66,7 +66,48 @@ Expand-Archive "$env:TEMP\app-x86_64-pc-windows-msvc.zip" "$env:TEMP\ast-grep" -
 Copy-Item "$env:TEMP\ast-grep\ast-grep.exe" $dossier
 ```
 
-L'empreinte attendue est `815abb95d923b4468dc5cae419b8e5af337de2622711cff51545539294114295`. Ce dossier n'est pas dans le PATH : seul Orchestrator voit l'outil. `winget install ast-grep.ast-grep` convient aussi, l'outil est alors trouvé par le PATH. La simulation (`-DryRun`) affiche ensuite `"tools": {"ast-grep": "AVAILABLE"}`. Pour désactiver ou choisir un autre chemin : [configuration](configuration.md#optional-local-tools).
+L'empreinte attendue est `815abb95d923b4468dc5cae419b8e5af337de2622711cff51545539294114295`. Ce dossier n'est pas dans le PATH : seul Orchestrator voit l'outil. `winget install ast-grep.ast-grep` convient aussi, l'outil est alors trouvé par le PATH. La simulation (`-DryRun`) affiche ensuite `"tools": {"ast-grep": "AVAILABLE"}`.
+
+Le moteur cherche dans ce dossier, puis dans le PATH. L'objet `tools` de `config.json` désactive un outil ou donne son chemin :
+
+```json
+{"tools": {"ast-grep": "D:/tools/ast-grep.exe", "context7": false}}
+```
+
+| Outil | Apport | Sans lui |
+|---|---|---|
+| [ast-grep](https://github.com/ast-grep/ast-grep) | Le relecteur reçoit les lignes exactes qui utilisent une définition modifiée. Un nom très utilisé est localisé par sa définition, sans appel de planification | Recherche des noms de fichiers, puis petits fichiers voisins |
+| [Context7](https://context7.com) | Documentation publique d'une bibliothèque nommée par la politique | Rien n'est envoyé ni reçu |
+
+ast-grep ne reçoit que des chemins de fichiers, travaille hors du dépôt, ne réécrit rien et dispose de 20 secondes. En cas d'échec, le moteur reprend sa propre recherche et le bilan compte `ast-grep failed`, ou `ast-grep skipped` au-delà de 80 fichiers. Les lignes viennent d'une recherche de texte : un usage indirect n'y figure pas.
+
+### Documentation de bibliothèques
+
+Context7 est un service distant. Il n'est contacté que si la politique approuvée contient `docs`, avec trois demandes au plus :
+
+```json
+{"docs": [{"library": "/pallets/flask", "version": "3.0.0", "topic": "Register a blueprint with a URL prefix"}]}
+```
+
+Seuls ces mots sont envoyés : jamais l'objectif, le code, les chemins, un diff ou un compte. Écrire une question publique. `library` est le chemin de la page sur context7.com. Aucune clé n'est utilisée, la limite gratuite du service s'applique. Une redirection est refusée. La réponse est gardée sept jours dans `~/.local/share/agent-orchestrator/docs`. Le développeur reçoit au plus 6 000 caractères, sourcés et datés, comme des données. Si le service échoue, une copie plus ancienne est utilisée et signalée, sinon rien n'est ajouté. `--status` montre l'état de chaque demande dans `docs`.
+
+### Ruff et pytest-testmon
+
+Ils passent par les commandes et contrôles approuvés, le moteur n'a pas de code pour eux. Aucun n'est nécessaire.
+
+Ruff convient aux projets Python qui ont déjà leurs règles. Le contrôle ne doit rien réécrire, même si le projet le demande :
+
+```json
+{"name":"ruff","stage":"always","paths":["*.py"],"argv":["ruff","check","--no-fix","--no-cache","."]}
+```
+
+Testmon convient aux projets qui utilisent déjà pytest et dont la suite est lente. Le placer avant la suite complète, jamais à sa place : les commandes s'arrêtent au premier échec, une correction échoue donc plus tôt.
+
+```json
+{"commands":[["python","-m","pytest","-q","--testmon"],["python","-m","pytest","-q"]]}
+```
+
+Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cassé par un fichier de données, trouvé par la suite complète. `.testmondata` doit être ignoré par Git. S'il ne choisit aucun test, il réussit quand même, et le relecteur en est averti. C'est vrai de toute commande qui réussit sans test : `node --test` dans un dossier vide, ou une suite entièrement ignorée.
 
 ## Invocation explicite
 

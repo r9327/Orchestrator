@@ -64,8 +64,8 @@ class Phases(unittest.TestCase):
 
     def test_an_audit_after_a_correction_is_a_counter_audit(self):
         calls = [dict(CLAUDE, phase=phase) for phase in (
-            "plan", "implement", "audit", "correction", "light_audit", "audit", "implement", "audit", "escalation", "audit")]
-        self.assertEqual(n.labels(calls), ["Planification", "Développement", "Audit", "Correction", "Contre-audit", "Contre-audit",
+            "plan", "implement", "correction", "audit", "correction", "light_audit", "audit", "implement", "audit", "escalation", "audit")]
+        self.assertEqual(n.labels(calls), ["Planification", "Développement", "Correction", "Audit", "Correction", "Contre-audit", "Contre-audit",
                                            "Développement", "Audit", "Correction", "Contre-audit"])
         self.assertEqual(n.phases(dict(calls=calls))["Contre-audit"]["calls"], 3)
 
@@ -74,15 +74,20 @@ class Phases(unittest.TestCase):
         self.assertEqual(n.quota([dict(CODEX, quota=[moved]), dict(CODEX, quota=[blind])]), "codex primary +2 (1/2)")
         self.assertEqual(n.quota([dict(CODEX, quota=[blind])]), "codex primary UNKNOWN")
         self.assertEqual(n.quota([CLAUDE]), "UNKNOWN")
+        both = [dict(moved, group="codex"), dict(moved, group="reserve", change=1)]  # Two counters of one call.
+        self.assertEqual(n.quota([dict(CODEX, quota=both), dict(CODEX, quota=[])]), "codex primary +2 (1/2), codex reserve primary +1 (1/2)")
 
     def test_a_comparison_separates_equivalent_roles_from_the_others(self):
         text = n.compare(dict(calls=[CLAUDE, CODEX]), dict(calls=[
-            dict(CLAUDE, model="opus"), dict(CODEX, duration_seconds=18.681, output_tokens=None), dict(CLAUDE, phase="correction")]))
-        rows = {line.split(" | ")[0].strip("| "): line for line in text.splitlines()}
-        self.assertIn("équivalents | 1 / 1 (+0 %) | 37.4 / 18.7 (-50 %)", rows["Audit"])
-        self.assertIn("1066 / UNKNOWN |", rows["Audit"])
-        self.assertIn("indicatif", rows["Développement"])
-        self.assertIn("absente d'un côté | - / 1", rows["Correction"])
+            dict(CLAUDE, observed_model="other"), dict(CODEX, duration_seconds=18.681), dict(CODEX, model="spare", output_tokens=None),
+            dict(CLAUDE, phase="correction")]))
+        rows = {" ".join(line.strip("| ").split(" | ")[:2]): line for line in text.splitlines()}
+        self.assertIn("équivalents | 1 / 1 (+0 %) | 37.4 / 18.7 (-50 %)", rows["Audit codex gpt-6.2-sol medium"])
+        self.assertIn("absente d'un côté | - / 1", rows["Audit codex spare medium"])
+        self.assertIn("indicatif : modèles observés différents", rows["Développement claude sonnet medium"])
+        self.assertIn("absente d'un côté", rows["Correction claude sonnet medium"])
+        partial = n.compare(dict(calls=[CODEX, dict(CODEX, output_tokens=None)]), dict(calls=[CODEX]))
+        self.assertIn(">= 1066 (1/2) / 1066 |", partial)
 
     def test_every_line_of_the_table_has_the_same_width(self):
         lines = n.render(dict(calls=[CLAUDE, CODEX], runs=[RUN])).split("\n\n")[0].splitlines()
@@ -93,6 +98,8 @@ class Recommendations(unittest.TestCase):
     def test_a_silent_tool_is_named(self):
         run = dict(RUN, spans={"ast-grep failed": dict(count=2, seconds=0.0, total=0.0)})
         self.assertIn("ast-grep : 2 fois", n.render(dict(calls=[CLAUDE], runs=[run])))
+        run["spans"] = {"ast-grep skipped": run["spans"]["ast-grep failed"]}
+        self.assertIn("Découper le changement", n.render(dict(calls=[CLAUDE], runs=[run])))
 
     def test_each_one_has_a_cause_a_proof_and_an_action(self):
         busy = dict(CLAUDE, activity=dict(steps=7, refused=3, files_read=3, files_reread=2, tools={"Read": 5}),

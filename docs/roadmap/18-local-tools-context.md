@@ -124,8 +124,8 @@ Base : `main` après la fusion de #17 (`fd2d018`), réunie à la branche dans `c
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **6 146 (−55 %)** |
-| Temps local de préparation | 209 ms | 209 ms | 296 ms |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **6 994 (−49 %)** |
+| Temps local de préparation | 209 ms | 209 ms | 315 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
 

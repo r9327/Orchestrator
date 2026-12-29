@@ -86,8 +86,8 @@ class Definitions(unittest.TestCase):
             "diff --git a/old.py b/new.py", "--- a/old.py", "+++ b/new.py", "@@ -5 +5 @@", "-a", "+b",
             "diff --git \"a/\\303\\251.py\" \"b/\\303\\251.py\"", "--- \"a/\\303\\251.py\"", "+++ \"b/\\303\\251.py\"", "@@ -1 +1 @@", "-a", "+b", ""))
         self.assertEqual(tools.changed_lines(diff), {
-            "a.py": ({2, 9}, {2, 9, 10}), "gone.py": ({1, 2}, set()),
-            "old.py": ({5}, set()), "new.py": (set(), {5})})
+            "a.py": ({2: "-- a/looks.py", 9: "old"}, {2: "++ b/like.py", 9: "new", 10: "more"}), "gone.py": ({1: "a", 2: "b"}, {}),
+            "old.py": ({5: "a"}, {}), "new.py": ({}, {5: "b"})})
 
     def test_an_answer_that_is_not_understood_is_no_answer(self):
         for answer in (None, "not json", "{}", '[{"path": 1}]', '[{"path": "a", "language": "Python", "items": [{}]}]', "[1]"):
@@ -96,7 +96,9 @@ class Definitions(unittest.TestCase):
 
     def test_too_many_or_missing_files_start_nothing(self):
         with patch.object(tools, "run") as started:
+            metrics.start()
             self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
+            self.assertIn("ast-grep skipped", metrics.report()["spans"])
             self.assertEqual(tools.definitions(["missing.py"]), {})
         started.assert_not_called()
 
@@ -134,7 +136,7 @@ class Uses(test_audit_cost.Audit):
         self.assertEqual(evidence["uses"], {"shop.py": ["3: prices.total()"], "alias.py": ["2: p.total()"],
                                             "notes.md": ["1: prices: call total"]})
         self.assertNotIn("sources", evidence)
-        self.assertNotIn("unread", evidence)
+        self.assertEqual(evidence["unread"], ["word.py"])  # The word without the module: a lead, not a use.
 
     def test_removed_and_renamed_definitions_still_have_users(self):
         self.add(prices_py="def total(): return 1\n", tax_py="def rate(): return 1\n", shop_py="import prices, tax\nprices.total(); tax.rate()\n")
@@ -164,11 +166,11 @@ class Uses(test_audit_cost.Audit):
         for name, text in (("a.go", "func Total() {}"), ("b.go", "x := shop.Total()")):
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
-        self.assertEqual(validation.uses(self.repo, {"a.go": {"Total"}}, ["a.go"]), {"b.go": ["1: x := shop.Total()"]})
+        self.assertEqual(validation.uses(self.repo, {"a.go": {"Total"}}, ["a.go"]), ({"b.go": ["1: x := shop.Total()"]}, []))
 
     def test_a_use_far_in_a_long_line_is_shown(self):
         self.add(a_py="x", b_py="import a; " + "y = 1; " * 100 + "a.total() # end")
-        [[line]] = validation.uses(self.repo, {"a.py": {"total"}}, ["a.py"]).values()
+        [[line]] = validation.uses(self.repo, {"a.py": {"total"}}, ["a.py"])[0].values()
         self.assertIn("a.total()", line)
         self.assertLessEqual(len(line), validation.MAX_LINE + 5)
 
@@ -185,18 +187,34 @@ class Uses(test_audit_cost.Audit):
             with self.subTest(failure), patch.object(process, "run_local", side_effect=search):
                 self.assertRaises(validation.Incomplete, validation.uses, self.repo, {"prices.py": {"total"}}, [])
                 self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige `total`"), [])
-                self.assertEqual(validation.related(self.repo, ["prices.py"]), [])
-                self.assertEqual(set(c.change_evidence(self.repo, "HEAD", "HEAD", ["prices.py"], self.policy, "codex")), {"whole_files"})
+                evidence = c.change_evidence(self.repo, "HEAD", "HEAD", ["prices.py"], self.policy, "codex")
+                self.assertEqual(set(evidence), {"whole_files", "incomplete_search"})
+                self.assertIn("look for them yourself", c.audit_prompt(dict(evidence, tree="t")))
 
     def test_a_change_outside_the_definitions_keeps_the_text_search(self):
         self.add(prices_py="LIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.LIMIT\n")
         self.assertEqual(list(self.change(prices_py="LIMIT = 2\ndef total(): return 1\n")["sources"]), ["shop.py"])
+
+    def test_a_change_inside_and_outside_the_definitions_keeps_both(self):
+        self.add(prices_py="import os\nLIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.LIMIT\n",
+                 cart_py="import prices\nprices.total()\n")
+        evidence = self.change(prices_py="import re\nLIMIT = 2\ndef total(): return 2\n")
+        self.assertEqual((list(evidence["uses"]), list(evidence["sources"])), (["cart.py"], ["shop.py"]))
+
+    def test_an_import_or_a_comment_alone_calls_nobody(self):
+        self.add(prices_py="import os\n# one\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
+        self.assertEqual(set(self.change(prices_py="import re\n# two\ndef total(): return 1\n")), {"diff", "whole_files"})
 
     def test_a_definition_that_is_exported_again_is_followed(self):
         self.add(prices_py="def total(): return 1\n", api_py="from prices import total\n", shop_py="from api import total\ntotal()\n",
                  other_py="total = 1\n")
         evidence = self.change(prices_py="def total(): return 2\n")
         self.assertEqual(evidence["uses"], {"api.py": ["1: from prices import total"], "shop.py": ["1: from api import total"]})
+        self.assertEqual(evidence["unread"], ["other.py"])
+
+    def test_an_import_on_several_lines_is_followed_too(self):
+        self.add(prices_py="def total(): return 1\n", api_py="from prices import (\n    total,\n)\n", shop_py="from api import total\ntotal()\n")
+        self.assertEqual(set(self.change(prices_py="def total(): return 2\n")["uses"]), {"api.py", "shop.py"})
 
     def test_the_users_of_a_moved_file_name_the_old_one(self):
         body = "def total():\n    return 1\n" + "".join("def f%d():\n    return %d\n" % (i, i) for i in range(9))

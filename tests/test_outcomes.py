@@ -41,8 +41,7 @@ class Workflow(test_audit_cost.Audit):
     def test_a_kept_audit_does_not_cover_a_command_that_no_longer_tests(self):
         """The same exit code and the same tree, but the renewed run proves nothing."""
         passing = dict(command="python", exit_code=0)
-        self.assertEqual(c.check_statuses(dict(checks=[], validation=[passing])), [])
-        self.assertEqual(c.check_statuses(dict(validation=[passing, dict(passing, no_test=True)])), [["command 2", "no test"]])
+        self.assertEqual((c.untested([passing]), c.untested([passing, dict(passing, no_test=True)])), ([], [1]))
         flag = Path(self.repo).parent / "empty"
         code = "import os; print('Ran 0 tests in 0s' if os.path.exists(%r) else 'Ran 1 test in 0s')" % str(flag)
         self.sync(commands=[[sys.executable, "-c", code]])
@@ -51,16 +50,19 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(store.progress("ticket")["audit"]["status"], "PASS")
         flag.touch()
         with patch.object(workspace, "require_proof", side_effect=workspace.StaleProof("old")), \
-                self.assertRaisesRegex(c.Blocked, "another result since the review.*command 1"):
+                self.assertRaisesRegex(c.Blocked, "another result since the review.*approved commands"):
             c.recheck(self.repo, "ticket", self.policy)
 
     def test_a_failed_check_gives_its_first_cause_and_its_name(self):
         code = "import sys; sys.exit('first cause\\n' + 'x' * 3000)"
         results = validation.run(self.repo, [dict(name="lint", stage="always", argv=[sys.executable, "-c", code])], [], "final")
         self.assertIn("first cause", results[0]["tail"])
-        with patch.object(validation, "run", return_value=[dict(name="unit", status="PASS", required=True, tail="quiet"), *results]):
+        rows = [dict(name="types", status="FAIL", required=True, tail="short cause"), *results, dict(name="unit", status="PASS", required=True, tail="quiet")]
+        with patch.object(validation, "run", return_value=rows):
             ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
         self.assertEqual((ok, "quiet" in text, text.endswith("lint: FAIL")), (False, False, True))
+        self.assertTrue(text.startswith("short cause\ntypes: FAIL\n"))
+        self.assertLessEqual(len(text), process.MAX_FAILURE)  # Nothing is cut later.
 
     def test_the_developer_gets_every_cause_of_a_failure(self):
         write = "import sys; ok = open('answer').read().strip() == 'yes'; ok or sys.exit('first cause\\n' + 'frame\\n' * 500 + 'last cause')"

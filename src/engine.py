@@ -408,9 +408,12 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
         store.progress(task_id, graph_key=key)
     stage = "batch" if config.get("targeted") and intermediate else "final"
     results.extend(validation.run(worktree, checks, files, stage, request_id, cancel_event, results))
-    # The name comes last: a long output is cut from its start.
+    failed = [row for row in results if row["status"] != "PASS"]
+    if not failed:
+        return True, "\n".join(row["name"] + ": PASS" for row in results)
+    share = max(200, process.MAX_FAILURE // len(failed))  # Each cause has its part of what the developer gets.
     return validation.passed(results), "\n".join(
-        ("" if row["status"] == "PASS" else row.get("tail", "").strip() + "\n") + row["name"] + ": " + row["status"] for row in results)
+        row.get("tail", "").strip()[-max(1, share - len(row["name"]) - 20):] + "\n" + row["name"] + ": " + row["status"] for row in failed)
 
 
 @metrics.span("validation")
@@ -432,7 +435,7 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, named, interm
         passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
                                               workspace.changed_files(worktree, base, tree), config, intermediate,
                                               request_id, cancel_event)
-        output += "\n" + details
+        output = output + "\n" + details if passed else details  # The commands passed: only the failed checks matter.
     after = workspace.observe(run_git, worktree, state["branch"], ignored=True)
     if not after.holds(base, tree):
         raise RuntimeError("Validation changed the developer tree")

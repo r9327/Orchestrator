@@ -13,6 +13,8 @@ from . import metrics, process, settings
 NAMES = ("ast-grep",)
 FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Installed for the engine alone.
 MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
+# A changed line outside every definition that no other file can depend on: blank, comment, import or closing mark.
+INERT = re.compile(r"\s*(?:$|#|//|/?\*|import\b|from\b|[)\]}])")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -48,7 +50,10 @@ def run(name, args, timeout=20):
 def definitions(paths):
     """{path: [(name, first line, last line)]} of these absolute paths. A file that is not understood is absent."""
     paths = [path for path in paths if os.path.isfile(path)]
-    if not paths or len(paths) > MAX_PARSED:
+    if len(paths) > MAX_PARSED:
+        with metrics.span("ast-grep skipped"):
+            return {}
+    if not paths:
         return {}
     output = run("ast-grep", ["outline", "--json=compact", "--items", "structure", *paths])
     found = {}
@@ -65,7 +70,7 @@ def definitions(paths):
 
 
 def changed_lines(diff):
-    """{file: (removed lines, added lines)} of a Git diff, each under the name of its side. A quoted name is left out."""
+    """{file: ({removed line: text}, {added line: text})} of a Git diff, each under the name of its side. A quoted name is left out."""
     found, sides, old, new, left = {}, (), 0, 0, [0, 0]
     names = [None, None]
     for line in diff.split("\n"):
@@ -73,7 +78,7 @@ def changed_lines(diff):
             mark = line[:1]
             if mark in ("-", "+"):
                 side = mark == "+"
-                sides[side].add(new if side else old)
+                sides[side][new if side else old] = line[1:]
             if mark != "+" and mark != "\\":
                 old, left[0] = old + 1, left[0] - 1
             if mark != "-" and mark != "\\":
@@ -85,30 +90,31 @@ def changed_lines(diff):
         elif match := HUNK.match(line):
             old, count, new, added = (int(value or 1) for value in match.groups())
             left = [count, added]
-            sides = [found.setdefault(name, (set(), set()))[side] for side, name in enumerate(names)]
+            sides = [found.setdefault(name, ({}, {}))[side] for side, name in enumerate(names)]
     found.pop(None, None)
     return found
 
 
 def changed_definitions(diff, before, after):
-    """{file: names} that the change adds, edits or removes. before and after are folders with both versions.
+    """{file: names} that the change adds, edits or removes, and the files that these names explain whole.
 
-    A file that no tool understands is absent, and so is one that only changed outside its definitions. Documents
-    have no name: nothing uses their titles.
+    before and after are folders with both versions. A file that no tool understands is in neither, and one that also
+    changed outside its definitions is not explained. A document is, without any name: nothing uses its titles.
     """
     lines = changed_lines(diff)
     paths = {os.path.abspath(os.path.join(folder, name)): (name, touched[side])
              for name, touched in lines.items() for side, folder in enumerate((before, after)) if folder and touched[side]}
-    found = {}
+    found, loose = {}, set()
     for path, items in definitions(paths).items():
         if path not in paths:
-            return {}
+            return {}, set()
         name, touched = paths[path]
-        names = set()
-        for line in touched:
+        document = name.lower().endswith((".md", ".mdx", ".markdown"))
+        names = found.setdefault(name, set())
+        for line, text in touched.items():
             around = [item for item in items if item[1] <= line <= item[2]]
             if around:  # The innermost one: a changed method does not name its class.
                 names.add(min(around, key=lambda item: item[2] - item[1])[0])
-        if names or name.lower().endswith((".md", ".mdx", ".markdown")):
-            found.setdefault(name, set()).update(names)
-    return found
+            elif not document and not INERT.match(text):
+                loose.add(name)
+    return found, {name for name in lines if name in found and name not in loose}
