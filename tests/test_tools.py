@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -695,9 +696,20 @@ class Uses(test_audit_cost.Audit):
         shown, leads, _ = validation.uses(self.repo, {"money/__init__.py": {"rate"}}, [])
         self.assertEqual(("till.py" in shown, "till.py" in leads, "desk.py" in shown), (False, True, True))
 
+    def test_a_line_of_comment_marks_is_read_at_once(self):
+        marks = "/" * 5000 + "\n" + "/* a */ " * 500 + "\n"  # In memory only: an antivirus can hold a file of blocks for seconds.
+        self.add(use_py="from rates import (\n    rate  " + "#" * 5000 + "\n    ,\n)\nrate()\n", rates_py="def rate(): pass\n")
+        Path(self.repo, "use.ts").write_text("import { rate } from './rates'\nrate " + "/" * 5000 + "\nexport " + "/" * 5000 + "\n")
+        process.git(self.repo, "add", ".")
+        started = time.monotonic()
+        validation.uses(self.repo, {"rates.py": {"rate"}, "rates.ts": {"rate"}}, [])
+        self.assertFalse(tools.gives("export " + marks + " const rate " + marks, {"rate"}))
+        self.assertIsNone(tools.RENAMED.match("type " + marks))
+        self.assertLess(time.monotonic() - started, 5)
+
     def test_a_module_is_named_by_its_whole_name(self):
         for source, names in (("./tax-rates", {"tax-rates"}), ("./rates", {"rates"}), ("../rates.js", {"rates"}), ("./rates.service", {"rates.service"}),
-                              ("./rates/index.js", {"index", "rates"}), ("rates.js", {"rates"}), ("billing.rates", {"rates"}), (".rates", {"rates"}),
+                              ("./rates/index.js", {"rates"}), ("./index", {"index"}), ("../index", {"index"}), ("rates.js", {"rates"}), ("billing.rates", {"rates"}), (".rates", {"rates"}),
                               (".", {""}), ("@billing/current", {"current"})):
             with self.subTest(source):
                 self.assertEqual(tools.modules(source), names)
@@ -836,6 +848,7 @@ class Uses(test_audit_cost.Audit):
         with patch.object(tools, "run", side_effect=half):
             evidence = self.change(prices_py="def new(): return 1\ndef total(): return 1\n")
         self.assertEqual(list(evidence["sources"]), ["shop.py"])
+        self.assertTrue(evidence["incomplete_search"])
 
     def test_a_file_that_no_tool_understands_keeps_the_text_search(self):
         self.add(caller_py="open('answer')")

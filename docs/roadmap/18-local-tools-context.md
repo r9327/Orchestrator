@@ -385,5 +385,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `acdbaeb` | FAIL, 9,4 | 499 592 (446 731) | 6 745 | Quatre mineurs : module d'origine lu dans un commentaire, `as$`, façade Python, deux modules modifiés qui se déclassent |
 | L01 | `4e37a17` | FAIL, 9,4 | 486 132 (439 827) | 6 713 | Quatre mineurs : import Python sur plusieurs lignes, deux déclarations du même nom, `tax-rates` pris pour `rates`, fichier protégé lu localement (jamais transmis). La suite complète passe sur ce commit : 706 tests, 0 échec |
 | L01 | `99e5018` | FAIL, 9,4 | 597 356 (540 182) | 6 838 | Quatre mineurs : module voisin ou paquet qui confirme à tort un renommage, commentaire Python avant `as`, fichier protégé donné à ast-grep par `locate`. Constat rejeté : chemins accentués, déjà couverts par un test |
+| L01 | `6d26616` | FAIL, 9,2 | 726 656 (687 392) | 6 624 | Un majeur introduit par une correction : une longue ligne de `#` ou de `/` pouvait figer la recherche ; motif borné et test de durée. Deux mineurs : `index` commun à deux paquets, lecture partielle sans signal |
 
 @@SUITE@@

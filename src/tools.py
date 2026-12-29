@@ -26,7 +26,8 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 UNNAMED = "*"
-SPACE = r"(?:\s|//.*|#.*|/\*[\s\S]*?\*/)+"
+# Each comment has one way to match: with two, a line of slashes would take minutes.
+SPACE = r"(?:\s|//[^\n]*(?:\n|$)|/\*(?:(?!\*/)[\s\S])*\*/)+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
 DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
@@ -125,12 +126,13 @@ def renamings(root, names):
 
 
 def modules(source):
-    """The words by which a declaration names its module: the whole last part, and its folder for a file that stands for it."""
+    """The words by which a declaration names its module: the whole last part, or its folder for a file that stands for it."""
     parts = re.split(r"[/\\]", source.rstrip("/"))
     if len(parts) == 1 and not source.startswith("@"):
         parts = source.split(".") if not Path(source).suffix in FAMILIES[1] else parts
     last = Path(parts[-1]).stem if Path(parts[-1]).suffix in FAMILIES[1] else parts[-1]
-    return {last, *(parts[-2:-1] if last in UNSPECIFIC else ())}
+    folder = parts[-2] if len(parts) > 1 else ""
+    return {folder if last in UNSPECIFIC and folder.strip(".") else last}
 
 
 def module(name):
@@ -207,6 +209,9 @@ def changed_definitions(diff, before, after):
         return {}, set()
     loose = {name for name, touched in lines.items() for side, folder in enumerate((before, after)) if touched[side] and (
         not folder or os.path.abspath(os.path.join(folder, name)) not in known)}
+    for path in paths.keys() - known.keys() if known else ():  # The other side was read: what this one held is not known.
+        if Path(path).suffix in IMPORTED_BY_NAME:
+            found.setdefault(paths[path][0], set()).add(UNNAMED)
     for path, items in known.items():
         name, touched = paths[path]
         document = name.lower().endswith((".md", ".mdx", ".markdown"))

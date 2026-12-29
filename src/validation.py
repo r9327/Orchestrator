@@ -316,7 +316,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
             lines.setdefault(name, []).append((int(number), text.strip()))
     parsed = tools.FAMILIES[0] | tools.FAMILIES[1]
     if not renamed:  # "as" has other uses: only the imports and the exports count.
-        given = re.compile(r"(?<![\w$])(?:%s)%sas\b" % ("|".join(map(re.escape, sorted(set().union(*changed.values())))) or "(?!)", tools.SPACE))
+        given = re.compile(r"(?<![\w$])(?:%s)(?![\w$])[\s\S]{0,200}?\bas\b" % ("|".join(map(re.escape, sorted(set().union(*changed.values())))) or "(?!)"))
         scripts = [name for name in lines if Path(name).suffix in parsed]
         asked = [name for name in scripts if given.search(text_of(name)) or len(text_of(name)) == MAX_NAMING]
         renames = tools.renamings(root, asked) if asked else {}
