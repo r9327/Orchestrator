@@ -13,7 +13,7 @@ import test_audit_cost
 
 class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
-        hollow = ("# tests 0\r\n# pass 0\r\n# fail 0\r\n", "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n", "\t<!-- tests 0 -->\n\t<!-- pass 0 -->\n</testsuites>\n",
+        hollow = ("﹣ pass 1: import validation (0.4ms) # SKIP\nℹ tests 1\nℹ pass 0\n", "# tests 0\r\n# pass 0\r\n# fail 0\r\n", "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n", "\t<!-- tests 0 -->\n\t<!-- pass 0 -->\n</testsuites>\n",
                   "no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n", "=== 1 skipped, 1 deselected, 1 warning in 0.01s ===\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
@@ -191,8 +191,8 @@ class Workflow(test_audit_cost.Audit):
 
     def test_a_failure_that_comes_back_stops_the_work(self):
         self.answers = ["no"] * 9
-        self.sync(commands=[[sys.executable, "-c", "raise SystemExit('always')"]])
-        with patch.object(engine.settings, "MAX_SESSION_AGENT_CALLS", 9), self.assertRaisesRegex(c.Blocked, "same failure happened three times"):
+        self.sync(commands=[[sys.executable, "-c", "raise SystemExit('always' + ' red')"]])
+        with patch.object(engine.settings, "MAX_SESSION_AGENT_CALLS", 9), self.assertRaisesRegex(c.Blocked, "(?s)same failure happened three times.*Full output: .*always red"):
             self.go()
         self.assertEqual([call.args[2] for call in engine.execute.call_args_list].count("implement"), 3)
 

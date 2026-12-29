@@ -22,7 +22,7 @@ NO_TEST = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass 0(?: -->)?$|[ \t]*0 passing\
                      r"|[ \t]*Tests:?[ \t]+\d+ (?:skipped|todo)\b(?!.* passed)"
                      r"|.*\[no test files\]|ok[ \t].*\[no tests to run\]|=*[ \t]*\d+ skipped(?:, \d+ (?:deselected|warnings?))* in [\d.]+s"
                      r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\)|(\d+) tests found, \2 run, \2 skipped,)", re.MULTILINE | re.IGNORECASE)
-TESTED = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass [1-9]|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(][^\[\n]*$|[ \t]*[1-9]\d* passing \("
+TESTED = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass [1-9]\d*(?: -->)?$|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(][^\[\n]*$|[ \t]*[1-9]\d* passing \("
                     r"|(?:=*[ \t]*|test result: ok\. |[ \t]*Tests:?[ \t]+)(?:\d+ \w+(?:, | \| ))*[1-9]\d* passed\b"
                     r"|Ran (?!0 )(\d+) tests? in .*\s+OK(?! \(skipped=\1\))|\d+ tests found, (?!0 )(\d+) run, (?!\2 )\d+ skipped,)", re.MULTILINE)
 ACTIVE_CHILD_GROUPS = set()

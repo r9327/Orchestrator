@@ -90,7 +90,7 @@ Context7 est un service distant. Il n'est contacté que si la politique approuv�
 {"docs": [{"library": "/pallets/flask", "version": "3.0.0", "topic": "Register a blueprint with a URL prefix"}]}
 ```
 
-Seuls ces mots sont envoyés : jamais l'objectif, le code, les chemins, un diff ou un compte. Écrire une question publique. `library` est le chemin de la page sur context7.com. Aucune clé n'est utilisée, la limite gratuite du service s'applique. Une redirection est refusée. La réponse est gardée sept jours dans `~/.local/share/agent-orchestrator/docs`. Le développeur reçoit au plus 6 000 caractères, sourcés et datés, comme des données. Si le service échoue, une copie plus ancienne est utilisée et signalée, sinon rien n'est ajouté. `--status` montre l'état de chaque demande dans `docs`.
+Seuls ces mots sont envoyés : jamais l'objectif, le code, les chemins, un diff ou un compte. Écrire une question publique. `library` est le chemin de la page sur context7.com. Aucune clé n'est utilisée, la limite gratuite du service s'applique. Une redirection est refusée. Avec plusieurs lots, `"batch": 2` réserve une demande au deuxième lot ; sans ce champ, chaque lot la reçoit. Les demandes d'un lot disposent ensemble d'environ 15 secondes. Une réponse vide, coupée, trop longue ou en HTML est refusée. La réponse est gardée sept jours dans `~/.local/share/agent-orchestrator/docs` (ou sous `XDG_DATA_HOME`). Le développeur reçoit au plus 6 000 caractères d'extraits, avec leur origine et leur date, comme des données ; un extrait coupé est signalé. Si le service échoue, une copie plus ancienne est utilisée et signalée, sinon rien n'est ajouté. `--status` montre l'état de chaque demande dans `docs`, y compris celles des lots déjà livrés.
 
 ### Ruff et pytest-testmon
 

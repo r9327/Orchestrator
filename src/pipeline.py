@@ -47,7 +47,7 @@ def ahead(root, task, request, index, state):
             engine.implement_locked(engine.Request(
                 root, state["agent"], request, root, lot, task, settings.validate_acceptance(policy["commands"]),
                 state["timeout"], settings.work_profile(policy), cancel_event=cancel, planner=lambda *_: INLINE_PLAN,
-                phase="implement", scope=policy["batch_paths"][index], develop_only=True))
+                phase="implement", scope=policy["batch_paths"][index], develop_only=True, batch=index))
         except Exception as exc:  # The review goes on. This lot is then developed in its turn.
             store.progress(lot, phase="failed", error=process.redacted(str(exc)))
 

@@ -550,7 +550,7 @@ def recheck(root, task, policy):
             changed.append("approved commands, one ran no test")
         if changed:
             raise Blocked("Checks gave another result since the review. Nothing was committed. Restore their inputs, then "
-                          "resume: " + ", ".join(changed))
+                          "resume: " + ", ".join(changed) + "\n" + process.excerpt(report, process.MAX_FAILURE))
         # The tree is the audited one, so only the inputs of its tests are renewed.
         audit = dict(state["audit"])
         audit["proof"] = validation.receipt_proof(dict(state, **proof), audit)
@@ -724,7 +724,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     report, ok = engine.implement(
         state["agent"] if validating else roles["worker"], prompt, root, settings.work_profile(policy), task, task,
         acceptance_commands=policy["commands"], planner=plan(task, roles, objective), validate_only=validating, phase=phase,
-        scope=lot_paths(policy, state.get("index", 0)))
+        scope=lot_paths(policy, state.get("index", 0)), batch=state.get("index", 0))
     if ok:
         if validating:
             renew_audit(task)
@@ -745,7 +745,8 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
         raise Blocked("%s. Worktree preserved: %s. Resume to continue, or narrow the request" % (
             failed.get("provider_issue"), failed["worktree"]))
     if failed.get("phase") == "blocked":
-        raise Blocked("The same failure happened three times. Worktree preserved: " + failed["worktree"])
+        raise Blocked("The same failure happened three times. Worktree preserved: %s\n%s" % (
+            failed["worktree"], process.excerpt(report, process.MAX_FAILURE)))
     if failed.get("phase") != "failed":
         raise Blocked("Work stopped in phase %s: %s" % (failed.get("phase"), process.excerpt(report, process.MAX_FAILURE)))
     if unfinished:
@@ -847,7 +848,7 @@ def advance(root, task, branch, state, index):
         if checkout.head != state["sha"] or checkout.changes:
             raise Blocked("Moved HEAD or uncommitted changes")
         history = state.get("history", []) + [
-            {k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "ci")}]
+            {k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "ci", "docs")}]
         next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))

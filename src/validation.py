@@ -535,7 +535,8 @@ def freeze(policy):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
     check_lots(data)
-    library_docs.check(data.get("docs", []))
+    batches = data.get("batches")
+    library_docs.check(data.get("docs", []), len(batches) if isinstance(batches, list) else 1)
     efforts = data.get("efforts", [])
     if not isinstance(efforts, list) or set(map(str, efforts)) - set(settings.EFFORTS):
         raise ValueError("efforts must be a list among " + ", ".join(settings.EFFORTS))

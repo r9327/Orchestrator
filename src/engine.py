@@ -289,6 +289,7 @@ class Request:
     phase: str | None = None
     scope: list | None = None  # Narrows the approved paths to those of this lot.
     develop_only: bool = False  # Leaves the checks for the tree that will really be delivered.
+    batch: int = 0  # Which batch of the policy this lot is.
 
     def git(self, *args):
         # A lot written ahead is stopped with its agent. Reading what the agent left must still succeed: it is paid.
@@ -297,7 +298,7 @@ class Request:
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
-              planner=None, validate_only=False, phase=None, scope=None):
+              planner=None, validate_only=False, phase=None, scope=None, batch=0):
     task_id = store.resolve_task_id(task_id)
     session_id = store.resolve_task_id(session_id)
     acceptance_commands = settings.validate_acceptance(acceptance_commands)
@@ -314,7 +315,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with workspace.developer_lock(root):
             report, ok = implement_locked(Request(
                 root, agent, task, path, task_id, session_id, acceptance_commands, acceptance_timeout, profile,
-                request_id, cancel_event, planner, validate_only, phase, scope))
+                request_id, cancel_event, planner, validate_only, phase, scope, batch=batch))
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -659,8 +660,9 @@ def develop(request, lot, context, request_hash):
         previous["session"] = None
     evidence = [(r["name"], r["status"]) for r in lot.results]
     documents = ""
-    if not resumed and lot.config.get("docs"):
-        documents, states = library_docs.gather(lot.config["docs"])
+    wanted = [item for item in lot.config.get("docs", []) if item.get("batch", request.batch + 1) == request.batch + 1]
+    if not resumed and wanted:
+        documents, states = library_docs.gather(wanted)
         store.progress(request.task_id, docs=states)
     prompt += ("" if resumed else "\n" + SIMPLE + "\n" + context + documents) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
     if request.planner:
