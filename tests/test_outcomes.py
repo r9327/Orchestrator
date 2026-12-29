@@ -12,7 +12,7 @@ import test_audit_cost
 
 class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
-        hollow = ("no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n",
+        hollow = ("no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n", "=== 1 skipped, 1 deselected, 1 warning in 0.01s ===\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
                   "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n")
@@ -110,11 +110,18 @@ class Workflow(test_audit_cost.Audit):
                 return engine.implement("claude", "write answer", self.repo, task_id=name, session_id="s",
                                         acceptance_commands=self.policy["commands"])[0]
         self.assertIn("+no", report([], "no", "clean"))
-        for number, (found, answer) in enumerate(((["answer:1 github-pat"], "yes"), (["answer:1 github-pat"], "no"), (None, "yes"))):
+        for number, (found, answer) in enumerate(((["answer:1 github-pat"], "yes"), (["answer:1 github-pat"], "no"), (None, "no"))):
             text = report(found, answer, "host-%d" % number)
             self.assertNotIn("+" + answer, text)
             self.assertNotIn("value", text)
             self.assertIn("answer:1 github-pat" if found else "Gitleaks failed", text)
+
+    def test_a_broken_search_stops_the_lot_without_another_call(self):
+        with patch.object(tools, "secrets", return_value=None), self.assertRaisesRegex(workspace.Unprovable, "Gitleaks failed"):
+            self.go()
+        self.assertEqual([call.args[2] for call in engine.execute.call_args_list], ["research", "implement"])
+        self.go()  # Repaired: the same work is checked, reviewed and delivered.
+        self.assertEqual([call.args[2] for call in engine.execute.call_args_list], ["research", "implement", "research"])
 
     def test_the_report_shows_the_tree_that_was_searched_once(self):
         with patch.object(tools, "program", side_effect=lambda name: os.path.abspath("gitleaks.exe") if name == "gitleaks" else None), \

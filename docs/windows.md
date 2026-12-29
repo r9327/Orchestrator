@@ -116,7 +116,13 @@ Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur cont
 
 Après les commandes approuvées, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien.
 
-Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt , `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Sans Gitleaks, ou s'il échoue, la livraison continue ; le bilan compte `gitleaks failed`. Le pont MCP ne montre alors ni le diff ni la réponse, comme lorsqu'un secret est trouvé. Les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
+Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Trois cas à distinguer :
+
+- absent ou désactivé : rien ne change, seuls les noms de fichiers sont contrôlés ;
+- présent mais en échec : le lot s'arrête avant la relecture et le commit, sans nouvel appel d'IA. Le bilan compte `gitleaks failed`. Réparer l'outil ou le désactiver, puis reprendre : seule la validation est refaite ;
+- secret trouvé, ou échec, avec le pont MCP : ni le diff ni la réponse ne sont montrés.
+
+Limites : les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
 
 ## Invocation explicite
 

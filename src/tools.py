@@ -125,7 +125,6 @@ def changed_definitions(diff, before, after):
 # A repository or its user can hide a text from the diffs. These settings read the attributes of nothing.
 NO_ATTRIBUTES = ("--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-c", "core.attributesFile=")
 RULES = "[extend]\nuseDefault = true\n"
-LAST = {}  # The last search that succeeded: a report shows the tree that was just checked.
 
 
 def judge():
@@ -165,9 +164,6 @@ def secrets(root, base, tree):
     if not binary:
         return []
     try:
-        key = [base, tree, judge()]
-        if LAST.get("key") == key:
-            return LAST["found"]
         with tempfile.TemporaryDirectory() as folder:
             change, rules = os.path.join(folder, "change"), os.path.join(os.path.dirname(binary), "gitleaks.toml")
             os.mkdir(change)
@@ -185,10 +181,8 @@ def secrets(root, base, tree):
                                       "--config", rules, change])
             if output is None:  # Already counted.
                 return None
-            found = sorted({"%s:%d %s" % (os.path.relpath(item["File"], change).replace(os.sep, "/"), item["StartLine"], item["RuleID"])
-                            for item in json.loads(output)})
-        LAST.update(key=key, found=found)
-        return found
+            return sorted({"%s:%d %s" % (os.path.relpath(item["File"], change).replace(os.sep, "/"), item["StartLine"], item["RuleID"])
+                           for item in json.loads(output)})
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         with metrics.span("gitleaks failed"):
             return None

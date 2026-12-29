@@ -86,7 +86,6 @@ class Secrets(unittest.TestCase):
 
     def scan(self, answer):
         """The files that the tool can read, by name, and what the engine makes of its answer."""
-        tools.LAST.clear()
         seen = {}
 
         def run(name, args):
@@ -294,6 +293,12 @@ class Uses(test_audit_cost.Audit):
                 evidence = c.change_evidence(self.repo, "HEAD", "HEAD", ["prices.py"], self.policy, "codex")
                 self.assertEqual(set(evidence), {"whole_files", "incomplete_search"})
                 self.assertIn("look for them yourself", c.audit_prompt(dict(evidence, tree="t")))
+
+    def test_a_huge_file_is_not_read_whole(self):
+        self.add(prices_py="def total(): return 1\n", big_py="x = 1\n" * 50 + "import prices\nprices.total()\n")
+        with patch.object(validation, "MAX_NAMING", 60):
+            evidence = self.change(prices_py="def total(): return 2\n")
+        self.assertEqual((evidence.get("uses"), evidence["unread"]), (None, ["big.py"]))
 
     def test_a_refused_search_is_not_an_empty_one(self):
         self.add(prices_py="def total(): return 1\n")

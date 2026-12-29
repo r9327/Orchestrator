@@ -18,7 +18,7 @@ MAX_FAILURE = 4000  # What a developer gets of the failed checks. With 1500, fiv
 # A runner can succeed without any test: an empty folder, a wrong filter, or every test skipped.
 NO_TEST = re.compile(r"^(?:\S*[ \t]*pass 0$|[ \t]*0 passing\b|Ran 0 tests\b|test result: ok\. 0 passed|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
                      r"|[ \t]*Tests:?[ \t]+\d+ (?:skipped|todo)\b(?!.* passed)"
-                     r"|.*\[no test files\]|=*[ \t]*\d+ skipped(?:, \d+ warnings?)? in [\d.]+s"
+                     r"|.*\[no test files\]|=*[ \t]*\d+ skipped(?:, \d+ (?:deselected|warnings?))* in [\d.]+s"
                      r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\)|(\d+) tests found, \2 run, \2 skipped,)", re.MULTILINE | re.IGNORECASE)
 TESTED = re.compile(r"^(?:\S*[ \t]*pass [1-9]|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(]|[ \t]*[1-9]\d* passing \("
                     r"|(?:=*[ \t]*|test result: ok\. |[ \t]*Tests:?[ \t]+)(?:\d+ \w+(?:, | \| ))*[1-9]\d* passed\b)", re.MULTILINE)

@@ -15,6 +15,7 @@ MAX_SOURCES = 12000
 MAX_RELATED = 20
 MAX_USES = 4000
 MAX_LINE = 160
+MAX_NAMING = 1_000_000  # Characters read to see whether a file names a module. After them, it is only a lead.
 IMPORTED_BY_NAME = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".java", ".kt", ".rb", ".php", ".vue"}
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
@@ -275,7 +276,8 @@ def uses(root, changed, files):
         named = None
         if path.suffix in IMPORTED_BY_NAME and path.stem not in UNSPECIFIC:
             for name in held.keys() - texts.keys():
-                texts[name] = Path(root, name).read_text(encoding="utf-8", errors="replace")
+                with open(Path(root, name), encoding="utf-8", errors="replace") as source:
+                    texts[name] = source.read(MAX_NAMING)
             named = [path.stem, *(module(name) for name, hits in held.items() if named_in([path.stem], texts[name])
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():

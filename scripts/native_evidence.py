@@ -152,10 +152,10 @@ def operations(info):
     """Local operations without double counting: the time without any of them is the engine itself, unknown for older runs."""
     rows = {}
     for run in info.get("runs") or ():
-        for name, row in [*run["spans"].items(), *([("moteur", dict(count=1, seconds=run["rest"]))] if run.get("rest") is not None else [])]:
-            into = rows.setdefault(name, dict(count=0, seconds=0.0, child_cpu_s=0.0, child_ram_mib=0))
-            for key, join in (("count", sum), ("seconds", sum), ("child_cpu_s", sum), ("child_ram_mib", max)):
-                both = into[key], row.get(key, 0)
+        for name, row in [*run["spans"].items(), *([("moteur", dict(count=1, seconds=run["rest"], wall=run["rest"]))] if run.get("rest") is not None else [])]:
+            into = rows.setdefault(name, dict(count=0, seconds=0.0, wall=0.0, child_cpu_s=0.0, child_ram_mib=0))
+            for key, join in (("count", sum), ("seconds", sum), ("wall", sum), ("child_cpu_s", sum), ("child_ram_mib", max)):
+                both = into[key], row.get(key, row["seconds"] if key == "wall" else 0)
                 into[key] = None if None in both else join(both)
     return rows
 
@@ -235,7 +235,7 @@ def recommendations(info):
                    "%s : %d fois" % (tool, work[name]["count"]), "Un contexte plus court et plus exact",
                    "Aucun : le moteur a utilisé son propre moyen", "Vérifier sa version, ou le désactiver dans config.json"
                    if outcome == "failed" else "Découper le changement en lots plus petits")
-    local = {name: row["seconds"] for name, row in work.items() if name != "provider"}
+    local = {name: min(row["seconds"], row["wall"]) for name, row in work.items() if name != "provider"}
     worst = max(local, key=local.get, default=None)
     if worst and local[worst] > LOCAL_COST * whole:
         advise("local", "moyenne", FACT, "Une opération locale pèse sur la durée",

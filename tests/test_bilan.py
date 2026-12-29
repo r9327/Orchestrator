@@ -90,6 +90,11 @@ class Phases(unittest.TestCase):
         self.assertNotIn("moteur", n.operations(dict(runs=[run])))  # An older run: nothing tells that they overlapped.
         self.assertEqual(n.operations(dict(runs=[dict(run, rest=20.0)]))["moteur"]["seconds"], 20.0)
 
+    def test_the_advice_never_promises_more_than_the_wall_time(self):
+        run = dict(seconds=30, rest=20, spans=dict(validation=dict(count=2, seconds=20.0, total=20.0, wall=10.0)))
+        text = next(row for row in n.recommendations(dict(calls=[CLAUDE], runs=[dict(run, rest=1)])) if row["code"] == "local")
+        self.assertIn("validation : 10.0 s sur 30.0 s", text["proof"])
+
     def test_the_time_without_any_operation_is_measured(self):
         metrics.start()
         both = threading.Barrier(2)

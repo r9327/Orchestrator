@@ -426,9 +426,12 @@ def failure_report(failed):
 
 
 def secret_check(worktree, base, tree):
-    """A failed check when the change holds a secret, else nothing: a tool that is absent proves nothing."""
+    """A failed check when the change holds a secret, else nothing. An absent tool changes nothing, a broken one stops the lot."""
     started = time.monotonic()
     found = tools.secrets(worktree, base, tree)
+    if found is None:  # The developer cannot repair it: no call is spent.
+        raise workspace.Unprovable("Gitleaks failed: the change was not searched for secrets. Repair it, or set tools.gitleaks to false in "
+                                   "config.json, then resume")
     return [dict(name="gitleaks", status="FAIL", exit_code=1, required=True, seconds=round(time.monotonic() - started, 3),
                  tail="Secrets in the change. Remove them and read them from the environment:\n" + "\n".join(found))] if found else []
 
@@ -700,7 +703,8 @@ def check_lot(request, lot, state):
 
 
 def host_report(request, lot, commands, report):
-    found = tools.secrets(lot.worktree, lot.base, lot.tree)
+    # A validation that passed has just searched this tree.
+    found = [] if lot.outcome["acceptance_status"] == "passed" else tools.secrets(lot.worktree, lot.base, lot.tree)
     if found or found is None:  # The change, the words of its author and a failed test can hold the value.
         return (f"Worktree: {lot.worktree}\nTask ID: {request.task_id}\nAcceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
                 "The diff and the answer are not shown: " + ("they hold secrets.\n" + "\n".join(found) if found else "Gitleaks failed."))
@@ -757,7 +761,9 @@ def implement_locked(request):
         elif request.planner:
             raise
         # After a launch, even a Git error must name the worktree that was kept.
+        searched = call and tools.secrets(lot.worktree, lot.base, lot.tree) == []
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
                 "Agent response:\n{}".format(request.agent, lot.worktree, lot.branch, lot.base, exc,
-                                             call["output"] if call else "(agent did not start)"), False)
+                                             call["output"] if searched else
+                                             "(not shown: secrets were found, or the search failed)" if call else "(agent did not start)"), False)

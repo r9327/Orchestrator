@@ -410,7 +410,7 @@ def file_digest(path):
 
 
 class Unprovable(RuntimeError):
-    """The checks would read another checkout. Nothing is wrong with the work, which is kept."""
+    """The checks would read another checkout, or one cannot run. Nothing is wrong with the work, which is kept."""
 
 
 # What an interpreter really imports from: its path, what the finder of setuptools redirects, and the settings of any
