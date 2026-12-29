@@ -135,20 +135,33 @@ Base : `main` après la fusion de #17 (`fd2d018`), réunie à la branche dans `c
 | Context7 | API HTTP v2, service distant | **Retenu, inactif sans demande dans la politique** | Essai réel sur une question publique : 3 165 caractères sourcés et versionnés, sans clé. Gain sur une tâche réelle : NOT_RUN |
 | Ruff | 0.17.6, MIT | **Profil de contrôle existant**, documenté | 0,1 s sur le dépôt, aucun défaut réel parmi ses alertes. Aucun code spécifique |
 | Testmon | 2.4.2, MIT | **Commandes existantes**, documenté | Projet pytest de 30 tests : 4,0 s à 1,1 s après un changement. Il a manqué un test cassé par un fichier de données : jamais à la place de la suite |
+| Claude Code Setup | 1.0.1, Apache-2.0 | **Méthode appliquée une fois, non installé** | Inventaire ci-dessous. Ses recommandations (hooks, MCP, sous-agents) sont exclues par ce cahier |
+| CLAUDE.md Management | 1.0.0, Apache-2.0 | **Critères appliqués une fois à AGENTS.md, non installé** | Une consigne périmée trouvée et corrigée (« Pour #17 »). Aucun CLAUDE.md : une seule source de règles |
+| Serena | 2.1.0, GPL-3.0 (SolidLSP : MIT) | **Non retenu** | 60 fonctions : précision 0,99 et rappel 1,00, contre 0,32 et 1,00 pour la recherche actuelle, qui classe les lignes sûres en premier. Mais 16,2 s à froid à chaque nouveau worktree, 539 Mo de RAM et 402 ms par symbole contre 225 ms. Refuse Python 3.15 |
+| QMD | 2.9.0, MIT | **Non retenu** | 30 titres de la documentation : bonne réponse en premier 15 fois contre 25 pour `git grep`, dans les cinq premières 23 contre 30, 198 ms contre 52 ms, 888 Mo installés. Chercher des titres favorise la recherche exacte ; les modes sémantiques, qui téléchargent des modèles, n'ont pas été essayés |
+| Gitleaks | 8.30.1, MIT | **Contrôle de politique existant**, documenté | Quatre secrets factices sur quatre trouvés, aucune fausse alerte sur trois leurres, aucune valeur dans la sortie, 0,9 s sur le dépôt. Le moteur ne contrôlait que le nom des fichiers |
+| Ponytail | `c018488`, MIT | **Règle courte reprise dans la demande au développeur** | Une seule consigne ajoutée, sans hook ni appel. L'amont publie −53 % de lignes et −26 % de coût sur ses propres tâches ; gain dans Orchestrator : NOT_RUN |
+| Code Simplifier | PR Review Toolkit 1.0.1, Apache-2.0 | **Fusionné avec la règle de Ponytail** | Apport : garder la lisibilité et le traitement des erreurs. Son agent qui réécrit après chaque changement est exclu. La revue juge déjà code mort, doublons et complexité |
+| Elephant-Goldfish | `b3f67f3`, Apache-2.0 | **Déjà couvert, preuve ajoutée** | Le relecteur est une autre IA, sans session : il reçoit la demande, le diff et les preuves. Un test vérifie que ni le plan ni le compte rendu de l'auteur n'y figurent |
+
+Mindcorpus et Obsidian (examinés en L00, reportés en V1.3) : le premier est une bêta sur invitation, le second un lecteur de Markdown. Rien n'a été installé ni inscrit. Git et SQLite restent la seule mémoire.
+
+**Inventaire L00.** Projet Python sans dépendance, tests unittest, aucun dossier `.claude`, aucun MCP ni hook. Déjà présents : Git, Python, Node, uv, Claude, Codex, Graphify. Manques réels : contexte de la relecture (ast-grep), secrets dans le contenu (Gitleaks). Redondants : hooks de format ou de test et sous-agents de revue, que le moteur remplace. Reportés en V1.2 : skills. À refaire seulement si le projet ou sa configuration change nettement.
 
 ### Ce qui change dans le moteur
 
 1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export.
 2. **Appel de planification évité (L01).** Un nom utilisé par plus de trois fichiers est localisé par sa définition. Les droits d'écriture ne changent pas.
-3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500, pour les commandes comme pour les contrôles.
+3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500. Avec plusieurs contrôles en échec, il a tous les noms, puis le début et la fin de chaque cause.
 4. **Succès sans test signalé (L03).** `node --test` dans un dossier vide, ou une suite entièrement ignorée, rend 0. Le relecteur le sait, et un audit n'est pas conservé si une commande cesse de tester.
 5. **Documentation publique à la demande (L04).** Au plus trois questions écrites dans la politique, cache de sept jours, aucune redirection suivie.
-6. **Bilan (L06).** Contre-audits séparés, variation de quota par phase, outil muet signalé, comparaison de deux tâches qui sépare les rôles équivalents des autres.
+6. **Simplicité (L05b).** Le développeur doit réutiliser l'existant, corriger la cause une fois et ne rien ajouter d'autre, sans retirer de protection.
+7. **Bilan (L06).** Contre-audits séparés, variation de quota par phase, outil muet signalé, comparaison de deux tâches qui sépare les rôles équivalents des autres.
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **6 994 (−49 %)** |
-| Temps local de préparation | 209 ms | 209 ms | 315 ms |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **7 747 (−43 %)** |
+| Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
 

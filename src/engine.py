@@ -232,7 +232,8 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
         store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
                  attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
-    details = dict(phase=phase or mode, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
+    lot = int(task_id.partition("#")[2] or store.progress(task_id).get("index", 0))  # Lots can overlap: a cost names its own.
+    details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
                    prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
@@ -411,9 +412,11 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
     failed = [row for row in results if row["status"] != "PASS"]
     if not failed:
         return True, "\n".join(row["name"] + ": PASS" for row in results)
-    share = max(200, process.MAX_FAILURE // len(failed))  # Each cause has its part of what the developer gets.
-    return validation.passed(results), "\n".join(
-        row.get("tail", "").strip()[-max(1, share - len(row["name"]) - 20):] + "\n" + row["name"] + ": " + row["status"] for row in failed)
+    # What the developer gets: every name first, then an equal part for each cause.
+    names = process.excerpt("Failed checks: " + ", ".join("%s (%s)" % (row["name"], row["status"]) for row in failed), process.MAX_FAILURE // 2)
+    share = (process.MAX_FAILURE - len(names)) // len(failed)
+    causes = ["\n%s:\n%s" % (row["name"], process.excerpt(row.get("tail", ""), share - len(row["name"]) - 3)) for row in failed]
+    return validation.passed(results), names + "".join(causes)[:process.MAX_FAILURE - len(names)]
 
 
 @metrics.span("validation")
@@ -576,6 +579,12 @@ def preflight(request, lot):
         raise RuntimeError("Preflight changed the checkout")
 
 
+# From the rules of Ponytail and Code Simplifier (both compared in docs/roadmap/18-local-tools-context.md).
+SIMPLE = ("Make the smallest change that is complete: reuse what this project, its dependencies and the standard library already have, "
+          "fix a cause once in the shared code, update its callers and tests. Nothing that was not asked. "
+          "Keep validation, error handling and readability. ")
+
+
 def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
     previous, context_hash = lot.previous, workspace.fingerprint(context)
@@ -594,7 +603,7 @@ def develop(request, lot, context, request_hash):
     if not resumed and lot.config.get("docs"):
         documents, states = library_docs.gather(lot.config["docs"])
         store.progress(request.task_id, docs=states)
-    prompt += ("" if resumed else "\n" + context + documents) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
+    prompt += ("" if resumed else SIMPLE + "\n" + context + documents) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
     if request.planner:
         instructions = request.planner(lot.worktree, evidence)
         if not resumed or previous.get("plan") != instructions:

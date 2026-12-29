@@ -3,6 +3,7 @@
 Only the library, the version and the topic written in the policy are sent: no objective, code, path or account.
 """
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -70,7 +71,7 @@ def fetch(item):
             os.makedirs(FOLDER, exist_ok=True)
             with open(path, "w", encoding="utf-8") as target:  # A cut copy is not JSON: it is fetched again.
                 json.dump(dict(text=text, at=at), target)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             if state == "cached":
                 reason = "HTTP %d" % exc.code if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
                 state = ("old copy" if text else "unavailable") + ": " + reason

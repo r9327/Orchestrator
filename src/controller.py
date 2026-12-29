@@ -327,10 +327,11 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
         explained, incomplete = (), True
     others = [name for name in files if name not in explained]
     try:
-        related = [name for name in validation.related(cwd, others, graph=graph) if name not in files and name not in shown] if others else []
+        related = [name for name in validation.related(cwd, others, graph=graph) if name not in files] if others else []
     except validation.Incomplete:
         incomplete = True
-    texts = validation.sources(cwd, related, rules)
+    # A file shown for one definition can also use what changed outside of them: it stays a lead.
+    texts = validation.sources(cwd, [name for name in related if name not in shown], rules)
     unread = [name for name in dict.fromkeys([*unread, *related]) if name not in texts]
     evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread[:validation.MAX_RELATED], incomplete_search=incomplete, **change)
     return {name: value for name, value in evidence.items() if value}
@@ -749,7 +750,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     failures = [r["name"] for r in failed.get("checks", []) if r["status"] != "PASS"]
     failures.extend(r["command"] for r in failed["validation"] if r["exit_code"])
     store.progress(task, feedback="Failed checks: " + ", ".join(failures))
-    return False, report[-process.MAX_FAILURE:]
+    return False, report
 
 
 def lot_request(objective, batch):

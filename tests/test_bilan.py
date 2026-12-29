@@ -69,6 +69,10 @@ class Phases(unittest.TestCase):
                                            "Développement", "Audit", "Correction", "Contre-audit"])
         self.assertEqual(n.phases(dict(calls=calls))["Contre-audit"]["calls"], 3)
 
+    def test_a_lot_written_ahead_does_not_hide_the_counter_audit_of_another(self):
+        calls = [dict(CLAUDE, phase=phase, lot=lot) for phase, lot in (("audit", 0), ("implement", 1), ("correction", 0), ("audit", 0), ("audit", 1))]
+        self.assertEqual(n.labels(calls)[-2:], ["Contre-audit", "Audit"])
+
     def test_the_quota_is_a_sum_of_known_changes(self):
         moved, blind = dict(window="primary", change=2.0), dict(window="primary", change=None)
         self.assertEqual(n.quota([dict(CODEX, quota=[moved]), dict(CODEX, quota=[blind])]), "codex primary +2 (1/2)")
@@ -82,7 +86,8 @@ class Phases(unittest.TestCase):
             dict(CLAUDE, observed_model="other"), dict(CODEX, duration_seconds=18.681), dict(CODEX, model="spare", output_tokens=None),
             dict(CLAUDE, phase="correction")]))
         rows = {" ".join(line.strip("| ").split(" | ")[:2]): line for line in text.splitlines()}
-        self.assertIn("équivalents | 1 / 1 (+0 %) | 37.4 / 18.7 (-50 %)", rows["Audit codex gpt-6.2-sol medium"])
+        self.assertIn("modèle observé incomplet | 1 / 1 (+0 %) | 37.4 / 18.7 (-50 %)", rows["Audit codex gpt-6.2-sol medium"])
+        self.assertIn("| équivalents |", n.compare(dict(calls=[CLAUDE]), dict(calls=[CLAUDE])))
         self.assertIn("absente d'un côté | - / 1", rows["Audit codex spare medium"])
         self.assertIn("indicatif : modèles observés différents", rows["Développement claude sonnet medium"])
         self.assertIn("absente d'un côté", rows["Correction claude sonnet medium"])

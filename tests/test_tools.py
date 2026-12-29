@@ -99,6 +99,10 @@ class Definitions(unittest.TestCase):
             metrics.start()
             self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
             self.assertIn("ast-grep skipped", metrics.report()["spans"])
+            metrics.start()
+            with patch.object(tools, "program", return_value=None):
+                self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
+            self.assertNotIn("ast-grep skipped", metrics.report()["spans"])
             self.assertEqual(tools.definitions(["missing.py"]), {})
         started.assert_not_called()
 
@@ -201,9 +205,18 @@ class Uses(test_audit_cost.Audit):
         evidence = self.change(prices_py="import re\nLIMIT = 2\ndef total(): return 2\n")
         self.assertEqual((list(evidence["uses"]), list(evidence["sources"])), (["cart.py"], ["shop.py"]))
 
-    def test_an_import_or_a_comment_alone_calls_nobody(self):
+    def test_a_changed_import_can_change_what_the_users_get(self):
+        self.add(old_py="def total(): return 1\n", new_py="def total(): return 2\n", api_py="from old import total\n", shop_py="from api import total\ntotal()\n")
+        self.assertEqual(list(self.change(api_py="from new import total\n")["sources"]), ["shop.py"])
+
+    def test_a_user_of_both_kinds_of_change_stays_a_lead(self):
+        self.add(prices_py="LIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.total()\nprices.LIMIT\n")
+        evidence = self.change(prices_py="LIMIT = 2\ndef total(): return 2\n")
+        self.assertEqual((evidence["uses"], evidence["unread"]), ({"shop.py": ["2: prices.total()"]}, ["shop.py"]))
+
+    def test_a_comment_alone_calls_nobody(self):
         self.add(prices_py="import os\n# one\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
-        self.assertEqual(set(self.change(prices_py="import re\n# two\ndef total(): return 1\n")), {"diff", "whole_files"})
+        self.assertEqual(set(self.change(prices_py="import os\n# two\ndef total(): return 1\n")), {"diff", "whole_files"})
 
     def test_a_definition_that_is_exported_again_is_followed(self):
         self.add(prices_py="def total(): return 1\n", api_py="from prices import total\n", shop_py="from api import total\ntotal()\n",

@@ -107,7 +107,17 @@ Testmon convient aux projets qui utilisent déjà pytest et dont la suite est le
 {"commands":[["python","-m","pytest","-q","--testmon"],["python","-m","pytest","-q"]]}
 ```
 
-Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cassé par un fichier de données, trouvé par la suite complète. `.testmondata` doit être ignoré par Git. S'il ne choisit aucun test, il réussit quand même, et le relecteur en est averti. C'est vrai de toute commande qui réussit sans test : `node --test` dans un dossier vide, ou une suite entièrement ignorée.
+Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cassé par un fichier de données, trouvé par la suite complète. `.testmondata` doit être ignoré par Git. S'il ne choisit aucun test, il réussit quand même, et le relecteur en est averti. Les résumés de unittest, pytest, Node, Mocha, Jest, Vitest, Cargo, Go et du lanceur de ce dépôt sont reconnus, y compris quand tous les tests sont ignorés. Go n'indique un test ignoré qu'avec `-v` : ce cas n'est pas signalé.
+
+### Gitleaks
+
+Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur contenu. [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 (MIT, archive `gitleaks_8.30.1_windows_x64.zip`, SHA-256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`) complète cette protection par un contrôle approuvé :
+
+```json
+{"name":"gitleaks","stage":"always","argv":["D:/tools/gitleaks.exe","dir","--no-banner","--no-color","--redact","--ignore-gitleaks-allow","-v","."]}
+```
+
+Il lit le worktree du lot, nouveaux fichiers compris, avant la relecture par l'autre IA et avant le commit. Avec `--redact`, le développeur reçoit la règle, le fichier et la ligne, jamais la valeur. Un secret trouvé, un programme absent ou un échec bloque la livraison. Un secret déjà présent dans le dépôt la bloque aussi : le traiter d'abord. Pour une fausse alerte, ajouter soi-même la règle dans `.gitleaks.toml` ou l'empreinte dans `.gitleaksignore`. Le relecteur voit tout changement de ces fichiers dans le diff.
 
 ## Invocation explicite
 

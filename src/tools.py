@@ -13,8 +13,8 @@ from . import metrics, process, settings
 NAMES = ("ast-grep",)
 FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Installed for the engine alone.
 MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
-# A changed line outside every definition that no other file can depend on: blank, comment, import or closing mark.
-INERT = re.compile(r"\s*(?:$|#|//|/?\*|import\b|from\b|[)\]}])")
+# A changed line outside every definition that no other file can depend on: blank, comment or closing mark.
+INERT = re.compile(r"\s*(?:$|#|//|/?\*|[)\]}])")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -50,10 +50,10 @@ def run(name, args, timeout=20):
 def definitions(paths):
     """{path: [(name, first line, last line)]} of these absolute paths. A file that is not understood is absent."""
     paths = [path for path in paths if os.path.isfile(path)]
-    if len(paths) > MAX_PARSED:
+    if len(paths) > MAX_PARSED and program("ast-grep"):
         with metrics.span("ast-grep skipped"):
             return {}
-    if not paths:
+    if not 0 < len(paths) <= MAX_PARSED:
         return {}
     output = run("ast-grep", ["outline", "--json=compact", "--items", "structure", *paths])
     found = {}

@@ -13,9 +13,10 @@ class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
         hollow = ("no tests ran in 0.01s\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
-                  "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n")
+                  "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
+                  "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n")
         real = ("ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
-                "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Build succeeded\n", "", "10 passed in 1s\n",
+                "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Tests:       1 skipped, 2 passed, 3 total\n", "  0 passing (1ms)\n  4 passing (1ms)\n", "Build succeeded\n", "", "10 passed in 1s\n",
                 "13 tests found, 13 run, 3 skipped, 0 failed groups, 1 s\n")
         for texts, expected in ((hollow, True), (real, None)):
             for text in texts:
@@ -54,15 +55,49 @@ class Workflow(test_audit_cost.Audit):
             c.recheck(self.repo, "ticket", self.policy)
 
     def test_a_failed_check_gives_its_first_cause_and_its_name(self):
-        code = "import sys; sys.exit('first cause\\n' + 'x' * 3000)"
+        code = "import sys; sys.exit('first cause\\n' + 'x' * 9000 + '\\nlast words')"
         results = validation.run(self.repo, [dict(name="lint", stage="always", argv=[sys.executable, "-c", code])], [], "final")
         self.assertIn("first cause", results[0]["tail"])
-        rows = [dict(name="types", status="FAIL", required=True, tail="short cause"), *results, dict(name="unit", status="PASS", required=True, tail="quiet")]
+        self.assertIn("last words", results[0]["tail"])
+        rows = [dict(name="types", status="FAIL", required=True, tail="short cause\n" + "y" * 2800), *results, dict(name="unit", status="PASS", required=True, tail="quiet")]
         with patch.object(validation, "run", return_value=rows):
             ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
-        self.assertEqual((ok, "quiet" in text, text.endswith("lint: FAIL")), (False, False, True))
-        self.assertTrue(text.startswith("short cause\ntypes: FAIL\n"))
+        self.assertFalse(ok)
+        self.assertNotIn("quiet", text)
+        for expected in ("Failed checks: types (FAIL), lint (FAIL)\n", "short cause", "first cause", "last words"):
+            self.assertIn(expected, text)
         self.assertLessEqual(len(text), process.MAX_FAILURE)  # Nothing is cut later.
+
+    def test_the_developer_reads_the_name_and_the_cause_of_many_failed_checks(self):
+        names = ["component-%02d" % number for number in range(24)]
+        code = "import sys, os; sys.exit(os.path.exists('answer') and open('answer').read() == 'no' and 'cause of ' + sys.argv[1] + '\\n' + 'x' * 2800)"
+        self.sync(checks=[dict(name=name, stage="final", argv=[sys.executable, "-c", code, name]) for name in names],
+                  commands=[[sys.executable, "-c", "pass"]])
+        self.answers = ["no", "yes"]
+        self.go()
+        [_, corrected] = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"]
+        for name in names:
+            self.assertIn(name + " (FAIL)", corrected)
+            self.assertIn("cause of " + name, corrected)
+
+    def test_the_developer_is_asked_for_the_smallest_complete_change(self):
+        self.go()
+        [prompt] = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"]
+        self.assertEqual(prompt.count(engine.SIMPLE), 1)
+
+    def test_the_reviewer_never_reads_the_words_of_the_developer(self):
+        """A fresh context: the request, the change and its proofs, without the plan nor the report of the author."""
+        real = engine.execute.side_effect
+
+        def said(agent, prompt, mode, *args, **kwargs):
+            answer = real(agent, prompt, mode, *args, **kwargs)
+            words = "AUTHOR REPORT" if mode == "implement" else "AUTHOR PLAN" if prompt.startswith("Plan read-only") else answer[1]
+            return (answer[0], words, *answer[2:])
+        engine.execute.side_effect = said
+        self.go()
+        [(_, prompt, _)] = self.reviews()
+        self.assertEqual(store.progress("ticket")["plan"], "AUTHOR PLAN")
+        self.assertNotIn("AUTHOR", prompt)
 
     def test_the_developer_gets_every_cause_of_a_failure(self):
         write = "import sys; ok = open('answer').read().strip() == 'yes'; ok or sys.exit('first cause\\n' + 'frame\\n' * 500 + 'last cause')"

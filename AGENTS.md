@@ -9,7 +9,7 @@
 ## Contexte et méthode
 - Lire le cahier de la PR concernée dans [docs/roadmap](docs/roadmap/) : périmètre, critères et suivi. [docs/README.md](docs/README.md) indique le chantier actif ; architecture, configuration et archives se consultent uniquement selon le besoin.
 - Reprendre l'état réel de Git et les preuves existantes. Travailler de façon autonome par lots cohérents, paralléliser ce qui est indépendant, éviter les relectures et appels IA superflus. Adapter l'effort au risque.
-- Claude et Codex partagent ces règles. Pour #17, Claude développe et Codex audite indépendamment en lecture seule le candidat exact ; contre-audit ciblé si nécessaire, sans passer par le runtime ni installer d'extension.
+- Claude et Codex partagent ces règles. Pour le chantier actif, Claude développe et Codex audite indépendamment en lecture seule le candidat exact ; contre-audit ciblé si nécessaire, sans passer par le runtime ni installer d'extension.
 - Pour le développement de ce dépôt, Graphify reste un outil facultatif local, indépendant du moteur. Pour un audit transversal, actualiser si nécessaire avec `graphify extract . --code-only --max-workers 4`, puis cibler les lectures. Vérifier ses conclusions dans les sources et tests ; aucun modèle, cloud, hook, skill ou MCP, aucun graphe commité.
 
 ## Repères techniques

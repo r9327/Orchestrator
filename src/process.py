@@ -14,12 +14,13 @@ from . import metrics
 MAX_RAW_OUTPUT = 2 * 1024 * 1024
 SHUTDOWN_GRACE_SECONDS = 5.0
 MAX_ACCEPTANCE_OUTPUT = 8000
-MAX_FAILURE = 4000  # What a developer gets of a failed check. With 1500, five failures of unittest showed one cause.
+MAX_FAILURE = 4000  # What a developer gets of the failed checks. With 1500, five failures of unittest showed one cause.
 # A runner can succeed without any test: an empty folder, a wrong filter, or every test skipped.
-NO_TEST = re.compile(r"^(?:\S*[ \t]*tests 0$|[ \t]*0 passing\b|Ran 0 tests\b|running 0 tests$|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
+NO_TEST = re.compile(r"^(?:\S*[ \t]*pass 0$|[ \t]*0 passing\b|Ran 0 tests\b|test result: ok\. 0 passed|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
+                     r"|[ \t]*Tests:?[ \t]+\d+ (?:skipped|todo)\b(?!.* passed)"
                      r"|.*\[no test files\]|=*[ \t]*\d+ skipped(?:, \d+ warnings?)? in [\d.]+s"
                      r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\)|(\d+) tests found, \2 run, \2 skipped,)", re.MULTILINE | re.IGNORECASE)
-TESTED = re.compile(r"^(?:\S*[ \t]*tests [1-9]|running [1-9]\d* tests?|ok[ \t]+\S+[ \t]+[\d.(]|.*\b[1-9]\d* passed)", re.MULTILINE)
+TESTED = re.compile(r"^(?:\S*[ \t]*pass [1-9]|ok[ \t]+\S+[ \t]+[\d.(]|.*\b[1-9]\d* pass(?:ed|ing)\b)", re.MULTILINE)
 ACTIVE_CHILD_GROUPS = set()
 ACTIVE_CHILDREN_BY_REQUEST = {}
 MCP_REQUESTS = {}
@@ -31,6 +32,15 @@ def redacted(text):
     """A diagnostic without credentials."""
     text = re.sub(r"://[^/@\s]+@", "://***@", text)
     return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
+
+
+def excerpt(text, limit):
+    """The start and the end of a long text: a cause comes first in some reports and last in others."""
+    text, cut = text.strip(), "\n...[cut]...\n"
+    if len(text) <= limit:
+        return text
+    start = max(0, limit - len(cut)) // 3
+    return text[:start] + cut + text[len(text) - max(0, limit - len(cut) - start):] if limit > len(cut) else ""
 
 
 class NotLaunched(OSError):

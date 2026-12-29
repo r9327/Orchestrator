@@ -89,13 +89,13 @@ def label(call):
 
 
 def labels(calls):
-    """The phase of each call, in order. An audit that follows a correction asked by another audit is a counter-audit."""
-    found, audited, corrected = [], False, False
-    for name in map(label, calls):
-        if name in ("Planification", "Développement"):
-            audited = corrected = False
+    """The phase of each call, in order. An audit that follows a correction asked by another audit of its lot is a counter-audit."""
+    found, lots = [], {}
+    for call in calls:
+        name, lot = label(call), call.get("lot")
+        audited, corrected = (False, False) if name in ("Planification", "Développement") else lots.get(lot, (False, False))
         corrected = corrected or audited and name == "Correction"
-        audited = audited or name == "Audit"
+        lots[lot] = audited or name == "Audit", corrected
         found.append("Contre-audit" if corrected and name == "Audit" else name)
     return found
 
@@ -127,7 +127,7 @@ def phases(info):
             "duration_seconds")}.get(key) for call in calls) for key in COUNTERS}
         rows[name if names.count(name) == 1 else "%s (%s %s)" % (name, agent, model)] = dict(
             phase=name, agent=agent, model=model, observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
-            calls=len(calls), failed=sum(map(failed, calls)), quota=quota(calls), partial={
+            named=sum(bool(call.get("observed_model")) for call in calls), calls=len(calls), failed=sum(map(failed, calls)), quota=quota(calls), partial={
                 key: known for key, (_, known) in sums.items() if 0 < known < len(calls)},
             **{key: value for key, (value, _) in sums.items()})
     for span, name in LOCAL.items():
@@ -290,8 +290,12 @@ def compare(info, other):
             cells.append("%s / %s%s" % (*("-" if not row else shown(value, part or 0, row["calls"] if part else 0)
                                           for row, value, part in zip(rows, values, parts)),
                                         " (%+.0f %%)" % (100 * (values[1] / values[0] - 1)) if gap else ""))
-        state = "absente d'un côté" if not all(rows) else "équivalents" if rows[0].get("observed") == rows[1].get(
-            "observed") else "indicatif : modèles observés différents"
+        if not all(rows):
+            state = "absente d'un côté"
+        elif rows[0].get("observed") != rows[1].get("observed"):
+            state = "indicatif : modèles observés différents"
+        else:  # A local phase has no model.
+            state = "équivalents" if all(row.get("named", 0) == row["calls"] for row in rows) else "mêmes demandes, modèle observé incomplet"
         lines.append((key[0], " ".join(filter(None, key[1:])), state, *cells))
     return table(("Phase", "IA et modèle", "Rôles", "Appels", "Durée (s)", "Entrée non cachée", "Cache lu", "Sortie"), *lines) + (
         "\n\nPremière tâche / seconde tâche (écart). Des rôles équivalents ne suffisent pas : l'objectif, la base, les tests et "

@@ -459,7 +459,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
                 output = str(exc)
         statuses[name] = status
         results.append(dict(name=name, status=status, exit_code=code,
-                            required=check.get("required", True), tail=output[-process.MAX_FAILURE:],
+                            required=check.get("required", True), tail=process.excerpt(output, process.MAX_FAILURE),
                             seconds=round(time.monotonic() - start, 3)))
     return results
 

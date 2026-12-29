@@ -1,6 +1,7 @@
 """Public documentation on request: nothing private leaves, and nothing depends on the network."""
 import io
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import http.client
 import json
 from pathlib import Path
 import tempfile
@@ -55,7 +56,8 @@ class Client(Offline):
         self.addCleanup(limit.close)
         for failure, state in ((limit, "unavailable: HTTP 429"), (urllib.error.URLError("offline"), "unavailable: URLError"),
                                (TimeoutError(), "unavailable: TimeoutError"), (Answer(" "), "unavailable: ValueError"),
-                               (Answer("x" * (docs.MAX_ANSWER + 1)), "unavailable: ValueError")):
+                               (Answer("x" * (docs.MAX_ANSWER + 1)), "unavailable: ValueError"),
+                               (http.client.IncompleteRead(b"half"), "unavailable: IncompleteRead")):
             with self.subTest(state):
                 self.web.side_effect = [failure]
                 self.assertEqual(docs.gather([ITEM]), ("", [dict(ITEM, state=state)]))
