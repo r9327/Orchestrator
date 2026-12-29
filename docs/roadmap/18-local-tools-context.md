@@ -209,7 +209,7 @@ Base : `main` après la fusion de #17 (`fd2d018`), réunie à la branche dans `c
 
 | Outil | État | Version, licence | Décision | Preuve |
 |---|---|---|---|---|
-| ast-grep | NOYAU | 0.51.4, MIT | **Retenu**, actif dès qu'il est installé | Symboles modifiés sur 70 commits, comparés à l'AST Python : précision 1,00, rappel 0,989, 68 ms par commit |
+| ast-grep | NOYAU | 0.51.4 du 12/12/2026, MIT, dépôt actif | **Retenu**, actif dès qu'il est installé | Symboles modifiés sur 70 commits, comparés à l'AST Python : précision 1,00, rappel 0,989, 68 ms par commit |
 | Graphify | PROFIL | 0.9.72, Apache-2.0 | Contrôle facultatif existant **conservé, sans ajout** | Il ajoute 3 usages sur 1 683 à la recherche textuelle ; seul, il en trouve 23 %. Par fichier, sa précision est meilleure que celle des noms (0,77 contre 0,52, même rappel) : le contrôle de politique garde son utilité. Extraction : 4,6 s à froid, 1,7 s à chaud |
 | ripgrep | REJETÉ | 16.0.0, MIT ou Unlicense | **Non ajouté** | 51 ms contre 104 ms pour `git grep` sur 2 822 fichiers. `git grep` ne lit que les fichiers suivis et il est déjà là. La recherche lit désormais le dossier au lieu de l'index : 369 ms avant, 104 ms après |
 | RTK | REJETÉ | 1.4.0, `rtk-oss` Apache-2.0 (les autres éditions contiennent du BUSL-1.1) | **Non retenu** | Aucun filtre unittest : cinq échecs deviennent « No tests collected ». Aucun fait gagné sur pytest ni go, 13 erreurs sur 40 au lieu de 11 pour tsc. Il conserve aussi les sorties brutes sur le disque |
@@ -221,7 +221,7 @@ Base : `main` après la fusion de #17 (`fd2d018`), réunie à la branche dans `c
 | CLAUDE.md Management | REJETÉ | 1.0.0, Apache-2.0 | **Critères appliqués une fois à AGENTS.md, non installé** | Une consigne périmée trouvée et corrigée (« Pour #17 »). Aucun CLAUDE.md : une seule source de règles |
 | Serena | REJETÉ | 2.1.0, GPL-3.0 (SolidLSP : MIT) | **Non retenu** | 60 fonctions : précision 0,99 et rappel 1,00, contre 0,32 et 1,00 pour la recherche actuelle, qui classe les lignes sûres en premier. Mais 16,2 s à froid à chaque nouveau worktree, 539 Mo de RAM et 402 ms par symbole contre 225 ms. Refuse Python 3.15 |
 | QMD | REJETÉ | 2.9.0, MIT | **Non retenu** | 30 titres de la documentation : bonne réponse en premier 15 fois contre 25 pour `git grep`, dans les cinq premières 23 contre 30, 198 ms contre 52 ms, 888 Mo installés. Chercher des titres favorise la recherche exacte ; les modes sémantiques, qui téléchargent des modèles, n'ont pas été essayés |
-| Gitleaks | NOYAU | 8.30.1, MIT | **Retenu**, actif dès qu'il est installé | Seules les lignes ajoutées sont lues, avec des règles hors du dépôt. Quatre secrets factices sur quatre trouvés, aucune fausse alerte sur trois leurres, aucune valeur dans la sortie, 0,9 s sur le dépôt. Demandé dans `config.json` mais absent, il arrête le lot avant le développement. Le moteur ne contrôlait que le nom des fichiers |
+| Gitleaks | NOYAU | 8.30.1 du 21/03/2026, MIT, dépôt actif | **Retenu**, actif dès qu'il est installé | Seules les lignes ajoutées sont lues, avec des règles hors du dépôt. Quatre secrets factices sur quatre trouvés, aucune fausse alerte sur trois leurres, aucune valeur dans la sortie, 0,9 s sur le dépôt. Demandé dans `config.json` mais absent, il arrête le lot avant le développement. Le moteur ne contrôlait que le nom des fichiers |
 | Ponytail | REJETÉ | `c018488`, MIT | **Règle courte reprise dans la demande au développeur** | Une seule consigne ajoutée, sans hook ni appel. L'amont publie −53 % de lignes et −26 % de coût sur ses propres tâches ; gain dans Orchestrator : NOT_RUN |
 | Code Simplifier | REJETÉ | PR Review Toolkit 1.0.1, Apache-2.0 | **Fusionné avec la règle de Ponytail** | Apport : garder la lisibilité et le traitement des erreurs. Son agent qui réécrit après chaque changement est exclu. La revue juge déjà code mort, doublons et complexité |
 | Elephant-Goldfish | REJETÉ | `b3f67f3`, Apache-2.0 | **Déjà couvert, preuve ajoutée** | Le relecteur est une autre IA, sans session : il reçoit la demande, le diff et les preuves. Un test vérifie que ni le plan ni le compte rendu de l'auteur n'y figurent |
@@ -287,7 +287,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 ### Ce qui change dans le moteur
 
-1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export.
+1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export. Périmètre de lecture : tous les fichiers suivis par Git, sauf ceux dont le nom peut cacher un secret. `paths` limite l'écriture ; un appelant oublié parce qu'il est ailleurs serait justement la régression à trouver.
 2. **Appel de planification évité (L01).** Un nom utilisé par plus de trois fichiers est localisé par sa définition. Les droits d'écriture ne changent pas.
 3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500. Avec plusieurs contrôles en échec, chacun garde son nom, le début et la fin de sa cause, les contrôles obligatoires d'abord. Au-delà d'environ trente échecs, les suivants sont comptés.
 4. **Succès sans test signalé (L03).** `node --test` dans un dossier vide, ou une suite entièrement ignorée, rend 0. Le relecteur le sait, et un audit n'est pas conservé si une commande cesse de tester.
@@ -298,7 +298,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **7 747 (−43 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **7 845 (−43 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
@@ -354,5 +354,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L00 | `3358385` | FAIL, 9,4 | 462 512 (408 767) | 4 081 | Une lecture Git trop longue annulait toute la consultation |
 | L00 | `7787508` | FAIL, 9,4 | 456 277 (404 580) | 4 452 | Un texte contenant `{mode}` ou `{model}` était modifié avant l'envoi, défaut antérieur à #18 |
 | L00 | `5a7c0fd` | **PASS, 9,5** | 673 818 (621 793) | 4 693 | Aucun |
+| L01 | `8a79c4e` | FAIL, 8,8 | 447 198 (399 630) | 4 904 | Appel masqué par la ligne d'import ; fichier déplacé sans autre changement ; réponse partielle d'ast-grep prise pour complète. Quatrième constat rejeté : limiter les lectures à `paths` cacherait les appelants |
 
 @@SUITE@@

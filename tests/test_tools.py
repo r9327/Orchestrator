@@ -346,7 +346,7 @@ class Uses(test_audit_cost.Audit):
         self.add(prices_py="def total(): return 1\n", api_py="from prices import total\n", shop_py="from api import total\ntotal()\n",
                  other_py="total = 1\n")
         evidence = self.change(prices_py="def total(): return 2\n")
-        self.assertEqual(evidence["uses"], {"api.py": ["1: from prices import total"], "shop.py": ["1: from api import total"]})
+        self.assertEqual(evidence["uses"], {"api.py": ["1: from prices import total"], "shop.py": ["1: from api import total", "2: total()"]})
         self.assertEqual(evidence["unread"], ["other.py"])
 
     def test_an_import_on_several_lines_is_followed_too(self):
@@ -358,7 +358,22 @@ class Uses(test_audit_cost.Audit):
         self.add(prices_py=body, shop_py="import prices\nprices.total()\n")
         evidence = self.change(prices_py=None, amounts_py=body.replace("return 1\n", "return 2\n", 1))
         self.assertIn("rename from", evidence["diff"])
-        self.assertEqual(evidence["uses"], {"shop.py": ["2: prices.total()"]})
+        self.assertEqual(evidence["uses"], {"shop.py": ["1: import prices", "2: prices.total()"]})
+
+    def test_a_file_moved_without_any_other_change_breaks_its_importers(self):
+        self.add(prices_py="LIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.total()\n", other_py="x = 1\n",
+                 cart_py="from prices import LIMIT\n")
+        evidence = self.change(prices_py=None, amounts_py="LIMIT = 1\ndef total(): return 1\n")
+        self.assertNotIn("\n@@", evidence["diff"])
+        self.assertEqual(evidence["uses"], {"cart.py": ["1: from prices import LIMIT"], "shop.py": ["1: import prices", "2: prices.total()"]})
+
+    def test_a_side_that_the_tool_did_not_read_keeps_the_text_search(self):
+        self.add(prices_py="def old(): return 1\ndef total(): return 1\n", shop_py="import prices\nprices.old()\n")
+        def half(name, args, timeout=20):
+            return json.dumps([entry for entry in json.loads(outline(name, args)) if "/before/" not in entry["path"]])
+        with patch.object(tools, "run", side_effect=half):
+            evidence = self.change(prices_py="def new(): return 1\ndef total(): return 1\n")
+        self.assertEqual(list(evidence["sources"]), ["shop.py"])
 
     def test_a_file_that_no_tool_understands_keeps_the_text_search(self):
         self.add(caller_py="open('answer')")

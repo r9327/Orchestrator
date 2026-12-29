@@ -16,8 +16,6 @@ MAX_RELATED = 20
 MAX_USES = 4000
 MAX_LINE = 160
 MAX_NAMING = 1_000_000  # Characters read to see whether a file names a module. After them, it is only a lead.
-IMPORTED_BY_NAME = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".java", ".kt", ".rb", ".php", ".vue"}
-UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
 def inside(root, folder, name):
@@ -229,7 +227,7 @@ def locate(root, paths, objective):
     folders = [p for p in paths if p.endswith("/")]
     if not folders:
         return []
-    names = set(re.findall(r"[^\W\d]\w{2,}", objective)) - UNSPECIFIC
+    names = set(re.findall(r"[^\W\d]\w{2,}", objective)) - tools.UNSPECIFIC
     code = {name for name in names if re.search(r"\w_\w|[a-z][A-Z]", name)
             or re.search(r"`%s`|\b%s\(" % (name, name), objective)}
     tracked = process.git(str(root), "ls-files", "-z", "--", *folders).split("\0")
@@ -262,15 +260,9 @@ def related(root, files, graph=False):
             if ends & names:
                 found |= ends
     else:
-        found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
+        found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - tools.UNSPECIFIC if len(stem) > 2)[:20])
     kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
     return sorted(found - names - {"", None}, key=lambda name: (Path(name).suffix not in kinds, name))[:MAX_RELATED]
-
-
-def module(name):
-    """The word that imports a file: its name, or its folder for the file that stands for it."""
-    path = Path(name)
-    return path.parent.name if path.stem in UNSPECIFIC and path.parent.name else path.stem
 
 
 def named_in(stems, text):
@@ -282,7 +274,7 @@ def uses(root, changed, files):
     """{file: ["line: text"]} of the lines outside these files that use a changed definition, and weaker leads.
 
     A text search: an indirect use is not there. Where a file is imported by its name, only the files that hold this
-    name count, or the one of a file that hands the definition over. A line that holds both names is better. The
+    name count, or the one of a file that hands the definition over. A line that holds both names comes first. The
     other files of the same language that hold the word are only leads. The surest files come first.
     """
     lines, texts, found, leads = {}, {}, {}, set()
@@ -301,14 +293,14 @@ def uses(root, changed, files):
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
         named = None
-        if path.suffix in IMPORTED_BY_NAME and path.stem not in UNSPECIFIC:
+        if path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
             for name in held.keys() - texts.keys():
                 try:
                     with open(Path(root, name), encoding="utf-8", errors="replace") as source:
                         texts[name] = source.read(MAX_NAMING)
                 except OSError:  # Git could read it, not this process: it stays a lead.
                     texts[name] = ""
-            named = [path.stem, *(module(name) for name, hits in held.items() if named_in([path.stem], texts[name])
+            named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], texts[name])
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code = Path(name).suffix == path.suffix
@@ -316,10 +308,13 @@ def uses(root, changed, files):
             if named and not named_in(named, texts[name]):
                 leads |= {name} if code else set()
                 continue
-            rank, kept = found.get(name, ((True, True), set()))
-            found[name] = min(rank, (not code, not exact)), kept | {
-                (number, text[max(0, start - MAX_LINE // 2):][:MAX_LINE]) for number, text, start in exact or hits}
-    return {name: ["%d: %s" % hit for hit in sorted(kept)] for name, (_, kept) in sorted(
+            rank, kept = found.get(name, ((True, True), {}))
+            for hit in hits:
+                number, text, start = hit
+                line = number, text[max(0, start - MAX_LINE // 2):][:MAX_LINE]
+                kept[line] = kept.get(line, True) and hit not in exact
+            found[name] = min(rank, (not code, not exact)), kept
+    return {name: ["%d: %s" % line for line in sorted(kept, key=lambda line: (kept[line], line))] for name, (_, kept) in sorted(
         found.items(), key=lambda item: (item[1][0], item[0]))}, sorted(leads - found.keys())
 
 

@@ -5,6 +5,7 @@ The engine runs them, so no agent installs or loads one. Their output is data: i
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -17,6 +18,9 @@ FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Inst
 MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
 # A changed line outside every definition that no other file can depend on: blank, comment or closing mark.
 INERT = re.compile(r"\s*(?:$|#|//|/?\*|[)\]}])")
+IMPORTED_BY_NAME = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".java", ".kt", ".rb", ".php", ".vue"}
+UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
+RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -71,6 +75,12 @@ def definitions(paths):
     return found
 
 
+def module(name):
+    """The word that imports a file: its name, or its folder for the file that stands for it."""
+    path = Path(name)
+    return path.parent.name if path.stem in UNSPECIFIC and path.parent.name else path.stem
+
+
 def changed_lines(diff):
     """{file: ({removed line: text}, {added line: text})} of a Git diff, each under the name of its side. A quoted name is left out."""
     found, sides, old, new, left = {}, (), 0, 0, [0, 0]
@@ -100,16 +110,21 @@ def changed_lines(diff):
 def changed_definitions(diff, before, after):
     """{file: names} that the change adds, edits or removes, and the files that these names explain whole.
 
-    before and after are folders with both versions. A file that no tool understands is in neither, and one that also
-    changed outside its definitions is not explained. A document is, without any name: nothing uses its titles.
+    before and after are folders with both versions. A file is not explained when it also changed outside its
+    definitions, or when no tool understands one side of it. A document is, without any name: nothing uses its titles.
     """
-    lines = changed_lines(diff)
+    lines, found = changed_lines(diff), {}
+    for old, new in RENAME.findall(diff):  # Its users name its module, whatever it defines.
+        if Path(old).suffix in IMPORTED_BY_NAME:
+            found[old], found[new] = {module(old)}, set()
     paths = {os.path.abspath(os.path.join(folder, name)): (name, touched[side])
              for name, touched in lines.items() for side, folder in enumerate((before, after)) if folder and touched[side]}
-    found, loose = {}, set()
-    for path, items in definitions(paths).items():
-        if path not in paths:
-            return {}, set()
+    known = definitions(paths)
+    if known.keys() - paths.keys():
+        return {}, set()
+    loose = {name for name, touched in lines.items() for side, folder in enumerate((before, after)) if touched[side] and (
+        not folder or os.path.abspath(os.path.join(folder, name)) not in known)}
+    for path, items in known.items():
         name, touched = paths[path]
         document = name.lower().endswith((".md", ".mdx", ".markdown"))
         names = found.setdefault(name, set())
@@ -119,7 +134,7 @@ def changed_definitions(diff, before, after):
                 names.add(min(around, key=lambda item: item[2] - item[1])[0])
             elif not document and not INERT.match(text):
                 loose.add(name)
-    return found, {name for name in lines if name in found and name not in loose}
+    return found, found.keys() - loose
 
 
 # A repository or its user can hide a text from the diffs. These settings read the attributes of nothing.
