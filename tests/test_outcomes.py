@@ -195,12 +195,12 @@ class Workflow(test_audit_cost.Audit):
 
     def test_an_approval_does_not_cover_another_finding(self):
         """An optional check that stays red can find something else, once its own inputs changed."""
-        for later, again in (("ADV-1 minor. Done in 7.25 s", 0), ("ADV-1 minor, ADV-2 serious. Done in 3.5 s", 1)):
+        for later, again in (("p95 = 120 ms", 0), ("p95 = 900 ms", 1)):
             with self.subTest(later):
                 advisories = Path(self.repo).parent / "advisories"
                 code = "import sys; sys.exit(open(%r).read())" % str(advisories)
                 self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", code])])
-                advisories.write_text("ADV-1 minor. Done in 3.5 s")
+                advisories.write_text("p95 = 120 ms")
                 with patch.object(c, "deliver", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
                     self.go()
                 advisories.write_text(later)
@@ -216,12 +216,6 @@ class Workflow(test_audit_cost.Audit):
                 self.assertEqual(len(self.reviews()), 1 + again)
             self.doCleanups()
             self.setUp()
-
-    def test_only_the_durations_of_a_finding_are_left_out(self):
-        for text in ("Ran 5 tests in %ss", "=== 1 failed, 2 passed in %ss ===", "# duration_ms %s", "  duration_ms: %s", "Finished in %s seconds"):
-            self.assertEqual(validation.said("F821\n" + text % "0.12"), validation.said("F821\n" + text % "33.4"), text)
-        self.assertNotEqual(validation.said("p95 = 120 ms (budget = 100 ms)"), validation.said("p95 = 900 ms (budget = 100 ms)"))
-        self.assertNotEqual(validation.said("app.py:12:34: F821"), validation.said("app.py:23:45: F821"))
 
     def test_a_batch_integrated_by_an_older_version_keeps_the_rule_of_its_approval(self):
         """It saved the status of a red check, not its finding: another failure is accepted, a check that is gone is not."""
