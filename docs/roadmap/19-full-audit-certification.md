@@ -54,13 +54,31 @@ Relevé des 62 premiers audits Codex de #18 qui ont donné un décompte (les cin
 | `docs/README.md` gardait le catalogue d'avant essais, en double avec le cahier #18 | Retiré, lien vers les résultats |
 | `site/`, `.impeccable/`, `PRODUCT.md`, `DESIGN.md` décrivent le pont amont, pas le moteur. `PRODUCT.md` contredit AGENTS.md sur la langue des commentaires | Suppression proposée au mainteneur, non faite |
 
+### Trouvés par les audits de Codex
+
+Chaque correction a un test qui échoue sans elle. Les défauts déjà présents dans #18 y ont aussi été corrigés.
+
+| Défaut | Correction |
+|---|---|
+| Une reprise refusée, car la politique avait changé, adoptait d'abord le lot écrit en avance et rendait la tâche inutilisable | L'identité est vérifiée une fois, avant toute adoption |
+| Une latence mesurée était prise pour une simple durée : l'approbation couvrait un résultat jamais relu | Toute la sortie compte. Le tri des durées, qui avait échoué trois fois, est retiré |
+| Un appel Claude terminé malgré un signal d'usage payant gardait sa réponse | L'appel échoue, le motif est gardé |
+| Le relecteur pouvait recevoir un secret qu'un contrôle avait affiché | Les valeurs secrètes exactes de l'environnement sont masquées |
+| Un graphe d'une autre forme arrêtait la relecture | La recherche de texte suffit |
+| Une livraison en plusieurs lots s'arrêtait à la publication, tous les appels payés, sauf si la politique nommait `head_sha`. Trouvé en écrivant un test manquant | Le moteur garde la base du premier lot |
+| L'essai réel pouvait réutiliser le résultat d'une autre version, ou annoncer une coupure qui n'avait pas eu lieu | Empreinte de version, coupure vérifiée |
+| Les mesures avaient des pas de 16 ms sous Python 3.12 pour Windows | Horloge précise |
+| `config.json` lu deux fois au démarrage, recherche refaite puis écartée à chaque reprise | Une seule lecture, aucune recherche |
+
+Refusés, avec motif : deux constats qui ne diffèrent que par un octet non UTF-8 ; un script de sous-dossier dont la première ligne choisit un autre Python (limite écrite dans le guide) ; un secret déjà imprimé dont la variable disparaît avant la reprise ; une valeur secrète de moins de huit caractères.
+
 ## Couverture
 
 | Ensemble | État |
 |---|---|
 | `src/` (20 modules Python), `scripts/`, `Orchestrator.ps1`, CI, manifestes | Lus en entier |
 | Guides, README, sécurité, contribution, skill | Lus en entier |
-| `tests/` | Analyse automatique de tous les fichiers : corps en double, tests sans assertion, tests ignorés. Lecture entière de `test_tools.py` seulement |
+| `tests/` | 39 fichiers, 10 124 lignes, lus en entier par Codex. Trois preuves manquantes ajoutées, un doublon retiré |
 | `site/`, `.impeccable/`, automatisations amont, archives | Vérifiés : liens, usages, contradictions |
 | Liens et ancres de tous les documents | Aucun lien mort |
 
