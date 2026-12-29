@@ -338,9 +338,13 @@ class Uses(test_audit_cost.Audit):
         evidence = self.change(prices_py="LIMIT = 2\ndef total(): return 2\n")
         self.assertEqual((evidence["uses"], evidence["unread"]), ({"shop.py": ["2: prices.total()"]}, ["shop.py"]))
 
-    def test_a_comment_alone_calls_nobody(self):
-        self.add(prices_py="import os\n# one\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
-        self.assertEqual(set(self.change(prices_py="import os\n# two\ndef total(): return 1\n")), {"diff", "whole_files"})
+    def test_a_blank_line_alone_calls_nobody(self):
+        self.add(prices_py="import os\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
+        self.assertEqual(set(self.change(prices_py="import os\n\ndef total(): return 1\n")), {"diff", "whole_files"})
+
+    def test_a_closing_mark_with_code_can_change_a_value(self):
+        self.add(prices_py="LIMIT = (\n1\n) + 1\ndef total(): return 1\n", shop_py="from prices import LIMIT\n")
+        self.assertEqual(list(self.change(prices_py="LIMIT = (\n1\n) + 2\ndef total(): return 1\n")["sources"]), ["shop.py"])
 
     def test_a_definition_that_is_exported_again_is_followed(self):
         self.add(prices_py="def total(): return 1\n", api_py="from prices import total\n", shop_py="from api import total\ntotal()\n",
@@ -362,10 +366,12 @@ class Uses(test_audit_cost.Audit):
 
     def test_a_file_moved_without_any_other_change_breaks_its_importers(self):
         self.add(prices_py="LIMIT = 1\ndef total(): return 1\n", shop_py="import prices\nprices.total()\n", other_py="x = 1\n",
-                 cart_py="from prices import LIMIT\n")
+                 cart_py="from prices import LIMIT\n", alias_py="import prices as p\np.total()\n")
+        process.git(self.repo, "config", "diff.renames", "false")
         evidence = self.change(prices_py=None, amounts_py="LIMIT = 1\ndef total(): return 1\n")
         self.assertNotIn("\n@@", evidence["diff"])
-        self.assertEqual(evidence["uses"], {"cart.py": ["1: from prices import LIMIT"], "shop.py": ["1: import prices", "2: prices.total()"]})
+        self.assertEqual(evidence["uses"], {"alias.py": ["1: import prices as p", "2: p.total()"],
+                                            "cart.py": ["1: from prices import LIMIT"], "shop.py": ["1: import prices", "2: prices.total()"]})
 
     def test_a_side_that_the_tool_did_not_read_keeps_the_text_search(self):
         self.add(prices_py="def old(): return 1\ndef total(): return 1\n", shop_py="import prices\nprices.old()\n")

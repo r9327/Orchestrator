@@ -298,10 +298,12 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **7 845 (−43 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **8 596 (−37 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
+
+La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une partie de ce gain à des lignes ignorées à tort : un commentaire apparent peut être du code. Elles relancent maintenant la recherche par nom, d'où −37 %.
 
 ### Comparaison avec #15, #16 et #17
 
@@ -320,7 +322,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 Sans outil, #18 fait donc jeu égal avec #17 : les écarts sont dans le bruit. Les 269 caractères en plus viennent surtout de la consigne de simplicité. #16 reste le plus rapide, car #17 a ajouté des preuves. Cette mesure a révélé un surcoût de #18, 4 Mio et environ 50 ms dus à un module réseau chargé pour rien, corrigé ensuite.
 
-**Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−43 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
+**Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−37 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
 
 | Porte V1 encore ouverte | Dernière mesure | #18 |
 |---|---|---|
@@ -355,5 +357,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L00 | `7787508` | FAIL, 9,4 | 456 277 (404 580) | 4 452 | Un texte contenant `{mode}` ou `{model}` était modifié avant l'envoi, défaut antérieur à #18 |
 | L00 | `5a7c0fd` | **PASS, 9,5** | 673 818 (621 793) | 4 693 | Aucun |
 | L01 | `8a79c4e` | FAIL, 8,8 | 447 198 (399 630) | 4 904 | Appel masqué par la ligne d'import ; fichier déplacé sans autre changement ; réponse partielle d'ast-grep prise pour complète. Quatrième constat rejeté : limiter les lectures à `paths` cacherait les appelants |
+| L01 | `03e341f` | FAIL, 9,2 | 236 984 (189 601) | 3 343 | Appel par alias après un déplacement ; `diff.renames=false` ; fermeture suivie de code prise pour une ligne sans effet. Rejet du quatrième constat accepté |
 
 @@SUITE@@

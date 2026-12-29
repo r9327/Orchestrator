@@ -314,7 +314,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     rules = [name for name, _ in validation.rules_for(cwd, policy, files, ignored).values() if name not in loaded]
     whole = sum(os.path.getsize(path) for path in (os.path.join(cwd, name) for name in files)
                 if os.path.isfile(path)) <= MAX_AUDIT_DIFF
-    diff = process.git(cwd, "diff", "--no-ext-diff", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
+    diff = process.git(cwd, "diff", "--no-ext-diff", "-M", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
     # A binary file or a new mode has no hunk: its content is not in the diff.
     whole = whole and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
