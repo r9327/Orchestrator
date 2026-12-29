@@ -217,6 +217,13 @@ class Workflow(test_audit_cost.Audit):
             self.doCleanups()
             self.setUp()
 
+    def test_a_cut_output_equals_no_other(self):
+        code = "import sys; print('ADV'); print('x' * 3_000_000); sys.exit(1)"
+        checks = [dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", code])]
+        first, second = (validation.run(self.repo, checks, [], "final")[0] for _ in range(2))
+        self.assertEqual((first["status"], first["output"]), ("FAIL", second["output"]))
+        self.assertNotEqual(first["found"], second["found"])
+
     def test_a_batch_integrated_by_an_older_version_keeps_the_rule_of_its_approval(self):
         """It saved the status of a red check, not its finding: another failure is accepted, a check that is gone is not."""
         for later, accepted in (("sys.exit('ADV-1')", True), ("time.sleep(9)", False)):
