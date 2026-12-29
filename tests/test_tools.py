@@ -825,10 +825,21 @@ class Uses(test_audit_cost.Audit):
 
     def test_a_module_is_named_by_its_whole_name(self):
         for source, name in (("./tax-rates", "tax-rates"), ("./rates", "rates"), ("../rates.js", "rates"), ("./rates.service", "rates.service"),
-                              ("./rates/index.js", "rates"), ("./index", "index"), ("../index", "index"), ("rates.js", "rates"), ("billing/rates", "rates"), ("socket.io", "socket.io"),
-                              (".", "."), ("@billing/current", "current")):
+                             ("./rates/index.js", "rates"), ("./index", "index"), ("../index", "index"), (".", "index"), ("socket.io", "socket.io"), ("@billing/current", "current")):
             with self.subTest(source):
                 self.assertEqual(tools.named_by(source), name)
+
+    def test_a_declaration_names_one_file(self):
+        for origin, name, source, same in (
+                ("pkg/index.ts", "pkg/shop.ts", "./index", True), ("pkg/index.js", "pkg/shop.ts", "./index.js", True), ("pkg/index.ts", "pkg/shop.ts", ".", True),
+                ("pkg/index.ts", "pkg/deep/shop.ts", "..", True), ("other/index.ts", "pkg/shop.ts", "./index", False), ("index.ts", "shop.ts", "./index", True),
+                ("index.ts", "shop.ts", ".", True), ("pkg/index.ts", "shop.ts", "./pkg", True), ("a/rates.ts", "b/shop.ts", "./rates", False),
+                ("a/rates.ts", "b/shop.ts", "../a/rates.js", True), ("a/rates.ts", "b/shop.ts", "@a/rates", True), ("io.ts", "shop.ts", "socket.io", False),
+                ("rates.service.ts", "shop.ts", "./rates.service", True), ("pkg/index/__init__.py", "shop.py", "pkg/index", True),
+                ("pkg/__init__.py", "shop.py", "pkg/index", False), ("pkg/index.py", "pkg/shop.py", "./__init__", False), ("pkg/index.py", "shop.py", "pkg/index", True),
+                ("pkg/__init__.py", "pkg/shop.py", "./__init__", True), ("src/pkg/rates.py", "tests/shop.py", "pkg/rates", True)):
+            with self.subTest(origin=origin, name=name, source=source):
+                self.assertEqual(tools.same_module(origin, name, source), same)
 
     def test_an_entry_point_that_hands_a_definition_over_is_named_by_its_file(self):
         Path(self.repo, "src").mkdir(exist_ok=True)

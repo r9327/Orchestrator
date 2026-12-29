@@ -101,8 +101,7 @@ def renamings(root, names):
                 nodes = ast.walk(ast.parse(Path(root, name).read_bytes()))
         except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
             continue
-        folders = Path(name).parts  # Where a relative import starts from.
-        found[name] = {(one.name, one.asname, "/".join([*folders[:-node.level or -len(folders)], *(node.module or "__init__").split(".")]))
+        found[name] = {(one.name, one.asname, "./" * bool(node.level) + "../" * (node.level - 1) + (node.module or "__init__").replace(".", "/"))
                        for node in nodes if isinstance(node, ast.ImportFrom) for one in node.names if one.asname}
     output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths]) if 0 < len(paths) <= MAX_PARSED else None
     if output is None:
@@ -129,11 +128,26 @@ def renamings(root, names):
     return {**found, **read}
 
 
+def bare(path, entry):
+    """A path without its extension, nor the name of the file that stands for its folder."""
+    path = path[:-len(Path(path).suffix)] if Path(path).suffix in IMPORTED_BY_NAME else path
+    return re.sub(r"(^|/)%s$" % entry, "", path.rstrip("/"))
+
+
 def named_by(path):
-    """The word by which a path names a module: its whole last part, or its folder for the file that stands for it."""
-    *folders, last = path.rstrip("/").split("/")
-    last = Path(last).stem if Path(last).suffix in IMPORTED_BY_NAME else last
-    return folders[-1] if last in ("__init__", "index") and folders and folders[-1].strip(".") else last
+    """The word by which a path in quotes names a JavaScript module."""
+    word = bare(path, "index").rpartition("/")[2]
+    return word if word.strip(".") else "index"
+
+
+def same_module(origin, name, source):
+    """Whether the module that a declaration of this file names is this changed file: by its place when it is relative, else by its last word."""
+    entry = "__init__" if origin.endswith(".py") else "index"
+    changed = bare(origin, entry)
+    if source.startswith("."):
+        place = os.path.normpath(os.path.join(os.path.dirname(name), source)).replace("\\", "/")
+        return bare("" if place == "." else place, entry) == changed
+    return bare(source, entry).rpartition("/")[2] == changed.rpartition("/")[2]
 
 
 def module(name):
