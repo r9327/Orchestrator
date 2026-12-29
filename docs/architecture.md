@@ -15,8 +15,8 @@ MCP bridge also supports configured providers.
 | workspace | One writer per Git repository, worktree/base/scope checks, saved proof, exact-tree integration. `observe` is the only reading of the changes and marks of a checkout on which a decision rests. The resume of an interrupted delivery also compares HEAD alone |
 | engine | One provider call, then one development with its local checks: open the lot, call the developer, judge the call, run the checks |
 | pipeline | Optional: write the next independent lot during the review of the current one |
-| validation.context / freeze / run | Applicable rules, local location of a request, policy checks and deterministic project commands |
-| validation.uses / locate | Lines that use a changed definition, and the files that a request is about. Reading hints, never a proof. They cover every tracked file, except the ones that could hold a secret: `paths` limits what a task can write, not what its reviewer must see |
+| validation.context / freeze / run | Applicable rules, policy checks and deterministic project commands |
+| search | Lines that use a changed definition, neighbours of a change, and the files that a request is about. Text searches that resolve no module: a renamed definition is told, not followed. Reading hints, never a proof. They cover every tracked file, except the ones that could hold a secret: `paths` limits what a task can write, not what its reviewer must see |
 | tools | Optional local programs, today ast-grep and Gitleaks: found once, run outside the repository, no answer on any failure |
 | library_docs | Public documentation that the policy asks for: the only network access that is not a provider, GitHub or its quota pages |
 | capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
