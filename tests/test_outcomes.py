@@ -307,28 +307,6 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(settings.masked("by http://me:pass-of-the-proxy:42@proxy.example, pass-of-the-proxy:42"), "by [HTTPS_PROXY], [HTTPS_PROXY]")
         with patch.object(settings, "masked", side_effect=lambda text: text):  # The log of an older version.
             engine.keep_output(self.repo, [dict(name="scan", status="FAIL", output="value-of-the-token")])
-        self.assertIn("[SHOP_TOKEN]", engine.kept_output(self.repo))
-
-    def test_a_graph_of_another_form_leaves_the_text_search(self):
-        for graph in (b'{"nodes":[1]}', b'[]', b'{"nodes":[{"id":1}],"links":[2]}'):
-            self.assertEqual(search.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
-        self.assertEqual(search.related(self.repo, ["answer"], [], graph=None)[1], False)
-
-    def test_a_check_never_shows_the_secrets_of_its_environment(self):
-        os.environ.update(SHOP_TOKEN="value-of-the-token", SHOP_URL="https://me:pass-of-the-url@shop.example/")
-        code = "import os, sys; e = os.environ; sys.exit(' '.join(['visible', 'Bearer ' + e['SHOP_TOKEN'], e['SHOP_URL'], e['SHOP_URL'][11:26]]))"
-        self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", code])])
-        self.assertEqual(self.go()["delivery"], "COMMITTED")
-        text = json.dumps([call.args[1] for call in engine.execute.call_args_list]) + "".join(
-            path.read_text(encoding="utf-8") for path in Path(self.repo, ".git").rglob("failed-checks.log"))
-        self.assertIn("visible Bearer [SHOP_TOKEN] [SHOP_URL] [SHOP_URL]", text)
-        self.assertNotRegex(text, "value-of-the-token|pass-of-the-url")
-        _, _, output = process.run_acceptance_commands(self.repo, [[sys.executable, "-c", code]], 30)
-        self.assertNotRegex(output, "value-of-the-token|pass-of-the-url")
-        os.environ.update(HTTPS_PROXY="http://me:pass-of-the-proxy:42@proxy.example")
-        self.assertEqual(settings.masked("by http://me:pass-of-the-proxy:42@proxy.example, pass-of-the-proxy:42"), "by [HTTPS_PROXY], [HTTPS_PROXY]")
-        with patch.object(settings, "masked", side_effect=lambda text: text):  # The log of an older version.
-            engine.keep_output(self.repo, [dict(name="scan", status="FAIL", output="value-of-the-token")])
         kept = engine.kept_output(self.repo)
         self.assertIn("[SHOP_TOKEN]", kept)
         self.assertNotIn("value-of-the-token", Path(kept.splitlines()[0].removeprefix("Full output: ")).read_text(encoding="utf-8"))
@@ -337,8 +315,8 @@ class Workflow(test_audit_cost.Audit):
 
     def test_a_graph_of_another_form_leaves_the_text_search(self):
         for graph in (b'{"nodes":[1]}', b'[]', b'{"nodes":[{"id":1}],"links":[2]}'):
-            self.assertEqual(validation.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
-        self.assertEqual(validation.related(self.repo, ["answer"], [], graph=None)[1], False)
+            self.assertEqual(search.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
+        self.assertEqual(search.related(self.repo, ["answer"], [], graph=None)[1], False)
 
     def test_a_finished_call_that_was_paid_gives_no_answer(self):
         """The provider can end with a success just before it is stopped."""

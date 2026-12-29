@@ -10,7 +10,6 @@ import re
 import tempfile
 import threading
 import time
-import urllib.parse
 
 from . import metrics, settings
 
@@ -50,6 +49,7 @@ def opener():
 
 
 def download(library, topic, until):
+    import urllib.parse
     import urllib.request
     query = urllib.parse.urlencode(dict(libraryId=library, query=topic))
     request = urllib.request.Request(ADDRESS + "?" + query, headers={"User-Agent": "agent-orchestrator"})

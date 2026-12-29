@@ -12,14 +12,16 @@ from unittest.mock import patch
 peak_kib = runpy.run_path(str(Path(__file__).resolve().parents[1] / "src/metrics.py"))["peak_kib"]
 
 
-def measure(correction, preflight=False, bounded=False, complex=False, resume=False):
+def measure(correction, preflight=False, bounded=False, complex=False, resume=False, tools=False):
     sys.path[:0] = [os.getcwd(), str(Path.cwd() / "tests")]
     from test_controller import ControllerTests
-    from src import engine, process, store
+    from src import engine, process, settings, store
 
     case = ControllerTests()
     try:
         case.setUp()
+        if tools:  # The tests turn them off.
+            settings.TOOLS.clear()
         rule = "R" * 8000 + "exact test rule"
         Path(case.repo, "AGENTS.md").write_text(rule)
         process.git(case.repo, "commit", "-am", "rules")
@@ -60,7 +62,7 @@ def measure(correction, preflight=False, bounded=False, complex=False, resume=Fa
                 raise RuntimeError("Workload did not complete")
             if complex and Path(case.repo, "other.txt").read_text() != "checked":
                 raise RuntimeError("Second file did not pass")
-            return dict(simulated=True, correction=correction, elapsed_ms=round(elapsed * 1000),
+            return dict(simulated=True, correction=correction, tools=tools, elapsed_ms=round(elapsed * 1000),
                         ecc=result.get("ecc_review", result.get("ecc", {})).get("mode", "NOT_INSTALLED"),
                         controller_cpu_ms=round(used * 1000), peak_kib=peak_kib(),
                         git_commands=sum(c.args[0][0] == "git" for c in commands.call_args_list),
@@ -97,7 +99,8 @@ if __name__ == "__main__":
     parser.add_argument("--bounded", action="store_true")
     parser.add_argument("--complex", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--tools", action="store_true", help="with the installed local tools")
     parser.add_argument("--lots", choices=("sequential", "pipeline"), help="two independent lots, by one of the routes")
     parser.add_argument("--provider-seconds", type=float, default=5, help="with --lots, the length of each simulated call")
     args = parser.parse_args()
-    print(json.dumps(lots(args.lots == "pipeline", args.provider_seconds)) if args.lots else json.dumps(measure(args.correction, args.preflight, args.bounded, args.complex, args.resume)))
+    print(json.dumps(lots(args.lots == "pipeline", args.provider_seconds)) if args.lots else json.dumps(measure(args.correction, args.preflight, args.bounded, args.complex, args.resume, args.tools)))
