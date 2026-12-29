@@ -1,11 +1,13 @@
 """Child processes: launch, bounded output, cancellation and cleanup of whole process trees."""
 from collections import deque
+import contextlib
 import contextvars
 import os
 import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -65,7 +67,8 @@ REPOSITORY = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "G
               "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
 
 
-def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
+def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None, text=None):
+    """Run one command. text is what it reads on its standard input, which is empty otherwise."""
     if cancel_event and cancel_event.is_set():
         return 130, CANCELLED, ""
     env = dict(os.environ if env is None else env)
@@ -80,7 +83,11 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
     env.update(GIT_NO_REPLACE_OBJECTS="1", NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
                ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
     try:
-        proc = launch(argv, cwd, env, request_id, separate)
+        with contextlib.nullcontext(subprocess.DEVNULL) if text is None else tempfile.TemporaryFile() as source:
+            if text is not None:  # A file, unlike a pipe, never blocks on a child that does not read.
+                source.write(text.encode("utf-8"))
+                source.seek(0)
+            proc = launch(argv, cwd, env, request_id, separate, source)
     except OSError as exc:
         raise NotLaunched(str(exc)) from exc
     unread = []
@@ -180,8 +187,8 @@ KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
 WINDOWS_JOBS = {}
 
 
-def launch(argv, cwd, env, request_id, separate=False, pipe_input=False):
-    options = dict(cwd=cwd, env=env, stdin=subprocess.PIPE if pipe_input else subprocess.DEVNULL,
+def launch(argv, cwd, env, request_id, separate=False, stdin=subprocess.DEVNULL):
+    options = dict(cwd=cwd, env=env, stdin=stdin,
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT)
     if os.name == "nt":
         from .windows_job import Job

@@ -142,7 +142,7 @@ def with_rules(task, root, agent):
         top = workspace.top_folder(root)
     except RuntimeError:  # Outside a repository.
         return task
-    return context(top, dict(paths=[os.path.relpath(root, top).replace("\\", "/")]), agent=agent) + "\n\n" + task
+    return context(top, dict(paths=[os.path.relpath(root, top).replace("\\", "/")])) + "\n\n" + task
 
 
 def preloaded(root, agent):

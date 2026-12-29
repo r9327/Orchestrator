@@ -119,6 +119,7 @@ class Context(test_audit_cost.Audit):
             for path, folder, expected in ((self.repo, self.repo, True), (self.repo, tree, True), (tree, tree, True),
                                            (self.repo.upper() if os.name == "nt" else self.repo, tree, True),
                                            (self.repo, os.path.join(tree, "sub"), True),
+                                           (os.path.join(tree, "sub"), os.path.join(tree, "sub"), True),
                                            (tree, os.path.join(tree, "sub"), False), (home, tree, False), (home / "other", tree, False)):
                 self.assertEqual(ignored(path, folder), expected, (path, folder))
             self.assertFalse(ignored(self.repo, self.repo, "trusted"))

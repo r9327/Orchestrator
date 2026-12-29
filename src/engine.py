@@ -18,6 +18,7 @@ import uuid
 from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, quota_state, routing, settings, store, tools, validation, workspace
 
 MAX_TASK = 20000
+MAX_COMMAND = 32000  # Windows starts no process whose command line passes 32,767 characters.
 MAX_OUTPUT = 18000
 DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
@@ -155,15 +156,23 @@ def stop_reason(agent, code, model, stream, events):
     return code, None, None
 
 
+def from_stdin(agent, argv):
+    """Both CLIs read a prompt that is too long for a command line on their standard input. Return the command and this text."""
+    if agent not in routing.AGENTS or argv[-2:-1] != ["--"] or len(subprocess.list2cmdline(argv)) <= MAX_COMMAND:
+        return argv, None
+    return argv[:-2] + ["-"] * (agent == "codex"), argv[-1]
+
+
 def run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel_event):
     """Run one provider call. Return its exit code, its output, whether it was too long, and why the output has no value."""
     def observe(chunk):
         stream.feed(chunk)
         return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
+    argv, text = from_stdin(agent, argv)
     try:
         with metrics.span("provider"):
             code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
-                                               env=agent_environment(agent, effort))
+                                               env=agent_environment(agent, effort), text=text)
         return code, output, False, None
     except subprocess.TimeoutExpired as exc:
         return 124, (exc.output or b"").decode("utf-8", "replace") + "\nTimed out", True, None
