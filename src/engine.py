@@ -415,6 +415,7 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
 
 def failure_report(failed):
     """What the developer gets of these checks: each one with its name and an equal part for its cause."""
+    failed = sorted(failed, key=lambda row: not row.get("required", True))  # What blocks the delivery comes first.
     titles = ["%s (%s):\n" % (process.excerpt(row["name"], 200), row["status"]) for row in failed]
     room, count = process.MAX_FAILURE - 40, len(failed)
     while count > 1 and room - sum(map(len, titles[:count])) < 60 * count:  # A cause cut shorter would say nothing.
@@ -526,7 +527,6 @@ class Lot:
     tree: str  # The current one.
     results: list = field(default_factory=list)
     named: str | None = None  # The inputs outside Git that the commands name, before the first check.
-    secret: bool = False  # The change holds one: neither the diff nor the answer is shown.
     call: dict | None = None
     outcome: dict = field(default_factory=lambda: dict(diff_hash=None, acceptance_status="not_run", acceptance=None))
 
@@ -687,7 +687,6 @@ def check_lot(request, lot, state):
         if workspace.approved_policy(request.root, request.commands)[1] != lot.policy:
             raise RuntimeError("Policy changed")
         outcome.update(acceptance=records, acceptance_status="passed" if proof else "failed")
-        lot.secret = any(row["name"] == "gitleaks" and row["status"] == "FAIL" for row in results)
     valid = record_usage(request, lot) and outcome["acceptance_status"] == "passed"
     failure = workspace.fingerprint([tree, call["code"], outcome["acceptance_status"], [r["exit_code"] for r in records]])
     repeats = lot.previous.get("repeats", 0) + 1 if lot.previous.get("failure") == failure else 1
@@ -701,8 +700,10 @@ def check_lot(request, lot, state):
 
 
 def host_report(request, lot, commands, report):
-    if lot.secret:  # The change and the words of its author hold the value.
-        return "Worktree: {}\nTask ID: {}\nAcceptance: failed\n{}\nThe diff is not shown.".format(lot.worktree, request.task_id, report)
+    found = tools.secrets(lot.worktree, lot.base, lot.tree)
+    if found or found is None:  # The change, the words of its author and a failed test can hold the value.
+        return (f"Worktree: {lot.worktree}\nTask ID: {request.task_id}\nAcceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
+                "The diff and the answer are not shown: " + ("they hold secrets.\n" + "\n".join(found) if found else "Gitleaks failed."))
     diff = request.git(lot.worktree, "diff", lot.base, "--no-ext-diff", "--binary", "--full-index", "--")
     if len(diff) > MAX_OUTPUT:
         diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"

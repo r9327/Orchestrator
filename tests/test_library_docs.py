@@ -111,6 +111,9 @@ class Copies(unittest.TestCase):
                 docs.fetch(item)
             with patch.object(docs, "download", return_value="new"), patch.object(docs.json, "dump", side_effect=OSError("full")):
                 self.assertEqual(docs.fetch(item)[0], "new")
+            with patch.object(docs, "download", return_value="new"), patch.object(docs.os, "replace", side_effect=PermissionError("open")):
+                self.assertEqual(docs.fetch(item)[0], "new")
+            self.assertEqual(len(list(Path(folder).iterdir())), 1)
             with patch.object(docs, "download", side_effect=OSError("offline")):
                 self.assertEqual(docs.fetch(item)[0], "former")
 

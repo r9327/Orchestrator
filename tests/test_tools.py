@@ -136,13 +136,22 @@ class Secrets(unittest.TestCase):
                 Path(folder, "gitleaks.toml").write_text("[extend]")
                 keys.append(workspace.environment_key(self.repo, '{"commands": []}'))
                 self.assertEqual(workspace.environment_key(self.repo, '{"commands": []}'), keys[-1])
-        self.assertEqual(len(set(keys)), 3)
+                before = os.stat(Path(folder, "gitleaks.toml"))
+                Path(folder, "gitleaks.toml").write_text("[Extend]")  # A copy can keep the size and the date.
+                os.utime(Path(folder, "gitleaks.toml"), ns=(before.st_atime_ns, before.st_mtime_ns))
+                keys.append(workspace.environment_key(self.repo, '{"commands": []}'))
+        self.assertEqual(len(set(keys)), 4)
 
-    def test_a_failure_finds_nothing_and_stays_visible(self):
+    def test_the_attributes_of_the_repository_hide_nothing(self):
+        self.commit(_gitattributes="* -diff\n")
+        self.commit(old_py="TOKEN = 'new'\n")
+        self.assertEqual(self.scan("[]")[1]["change/old.py"], "TOKEN = 'new'")
+
+    def test_a_failure_is_not_an_absence_of_secret(self):
         self.commit(old_py="a = 2\n")
         self.assertEqual(self.scan("[]")[0], [])
         metrics.start()
-        self.assertEqual(self.scan("not json")[0], [])
+        self.assertIsNone(self.scan("not json")[0])
         self.assertIn("gitleaks failed", metrics.report()["spans"])
         with patch.object(tools, "program", return_value=None):
             self.assertEqual(self.scan("[{}]"), ([], {}))

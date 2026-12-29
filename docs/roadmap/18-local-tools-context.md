@@ -146,13 +146,13 @@ Base : `main` après la fusion de #17 (`fd2d018`), réunie à la branche dans `c
 
 Mindcorpus et Obsidian (examinés en L00, reportés en V1.3) : le premier est une bêta sur invitation, le second un lecteur de Markdown. Rien n'a été installé ni inscrit. Git et SQLite restent la seule mémoire.
 
-**Inventaire L00.** Projet Python sans dépendance, tests unittest, aucun dossier `.claude`, aucun MCP ni hook. Déjà présents : Git, Python, Node, uv, Claude, Codex, Graphify. Manques réels : contexte de la relecture (ast-grep), secrets dans le contenu (Gitleaks). Redondants : hooks de format ou de test et sous-agents de revue, que le moteur remplace. Reportés en V1.2 : skills. À refaire seulement si le projet ou sa configuration change nettement.
+**Inventaire L00.** Projet Python sans dépendance, tests unittest, aucun dossier `.claude`, aucun hook. Le dépôt fournit son propre pont MCP local, `local-agents`, dans son plugin Codex ; L00 n'en ajoute ni n'en active aucun. Déjà présents : Git, Python, Node, uv, Claude, Codex, Graphify. Manques réels : contexte de la relecture (ast-grep), secrets dans le contenu (Gitleaks). Redondants : hooks de format ou de test et sous-agents de revue, que le moteur remplace. Reportés en V1.2 : skills. À refaire seulement si le projet ou sa configuration change nettement.
 
 ### Ce qui change dans le moteur
 
 1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export.
 2. **Appel de planification évité (L01).** Un nom utilisé par plus de trois fichiers est localisé par sa définition. Les droits d'écriture ne changent pas.
-3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500. Avec plusieurs contrôles en échec, il a tous les noms, puis le début et la fin de chaque cause.
+3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500. Avec plusieurs contrôles en échec, chacun garde son nom, le début et la fin de sa cause, les contrôles obligatoires d'abord. Au-delà d'environ trente échecs, les suivants sont comptés.
 4. **Succès sans test signalé (L03).** `node --test` dans un dossier vide, ou une suite entièrement ignorée, rend 0. Le relecteur le sait, et un audit n'est pas conservé si une commande cesse de tester.
 5. **Documentation publique à la demande (L04).** Au plus trois questions écrites dans la politique, cache de sept jours, aucune redirection suivie.
 6. **Simplicité (L05b).** Le développeur doit réutiliser l'existant, corriger la cause une fois et ne rien ajouter d'autre, sans retirer de protection.

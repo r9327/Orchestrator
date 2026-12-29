@@ -91,17 +91,21 @@ def label(call):
 def labels(calls):
     """The phase of each call, in order. An audit that follows a correction asked by another audit of its lot is a counter-audit.
 
-    The calls of an older version do not name their lot. When a lot goes on after them, its past is not known.
+    The calls of an older version do not name their lot. When a lot goes on after them, or when they developed several
+    lots that could overlap, the rank of an audit is not known.
     """
     found, lots = [], {}
+    mixed = sum(call.get("lot") is None and label(call) == "Développement" for call in calls) > 1
     for call in calls:
         name, lot = label(call), call.get("lot")
         past = "?" if lot is not None and None in lots else ""
-        reviews = "" if name in ("Planification", "Développement") else lots.get(lot, past)
+        unnamed = mixed and lot is None
+        reviews = "" if name in ("Planification", "Développement") and not unnamed else lots.get(lot, past)
         if name == "Correction" and reviews.endswith("A"):
             reviews += "C"
         elif name == "Audit":
-            name = "Contre-audit" if "AC" in reviews else "Audit (rang inconnu)" if "?" in reviews else name
+            name = "Audit (rang inconnu)" if "AC" in reviews and unnamed or "?" in reviews and "AC" not in reviews else \
+                "Contre-audit" if "AC" in reviews else name
             reviews += "A"
         lots[lot] = reviews
         found.append(name)
@@ -145,11 +149,11 @@ def phases(info):
 
 
 def operations(info):
-    """Local operations without double counting: what is left of the run is the engine itself."""
+    """Local operations without double counting: what is left of the run is the engine itself, unknown when lots overlap."""
     rows = {}
     for run in info.get("runs") or ():
         left = run["seconds"] - sum(row["seconds"] for row in run["spans"].values())
-        for name, row in [*run["spans"].items(), ("moteur", dict(count=1, seconds=left))]:
+        for name, row in [*run["spans"].items(), *([("moteur", dict(count=1, seconds=left))] if left >= 0 else [])]:
             into = rows.setdefault(name, dict(count=0, seconds=0.0, child_cpu_s=0.0, child_ram_mib=0))
             for key, join in (("count", sum), ("seconds", sum), ("child_cpu_s", sum), ("child_ram_mib", max)):
                 both = into[key], row.get(key, 0)
@@ -178,8 +182,8 @@ def recommendations(info):
                "Un effort plus bas peut laisser passer un défaut" if heavy else "La supprimer retirerait la garantie",
                "light_audit pour les petits lots ordinaires, après l'essai du défaut volontaire" if heavy
                else "Garder l'effort actuel et regrouper les petits changements d'un même objectif")
-    if len(audits) > 1 or any(label(call) == "Correction" for call in calls):
-        extra = [call for call in calls if label(call) == "Correction"] + audits[1:]
+    extra = [call for call, name in zip(calls, labels(calls)) if name in ("Correction", "Contre-audit")]
+    if extra:
         advise("correction", "haute", FACT, "Le premier jet ou sa relecture n'a pas suffi",
                "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
                "Ces appels, si le critère manquant avait été écrit", "Aucun sur la qualité",

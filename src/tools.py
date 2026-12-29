@@ -2,6 +2,7 @@
 
 The engine runs them, so no agent installs or loads one. Their output is data: it gives no right and approves nothing.
 """
+import hashlib
 import json
 import os
 import re
@@ -121,13 +122,21 @@ def changed_definitions(diff, before, after):
     return found, {name for name in lines if name in found and name not in loose}
 
 
+NO_ATTRIBUTES = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # The empty tree: a repository can hide a text from its diffs.
+
+
 def judge():
     """What decides of a secret besides the change: a saved proof does not outlive it."""
     binary = program("gitleaks")
     if not binary:
         return None
     rules = os.path.join(os.path.dirname(binary), "gitleaks.toml")
-    return [[path, os.path.getsize(path), os.stat(path).st_mtime_ns] for path in (binary, rules) if os.path.isfile(path)]
+    found = []
+    for path in (binary, rules):
+        if os.path.isfile(path):
+            with open(path, "rb") as source:
+                found.append([path, hashlib.file_digest(source, "sha256").hexdigest()])
+    return found
 
 
 def secrets(root, base, tree):
@@ -135,12 +144,13 @@ def secrets(root, base, tree):
 
     Gitleaks only reads the added lines, at their own numbers, in a private copy. So a former secret does not stop
     another work, and the change cannot bring the rules that judge it: they are those of gitleaks.toml beside the program.
+    None is a failure: nothing was read.
     """
     binary = program("gitleaks")
     if not binary:
         return []
     try:
-        diff = process.git(root, "diff", "--no-ext-diff", "--no-textconv", "-M", "-U0", base, tree)
+        diff = process.git(root, NO_ATTRIBUTES, "diff", "--no-ext-diff", "--no-textconv", "-M", "-U0", base, tree)
         lines = changed_lines(diff)
         if "\n@@ " in diff and not lines:
             raise ValueError("unknown diff")
@@ -158,4 +168,4 @@ def secrets(root, base, tree):
                                          item["RuleID"]) for item in json.loads(output or "[]")})
     except (OSError, RuntimeError, ValueError, KeyError, TypeError):
         with metrics.span("gitleaks failed"):
-            return []
+            return None

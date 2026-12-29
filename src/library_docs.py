@@ -70,10 +70,11 @@ def fetch(item):
         try:
             text, at, state = download(library, item["topic"]), time.time(), "fetched"
             os.makedirs(FOLDER, exist_ok=True)
-            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=FOLDER, delete=False) as target:
-                part = target.name
-                json.dump(dict(text=text, at=at), target)
-            os.replace(part, path)  # The former copy stays until the new one is whole.
+            with tempfile.TemporaryDirectory(dir=FOLDER) as folder:
+                part = os.path.join(folder, "part")
+                with open(part, "w", encoding="utf-8") as target:
+                    json.dump(dict(text=text, at=at), target)
+                os.replace(part, path)  # The former copy stays until the new one is whole.
         except (OSError, ValueError, http.client.HTTPException) as exc:
             if state == "cached":
                 reason = "HTTP %d" % exc.code if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__

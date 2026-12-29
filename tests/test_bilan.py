@@ -63,8 +63,8 @@ class Phases(unittest.TestCase):
 
 
     def test_an_audit_after_a_correction_is_a_counter_audit(self):
-        calls = [dict(CLAUDE, phase=phase) for phase in (
-            "plan", "implement", "correction", "audit", "correction", "light_audit", "audit", "implement", "audit", "escalation", "audit")]
+        calls = [dict(CLAUDE, phase=phase, lot=int(number > 6)) for number, phase in enumerate((
+            "plan", "implement", "correction", "audit", "correction", "light_audit", "audit", "implement", "audit", "escalation", "audit"))]
         self.assertEqual(n.labels(calls), ["Planification", "Développement", "Correction", "Audit", "Correction", "Contre-audit", "Contre-audit",
                                            "Développement", "Audit", "Correction", "Contre-audit"])
         self.assertEqual(n.phases(dict(calls=calls))["Contre-audit"]["calls"], 3)
@@ -76,6 +76,20 @@ class Phases(unittest.TestCase):
         self.assertEqual(n.labels(resumed)[-1], "Audit (rang inconnu)")  # The first one comes from an older version.
         self.assertEqual(n.labels([*resumed, *resumed[1:]])[-1], "Contre-audit")
         self.assertEqual(n.labels([resumed[0], dict(CLAUDE, phase="implement", lot=1), dict(CLAUDE, phase="audit", lot=1)])[-1], "Audit")
+
+    def test_the_lots_of_an_older_version_are_not_guessed(self):
+        calls = [dict(CLAUDE, phase=phase) for phase in ("implement", "implement", "audit", "correction", "audit")]
+        self.assertEqual(n.labels(calls), ["Développement", "Développement", "Audit", "Correction", "Audit (rang inconnu)"])
+        self.assertEqual(n.labels(calls[1:])[-1], "Contre-audit")  # One lot only.
+
+    def test_lots_that_overlap_leave_no_negative_time(self):
+        run = dict(seconds=10, spans=dict(provider=dict(count=2, seconds=20.0, total=20.0)))
+        self.assertNotIn("moteur", n.operations(dict(runs=[run])))
+
+    def test_the_first_audit_of_each_lot_is_not_a_second_try(self):
+        calls = [dict(CODEX, lot=0), dict(CODEX, lot=1)]
+        self.assertNotIn("correction", codes(dict(calls=calls)))
+        self.assertIn("correction", codes(dict(calls=[*calls, dict(CLAUDE, phase="correction", lot=1)])))
 
     def test_the_quota_is_a_sum_of_known_changes(self):
         moved, blind = dict(window="primary", change=2.0), dict(window="primary", change=None)

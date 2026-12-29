@@ -11,7 +11,7 @@ import test_audit_cost
 
 class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
-        hollow = ("no tests ran in 0.01s\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n",
+        hollow = ("no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
                   "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n")
@@ -101,12 +101,23 @@ class Workflow(test_audit_cost.Audit):
         self.assertIn("it proves nothing", c.audit_prompt(dict(tree="t", checks=results)))
 
     def test_the_host_never_reads_a_found_secret(self):
-        with patch.object(tools, "secrets", return_value=["answer:1 github-pat"]):
-            report, ok = engine.implement("claude", "write answer", self.repo, task_id="host", session_id="s",
-                                          acceptance_commands=self.policy["commands"])
-        self.assertFalse(ok)
-        self.assertIn("answer:1 github-pat", report)
-        self.assertNotIn("+yes", report)
+        self.sync(commands=[[sys.executable, "-c", "import sys; text = open('answer').read(); print('value', text); sys.exit(text == 'no')"]])
+
+        def report(found, answer, name):
+            self.answers = [answer]
+            with patch.object(tools, "secrets", return_value=found):
+                return engine.implement("claude", "write answer", self.repo, task_id=name, session_id="s",
+                                        acceptance_commands=self.policy["commands"])[0]
+        self.assertIn("+no", report([], "no", "clean"))
+        for number, (found, answer) in enumerate(((["answer:1 github-pat"], "yes"), (["answer:1 github-pat"], "no"), (None, "yes"))):
+            text = report(found, answer, "host-%d" % number)
+            self.assertNotIn("+" + answer, text)
+            self.assertNotIn("value", text)
+            self.assertIn("answer:1 github-pat" if found else "Gitleaks failed", text)
+
+    def test_what_blocks_comes_first(self):
+        failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", required=number == 29, tail="y" * 3000) for number in range(30)]
+        self.assertTrue(engine.failure_report(failed).startswith("component-029"))
 
     def test_a_secret_goes_back_to_the_developer_before_any_review(self):
         self.answers = ["no", "yes"]
