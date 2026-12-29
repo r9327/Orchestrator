@@ -54,7 +54,7 @@ Appliquer la grille à chaque lot selon ses responsabilités, puis à l'ensemble
 
 ## Priorité des outils étudiés (#18 et V1.3)
 
-Classement établi avant les essais, conservé pour mémoire. Résultat de #18 : ast-grep et Gitleaks sont intégrés, Context7 s'active par la politique, Graphify, Ruff et Testmon restent des commandes facultatives, les autres n'ont pas été retenus. Les mesures sont dans [le cahier #18](roadmap/18-local-tools-context.md#décision-par-outil) ; aucun gain natif n'est prouvé. Les 16 premiers outils généralistes et les sept outils UI conditionnels ci-dessous relèvent de #18 ; Mindcorpus et Obsidian sont examinés en L00 mais reportés en V1.3 pour leur intégration éventuelle. Un outil comparé n'est retenu que s'il couvre un manque démontré.
+Classement établi avant les essais, conservé pour mémoire. Résultat de #18 : ast-grep et Gitleaks sont intégrés, Context7 s'active par la politique, Graphify, Ruff, Testmon et la plupart des contrôles spécialisés restent des commandes de profil, sans code dans le moteur ; les autres sont rejetés ou reportés. Les mesures sont dans [le cahier #18](roadmap/18-local-tools-context.md#décision-par-outil) ; aucun gain natif n'est prouvé. Les 16 premiers outils généralistes et les sept outils UI conditionnels ci-dessous relèvent de #18 ; Mindcorpus et Obsidian sont examinés en L00 mais reportés en V1.3 pour leur intégration éventuelle. Un outil comparé n'est retenu que s'il couvre un manque démontré.
 
 | Priorité | Outil | Fonction et périmètre |
 |---:|---|---|

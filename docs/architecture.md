@@ -73,6 +73,6 @@ The process registry, cancellation events and engine configuration remain module
 state, behind locks where two calls can run together.
 
 A worktree separates ordinary edits and is not an OS sandbox. The configured
-executables, hooks and validation commands must be trusted. The engine starts no
+executables, Git hooks and validation commands must be trusted. The engine starts no
 model API, background learner or remote service. Provider counters remain
 unavailable when the native CLI does not report them.

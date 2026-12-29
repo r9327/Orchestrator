@@ -207,28 +207,83 @@ Base : `main` après la fusion de #17 (`fd2d018`), réunie à la branche dans `c
 
 ### Décision par outil
 
-| Outil | Version, licence | Décision | Preuve |
+| Outil | État | Version, licence | Décision | Preuve |
+|---|---|---|---|---|
+| ast-grep | NOYAU | 0.51.4, MIT | **Retenu**, actif dès qu'il est installé | Symboles modifiés sur 70 commits, comparés à l'AST Python : précision 1,00, rappel 0,989, 68 ms par commit |
+| Graphify | PROFIL | 0.9.72, Apache-2.0 | Contrôle facultatif existant **conservé, sans ajout** | Il ajoute 3 usages sur 1 683 à la recherche textuelle ; seul, il en trouve 23 %. Par fichier, sa précision est meilleure que celle des noms (0,77 contre 0,52, même rappel) : le contrôle de politique garde son utilité. Extraction : 4,6 s à froid, 1,7 s à chaud |
+| ripgrep | REJETÉ | 16.0.0, MIT ou Unlicense | **Non ajouté** | 51 ms contre 104 ms pour `git grep` sur 2 822 fichiers. `git grep` ne lit que les fichiers suivis et il est déjà là. La recherche lit désormais le dossier au lieu de l'index : 369 ms avant, 104 ms après |
+| RTK | REJETÉ | 1.4.0, `rtk-oss` Apache-2.0 (les autres éditions contiennent du BUSL-1.1) | **Non retenu** | Aucun filtre unittest : cinq échecs deviennent « No tests collected ». Aucun fait gagné sur pytest ni go, 13 erreurs sur 40 au lieu de 11 pour tsc. Il conserve aussi les sorties brutes sur le disque |
+| Unlazy | REJETÉ | `Leonxlnx/unlazy` `3abcc66`, MIT | **Composant non retenu, une idée reprise** | Commandes approuvées et liées par empreinte, vérification par l'hôte, revue indépendante et lots existent déjà. Ce qui manquait : une attente au-delà du code de sortie |
+| Context7 | PROFIL | API HTTP v2, service distant | **Retenu, inactif sans demande dans la politique** | Essai réel sur une question publique : 3 165 caractères sourcés et versionnés, sans clé. Gain sur une tâche réelle : NOT_RUN |
+| Ruff | PROFIL | 0.17.6, MIT | **Profil de contrôle existant**, documenté | 0,1 s sur le dépôt, aucun défaut réel parmi ses alertes. Aucun code spécifique |
+| Testmon | PROFIL | 2.4.2, MIT | **Commandes existantes**, documenté | Projet pytest de 30 tests : 4,0 s à 1,1 s après un changement. Il a manqué un test cassé par un fichier de données : jamais à la place de la suite |
+| Claude Code Setup | REJETÉ | 1.0.1, Apache-2.0 | **Méthode appliquée une fois, non installé** | Inventaire ci-dessous. Ses recommandations (hooks, MCP, sous-agents) sont exclues par ce cahier |
+| CLAUDE.md Management | REJETÉ | 1.0.0, Apache-2.0 | **Critères appliqués une fois à AGENTS.md, non installé** | Une consigne périmée trouvée et corrigée (« Pour #17 »). Aucun CLAUDE.md : une seule source de règles |
+| Serena | REJETÉ | 2.1.0, GPL-3.0 (SolidLSP : MIT) | **Non retenu** | 60 fonctions : précision 0,99 et rappel 1,00, contre 0,32 et 1,00 pour la recherche actuelle, qui classe les lignes sûres en premier. Mais 16,2 s à froid à chaque nouveau worktree, 539 Mo de RAM et 402 ms par symbole contre 225 ms. Refuse Python 3.15 |
+| QMD | REJETÉ | 2.9.0, MIT | **Non retenu** | 30 titres de la documentation : bonne réponse en premier 15 fois contre 25 pour `git grep`, dans les cinq premières 23 contre 30, 198 ms contre 52 ms, 888 Mo installés. Chercher des titres favorise la recherche exacte ; les modes sémantiques, qui téléchargent des modèles, n'ont pas été essayés |
+| Gitleaks | NOYAU | 8.30.1, MIT | **Retenu**, actif dès qu'il est installé | Seules les lignes ajoutées sont lues, avec des règles hors du dépôt. Quatre secrets factices sur quatre trouvés, aucune fausse alerte sur trois leurres, aucune valeur dans la sortie, 0,9 s sur le dépôt. Demandé dans `config.json` mais absent, il arrête le lot avant le développement. Le moteur ne contrôlait que le nom des fichiers |
+| Ponytail | REJETÉ | `c018488`, MIT | **Règle courte reprise dans la demande au développeur** | Une seule consigne ajoutée, sans hook ni appel. L'amont publie −53 % de lignes et −26 % de coût sur ses propres tâches ; gain dans Orchestrator : NOT_RUN |
+| Code Simplifier | REJETÉ | PR Review Toolkit 1.0.1, Apache-2.0 | **Fusionné avec la règle de Ponytail** | Apport : garder la lisibilité et le traitement des erreurs. Son agent qui réécrit après chaque changement est exclu. La revue juge déjà code mort, doublons et complexité |
+| Elephant-Goldfish | REJETÉ | `b3f67f3`, Apache-2.0 | **Déjà couvert, preuve ajoutée** | Le relecteur est une autre IA, sans session : il reçoit la demande, le diff et les preuves. Un test vérifie que ni le plan ni le compte rendu de l'auteur n'y figurent |
+
+« REJETÉ » vise le composant. Pour Unlazy, Ponytail et Code Simplifier, une règle a été reprise sans rien installer. NOYAU ne veut pas dire obligatoire : le moteur fonctionne sans ast-grep ni Gitleaks.
+
+**Contrôles complémentaires et interface (L05a, L05c).** Le besoin est couvert par un mécanisme déjà présent : les contrôles approuvés de la politique lancent n'importe quel programme, avec NOT_RUN s'il manque et TIMEOUT s'il dure. Aucun code, aucune dépendance et aucun réglage n'ont été ajoutés pour ces outils. Essais du 29 décembre sur ce dépôt, binaires vérifiés et installés hors du dépôt.
+
+| Outil | État | Version, licence | Preuve ou motif |
 |---|---|---|---|
-| ast-grep | 0.51.4, MIT | **Retenu**, actif dès qu'il est installé | Symboles modifiés sur 70 commits, comparés à l'AST Python : précision 1,00, rappel 0,989, 68 ms par commit |
-| Graphify | 0.9.72, Apache-2.0 | Contrôle facultatif existant **conservé, sans ajout** | Il ajoute 3 usages sur 1 683 à la recherche textuelle ; seul, il en trouve 23 %. Par fichier, sa précision est meilleure que celle des noms (0,77 contre 0,52, même rappel) : le contrôle de politique garde son utilité. Extraction : 4,6 s à froid, 1,7 s à chaud |
-| ripgrep | 16.0.0, MIT ou Unlicense | **Non ajouté** | 51 ms contre 104 ms pour `git grep` sur 2 822 fichiers. `git grep` ne lit que les fichiers suivis et il est déjà là. La recherche lit désormais le dossier au lieu de l'index : 369 ms avant, 104 ms après |
-| RTK | 1.4.0, `rtk-oss` Apache-2.0 (les autres éditions contiennent du BUSL-1.1) | **Non retenu** | Aucun filtre unittest : cinq échecs deviennent « No tests collected ». Aucun fait gagné sur pytest ni go, 13 erreurs sur 40 au lieu de 11 pour tsc. Il conserve aussi les sorties brutes sur le disque |
-| Unlazy | `Leonxlnx/unlazy` `3abcc66`, MIT | **Composant non retenu, une idée reprise** | Commandes approuvées et liées par empreinte, vérification par l'hôte, revue indépendante et lots existent déjà. Ce qui manquait : une attente au-delà du code de sortie |
-| Context7 | API HTTP v2, service distant | **Retenu, inactif sans demande dans la politique** | Essai réel sur une question publique : 3 165 caractères sourcés et versionnés, sans clé. Gain sur une tâche réelle : NOT_RUN |
-| Ruff | 0.17.6, MIT | **Profil de contrôle existant**, documenté | 0,1 s sur le dépôt, aucun défaut réel parmi ses alertes. Aucun code spécifique |
-| Testmon | 2.4.2, MIT | **Commandes existantes**, documenté | Projet pytest de 30 tests : 4,0 s à 1,1 s après un changement. Il a manqué un test cassé par un fichier de données : jamais à la place de la suite |
-| Claude Code Setup | 1.0.1, Apache-2.0 | **Méthode appliquée une fois, non installé** | Inventaire ci-dessous. Ses recommandations (hooks, MCP, sous-agents) sont exclues par ce cahier |
-| CLAUDE.md Management | 1.0.0, Apache-2.0 | **Critères appliqués une fois à AGENTS.md, non installé** | Une consigne périmée trouvée et corrigée (« Pour #17 »). Aucun CLAUDE.md : une seule source de règles |
-| Serena | 2.1.0, GPL-3.0 (SolidLSP : MIT) | **Non retenu** | 60 fonctions : précision 0,99 et rappel 1,00, contre 0,32 et 1,00 pour la recherche actuelle, qui classe les lignes sûres en premier. Mais 16,2 s à froid à chaque nouveau worktree, 539 Mo de RAM et 402 ms par symbole contre 225 ms. Refuse Python 3.15 |
-| QMD | 2.9.0, MIT | **Non retenu** | 30 titres de la documentation : bonne réponse en premier 15 fois contre 25 pour `git grep`, dans les cinq premières 23 contre 30, 198 ms contre 52 ms, 888 Mo installés. Chercher des titres favorise la recherche exacte ; les modes sémantiques, qui téléchargent des modèles, n'ont pas été essayés |
-| Gitleaks | 8.30.1, MIT | **Retenu**, actif dès qu'il est installé | Seules les lignes ajoutées sont lues, avec des règles hors du dépôt. Quatre secrets factices sur quatre trouvés, aucune fausse alerte sur trois leurres, aucune valeur dans la sortie, 0,9 s sur le dépôt. Le moteur ne contrôlait que le nom des fichiers |
-| Ponytail | `c018488`, MIT | **Règle courte reprise dans la demande au développeur** | Une seule consigne ajoutée, sans hook ni appel. L'amont publie −53 % de lignes et −26 % de coût sur ses propres tâches ; gain dans Orchestrator : NOT_RUN |
-| Code Simplifier | PR Review Toolkit 1.0.1, Apache-2.0 | **Fusionné avec la règle de Ponytail** | Apport : garder la lisibilité et le traitement des erreurs. Son agent qui réécrit après chaque changement est exclu. La revue juge déjà code mort, doublons et complexité |
-| Elephant-Goldfish | `b3f67f3`, Apache-2.0 | **Déjà couvert, preuve ajoutée** | Le relecteur est une autre IA, sans session : il reçoit la demande, le diff et les preuves. Un test vérifie que ni le plan ni le compte rendu de l'auteur n'y figurent |
+| actionlint | PROFIL | 1.7.12, MIT | CI du dépôt valide ; deux défauts semés trouvés (dépendance absente, titre non fiable injecté). 0,1 s |
+| zizmor | PROFIL | 1.33.1, MIT | **Trois alertes justes sur notre CI, corrigées** : actions désormais fixées par empreinte, jeton non conservé. 0,2 s, hors ligne |
+| coverage.py | PROFIL | 7.18.1, Apache-2.0 | 94 % des lignes et branches de `src`, processus enfants compris. A montré des protections jamais testées : **quatre tests ajoutés**. La suite passe de 252 à 338 s et deux tests de processus échouent sous cette mesure : pas de lancement systématique |
+| Pyright | PROFIL | 1.1.414, MIT | 71 alertes lues, aucun défaut réel : le code n'a pas d'annotations. 3,4 s. À garder pour un projet déjà typé |
+| Vulture | PROFIL | 2.16, MIT | Neuf alertes dans `src` et `scripts`, toutes fausses (clés de cache, attribut SQLite, méthode redéfinie). Aucun code mort trouvé. 1,3 s |
+| Hypothesis | PROFIL | 6.179.0, MPL-2.0 | Cinq propriétés sur les lecteurs de diff, de réponses, de quotas et de textes, 80 à 2 500 cas chacune : aucun défaut. Rien d'ajouté à la suite |
+| PSScriptAnalyzer | PROFIL | 1.25.0, MIT | Cinq alertes sur `Orchestrator.ps1`, toutes fausses (paramètres transmis en bloc). 1,1 s |
+| OSV-Scanner | PROFIL | 2.8.1, Apache-2.0 | Le dépôt n'a aucune dépendance à contrôler. Hors ligne et sans base, il écrit « 0 vulnérabilité » avec le code 127 : le contrôle échoue, il ne passe pas à tort |
+| Bandit | REJETÉ | 1.9.4, Apache-2.0 | Doublon des règles `S` de Ruff : mêmes appels signalés, sauf l'import de `subprocess`. Aucun défaut |
+| psutil | REJETÉ | 7.2.2, BSD-3-Clause | Moins exact que la mesure Windows existante : 0,36 à 0,41 s de CPU vus sur 0,59 à 0,64, car il manque les processus courts. Même pic de mémoire |
+| Playwright | PROFIL | 1.66.1, Apache-2.0 | Page correcte PASS en 2,6 s, page défectueuse FAIL, aucun test FAIL, délai TIMEOUT. Chrome déjà installé, aucun téléchargement de navigateur |
+| axe-core | PROFIL | 4.14.1, MPL-2.0 | Dans le même test : champ sans nom et langue absente détectés |
+| QtTest | PROFIL | PySide6 6.12.1, LGPL-3.0 | Bouton relié PASS en 0,3 s, bouton non relié FAIL, sans fenêtre et avec unittest |
+| Lighthouse, pytest-qt, pywinauto | PROFIL | non installés | NOT_RUN : ce sont des commandes comme les précédentes, à essayer sur le premier projet concerné |
+| Accessibility Insights | REPORTÉ | non installé | Diagnostic manuel, sans verdict exploitable par un contrôle : NOT_RUN |
+| Semgrep, Pester, py-spy, pyperf, Schemathesis, Locust, SQLFluff, markdownlint-cli2, lychee, ESLint, TypeScript | PROFIL | non installés | NOT_RUN : aucun besoin dans ce dépôt. Commandes du projet qui les utilise déjà |
+| pip-audit | REJETÉ | non installé | Même fonction qu'OSV-Scanner |
+| responses | REJETÉ | non installé | `unittest.mock` et un serveur local couvrent les appels HTTP de la suite |
+| Mindcorpus, Obsidian | REPORTÉ | V1.3 | Voir ci-dessous |
+
+Conception d'interface : la consigne Frontend Design (1.1.1, 9 390 caractères) n'est ni copiée ni chargée. Un projet concerné la nomme dans `rules` ou `scoped_rules`, qui ne la donnent qu'aux lots touchant ses fichiers d'interface. Un lot sans interface ne reçoit rien.
 
 Mindcorpus et Obsidian (examinés en L00, reportés en V1.3) : le premier est une bêta sur invitation, le second un lecteur de Markdown. Rien n'a été installé ni inscrit. Git et SQLite restent la seule mémoire.
 
 **Inventaire L00.** Projet Python sans dépendance, tests unittest, aucun dossier `.claude`, aucun hook. Le dépôt fournit son propre pont MCP local, `local-agents`, dans son plugin Codex ; L00 n'en ajoute ni n'en active aucun. Déjà présents : Git, Python, Node, uv, Claude, Codex, Graphify. Manques réels : contexte de la relecture (ast-grep), secrets dans le contenu (Gitleaks). Redondants : hooks de format ou de test et sous-agents de revue, que le moteur remplace. Reportés en V1.2 : skills. À refaire seulement si le projet ou sa configuration change nettement.
+
+**Greffons officiels comparés** (`claude-plugins-official`, `c9308d8`, lecture seule, rien d'installé) :
+
+| Famille | Greffon | Dans Orchestrator | Décision |
+|---|---|---|---|
+| Plan et développement | feature-dev 1.0.1 | Plan court, lots, critères et relecture séparée | Couvert. Ses agents parallèles sont exclus |
+| Relecture | pr-review-toolkit 1.0.1 | Sept axes, autre IA, contexte neuf | Couvert. Checklists spécialisées reportées en V1.2 |
+| Sécurité | security-guidance 2.0.27 | Checklist de sécurité, Gitleaks, axe sécurité de l'audit | Partiel. Ses règles par motif relèvent de Ruff `S` ; ses deux relectures par IA seraient un second audit |
+| Garde-fous | hookify 0.1.1 | Chemins autorisés, règles protégées, contrôles | Couvert, hooks exclus |
+| Git et publication | commit-commands 1.0.1 | Commit et publication selon la politique | Couvert |
+| Code par symbole | pyright-lsp 1.0.0 | ast-grep et recherche Git | Redondant, mêmes limites que Serena |
+| Interface | frontend-design 1.1.1 | `scoped_rules` | Par profil |
+| Mémoire | aucun retenu | Git et SQLite | Reporté en V1.3 |
+
+**Capacités natives, vérifiées avec Claude Code 2.1.358 et Codex 0.179.0**, sans appel de modèle (adresse locale, fausse clé, configuration vide). Un dépôt d'essai déclarait des hooks, un programme de clé, un serveur MCP et une autre adresse de service :
+
+| Déclaré dans le dépôt | Avant | Après |
+|---|---|---|
+| Hooks de `.claude/settings.json` et `settings.local.json` | **démarraient** | arrêtés pour l'appel |
+| `apiKeyHelper` de Claude | **démarrait** | arrêté pour l'appel |
+| Serveur de `.mcp.json` | ne démarrait pas | inchangé |
+| Adresse et clé d'API dans `env` | ignorées par Claude | inchangé |
+| Serveur de `.codex/config.toml`, commande ou adresse, projet approuvé | **démarrait, hors du bac à sable** | arrêté pour l'appel |
+| Hook de `.codex/hooks.json` | ne démarrait pas | inchangé |
+| `AGENTS.md` d'un projet marqué `untrusted` dans Codex | **absent sans avertissement** | envoyé par le moteur |
+
+Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, effort et compaction natifs réutilisés ; `/goal`, `/loop`, Code Mode, RTK Proxy et mode rapide absents du moteur. `/doctor` et `/usage` restent des commandes manuelles.
 
 ### Ce qui change dans le moteur
 
@@ -238,7 +293,8 @@ Mindcorpus et Obsidian (examinés en L00, reportés en V1.3) : le premier est un
 4. **Succès sans test signalé (L03).** `node --test` dans un dossier vide, ou une suite entièrement ignorée, rend 0. Le relecteur le sait, et un audit n'est pas conservé si une commande cesse de tester.
 5. **Documentation publique à la demande (L04).** Au plus trois questions écrites dans la politique, cache de sept jours, aucune redirection suivie.
 6. **Simplicité (L05b).** Le développeur doit réutiliser l'existant, corriger la cause une fois et ne rien ajouter d'autre, sans retirer de protection.
-7. **Bilan (L06).** Contre-audits séparés, variation de quota par phase, outil muet signalé, comparaison de deux tâches qui sépare les rôles équivalents des autres.
+7. **Rien ne démarre avec un dépôt (L00).** Les hooks, programmes de clé et serveurs déclarés par un projet sont arrêtés pour chaque appel d'IA.
+8. **Bilan (L06).** Contre-audits séparés, variation de quota par phase, outil muet signalé, comparaison de deux tâches qui sépare les rôles équivalents des autres.
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
