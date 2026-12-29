@@ -725,6 +725,13 @@ class ImplementAcceptanceTests(unittest.TestCase):
         self.assertEqual(engine.session_command("claude", ["claude", "--", "fix"], "def"),
                          ["claude", "--resume", "def", "--", "fix"])
 
+    def test_a_marker_inside_a_task_arrives_unchanged(self):
+        task = "Keep {mode}, {model}, {effort}, {agent}, {task} and {personal_mcp_off} \\1"
+        with mock.patch.object(settings, "agent_binary", return_value="cli"):
+            for agent in ("codex", "claude"):
+                self.assertEqual(engine.cli_command(agent, task, "research")[-1], task)
+            self.assertEqual(engine.cli_command("agy", task, "research")[-1], "--print=" + task)
+
     def test_a_prompt_too_long_for_a_command_line_still_reaches_the_agent(self):
         show = "import json, sys; print(json.dumps([sys.argv[1:], len(sys.stdin.buffer.read().decode('utf-8'))]))"
         long = "é\"\n" * 11000

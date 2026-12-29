@@ -352,5 +352,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L00 | `e35ed9a` | FAIL, 9,0 | 462 648 (404 058) | 4 836 | Longueur en UTF-16 ; `CODEX_HOME` écrit avec `~` ; dossier hors Git |
 | L00 | `f4657fb` | FAIL, 9,2 | 462 101 (406 648) | 4 492 | `CLAUDE.md` personnel transmis hors Git ; une règle illisible annulait toute la consultation |
 | L00 | `3358385` | FAIL, 9,4 | 462 512 (408 767) | 4 081 | Une lecture Git trop longue annulait toute la consultation |
+| L00 | `7787508` | FAIL, 9,4 | 456 277 (404 580) | 4 452 | Un texte contenant `{mode}` ou `{model}` était modifié avant l'envoi, défaut antérieur à #18 |
 
 @@SUITE@@

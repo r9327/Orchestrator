@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -72,14 +73,16 @@ def cli_command(agent, task, mode, profile=None, option=None, root=None):
     binary = settings.agent_binary(agent)
     spec = settings.AGENTS[agent]
     model, effort = option or settings.model_options(agent, profile, mode)[0]
+    given = dict(task=task, model=model, effort=effort, agent=agent, mode=mode)
+
     def expand(parts):
         values = []
         for part in parts:
             if part == "{personal_mcp_off}":
                 values.extend(personal_mcp_off(root))
                 continue
-            value = str(part).replace("{task}", task).replace("{model}", model).replace("{effort}", effort).replace("{agent}", agent).replace("{mode}", mode)
-            values.append(value)
+            # In one pass: a task can hold the same markers, and must arrive unchanged.
+            values.append(re.sub(r"\{(%s)\}" % "|".join(given), lambda match: given[match[1]], str(part)))
         return values
     args = [binary] + expand(spec["args"][mode])
     if model and spec.get("model_args"):
