@@ -608,6 +608,17 @@ class Uses(test_audit_cost.Audit):
         with patch.object(validation, "MAX_RELATED", 1):
             self.assertEqual(list(self.change(main_py="LIMIT = 2\n")["sources"]), ["z_view.py"])
 
+    def test_a_file_held_by_another_program_stops_nothing(self):
+        self.add(main_py="LIMIT = 1\n", held_py="from main import LIMIT\n", view_py="from main import LIMIT\n")
+        real = Path.read_bytes
+        def read(path):
+            if path.name == "held.py":
+                raise PermissionError(13, "held")
+            return real(path)
+        with patch.object(Path, "read_bytes", read):
+            evidence = self.change(main_py="LIMIT = 2\n")
+        self.assertEqual((list(evidence["sources"]), evidence["unread"]), (["view.py"], ["held.py"]))
+
     def test_a_file_too_large_for_what_is_left_takes_no_place(self):
         self.add(a_py="a" * 40, b_py="b" * 40, c_py="c" * 10)
         with patch.object(validation, "MAX_SOURCES", 60), patch.object(validation, "MAX_RELATED", 2):
@@ -698,23 +709,25 @@ class Uses(test_audit_cost.Audit):
 
     def test_a_line_of_comment_marks_is_read_at_once(self):
         marks = "/" * 5000 + "\n" + "/* a */ " * 500 + "\n"  # In memory only: an antivirus can hold a file of blocks for seconds.
-        self.add(use_py="from rates import (\n    rate  " + "#" * 5000 + "\n    ,\n)\nrate()\n", rates_py="def rate(): pass\n")
-        Path(self.repo, "use.ts").write_text("import { rate } from './rates'\nrate " + "/" * 5000 + "\nexport " + "/" * 5000 + "\n")
+        self.add(use_py="from rates import (\n    rate  " + "#" * 5000 + "\n" + " " * 5000 + ",\n)\nrate()\n", rates_py="def rate(): pass\n")
+        Path(self.repo, "use.ts").write_text("import { rate } from './rates'\nrate" + " \n" * 5000 + ";rate " + "/" * 5000 + "\nexport " + "/" * 5000 + "\n")
         process.git(self.repo, "add", ".")
         started = time.monotonic()
         validation.uses(self.repo, {"rates.py": {"rate"}, "rates.ts": {"rate"}}, [])
+        self.assertFalse(tools.gives("export" + " \n" * 5000 + "rate" + " " * 5000 + "as" + " " * 5000 + ";", {"rate"}))
         self.assertFalse(tools.gives("export " + marks + " const rate " + marks, {"rate"}))
         self.assertFalse(tools.gives("// one line of prose\n" * 20000 + "export function rate() {}\n", {"rate"}))
         self.assertIsNone(tools.RENAMED.match("type " + marks))
         self.assertLess(time.monotonic() - started, 5)
 
     def test_a_module_is_named_by_its_whole_name_without_a_renaming(self):
-        self.add(far_py="from rates import (\n    rate" + "  # a long reason\n" * 40 + "    as gross,\n)\n", end_py="import far\nfar.gross()\n")
-        for name, text in {"other.ts": "import { rate } from './tax-rates'\nrate()\n", "shop.ts": "import { rate } from './rates'\nrate()\n"}.items():
+        self.add(far_py="GLOB = '/*'\nfrom rates import (\n    rate" + "  # a long reason\n" * 40 + "    as gross,\n)\n", end_py="import far\nfar.gross()\n")
+        for name, text in {"other.ts": "import { rate } from './tax-rates'\nrate()\n", "shop.ts": "import { rate } from './rates'\nrate()\n",
+                           "dot.ts": "import { rate } from './rates.service'\nrate()\n", "js.ts": "import { rate } from './rates.js'\nrate()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         shown, leads, _ = validation.uses(self.repo, {"rates.ts": {"rate"}, "rates.py": {"rate"}}, [])
-        self.assertEqual((sorted(shown), "other.ts" in leads), (["end.py", "far.py", "shop.ts"], True))
+        self.assertEqual((sorted(shown), "other.ts" in leads, "dot.ts" in leads), (["end.py", "far.py", "js.ts", "shop.ts"], True, True))
 
     def test_only_a_default_export_gives_without_a_name(self):
         for text, given in (("export { rate as default$ }", False), ("export { rate as default }", True), ("export { fee as default }", False),
@@ -835,7 +848,7 @@ class Uses(test_audit_cost.Audit):
             return real(path, *args, **kwargs)
         with patch.object(process, "git", side_effect=cut):
             evidence = self.change(prices_py=None)
-        self.assertEqual((evidence["files"], list(evidence["sources"])), (["prices.py"], ["shop.py"]))
+        self.assertEqual((evidence["files"], list(evidence["sources"]), evidence["incomplete_search"]), (["prices.py"], ["shop.py"], True))
 
     def test_a_change_that_git_shows_too_late_is_still_reviewed(self):
         self.test_a_change_that_git_cannot_show_whole_is_still_reviewed(subprocess.TimeoutExpired("git", 30))

@@ -19,7 +19,6 @@ MAX_USES = 4000
 MAX_LINE = 160
 MAX_SHOWN = 3  # Lines shown of each file.
 MAX_NAMING = 1_000_000  # Characters read to see whether a file names a module. After them, it is only a lead.
-COMMENTS = re.compile(r"#.*|//.*|/\*[\s\S]*?(?:\*/|\Z)")  # Of Python and of JavaScript, each read once.
 
 
 def inside(root, folder, name):
@@ -276,7 +275,9 @@ def related(root, files, changed, graph=None):
 
 
 def named_in(stems, text):
-    return re.search(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(map(re.escape, stems)), text)
+    """Whether a text names one of these modules: './rates' and './rates.js' do, './tax-rates' and './rates.service' name another one."""
+    return re.search(r"(?<![\w-])(?:%s)(?![\w-]|\.(?!(?:%s)['\"])[\w.-]+['\"])" % (
+        "|".join(map(re.escape, stems)), "|".join(sorted(one[1:] for one in tools.IMPORTED_BY_NAME))), text)
 
 
 def alike(one, other):
@@ -317,10 +318,9 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
             lines.setdefault(name, []).append((int(number), text.strip()))
     parsed = tools.FAMILIES[0] | tools.FAMILIES[1]
     if not renamed:  # "as" has other uses: only the imports and the exports count.
-        given = re.compile(r"(?<![\w$])(?:%s)[\s\\]+as\b" % ("|".join(map(re.escape, sorted(set().union(*changed.values())))) or "(?!)"))
+        given = re.compile(r"(?<![\w$])(?:%s)(?:\\|#[^\n]*(?:\n|$)|%s)+as\b" % ("|".join(map(re.escape, sorted(set().union(*changed.values())))) or "(?!)", tools.BLANK))
         scripts = [name for name in lines if Path(name).suffix in parsed]
-        asked = [name for name in scripts if len(text_of(name)) == MAX_NAMING
-                 or given.search(text_of(name)) or given.search(COMMENTS.sub(" ", text_of(name)))]
+        asked = [name for name in scripts if len(text_of(name)) == MAX_NAMING or given.search(text_of(name))]
         renames = tools.renamings(root, asked) if asked else {}
         unread.update(set(asked) - renames.keys())
     for origin, names in changed.items():
@@ -441,7 +441,7 @@ def sources(root, names, rules=()):
     def text_of(name):
         try:
             return (root / name).read_bytes().decode("utf-8")
-        except ValueError:
+        except (OSError, ValueError):  # It stays named: the reviewer can open it.
             return None
 
     found = {name: text for name in rules if fits(name) and (text := text_of(name)) is not None}

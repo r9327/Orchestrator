@@ -337,7 +337,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     unread.sort(key=lambda name: name in files or name in shown or not validation.sendable(name))
     if len(unread) > validation.MAX_RELATED:
         unread[validation.MAX_RELATED:] = ["and %d more" % (len(unread) - validation.MAX_RELATED)]
-    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut, **change)
+    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
     return {name: value for name, value in evidence.items() if value}
 
 

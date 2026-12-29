@@ -27,7 +27,8 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 UNNAMED = "*"
 # Each comment has one way to match: with two, a line of slashes would take minutes.
-SPACE = r"(?:\s|//[^\n]*(?:\n|$)|/\*(?:(?!\*/)[\s\S])*\*/)+"
+BLANK = r"\s|//[^\n]*(?:\n|$)|/\*(?:(?!\*/)[\s\S])*\*/"
+SPACE = "(?:" + BLANK + ")+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
 DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default(?![\w$])|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|(?:(?<![\w$])([\w$]+)[ \t]+)?\bas" + SPACE + r"default(?![\w$])")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")

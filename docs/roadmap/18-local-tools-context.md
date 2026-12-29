@@ -387,5 +387,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `99e5018` | FAIL, 9,4 | 597 356 (540 182) | 6 838 | Quatre mineurs : module voisin ou paquet qui confirme à tort un renommage, commentaire Python avant `as`, fichier protégé donné à ast-grep par `locate`. Constat rejeté : chemins accentués, déjà couverts par un test |
 | L01 | `6d26616` | FAIL, 9,2 | 726 656 (687 392) | 6 624 | Un majeur introduit par une correction : une longue ligne de `#` ou de `/` pouvait figer la recherche ; motif borné et test de durée. Deux mineurs : `index` commun à deux paquets, lecture partielle sans signal |
 | L01 | `1c26648` | FAIL, 9,4 | 486 946 (430 650) | 8 374 | Cinq mineurs : `as` après plus de 200 caractères de commentaire, échec complet d'ast-grep sans signal, `tax-rates` pris pour `rates` sans renommage, `default$`, commentaires relus à chaque ligne. Une première tentative arrêtée sans verdict par le quota Codex. Suite complète sur ce commit : 710 tests, 0 échec |
+| L01 | `fdc2aa4` | FAIL, 9,4 | 604 098 (550 616) | 6 889 | Quatre mineurs : `/*` dans une chaîne pris pour un commentaire, `rates.service` pris pour `rates`, diff illisible sans signal, voisin verrouillé qui arrête la préparation |
 
 @@SUITE@@
