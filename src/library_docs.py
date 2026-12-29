@@ -2,16 +2,14 @@
 
 Only the library, the version and the topic written in the policy are sent: no objective, code, path or account.
 """
+import functools
 import hashlib
-import http.client
 import json
 import os
 import re
 import tempfile
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 from . import metrics, settings
 
@@ -35,20 +33,24 @@ def check(requests):
                          % MAX_TOPICS)
 
 
-class Stay(urllib.request.HTTPRedirectHandler):
-    """A redirection would send the question to another address. It is an error instead."""
+@functools.cache
+def opener():
+    """The network, loaded on demand: most runs never need its 4 MiB."""
+    import urllib.request
 
-    def redirect_request(self, *args):
-        return None
+    class Stay(urllib.request.HTTPRedirectHandler):
+        """A redirection would send the question to another address. It is an error instead."""
 
-
-OPENER = urllib.request.build_opener(Stay)
+        def redirect_request(self, *args):
+            return None
+    return urllib.request.build_opener(Stay)
 
 
 def download(library, topic):
+    import urllib.request
     query = urllib.parse.urlencode(dict(libraryId=library, query=topic))
     request = urllib.request.Request(ADDRESS + "?" + query, headers={"User-Agent": "agent-orchestrator"})
-    with metrics.span("context7"), OPENER.open(request, timeout=10) as answer:
+    with metrics.span("context7"), opener().open(request, timeout=10) as answer:
         raw = answer.read(MAX_ANSWER + 1)
     if not raw.strip() or len(raw) > MAX_ANSWER:
         raise ValueError("empty or too long answer")
@@ -67,6 +69,7 @@ def fetch(item):
         text, at = "", 0.0
     state = "cached"
     if not text or not 0 <= time.time() - at < FRESH:
+        import http.client
         try:
             text, at, state = download(library, item["topic"]), time.time(), "fetched"
             os.makedirs(FOLDER, exist_ok=True)
@@ -77,7 +80,7 @@ def fetch(item):
                 os.replace(part, path)  # The former copy stays until the new one is whole.
         except (OSError, ValueError, http.client.HTTPException) as exc:
             if state == "cached":
-                reason = "HTTP %d" % exc.code if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
+                reason = "HTTP %d" % exc.code if hasattr(exc, "code") else type(exc).__name__
                 state = ("old copy" if text else "unavailable") + ": " + reason
     return text, time.strftime("%Y-%m-%d", time.gmtime(at)), state
 

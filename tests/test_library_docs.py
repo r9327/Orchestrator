@@ -4,6 +4,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import http.client
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -29,7 +31,7 @@ class Offline(unittest.TestCase):
         super().setUp()
         self.enterContext(patch.object(docs, "FOLDER", self.enterContext(tempfile.TemporaryDirectory())))
         self.enterContext(patch.dict(settings.TOOLS, clear=True))
-        self.web = self.enterContext(patch.object(docs.OPENER, "open", side_effect=lambda *a, **k: Answer("Use register_blueprint")))
+        self.web = self.enterContext(patch.object(docs.opener(), "open", side_effect=lambda *a, **k: Answer("Use register_blueprint")))
 
 
 class Client(Offline):
@@ -104,6 +106,10 @@ class Client(Offline):
 
 
 class Copies(unittest.TestCase):
+    def test_a_run_without_documentation_never_loads_the_network(self):
+        code = "import sys; from src import cli, engine; sys.exit('http.client' in sys.modules or 'ssl' in sys.modules)"
+        self.assertEqual(subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1]).returncode, 0)
+
     def test_a_failed_write_keeps_the_former_copy(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(docs, "FOLDER", folder), patch.object(docs, "FRESH", 0):
             item = dict(library="/pallets/flask", topic="topic")
