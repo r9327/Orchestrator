@@ -276,8 +276,11 @@ def uses(root, changed, files):
         named = None
         if path.suffix in IMPORTED_BY_NAME and path.stem not in UNSPECIFIC:
             for name in held.keys() - texts.keys():
-                with open(Path(root, name), encoding="utf-8", errors="replace") as source:
-                    texts[name] = source.read(MAX_NAMING)
+                try:
+                    with open(Path(root, name), encoding="utf-8", errors="replace") as source:
+                        texts[name] = source.read(MAX_NAMING)
+                except OSError:  # Git could read it, not this process: it stays a lead.
+                    texts[name] = ""
             named = [path.stem, *(module(name) for name, hits in held.items() if named_in([path.stem], texts[name])
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():

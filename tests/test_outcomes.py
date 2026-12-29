@@ -15,10 +15,13 @@ class NoTest(unittest.TestCase):
         hollow = ("no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n", "=== 1 skipped, 1 deselected, 1 warning in 0.01s ===\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
-                  "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n")
+                  "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n",
+                  "ok  \tshop\t0.01s [no tests to run]\n", "No tests found\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n")
         real = ("ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
                 "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Tests:       1 skipped, 2 passed, 3 total\n", "  0 passing (1ms)\n  4 passing (1ms)\n", "Build succeeded\n", "", "10 passed in 1s\n", "No tests ran\n==== 1 failed, 2 passed in 1s ====\n", " Tests  1 skipped | 2 passed (3)\n",
-                "13 tests found, 13 run, 3 skipped, 0 failed groups, 1 s\n")
+                "13 tests found, 13 run, 3 skipped, 0 failed groups, 1 s\n",
+                "No tests found\nRan 12 tests in 0.0s\n\nOK\n", "Ran 0 tests in 0.0s\n\nOK\nRan 5 tests in 0.1s\n\nOK (skipped=1)\n", "ok  \tshop\t(cached)\nok  \tcmd\t0.01s [no tests to run]\n",
+                "No tests found\n5 tests found, 5 run, 1 skipped, 0 failed groups, 1 s\n")
         for texts, expected in ((hollow, True), (real, None)):
             for text in texts:
                 with self.subTest(text), patch.object(process, "run_local", return_value=(0, text, "")):

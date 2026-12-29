@@ -165,4 +165,21 @@ Mindcorpus et Obsidian (examinés en L00, reportés en V1.3) : le premier est un
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
 
+### Audits Codex indépendants
+
+`gpt-6.2-sol`, effort medium, lecture seule, clone propre du commit indiqué. Chaque constat confirmé a été corrigé avec un test avant l'audit suivant.
+
+| Commit | Lots en PASS | Lots en FAIL | Entrée (dont cache) | Sortie |
+|---|---|---|---:|---:|
+| `151ffba` | aucun | L01 à L05 | 547 989 (483 361) | 5 345 |
+| `119565e` | L04, L05 | L01, L02, L03, L06, L07 | 696 448 (627 906) | 5 734 |
+| `9c68904` | L05 | L01 à L04, L06, L07 | 1 095 537 (1 021 348) | 7 733 |
+| `122a9d0` | L00, L03, L07 | L01, L02, L04, L05, L05b, L06 | 1 234 858 (1 151 061) | 8 121 |
+| `fbc354f` | L00, L05b | L01 à L05, L06, L07 | 1 156 826 (1 081 949) | 9 058 |
+| `08d7168` | L01, L05b | L00, L02 à L05, L06, L07 | 1 050 335 (964 833) | 9 769 |
+| `404e774` | L00, L02, L04, L05b | L01, L03, L05, L06, L07 | 943 524 (874 153) | 7 034 |
+| `8bea607` | L00, L02, L04, L05b, L06 | L01, L03, L05, L07 | 851 541 (779 037) | 7 694 |
+
+L05 est repassé en FAIL à partir de `122a9d0` parce que Gitleaks a été ajouté au périmètre, puis intégré au moteur. Ces jetons sont ceux du développement de #18, pas du moteur en service.
+
 @@SUITE@@
