@@ -221,15 +221,24 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(validation.said("F821 in 3.5s"), validation.said("F821 in 12 ms"))
         self.assertNotEqual(validation.said("app.py:12:34: F821"), validation.said("app.py:23:45: F821"))
 
-    def test_a_batch_integrated_by_an_older_version_is_delivered(self):
-        self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('ADV-1')"])])
-        with patch.object(c, "commit_lot", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
-            self.go()
-        checks = [{name: value for name, value in row.items() if name != "found"} for row in store.progress("ticket")["checks"]]
-        state = store.progress("ticket", checks=checks, outside=None)
-        store.progress("ticket", audit=dict(state["audit"], proof=validation.receipt_proof(state, state["audit"])))
-        self.assertEqual(self.go()["delivery"], "COMMITTED")
-        self.assertEqual(len(self.reviews()), 1)
+    def test_a_batch_integrated_by_an_older_version_keeps_the_rule_of_its_approval(self):
+        """It saved the status of a red check, not its finding: another failure is accepted, a check that is gone is not."""
+        for later, accepted in (("sys.exit('ADV-1')", True), ("time.sleep(9)", False)):
+            with self.subTest(later):
+                script = Path(self.repo).parent / "scan.py"
+                script.write_text("import sys, time; sys.exit('ADV-1')")
+                self.sync(checks=[dict(name="scan", stage="final", required=False, timeout=3, argv=[sys.executable, str(script)])])
+                with patch.object(c, "commit_lot", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
+                    self.go()
+                script.write_text("import sys, time; " + later)
+                checks = [{name: value for name, value in row.items() if name != "found"} for row in store.progress("ticket")["checks"]]
+                state = store.progress("ticket", checks=checks, outside=None)
+                store.progress("ticket", audit=dict(state["audit"], proof=validation.receipt_proof(state, state["audit"])))
+                with contextlib.nullcontext() if accepted else self.assertRaisesRegex(c.Blocked, "another result since the review.*scan"):
+                    self.assertEqual(self.go()["delivery"], "COMMITTED")
+                self.assertEqual(len(self.reviews()), 1)
+            self.doCleanups()
+            self.setUp()
 
     def test_an_approval_says_what_a_red_check_is_worth(self):
         good = {area: "answer read for " + area for area in validation.AUDIT_AREAS}
