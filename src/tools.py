@@ -25,8 +25,9 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 UNNAMED = "*"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
-DEFAULT = re.compile(r"\b(?:export\s+default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)\s+as\s+default\b")
-NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*(?:;.*)?$)")
+SPACE = r"(?:\s|/\*.*?\*/)+"
+DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
+NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -115,7 +116,7 @@ def changed_lines(diff):
 
 
 def gives(text, names):
-    """Whether a JavaScript module may give one of these definitions without its name. In doubt, it does."""
+    """Whether a JavaScript module may give one of these definitions without its name. In doubt, as without a semicolon, it does."""
     for match in DEFAULT.finditer(text):
         named = NAMED.match(match[match.lastindex])
         if not named or named[named.lastindex] in names:

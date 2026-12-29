@@ -316,7 +316,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         word = "(?<!%s)(?:%s)(?!%s)" % (edge, "|".join(map(re.escape, sorted(names))), edge)
         dubious = {one for one in names if (origin, one) in unsure}
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
-        other = re.compile(word + r"\s+as\s+([\w$]+)")
+        other = re.compile(word + tools.SPACE + "as" + tools.SPACE + r"([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
 
@@ -329,7 +329,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
-            if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
+            if aliases := {match[1] for _, text, _ in hits if not text.startswith(("//", "/*", "*", "#")) for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
                 unsure.update((name, alias) for alias in aliases if not near)
             if name in files:  # The reviewer has it: only the names that it gives count.
@@ -365,7 +365,7 @@ def uses(root, changed, files):
     """
     found, leads, texts, unsure, cut = {}, {}, {}, set(), any(tools.UNNAMED in names for names in changed.values())
     others = search_uses(root, {name: names - {tools.UNNAMED} for name, names in changed.items()}, files, found, leads, texts, unsure)
-    for aliases in others.values():  # The users of a default export choose its name: the reviewer is told to look for them.
+    for aliases in (names for name, names in others.items() if Path(name).suffix in tools.FAMILIES[1]):  # The users of a default export choose its name: the reviewer is told to look for them.
         cut = cut or "default" in aliases
         aliases.discard("default")
     try:

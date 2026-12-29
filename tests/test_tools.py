@@ -504,9 +504,11 @@ class Uses(test_audit_cost.Audit):
                             ("function total() {}\nexport = total;", True), ("function total() {}\nexport default memo(total)", True),
                             ("function total() {}\nexport default preferred /* ours */ ?? total;", True),
                             ("function total() {}\nexport default preferred /* ours */\n  ?? total;", True),
-                            ("export function total() {}\nexport default other\n\nexport const one = 1", False),
+                            ("export function total() {}\nexport default other;\n\nexport const one = 1", False),
+                            ("function total() {}\nexport default preferred\n  ?? total;", True),
+                            ("function total() {}\nexport /* public */ default total;", True),
                             ("function total() {} module.exports = { total }", False), ("export function total() {}", False),
-                            ("export function total() {}; export default other", False),
+                            ("export function total() {}; export default other", True),
                             ("export function total() {}\nexport default other; // Required by the router", False),
                             ("export function total() {}\nexport default other; /* Used by the router */", False),
                             ("export function total() {}; export default function View() {}", False)):
@@ -584,11 +586,20 @@ class Uses(test_audit_cost.Audit):
     def test_a_default_export_is_told_not_followed(self):
         self.add(encode_py="def default(): pass\n", use_py="import encode\nencode.default()\n")
         for name, text in {"prices.ts": "export function total() {}\n", "api.ts": "export { total as default } from './prices'\n",
-                           "shop.ts": "import calculate from './api'\ncalculate()\n"}.items():
+                           "shop.ts": "import calculate from './api'\ncalculate()\n",
+                           "old.ts": "import './rates'\n// export { rate as former } from './rates'\nexport function former() {}\n",
+                           "now.ts": "export { rate /* taxed */ as taxed } from './rates'\n", "rates.ts": "export function rate() {}\n",
+                           "end.ts": "import { former } from './old'\nimport { taxed } from './now'\nformer(taxed())\n",
+                           "last.ts": "import { former } from './old'\nformer()\n",
+                           "money.py": "def cost(): pass\n", "till.py": "from money import cost as default\ndefault()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         for changed, found, cut in (({"prices.ts": {"total"}}, {"api.ts": ["1: export { total as default } from './prices'"]}, True),
-                                    ({"api.ts": {tools.UNNAMED}}, {}, True), ({"encode.py": {"default"}}, {"use.py": ["2: encode.default()"]}, False)):
+                                    ({"api.ts": {tools.UNNAMED}}, {}, True), ({"encode.py": {"default"}}, {"use.py": ["2: encode.default()"]}, False),
+                                    ({"money.py": {"cost"}}, {"till.py": ["1: from money import cost as default", "2: default()"]}, False),
+                                    ({"rates.ts": {"rate"}}, {"now.ts": ["1: export { rate /* taxed */ as taxed } from './rates'"],
+                                                              "old.ts": ["2: // export { rate as former } from './rates'"],
+                                                              "end.ts": ["2: import { taxed } from './now'", "3: former(taxed())"]}, False)):
             with self.subTest(changed):
                 shown, _, incomplete = validation.uses(self.repo, changed, list(changed))
                 self.assertEqual((shown, incomplete), (found, cut))
