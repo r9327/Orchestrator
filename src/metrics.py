@@ -139,7 +139,6 @@ class Activity:
         if failed and len(self.failures) < MAX_FILES:
             self.failures[what] += 1
 
-
     def _use(self, name):
         name = str(name)[:80]
         self.tools[name if name in self.tools or len(self.tools) < MAX_NAMES else "other"] += 1

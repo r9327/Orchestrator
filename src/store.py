@@ -67,6 +67,14 @@ def has_table(database, name):
     return database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
+def select(table, query, values=()):
+    """The rows of one table. None before anything created it. Reading creates nothing."""
+    if not os.path.isfile(USAGE_DB):
+        return []
+    with open_db() as database:
+        return database.execute(query, values).fetchall() if has_table(database, table) else []
+
+
 def owner(task_id):
     """A lot written ahead has its own state, but the task pays for its calls. Users cannot write this sign."""
     return task_id.partition("#")[0]

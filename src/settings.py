@@ -153,14 +153,20 @@ def agent_spec(name, override, spec):
     return spec
 
 
+def user_file(path):
+    """The settings of the user. None is needed for an ordinary run."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as source:
+        user = json.load(source)
+    if not isinstance(user, dict):
+        raise ValueError("{} must contain a JSON object".format(path))
+    return user
+
+
 def load_config(path=CONFIG_PATH):
-    """Read the settings of the user. None is needed for an ordinary run."""
-    user = {}
-    if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as source:
-            user = json.load(source)
-        if not isinstance(user, dict):
-            raise ValueError("{} must contain a JSON object".format(path))
+    """The agents, the profiles and the limits, checked."""
+    user = user_file(path)
     for key in ("agents", "profiles"):
         if not isinstance(user.get(key, {}), dict):
             raise ValueError("config {!r} must be an object".format(key))
@@ -220,10 +226,7 @@ def check_phases(name, phases, agents):
 
 def load_tools(path=CONFIG_PATH):
     """Optional local tools of the user: false turns one off, a text gives its path. The others come from the PATH."""
-    if not os.path.isfile(path):
-        return {}
-    with open(path, "r", encoding="utf-8") as source:
-        tools = json.load(source).get("tools", {})
+    tools = user_file(path).get("tools", {})
     if not isinstance(tools, dict) or not all(isinstance(value, (bool, str)) and value != "" for value in tools.values()):
         raise ValueError("config 'tools' must map tool names to true, false or a path")
     return tools
