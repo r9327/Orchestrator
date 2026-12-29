@@ -103,7 +103,7 @@ class Context(test_audit_cost.Audit):
 
     def test_the_rules_are_sent_when_codex_ignores_the_ones_of_a_project(self):
         """Codex gives no rule of a project marked untrusted, and does not say it."""
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()  # A long name: TEMP can be a short one.
         with patch.dict(os.environ, CODEX_HOME=str(home)):
             tree = str(home / "tree")
             process.git(self.repo, "worktree", "add", tree)

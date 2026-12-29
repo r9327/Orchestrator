@@ -818,7 +818,7 @@ def finish_ahead(root, task, policy, state, meanwhile):
 
 
 def run_batch(root, task, objective, batch, final, initial_wait=0, located=(), meanwhile=contextlib.nullcontext):
-    policy = open_workflow(root, task, objective, located)
+    policy = settings.trusted_policy()
     objective = lot_request(objective, batch)
     delivery = policy if final else {key: value for key, value in policy.items() if key != "publish"}
     detail, validated_here = "", False
@@ -921,6 +921,7 @@ def run_task(root, task, objective, located):
             located = validation.locate(root, policy["paths"], request_text(policy, objective))
         check_budget(task, policy, located)
     initial_wait = saved.get("quota_wait_seconds", 0)
+    open_workflow(root, task, objective, located)  # Before a lot written ahead takes the identity of this policy.
     while True:
         index = store.progress(task).get("index", 0)
         final = index == len(batches) - 1

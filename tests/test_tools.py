@@ -258,7 +258,8 @@ class Definitions(unittest.TestCase):
     def test_too_many_or_missing_files_start_nothing(self):
         with patch.object(tools, "run") as started:
             metrics.start()
-            self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
+            with patch.object(tools, "program", return_value="ast-grep"):
+                self.assertEqual(tools.definitions([__file__] * (tools.MAX_PARSED + 1)), {})
             self.assertIn("ast-grep skipped", metrics.report()["spans"])
             metrics.start()
             with patch.object(tools, "program", return_value=None):
