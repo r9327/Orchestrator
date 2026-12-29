@@ -173,7 +173,10 @@ class Workflow(test_audit_cost.Audit):
             self.setUp()
 
     def test_a_saved_verdict_is_not_the_one_of_another_program(self):
-        """The version can be unreadable for a moment: only the program itself makes another question."""
+        """The version can be unreadable for a moment: only what the test runs makes another question."""
+        script = Path(self.repo).parent / "qa.py"
+        script.write_text("pass")
+        self.sync(commands=[[sys.executable, "-c", "import sys; exec(open(sys.argv[1][7:]).read())", "--test=" + str(script)]])
         answer = engine.execute.side_effect
 
         def stopped(agent, prompt, mode, *args, **kwargs):
@@ -185,8 +188,8 @@ class Workflow(test_audit_cost.Audit):
         engine.execute.side_effect = stopped
         self.assertRaises(KeyboardInterrupt, self.go)
         engine.execute.side_effect = answer
-        with patch.object(workspace, "tools_key", return_value="another program"):
-            self.assertEqual(self.go()["delivery"], "COMMITTED")
+        script.write_text("print('another test')")
+        self.assertEqual(self.go()["delivery"], "COMMITTED")
         self.assertEqual(len(self.reviews()), 2)
 
     def test_an_approval_does_not_cover_another_finding(self):
@@ -212,6 +215,20 @@ class Workflow(test_audit_cost.Audit):
                 self.assertEqual(len(self.reviews()), 1 + again)
             self.doCleanups()
             self.setUp()
+
+    def test_only_the_durations_of_a_finding_are_left_out(self):
+        self.assertEqual(validation.said("F821 in 3.5s"), validation.said("F821 in 12 ms"))
+        self.assertNotEqual(validation.said("app.py:12:34: F821"), validation.said("app.py:23:45: F821"))
+
+    def test_a_batch_integrated_by_an_older_version_is_delivered(self):
+        self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('ADV-1')"])])
+        with patch.object(c, "commit_lot", side_effect=RuntimeError("cut")), contextlib.suppress(RuntimeError):
+            self.go()
+        checks = [{name: value for name, value in row.items() if name != "found"} for row in store.progress("ticket")["checks"]]
+        state = store.progress("ticket", checks=checks, outside=None)
+        store.progress("ticket", audit=dict(state["audit"], proof=validation.receipt_proof(state, state["audit"])))
+        self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual(len(self.reviews()), 1)
 
     def test_an_approval_says_what_a_red_check_is_worth(self):
         good = {area: "answer read for " + area for area in validation.AUDIT_AREAS}

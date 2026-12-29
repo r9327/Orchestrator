@@ -454,7 +454,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         prompt = audit_prompt(evidence)
         question = audit_prompt(dict({name: value for name, value in evidence.items() if name not in HINTS}, tests=[
             {name: value for name, value in test.items() if name != "version"} for test in evidence["tests"]],
-            programs=workspace.tools_key(settings.approved_commands(policy), cwd)))  # The version can be unreadable for a moment, not the program.
+            inputs=[workspace.tools_key(settings.approved_commands(policy), cwd), state["outside"]]))  # The version can be unreadable for a moment, not the program.
         paid = paid_answer(reviewer, question, task) is not None
         if state.get("answer") and not paid:
             store.progress(task, answer=None)
@@ -564,7 +564,7 @@ def recheck(root, task, policy):
         # The reviewer also judged the optional checks. The last result of each one counts. A check made before the work
         # says nothing about the finished one.
         seen, now = dict(check_statuses(state)), dict(check_statuses(dict(checks=results)))
-        changed = [name for name in {**seen, **now} if seen.get(name) != now.get(name) and name not in early_checks(policy)]
+        changed = [name for name in {**seen, **now} if seen.get(name) not in (now.get(name), "FAIL") and name not in early_checks(policy)]  # Older versions saved no finding.
         if untested(records) != untested(state.get("validation")):
             changed.append("approved commands, one ran no test")
         if changed:
