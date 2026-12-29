@@ -86,11 +86,12 @@ class Secrets(unittest.TestCase):
 
     def scan(self, answer):
         """The files that the tool can read, by name, and what the engine makes of its answer."""
+        tools.LAST.clear()
         seen = {}
 
         def run(name, args):
-            folder = Path(args[-1])
-            seen.update({path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8") for path in folder.rglob("*") if path.is_file()})
+            folder = Path(args[-1]).parent
+            seen.update({path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8") for path in Path(args[-1]).rglob("*") if path.is_file()})
             seen["args"] = args
             return answer(folder) if callable(answer) else answer
         with patch.object(tools, "run", side_effect=run):
@@ -146,12 +147,31 @@ class Secrets(unittest.TestCase):
         self.commit(_gitattributes="* -diff\n")
         self.commit(old_py="TOKEN = 'new'\n")
         self.assertEqual(self.scan("[]")[1]["change/old.py"], "TOKEN = 'new'")
+        hidden = Path(self.repo).parent / "attributes"
+        hidden.write_text("* -diff\n")
+        process.git(self.repo, "config", "core.attributesFile", str(hidden))
+        self.assertEqual(self.scan("[]")[1]["change/old.py"], "TOKEN = 'new'")
+        Path(self.repo, ".git/info").mkdir(exist_ok=True)
+        Path(self.repo, ".git/info/attributes").write_text("* -diff\n")
+        self.assertIsNone(self.scan("[]")[0])  # Git obeys this one: the search failed, it did not find nothing.
+
+    def test_a_real_binary_is_left_out(self):
+        Path(self.repo, "logo.png").write_bytes(b"\x89PNG\0\0")
+        self.commit(old_py="a = 2\n")
+        found, seen = self.scan("[]")
+        self.assertEqual((found, "change/logo.png" in seen), ([], False))
+
+    def test_the_rules_never_come_from_the_environment(self):
+        self.commit(old_py="a = 2\n")
+        args = self.scan("[]")[1]["args"]
+        self.assertTrue(args[args.index("--config") + 1].endswith("rules.toml"))
 
     def test_a_failure_is_not_an_absence_of_secret(self):
         self.commit(old_py="a = 2\n")
         self.assertEqual(self.scan("[]")[0], [])
         metrics.start()
-        self.assertIsNone(self.scan("not json")[0])
+        for answer in (None, "", "not json"):
+            self.assertIsNone(self.scan(answer)[0])
         self.assertIn("gitleaks failed", metrics.report()["spans"])
         with patch.object(tools, "program", return_value=None):
             self.assertEqual(self.scan("[{}]"), ([], {}))
@@ -274,6 +294,12 @@ class Uses(test_audit_cost.Audit):
                 evidence = c.change_evidence(self.repo, "HEAD", "HEAD", ["prices.py"], self.policy, "codex")
                 self.assertEqual(set(evidence), {"whole_files", "incomplete_search"})
                 self.assertIn("look for them yourself", c.audit_prompt(dict(evidence, tree="t")))
+
+    def test_a_refused_search_is_not_an_empty_one(self):
+        self.add(prices_py="def total(): return 1\n")
+        process.git(self.repo, "config", "grep.threads", "many")
+        with self.assertRaises(validation.Incomplete):
+            validation.grep(self.repo, {"total"}, "-n")
 
     def test_a_coloured_git_is_read_as_well(self):
         self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n")

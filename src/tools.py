@@ -122,7 +122,10 @@ def changed_definitions(diff, before, after):
     return found, {name for name in lines if name in found and name not in loose}
 
 
-NO_ATTRIBUTES = "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # The empty tree: a repository can hide a text from its diffs.
+# A repository or its user can hide a text from the diffs. These settings read the attributes of nothing.
+NO_ATTRIBUTES = ("--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-c", "core.attributesFile=")
+RULES = "[extend]\nuseDefault = true\n"
+LAST = {}  # The last search that succeeded: a report shows the tree that was just checked.
 
 
 def judge():
@@ -130,42 +133,62 @@ def judge():
     binary = program("gitleaks")
     if not binary:
         return None
-    rules = os.path.join(os.path.dirname(binary), "gitleaks.toml")
     found = []
-    for path in (binary, rules):
+    for path in (binary, os.path.join(os.path.dirname(binary), "gitleaks.toml")):
         if os.path.isfile(path):
             with open(path, "rb") as source:
                 found.append([path, hashlib.file_digest(source, "sha256").hexdigest()])
     return found
 
 
+def added_texts(root, base, tree):
+    """{file: text} of what a change adds, each line at its own number. A text that Git does not show is an error."""
+    diff = process.git(root, *NO_ATTRIBUTES, "diff", "--no-ext-diff", "--no-textconv", "-M", "-U0", base, tree)
+    lines = changed_lines(diff)
+    if "\n@@ " in diff and not lines:
+        raise ValueError("unknown diff")
+    for name in re.findall(r"(?m)^Binary files .* and b/(.*) differ$", diff):
+        with open(os.path.join(root, name), "rb") as source:
+            if b"\0" not in source.read(8000):  # How Git recognises a binary file.
+                raise ValueError("hidden text")
+    return {name: "\n".join(added.get(number, "") for number in range(1, max(added) + 1)) for name, (_, added) in lines.items() if added}
+
+
 def secrets(root, base, tree):
     """The rule, file and line of each secret that a change adds, never its value.
 
-    Gitleaks only reads the added lines, at their own numbers, in a private copy. So a former secret does not stop
-    another work, and the change cannot bring the rules that judge it: they are those of gitleaks.toml beside the program.
+    Gitleaks only reads the added lines, in a private copy. So a former secret does not stop another work, and the
+    change cannot bring the rules that judge it: they are those of gitleaks.toml beside the program, else the usual ones.
     None is a failure: nothing was read.
     """
     binary = program("gitleaks")
     if not binary:
         return []
     try:
-        diff = process.git(root, NO_ATTRIBUTES, "diff", "--no-ext-diff", "--no-textconv", "-M", "-U0", base, tree)
-        lines = changed_lines(diff)
-        if "\n@@ " in diff and not lines:
-            raise ValueError("unknown diff")
+        key = [base, tree, judge()]
+        if LAST.get("key") == key:
+            return LAST["found"]
         with tempfile.TemporaryDirectory() as folder:
-            for name, (_, added) in lines.items():
-                if added:
-                    path = os.path.join(folder, "change", name)
-                    os.makedirs(os.path.dirname(path), exist_ok=True)
-                    with open(path, "w", encoding="utf-8", newline="\n") as target:
-                        target.write("\n".join(added.get(number, "") for number in range(1, max(added) + 1)))
-            rules = os.path.join(os.path.dirname(binary), "gitleaks.toml")
-            output = run("gitleaks", ["dir", "--no-banner", "--redact", "--ignore-gitleaks-allow", "--exit-code", "0", "--log-level", "error",
-                                      "--report-format", "json", "--report-path", "-", *(["--config", rules] if os.path.isfile(rules) else []), folder])
-            return sorted({"%s:%d %s" % (os.path.relpath(item["File"], os.path.join(folder, "change")).replace(os.sep, "/"), item["StartLine"],
-                                         item["RuleID"]) for item in json.loads(output or "[]")})
-    except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            change, rules = os.path.join(folder, "change"), os.path.join(os.path.dirname(binary), "gitleaks.toml")
+            os.mkdir(change)
+            for name, text in added_texts(root, base, tree).items():
+                path = os.path.join(change, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8", newline="\n") as target:
+                    target.write(text)
+            if not os.path.isfile(rules):  # Always named: Gitleaks would else read the ones of its environment.
+                rules = os.path.join(folder, "rules.toml")
+                with open(rules, "w", encoding="utf-8") as target:
+                    target.write(RULES)
+            output = run("gitleaks", ["dir", "--no-banner", "--redact", "--ignore-gitleaks-allow", "--gitleaks-ignore-path", folder,
+                                      "--exit-code", "0", "--log-level", "error", "--report-format", "json", "--report-path", "-",
+                                      "--config", rules, change])
+            if output is None:  # Already counted.
+                return None
+            found = sorted({"%s:%d %s" % (os.path.relpath(item["File"], change).replace(os.sep, "/"), item["StartLine"], item["RuleID"])
+                            for item in json.loads(output)})
+        LAST.update(key=key, found=found)
+        return found
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         with metrics.span("gitleaks failed"):
             return None

@@ -2,9 +2,12 @@
 import contextlib
 import io
 import json
+import threading
+import time
 import unittest
 
 from scripts import native_evidence as n
+from src import metrics
 
 CLAUDE = dict(agent="claude", model="sonnet", observed_model="claude-sonnet-5-6", effort="medium", phase="implement",
               duration_seconds=15.55, exit_code=0, input_tokens=12, output_tokens=1913, cached_input_tokens=103575,
@@ -12,7 +15,7 @@ CLAUDE = dict(agent="claude", model="sonnet", observed_model="claude-sonnet-5-6"
 CODEX = dict(agent="codex", model="gpt-6.2-sol", effort="medium", phase="audit", duration_seconds=37.362, exit_code=0,
              input_tokens=81109, output_tokens=1066, cached_input_tokens=66673, cache_write_tokens=None,
              reasoning_tokens=95, quota=[dict(window="primary", before=53, after=53, change=0.0)])
-RUN = dict(seconds=58.0, cpu_s=2.0, ram_mib=40, spans=dict(
+RUN = dict(seconds=58.0, rest=5.0, cpu_s=2.0, ram_mib=40, spans=dict(
     git=dict(count=46, seconds=2.8, total=2.8, child_cpu_s=2.5, child_ram_mib=8),
     provider=dict(count=2, seconds=50.0, total=50.0, child_cpu_s=6, child_ram_mib=250),
     validation=dict(count=1, seconds=.1, total=.4), delivery=dict(count=1, seconds=.1, total=1.3)))
@@ -83,8 +86,27 @@ class Phases(unittest.TestCase):
         self.assertEqual(n.labels(calls[1:])[-1], "Contre-audit")  # One lot only.
 
     def test_lots_that_overlap_leave_no_negative_time(self):
-        run = dict(seconds=10, spans=dict(provider=dict(count=2, seconds=20.0, total=20.0)))
-        self.assertNotIn("moteur", n.operations(dict(runs=[run])))
+        run = dict(seconds=30, spans=dict(provider=dict(count=2, seconds=20.0, total=20.0)))
+        self.assertNotIn("moteur", n.operations(dict(runs=[run])))  # An older run: nothing tells that they overlapped.
+        self.assertEqual(n.operations(dict(runs=[dict(run, rest=20.0)]))["moteur"]["seconds"], 20.0)
+
+    def test_the_time_without_any_operation_is_measured(self):
+        metrics.start()
+        both = threading.Barrier(2)
+
+        def work(name):
+            with metrics.span(name):
+                both.wait()
+                time.sleep(.2)
+        threads = [threading.Thread(target=work, args=(name,)) for name in ("one", "two")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        time.sleep(.1)
+        found = metrics.report()
+        self.assertGreaterEqual(found["rest"], .09)
+        self.assertLessEqual(found["rest"], found["seconds"] - .19)
 
     def test_the_first_audit_of_each_lot_is_not_a_second_try(self):
         calls = [dict(CODEX, lot=0), dict(CODEX, lot=1)]

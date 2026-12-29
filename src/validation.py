@@ -179,13 +179,15 @@ def grep(root, words, form, *paths):
     if not words:
         return ""
     try:
-        code, output, _ = process.run_local(["git", "-C", str(root), "grep", "--no-color", "--no-column", form, "-I", "-z", "-w", "-F", *(
+        code, output, error = process.run_local(["git", "-C", str(root), "grep", "--no-color", "--no-column", form, "-I", "-z", "-w", "-F", *(
             part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
     except (subprocess.TimeoutExpired, process.NotLaunched) as exc:  # Windows refuses a command with too many words.
         raise Incomplete("text search not done") from exc
     if output.startswith("...[earlier output truncated]"):
         raise Incomplete("too many results")
-    return output if not code else ""
+    if code not in (0, 1) or error.strip() and code:  # 1 alone means that nothing was found.
+        raise Incomplete("text search failed")
+    return output
 
 
 @metrics.span("context")

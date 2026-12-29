@@ -1,6 +1,7 @@
 """What a check says reaches the agents: every cause of a failure, and a success that proves nothing."""
 import contextlib
 from pathlib import Path
+import os
 import sys
 import unittest
 from unittest.mock import patch
@@ -11,12 +12,12 @@ import test_audit_cost
 
 class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
-        hollow = ("no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n",
+        hollow = ("no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
                   "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n")
         real = ("ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
-                "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Tests:       1 skipped, 2 passed, 3 total\n", "  0 passing (1ms)\n  4 passing (1ms)\n", "Build succeeded\n", "", "10 passed in 1s\n",
+                "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Tests:       1 skipped, 2 passed, 3 total\n", "  0 passing (1ms)\n  4 passing (1ms)\n", "Build succeeded\n", "", "10 passed in 1s\n", "No tests ran\n==== 1 failed, 2 passed in 1s ====\n", " Tests  1 skipped | 2 passed (3)\n",
                 "13 tests found, 13 run, 3 skipped, 0 failed groups, 1 s\n")
         for texts, expected in ((hollow, True), (real, None)):
             for text in texts:
@@ -114,6 +115,13 @@ class Workflow(test_audit_cost.Audit):
             self.assertNotIn("+" + answer, text)
             self.assertNotIn("value", text)
             self.assertIn("answer:1 github-pat" if found else "Gitleaks failed", text)
+
+    def test_the_report_shows_the_tree_that_was_searched_once(self):
+        with patch.object(tools, "program", side_effect=lambda name: os.path.abspath("gitleaks.exe") if name == "gitleaks" else None), \
+                patch.object(tools, "run", return_value="[]") as searched:
+            text = engine.implement("claude", "write answer", self.repo, task_id="once", session_id="s", acceptance_commands=self.policy["commands"])[0]
+        self.assertIn("+yes", text)
+        self.assertEqual(searched.call_count, 1)
 
     def test_what_blocks_comes_first(self):
         failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", required=number == 29, tail="y" * 3000) for number in range(30)]

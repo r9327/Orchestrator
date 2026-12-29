@@ -704,7 +704,7 @@ def host_report(request, lot, commands, report):
     if found or found is None:  # The change, the words of its author and a failed test can hold the value.
         return (f"Worktree: {lot.worktree}\nTask ID: {request.task_id}\nAcceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
                 "The diff and the answer are not shown: " + ("they hold secrets.\n" + "\n".join(found) if found else "Gitleaks failed."))
-    diff = request.git(lot.worktree, "diff", lot.base, "--no-ext-diff", "--binary", "--full-index", "--")
+    diff = request.git(lot.worktree, "diff", "--no-ext-diff", "--binary", "--full-index", lot.base, lot.tree, "--")
     if len(diff) > MAX_OUTPUT:
         diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"
     return (f"Agent: {request.agent}\nExit code: {lot.call['code']}\nWorktree: {lot.worktree}\nBranch: {lot.branch}\n"

@@ -149,11 +149,10 @@ def phases(info):
 
 
 def operations(info):
-    """Local operations without double counting: what is left of the run is the engine itself, unknown when lots overlap."""
+    """Local operations without double counting: the time without any of them is the engine itself, unknown for older runs."""
     rows = {}
     for run in info.get("runs") or ():
-        left = run["seconds"] - sum(row["seconds"] for row in run["spans"].values())
-        for name, row in [*run["spans"].items(), *([("moteur", dict(count=1, seconds=left))] if left >= 0 else [])]:
+        for name, row in [*run["spans"].items(), *([("moteur", dict(count=1, seconds=run["rest"]))] if run.get("rest") is not None else [])]:
             into = rows.setdefault(name, dict(count=0, seconds=0.0, child_cpu_s=0.0, child_ram_mib=0))
             for key, join in (("count", sum), ("seconds", sum), ("child_cpu_s", sum), ("child_ram_mib", max)):
                 both = into[key], row.get(key, 0)
@@ -184,10 +183,10 @@ def recommendations(info):
                else "Garder l'effort actuel et regrouper les petits changements d'un même objectif")
     extra = [call for call, name in zip(calls, labels(calls)) if name in ("Correction", "Contre-audit")]
     if extra:
-        advise("correction", "haute", FACT, "Le premier jet ou sa relecture n'a pas suffi",
+        advise("correction", "haute", FACT, "Des lots ont été corrigés ou relus de nouveau",
                "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
-               "Ces appels, si le critère manquant avait été écrit", "Aucun sur la qualité",
-               "Lire les constats de l'audit et préciser les critères du prochain lot")
+               "Inconnu : le motif des corrections n'est pas enregistré", "Une correction utile n'est pas à éviter",
+               "Lire les constats ; si un critère manquait, l'écrire dans le prochain lot")
     broken = sum(map(failed, calls))
     if broken:
         advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % broken,
