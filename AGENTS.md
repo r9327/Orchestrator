@@ -5,7 +5,7 @@
 - Corriger la cause racine. Responsabilités claires, dépendances acycliques, interfaces explicites et une seule source de vérité par décision. Mutualiser la logique réellement commune.
 - Supprimer le code mort, les doublons et les dépendances inutiles après vérification des usages directs et indirects. Éviter les abstractions, options et fichiers sans bénéfice démontré. Préserver les comportements et contrats utiles.
 - Porte de livraison permanente : [maîtrise de la complexité 10/10](docs/README.md#maîtrise-de-la-complexité--porte-de-livraison-1010), prouvée par lot puis audit indépendant global. Appliquer aux nouvelles capacités la priorité aux commandes/profils existants ; le catalogue n'est pas une liste d'installations obligatoires. Aucun PASS si un critère manque.
-- Seuils permanents de chaque PR : note globale d'au moins 9,5/10, maîtrise de la complexité 10/10, aucun axe sous 9, aucun défaut majeur ouvert. Une note résume des preuves, elle n'en remplace aucune. Une dégradation confirmée (qualité, durée, tokens) se corrige avant la fusion.
+- Autres seuils permanents de chaque PR : note globale d'au moins 9,5/10, aucun axe sous 9, aucun défaut majeur ouvert. Une note résume des preuves, elle n'en remplace aucune. Une dégradation confirmée (qualité, durée, tokens) se corrige avant la fusion.
 - Écrire du code lisible, testable et maintenable ; les commentaires expliquent le pourquoi. Code, commentaires et messages en anglais ; cahiers et suivi en français. Optimiser sur des mesures, jamais au détriment de la fiabilité.
 
 ## Contexte et méthode

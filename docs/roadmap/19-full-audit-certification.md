@@ -49,7 +49,8 @@ Relevé des 62 audits Codex de #18 qui ont donné un décompte : 36,6 M de token
 | `engine.cleanup_task` : aucun appel interne | Gardé : fonction documentée pour les hôtes |
 | 13 appels à `git status` par lot | Gardés : chacun protège une décision. Quatre se suivent de près, soit 0,18 s au plus |
 | Contrôle du bac à sable de Codex : 1,3 s avant un appel | Gardé : il évite un appel payé pour rien. Le lancer en avance demanderait un fil de plus pour environ 2 % d'un lot |
-| `SECURITY.md` envoie les signalements au dépôt amont | Corrigé |
+| `SECURITY.md`, modèles d'issue et `plugin.json` renvoyaient au dépôt amont, dont un forum absent ici | Corrigé. Le signalement privé de GitHub est désactivé sur ce dépôt : à activer par le mainteneur |
+| `docs/README.md` gardait le catalogue d'avant essais, en double avec le cahier #18 | Retiré, lien vers les résultats |
 | `site/`, `.impeccable/`, `PRODUCT.md`, `DESIGN.md` décrivent le pont amont, pas le moteur. `PRODUCT.md` contredit AGENTS.md sur la langue des commentaires | Suppression proposée au mainteneur, non faite |
 
 ## Couverture

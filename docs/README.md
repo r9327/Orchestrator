@@ -2,23 +2,20 @@
 
 [AGENTS.md](../AGENTS.md) est l'unique fichier de consignes partagé par les agents. Cet index et les guides sont des références à consulter selon la tâche ; seul le cahier de la PR traitée est nécessaire pour connaître ses critères. Les archives conservent les preuves historiques.
 
-## Chantier actif : PR #18 — outils locaux, puis statistiques
+## Chantier actif : PR #19 — audit intégral et certification
 
-[Le cahier #18](roadmap/18-local-tools-context.md) prépare Claude Code Setup/CLAUDE.md Management en amont, Graphify, Ripgrep, ast-grep, Serena, RTK, Unlazy, Context7, QMD, Ruff/Testmon/Gitleaks, validation UI adaptée au profil, contrôles complémentaires de sécurité, typage, tests, CI, performances, API, données, documentation et Ponytail/Code Simplifier/Elephant-Goldfish, puis statistiques/autodiagnostic et validation finale. Décision du mainteneur : les outils précèdent le chantier de statistiques ; la référence historique #17 et les mesures existantes sont conservées. #18 repose sur #17 fusionnée mais non certifiée ; ne pas assimiler fusion, préparation ou simulation à une certification. [Arbitrage des capacités natives et du catalogue](roadmap/18-local-tools-context.md#arbitrage-des-fonctionnalités-natives-claudecodex-audit-du-29122026) : privilégier les propriétaires existants (contexte, profils, contrôle, métriques) ; aucune nouvelle boucle /goal, Code Mode interactif ou proxy réseau dans le runtime. Les portes V1 restent applicables à toute déclaration de certification.
+[Le cahier #19](roadmap/19-full-audit-certification.md) audite tout le dépôt, retire la complexité inutile et porte la certification V1. Il réutilise les preuves de [#17](roadmap/17-code-quality-foundations.md) (fondations) et de [#18](roadmap/18-local-tools-context.md) (outils locaux et bilan), toutes deux fusionnées comme consolidations fonctionnelles.
 
-## Socle précédent : PR #17 — fondations et qualité du code
-
-[Le cahier #17](roadmap/17-code-quality-foundations.md) reprend le moteur hybride de #16 et toutes ses exigences V1 non prouvées. Priorité aux défauts confirmés de validation, puis à l'audit de chaque fichier, à la simplification, à la sobriété et à la certification. Le [contrat #16](roadmap/16-v1-performance-simplicity.md) conserve les preuves et limites du candidat précédent : ne pas relire les archives sans besoin. **V1 non certifiée** ; aucune fusion ou simulation ne constitue une certification. La campagne native exige toujours une autorisation explicite.
-
-Windows est l'unique plateforme de livraison et de certification actuelle ; la CI Ubuntu est retirée. Les preuves Linux historiques sont conservées et ne constituent pas une certification actuelle.
+**V1 non certifiée** : aucune fusion ni simulation ne vaut certification. Il manque la campagne native, qui exige une autorisation explicite, dont le seuil de +15 % de durée face à la paire directe. Windows est l'unique plateforme de livraison et de certification ; les preuves Linux historiques ne comptent plus.
 
 ## Roadmap des versions
 
 | Version | Périmètre | Condition de livraison |
 |---|---|---|
 | V1 — PR #17 | Moteur normal Claude + Codex, qualité, simplicité, fiabilité, validation et mesures. Aucune nouvelle extension du runtime. | Toutes les portes V1 obligatoires prouvées ; référence native et baseline reproductible. |
-| V1.1 — Outils (#18, en premier) | Claude Code Setup et CLAUDE.md Management (configuration/consignes), Graphify local, Ripgrep, ast-grep, Serena (comparatif LSP), RTK, Unlazy, Context7, QMD (documentation locale) ; Ruff/Testmon/Gitleaks et validation UI Web (Playwright, axe-core, Lighthouse) ou Windows/Qt (QtTest, pytest-qt, pywinauto, Accessibility Insights) et contrôles spécialisés (sécurité, typage, couverture, CI, performance, API/SQL, documentation) via profils compatibles ; Ponytail/Code Simplifier (une seule approche de simplicité) et Elephant-Goldfish (revue indépendante). Outils disponibles en permanence après configuration, exécution intégrée au workflow sans répétitions inutiles. | Comparaison avec la référence #17 sans outil puis avec chaque outil et combinaison utile ; bénéfice démontré, pas de régression. |
-| V1.1.1 — Statistiques et autodiagnostic (#18, après outils) | Après les intégrations, exploiter ses métriques et son stockage existants : temps par rôle/phase, tokens avec cache séparé, quotas observables, appels, premières validations, reprises et défauts. Mesurer aussi CPU/RAM, opérations Git/SQLite, lectures répétées, coût du contexte, décisions de routage, causes d'échec, gains ou régressions entre versions et configurations ; n'enregistrer que les métadonnées utiles à une décision. Rapport local simple et recommandations fondées sur les mesures ; aucun dashboard lourd, appel IA systématique ni nouveau stockage si inutile. | Baseline reproductible sans extension issue de #17 et des mesures existantes ; valeurs inconnues explicites, attribution par rôle et modèle, comparaison à qualité égale. Détecter les répétitions, surcoûts, régressions et blocages, expliquer les causes étayées et proposer des actions classées par impact, preuve et confiance, sans modifier automatiquement les réglages. Rapport de session et historique comparatif simples ; aucune métrique d'intervention humaine imposée. |
+| V1.1 — Outils (#18) | Fait : ast-grep, Gitleaks et Context7 dans le moteur ; les autres outils utiles par les contrôles approuvés du projet. | Gain de contexte mesuré ; gain natif non prouvé. |
+| V1.1.1 — Statistiques (#18) | Fait : temps, tokens, cache, quotas, CPU et mémoire par appel, contre-audits, recommandations calculées sans IA. | Valeurs inconnues affichées comme telles. |
+| V1 — Certification (#19) | Audit intégral, simplification, campagne native. | Portes V1 prouvées, audit Codex, CI Windows. |
 | V1.2 — Skills | Sélection, adaptation et chargement à la demande des skills complémentaires, communs aux agents quand possible. | Comparaison avec V1.1, coût du contexte et qualité mesurés ; aucun chargement global inutile. |
 | V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. Évaluer Mindcorpus pour la mémoire intersession et Obsidian comme consultation facultative du Markdown existant ; aucune seconde source de vérité ni collecte généralisée. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
 | V1.4 — Multi-IA | Étendre les fournisseurs natifs au-delà de Claude/Codex : évaluer Gemini, Qwen et autres ; premier adaptateur de modèles locaux (Ollama ou équivalent), choix manuel ou automatique selon tâche, qualité, disponibilité et budget. Réutiliser les interfaces existantes ; ne pas créer un second moteur. | Prouver l'interchangeabilité et les capacités réelles des fournisseurs ; rôles, reprise, quotas et revue indépendante restent cohérents. Mode de base intact ; aucune API payante activée par défaut. |
@@ -29,7 +26,7 @@ Windows est l'unique plateforme de livraison et de certification actuelle ; la C
 | V1.9 — Maintenance et veille | Surveiller la santé des projets, les nouveaux outils GitHub, modèles et fonctionnalités ; proposer des corrections et des PR testées, y compris pour Orchestrator. | Prioriser les problèmes réels, comparer avant intégration ; pas de modification automatique de la version stable ni d'installation non autorisée. |
 | V2.0 — Assistant technique | Interface de pilotage unifiée et interaction naturelle (voix facultative) avec les mécanismes déjà prouvés. | Un seul moteur, état et contrôles partagés ; interface utile, pas de couche redondante. |
 
-V1.1 à V2.0 sont planifiées, non implémentées ni certifiées. Les extensions sont livrées progressivement avant l'assistant technique V2 ; aucune exigence obligatoire de V1 n'est supprimée ni déclarée satisfaite sans preuve. Les cahiers historiques restent des preuves. #18 regroupe exceptionnellement les outils puis les statistiques, avec jalons séparés et conservation des preuves #17. Chaque version ultérieure traite son propre besoin, sur la version précédente stabilisée ; préciser les lots et critères détaillés au moment de préparer son développement, sans gonfler le périmètre de la V1 actuelle.
+V1.2 à V2.0 sont planifiées, non implémentées. Les extensions sont livrées progressivement avant l'assistant technique V2 ; aucune exigence obligatoire de V1 n'est supprimée ni déclarée satisfaite sans preuve. Les cahiers historiques restent des preuves. Chaque version ultérieure traite son propre besoin, sur la version précédente stabilisée ; préciser les lots et critères détaillés au moment de préparer son développement, sans gonfler le périmètre de la V1 actuelle.
 
 Principes communs aux extensions : moteur de base utilisable sans elles, disponibilité permanente après configuration, exécution adaptée au workflow et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
 
@@ -52,52 +49,9 @@ Le catalogue est un inventaire de capacités et alternatives, pas une liste de d
 
 Appliquer la grille à chaque lot selon ses responsabilités, puis à l'ensemble du dépôt en audit final. Les preuves nécessitant les mesures consolidées/native restent en attente jusqu'aux jalons de métrologie et validation ; aucune note 10/10 provisoire ni audit supplémentaire de notation. Un échec ou une absence de preuve impose correction, réduction de périmètre, ou statut non validé ; jamais de 10/10 automatique. Les compteurs de fichiers, lignes, dépendances, interfaces et coûts servent à identifier la complexité évitable, pas à imposer une réduction arbitraire au détriment de la qualité. Aucun appel de notation séparé : intégrer cette grille aux audits et rapports existants.
 
-## Priorité des outils étudiés (#18 et V1.3)
+## Suites de l'étude des outils
 
-Classement établi avant les essais, conservé pour mémoire. Résultat de #18 : ast-grep et Gitleaks sont intégrés, Context7 s'active par la politique, Graphify, Ruff, Testmon et la plupart des contrôles spécialisés restent des commandes de profil, sans code dans le moteur ; les autres sont rejetés ou reportés. Les mesures sont dans [le cahier #18](roadmap/18-local-tools-context.md#décision-par-outil) ; aucun gain natif n'est prouvé. Les 16 premiers outils généralistes et les sept outils UI conditionnels ci-dessous relèvent de #18 ; Mindcorpus et Obsidian sont examinés en L00 mais reportés en V1.3 pour leur intégration éventuelle. Un outil comparé n'est retenu que s'il couvre un manque démontré.
-
-| Priorité | Outil | Fonction et périmètre |
-|---:|---|---|
-| 1 | Graphify | Cartographie du code et impacts, local/code-only. |
-| 2 | Ripgrep | Recherche textuelle rapide et déterministe. |
-| 3 | RTK | Compression des sorties terminal, preuves intactes. |
-| 4 | Ponytail | Simplicité, mutualisation et suppression de code inutile. |
-| 5 | Elephant-Goldfish | Audit indépendant à contexte neuf, réutiliser Claude/Codex. |
-| 6 | Claude Code Setup | Configuration initiale/veille ciblée, exécutée en premier. |
-| 7 | ast-grep | Recherche de motifs syntaxiques. |
-| 8 | Context7 | Documentation de bibliothèques, accès public autorisé. |
-| 9 | QMD | Recherche locale ciblée des docs Markdown, comparer à Ripgrep. |
-| 10 | Serena | Références de symboles via LSP, comparer aux outils de code existants. |
-| 11 | Gitleaks | Détection locale des secrets dans les changements autorisés. |
-| 12 | Ruff | Contrôles statiques Python compatibles. |
-| 13 | Unlazy | Décomposition et preuve d'achèvement, identité amont à vérifier. |
-| 14 | CLAUDE.md Management | Cohérence des règles, adapter à AGENTS.md sans deuxième mémoire. |
-| 15 | Testmon | Sélection de tests pytest affectés, sans remplacer la suite finale. |
-| 16 | Code Simplifier | Comparatif Ponytail ; mutualiser sans seconde revue. |
-| 17 | Mindcorpus (V1.3, candidat) | Mémoire locale intersession, bêta Windows sur invitation ; tester seulement après accès autorisé, sur corpus isolé. |
-| 18 | Obsidian (V1.3, facultatif) | Lire/organiser les notes Markdown existantes, sans dépendance d'exécution ou synchronisation payante. |
-
-Outils UI conditionnels (#18, lot L05a), par priorité dans leur environnement d'application :
-
-| Outil | Fonction |
-|---|---|
-| Playwright | Parcours web réels, captures et régressions visuelles. |
-| QtTest | Tests natifs Qt, widgets, signaux et événements. |
-| pytest-qt | Tests Qt si le projet utilise déjà pytest. |
-| pywinauto | Parcours de bout en bout des applications Windows. |
-| axe-core | Accessibilité automatisée des interfaces web. |
-| Lighthouse | Mesures de chargement/performance web sur scénarios choisis. |
-| Accessibility Insights for Windows | Inspection et diagnostic de l'accessibilité native, tests manuels signalés. |
-
-Ces outils complètent (sans remplacer) les règles de conception UI/UX. #18 peut adapter une référence Frontend Design ciblée sans framework de skills ; la bibliothèque générique reste V1.2. Ne pas imposer de dépendance graphique aux projets backend ; analyser et réutiliser les outils/runner déjà présents. Le classement général de 18 outils est complété par ces sept candidats ciblés (25 dans l'inventaire initial avant les contrôles complémentaires).
-
-### Contrôles complémentaires (#18, lot L05c)
-
-10 candidats prioritaires d'évaluation : OSV-Scanner (dépendances vulnérables), Bandit (sécurité Python), Pyright (typage), Vulture (code mort potentiel), coverage.py (couverture), Hypothesis (invariants), PSScriptAnalyzer (PowerShell), actionlint (CI), zizmor (sécurité CI), psutil (ressources).
-
-13 candidats uniquement via profils compatibles existants, sans nouveau moteur : pip-audit (alternative OSV), Semgrep (sécurité multilangage), Pester (PowerShell), py-spy (profilage), pyperf (benchmarks), Schemathesis (contrats API), Locust (charge), responses (mocks HTTP), SQLFluff (lint SQL), markdownlint-cli2 (documentation), lychee (liens), ESLint (JS/TS), TypeScript/tsc (types). Réutiliser d'abord les outils natifs Git, unittest, profiling Python, SQLite et les commandes de projet ; consulter le cahier #18 pour les sources et critères individuels.
-
-Bilan : 48 candidats recensés (23 déjà planifiés en #18, 10 nouveaux prioritaires, 13 conditionnels par profil, 2 mémoire V1.3). Ce n'est pas 48 installations ni 46 modules : les alternatives sont comparées et les capacités déjà couvertes ne sont pas dupliquées. Les profils non concernés ne chargent rien de plus.
+Les 48 outils étudiés, leur statut et leurs mesures sont dans [le cahier #18](roadmap/18-local-tools-context.md#décision-par-outil). Mindcorpus (bêta sur invitation) et Obsidian sont reportés en V1.3.
 
 ### V1.2 — Bibliothèque de skills (préparation future, hors runtime #18)
 
@@ -123,7 +77,7 @@ Pour la mémoire intersession, Git et le stockage existant restent maîtres des 
 - Référence #15 : un développeur, puis une relecture par l'autre IA. #16 rend cette relecture obligatoire, sans option pour l'enlever. L'écriture d'un lot pendant la relecture du précédent (`pipeline`) est disponible mais inactive : le mode séquentiel reste le défaut tant qu'un bénéfice réel n'est pas prouvé.
 - Medium par défaut. High seulement avec `efforts` dans la politique.
 - Aucun appel réel sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
-- Les nouvelles intégrations sont limitées au périmètre de #18 et aux extensions ultérieures de la roadmap. Graphify est déjà utilisable comme outil local de développement de ce dépôt ; #18 évalue son intégration au moteur sans double chargement. L'ancien pont MCP et son plugin existent mais ne sont pas requis pour développer #17.
+- L'ancien pont MCP et son plugin existent, mais ne sont pas requis.
 
 ## Commandes
 

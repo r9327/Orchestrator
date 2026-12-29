@@ -10,7 +10,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - Agents receive the rules of CLAUDE.md, AGENTS.override.md and their imports inside the project. No agent can change them, nor `.claude` and `.codex`.
 - Each stop has a name: turn limit, repeated failures without progress, Codex sandbox that cannot start, empty change with the refused actions.
 - Added local cost records per run and activity per call, a cost report with recommendations computed without AI (`native_evidence.py ID --bilan`), an opt-in `light_audit` phase, and a four-strategy comparison in `essai_reel.py comparer`.
-- Added a bilingual (English/Russian) GitHub Pages landing in `site/`, deployed to GitHub Pages by `.github/workflows/pages.yml`, with the quick start, mechanism, limits, and links into the repository documentation.
+- Added a bilingual (English/Russian) GitHub Pages landing in `site/`, with the quick start, mechanism, limits, and links into the repository documentation.
 - Added an evidence section to the Pages landing summarizing the published research behind bridge-run acceptance, the one-implementer default, consultation scope, correlated second opinions, and the per-task call budget.
 - Added `acceptance_commands` and `acceptance_timeout` to implementation delegation. The bridge runs the fixed argv commands itself in the worktree after the agent finishes, stops at the first failure, and marks the call as an error when acceptance fails.
 - Added `record_outcome` for the lead to store its verdict (`accepted`, `rejected`, `needs_rework`) on the latest implementation call of a task.
@@ -19,12 +19,13 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Changed
 
+- The reviewer is told when a changed definition is imported or exported under another name. The engine no longer follows it from module to module.
 - The MCP tool descriptions are in English, 29 % shorter in bytes. Their names and fields are the same.
 - The review by the other provider is mandatory for every autonomous delivery, over all its batches. The rescue review by the same provider is removed and `"independent": false` is refused.
 - The engine is split into modules without import cycle. `agent_orchestrator.py` keeps the MCP server only, so code that imported its internal functions must use `engine`, `store`, `process`, `workspace` or `settings`.
 - Agents no longer receive the variables of the host that look like secrets, by a word of their name such as `SECRET_KEY` or by an address with a password.
 - The review and development prompts hold each fact once: no root rules that the CLI already loads, no empty item, no repeated criterion.
-- The state of a checkout is asked from Git once per step: 34 Git commands on the simulated batch instead of 46, and less time than before on every simulated scenario.
+- The state of a checkout is asked from Git once per step: 35 Git commands on the simulated batch instead of 46, and less time than before on every simulated scenario.
 - The cost report has one row per phase, agent, model and effort. It counts failed calls and separates zero, unknown and partial counters.
 - Removed the migration of the `availability` table and of audit receipts without provenance. Development versions wrote them, no numbered version did. An older receipt is audited again.
 
