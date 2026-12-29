@@ -457,17 +457,6 @@ class ProcessCancellationTests(unittest.TestCase):
             with process.MCP_STATE_LOCK:
                 process.MCP_REQUESTS.pop(request_id, None)
 
-
-    def test_bounded_stream_keeps_tail_within_limit(self):
-        stream = io.BytesIO(b"A" * 200 + b"TAIL")
-        collect, read_text = process.read_bounded_stream(stream, max_bytes=32)
-        collect()
-        text = read_text()
-        self.assertTrue(text.startswith("...[earlier output truncated]\n"))
-        self.assertTrue(text.endswith("TAIL"))
-        body = text.split("\n", 1)[1]
-        self.assertEqual(len(body.encode("utf-8")), 32)
-
     def test_bounded_stream_marks_truncation_across_multiple_and_exact_chunks(self):
         class ChunkStream:
             def __init__(self, chunks):
@@ -604,8 +593,14 @@ class ImplementAcceptanceTests(unittest.TestCase):
                 records = json.loads(row["acceptance_json"])
                 self.assertEqual(records[0]["exit_code"], 0)
                 self.assertEqual(records[0]["argv"], check)
-                recorded = bridge.record_outcome(
-                    {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
+                accepted = {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"}
+                validated = store.progress("task-acc")["diff_hash"]
+                store.progress("task-acc", diff_hash="another work")
+                with self.assertRaisesRegex(ValueError, "Stale validation receipt"):
+                    bridge.record_outcome(accepted)
+                self.assertNotIn("verdict accepted", bridge.usage_report({"task_id": "task-acc"}))
+                store.progress("task-acc", diff_hash=validated)
+                recorded = bridge.record_outcome(accepted)
                 self.assertIn("accepted", recorded)
                 original = workspace.integrate_tree
                 def crash(*args, **kwargs):

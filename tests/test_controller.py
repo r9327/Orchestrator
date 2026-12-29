@@ -184,7 +184,8 @@ class ControllerTests(Workflow):
     def test_automatic_quota_wait_is_bounded_and_unlocked(self):
         self.policy["quota_wait_seconds"] = 10
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
-        blocked = dict(mode="blocked", retry_at=c.time.time() + 2)
+        now = c.time.time()  # Stopped: a slow machine would use up the two seconds.
+        blocked = dict(mode="blocked", retry_at=now + 2)
         choose = c.routing.choose
         def route(*args, **kwargs):
             if not store.progress("ticket").get("provider_wait") and not self.calls:
@@ -197,7 +198,7 @@ class ControllerTests(Workflow):
             with workspace.developer_lock(self.repo):
                 self.assertTrue(store.progress("ticket")["provider_wait"]["automatic"])
         with patch.object(c.routing, "choose", side_effect=route), patch.object(c, "time", wraps=c.time) as clock:
-            clock.sleep.side_effect = sleep
+            clock.sleep.side_effect, clock.time.side_effect = sleep, lambda: now
             self.assertEqual(self.go()["delivery"], "COMMITTED")
         clock.sleep.assert_called_once()
         self.assertIsNone(store.progress("ticket")["provider_wait"])
@@ -239,7 +240,16 @@ class ControllerTests(Workflow):
     def test_interrupted_ci_wait_releases_lock_then_resumes_same_push(self):
         self.publish(False, pending=True, interrupted=True)
 
-    def publish(self, fail, pending=False, interrupted=False):
+    def test_two_lots_are_published_by_one_push_of_the_last_commit(self):
+        self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6))
+        self.answers = ["yes", "yes\n"]
+        self.policy["batches"] = ["initial", "newline"]
+        self.publish(False, calls=6)
+        state = store.progress("ticket")
+        self.assertEqual((state["index"], len(state["history"])), (1, 1))
+        self.assertEqual(c.remote_head(self.repo, "work/demo"), state["sha"])
+
+    def publish(self, fail, pending=False, interrupted=False, calls=3):
         expected = "FAIL" if fail else "PASS"
         seen = []
         remote = str(Path(self.repo).parent / "remote.git")
@@ -280,7 +290,7 @@ class ControllerTests(Workflow):
         if pending:
             self.assertEqual(first["sha"], final["sha"])
         self.assertEqual(push_count, 1)
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), calls)
         self.assertEqual(len(set(seen)), 1)
 
     def test_two_batches(self):

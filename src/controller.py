@@ -637,7 +637,8 @@ def push(root, task, policy, state):
             root, "remote", "get-url", "--push", "origin").strip() != publish["url"]:
         raise Blocked("Unapproved remote or missing checks")
     remote = remote_head(root, branch)
-    if remote not in {sha, state["base"], publish.get("head_sha")} - {None}:
+    start = (state.get("history") or [state])[0].get("base")  # Only the last lot is pushed: the branch is still where the first began.
+    if remote not in {sha, start, state["base"], publish.get("head_sha")} - {None}:
         raise Blocked("Expected an existing unchanged PR branch")
     before = pull_request(root, branch, publish)
     if ci_verdict(before, remote, branch, publish["base_sha"], publish["checks"]) == "BLOCKED":
@@ -881,7 +882,7 @@ def advance(root, task, branch, state, index):
         if checkout.head != state["sha"] or checkout.changes:
             raise Blocked("Moved HEAD or uncommitted changes")
         history = state.get("history", []) + [
-            {k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "ci", "docs")}]
+            {k: state.get(k) for k in ("base", "sha", "tree", "worktree", "authors", "review", "ci", "docs")}]
         next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))

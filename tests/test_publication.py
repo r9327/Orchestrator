@@ -91,6 +91,16 @@ class Push(unittest.TestCase):
         self.assertEqual(c.remote_head(self.repo, "work/demo"), self.sha)
         self.assertEqual(c.await_ci(self.repo, "ticket", self.policy, self.sha, 7)["ci"], "PASS")
 
+    def test_a_stop_just_after_the_push_never_pushes_twice(self):
+        with patch.object(c.store, "progress", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.push()
+        self.assertEqual((c.remote_head(self.repo, "work/demo"), store.progress("ticket")["delivery"]), (self.sha, "COMMITTED"))
+        with patch.object(process, "git", wraps=process.git) as git:
+            self.assertEqual(self.push(), 7)
+        self.assertNotIn("push", [call.args[1] for call in git.call_args_list])
+        self.assertEqual(store.progress("ticket")["delivery"], "PUSHED")
+        self.assertEqual(c.await_ci(self.repo, "ticket", self.policy, self.sha, 7)["ci"], "PASS")
+
     def test_nothing_is_pushed_when_the_remote_is_not_the_approved_one(self):
         def refused(reason, **changes):
             with self.subTest(reason), self.assertRaisesRegex(c.Blocked, reason):

@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, routing, settings, store, validation, workspace
+from src import controller as c, engine, process, routing, settings, store, tools, validation, workspace
 from tests.fixtures import seed_repository
 
 CHECK = ("import os, runpy; ns = [runpy.run_path(name) for name in ('x.py', 'y.py')]; "
@@ -30,6 +30,7 @@ class TwoLots(unittest.TestCase):
                            batch_paths=[["x.py"], ["y.py"]], commands=[[sys.executable, "-c", CHECK]])
         self.enterContext(patch.dict(os.environ))
         self.sync()
+        self.enterContext(patch.dict(settings.TOOLS, dict.fromkeys(tools.NAMES, False)))  # Never an installed tool.
         self.enterContext(patch.object(routing, "preflight", return_value="ready"))
         self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))
         no_credits = dict(group="subscription", window="billing-credits", status="allowed", used=None, reset=None,
@@ -478,8 +479,8 @@ class TwoLots(unittest.TestCase):
                 self.go()
         self.assertEqual(len(self.log), 3)
 
-    def test_only_the_last_lot_is_published(self):
-        """The route and the plan must agree on it, or a lot waits for a model that nobody calls."""
+    def test_the_route_and_the_plan_agree_on_the_lot_to_publish(self):
+        """Or a lot waits for a model that nobody calls. test_controller proves the push itself."""
         policy = dict(self.policy, publish=dict(url="x"))
         self.assertEqual([c.short_plan(policy, (), index) for index in (0, 1)], [True, False])
         self.assertEqual(c.lots_calls(policy), 5)
