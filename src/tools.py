@@ -3,6 +3,7 @@
 The engine runs them, so no agent installs or loads one. Their output is data: it gives no right and approves nothing.
 """
 import ast
+import contextlib
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import warnings
 
 from . import metrics, process, settings
@@ -275,25 +277,35 @@ def judge():
     binary = program("gitleaks")
     if not binary:
         return unguarded() or None
-    found = []
-    for path in (binary, os.path.join(os.path.dirname(binary), "gitleaks.toml")):
+    found, paths = [], [binary, os.path.join(os.path.dirname(binary), "gitleaks.toml")]
+    for path in paths:
         if os.path.isfile(path):
             with open(path, "rb") as source:
                 found.append([path, hashlib.file_digest(source, "sha256").hexdigest()])
+            if path != binary:  # Rules can extend those of another file.
+                with contextlib.suppress(ValueError, AttributeError), open(path, encoding="utf-8") as source:
+                    extended = tomllib.loads(source.read()).get("extend", {}).get("path")
+                    paths += [extended] if isinstance(extended, str) and extended not in paths else []
     return found
 
 
-def added_texts(root, base, tree):
+def added_texts(root, base, tree, folder):
     """{file: text} of what a change adds, each line at its own number. A text that Git does not show is an error."""
-    diff = process.git(root, *NO_ATTRIBUTES, "diff", "--no-ext-diff", "--no-textconv", "-M", "-U0", base, tree)
+    whole, wide = os.path.join(folder, "diff"), {}  # In a file, because a large change exceeds the output limit.
+    process.git(root, *NO_ATTRIBUTES, "diff", "--no-ext-diff", "--no-textconv", "-M", "-U0", "--output=" + whole, base, tree)
+    with open(whole, encoding="utf-8", errors="replace", newline="") as source:
+        diff = source.read()
     lines = changed_lines(diff)
     if "\n@@ " in diff and not lines:
         raise ValueError("unknown diff")
     for name in re.findall(r"(?m)^Binary files .* and b/(.*) differ$", diff):
         with open(os.path.join(root, name), "rb") as source:
-            if b"\0" not in source.read(8000):  # How Git recognises a binary file.
+            start = source.read(8000)
+            if start[:2] in (b"\xff\xfe", b"\xfe\xff"):  # Windows writes such texts. Git cannot tell their lines, so all count.
+                wide[name] = (start + source.read()).decode("utf-16", errors="replace")
+            elif b"\0" not in start:  # How Git recognises a binary file.
                 raise ValueError("hidden text")
-    return {name: "\n".join(added.get(number, "") for number in range(1, max(added) + 1)) for name, (_, added) in lines.items() if added}
+    return wide | {name: "\n".join(added.get(number, "") for number in range(1, max(added) + 1)) for name, (_, added) in lines.items() if added}
 
 
 def secrets(root, base, tree):
@@ -310,7 +322,7 @@ def secrets(root, base, tree):
         with tempfile.TemporaryDirectory() as folder:
             change, rules = os.path.join(folder, "change"), os.path.join(os.path.dirname(binary), "gitleaks.toml")
             os.mkdir(change)
-            for name, text in added_texts(root, base, tree).items():
+            for name, text in added_texts(root, base, tree, folder).items():
                 path = os.path.join(change, name)
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8", newline="\n") as target:
@@ -324,8 +336,11 @@ def secrets(root, base, tree):
                                       "--config", rules, change])
             if output is None:  # Already counted.
                 return None
+            report = json.loads(output)
+            if not isinstance(report, list):
+                raise ValueError("unknown report")
             return sorted({"%s:%d %s" % (os.path.relpath(item["File"], change).replace(os.sep, "/"), item["StartLine"], item["RuleID"])
-                           for item in json.loads(output)})
+                           for item in report})
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         with metrics.span("gitleaks failed"):
             return None

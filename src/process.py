@@ -18,11 +18,11 @@ SHUTDOWN_GRACE_SECONDS = 5.0
 MAX_ACCEPTANCE_OUTPUT = 8000
 MAX_FAILURE = 4000  # What a developer gets of the failed checks. With 1500, five failures of unittest showed one cause.
 # A runner can succeed without any test: an empty folder, a wrong filter, or every test skipped.
-NO_TEST = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass 0(?: -->)?$|[ \t]*0 passing\b|Ran 0 tests\b|test result: ok\. 0 passed|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
+NO_TEST = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass 0(?: -->)?$|[ \t]*0 passing\b|[ \t]*\d+ skipped$|Ran 0 tests\b|test result: ok\. 0 passed|collected 0 items\b|No tests? (?:(?:files? )?found|ran)\b"
                      r"|[ \t]*Tests:?[ \t]+\d+ (?:skipped|todo)\b(?!.* passed)"
                      r"|.*\[no test files\]|ok[ \t].*\[no tests to run\]|=*[ \t]*\d+ skipped(?:, \d+ (?:deselected|warnings?))* in [\d.]+s"
                      r"|Ran (\d+) tests? in .*\s+OK \(skipped=\1\)|(\d+) tests found, \2 run, \2 skipped,)", re.MULTILINE | re.IGNORECASE)
-TESTED = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass [1-9]\d*(?: -->)?$|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(][^\[\n]*$|[ \t]*[1-9]\d* passing \("
+TESTED = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass [1-9]\d*(?: -->)?$|ok[ \t]+(?!\d+[ \t])\S+[ \t]+[\d.(][^\[\n]*$|[ \t]*[1-9]\d* (?:passing \(|flaky$)"
                     r"|(?:=*[ \t]*|test result: ok\. |[ \t]*Tests:?[ \t]+)(?:\d+ \w+(?:, | \| ))*[1-9]\d* passed\b"
                     r"|Ran (?!0 )(\d+) tests? in .*\s+OK(?! \(skipped=\1\))|\d+ tests found, (?!0 )(\d+) run, (?!\2 )\d+ skipped,)", re.MULTILINE)
 ACTIVE_CHILD_GROUPS = set()

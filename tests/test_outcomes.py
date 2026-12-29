@@ -13,13 +13,13 @@ import test_audit_cost
 
 class NoTest(unittest.TestCase):
     def test_a_success_without_any_test_is_marked(self):
-        hollow = ("﹣ pass 1: import validation (0.4ms) # SKIP\nℹ tests 1\nℹ pass 0\n", "# tests 0\r\n# pass 0\r\n# fail 0\r\n", "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n", "\t<!-- tests 0 -->\n\t<!-- pass 0 -->\n</testsuites>\n",
+        hollow = ("\nRunning 1 test using 1 worker\n\n[1/1] ui.spec.js:1:55 › pass 1\n  1 skipped\n", "﹣ pass 1: import validation (0.4ms) # SKIP\nℹ tests 1\nℹ pass 0\n", "# tests 0\r\n# pass 0\r\n# fail 0\r\n", "\x1b[34mℹ tests 0\x1b[39m\n\x1b[34mℹ pass 0\x1b[39m\n", "\t<!-- tests 0 -->\n\t<!-- pass 0 -->\n</testsuites>\n",
                   "no tests ran in 0.01s\n", "ok 1 (later) # SKIP\n1..1\n# pass 0\n", "ok 1 - requires 2 passing checks # SKIP\n# pass 0\n", "﹣ 3 passed (0.1ms) # SKIP\nℹ pass 0\n", "ℹ tests 0\nℹ pass 0\n", "# tests 0\n# pass 0\n", "s\n---\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n", "s [100%]\n1 skipped in 0.01s\n", "=== 1 skipped, 1 deselected, 1 warning in 0.01s ===\n",
                   "==== 3 skipped, 1 warning in 0.20s ====\n", "?   \tshop\t[no test files]\n", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed\n",
                   "ℹ tests 2\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ skipped 1\nℹ todo 1\n", "running 1 test\ntest a ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored\n",
                   "Tests:       1 skipped, 1 total\n", "      Tests  2 skipped (2)\n", "No tests found, exiting with code 0\n", "No test files found, exiting with code 0\n", "  0 passing (1ms)\n", "3 tests found, 3 run, 3 skipped, 0 failed groups, 1 s\n",
                   "ok  \tshop\t0.01s [no tests to run]\n", "No tests found\nRan 2 tests in 0.0s\n\nOK (skipped=2)\n")
-        real = ("\x1b[34mℹ pass 4\x1b[39m\r\n", "\t<!-- pass 3 -->\n", "ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
+        real = ("  1 skipped\n  2 passed (1.2s)\n", "  1 flaky\n    ui.spec.js:1:1 › shot\n  1 skipped\n", "\x1b[34mℹ pass 4\x1b[39m\r\n", "\t<!-- pass 3 -->\n", "ℹ tests 4\nℹ pass 4\n", "Ran 12 tests in 0.0s\n\nOK (skipped=2)\n", "1 passed, 2 skipped in 0.01s\n", "ok  \tshop\t0.01s\n?   \tcmd\t[no test files]\n",
                 "running 0 tests\nrunning 3 tests\ntest result: ok. 3 passed\n", "Tests: 3 passed, 3 total\n", "Tests:       1 skipped, 2 passed, 3 total\n", "  0 passing (1ms)\n  4 passing (1ms)\n", "Build succeeded\n", "", "10 passed in 1s\n", "No tests ran\n==== 1 failed, 2 passed in 1s ====\n", " Tests  1 skipped | 2 passed (3)\n",
                 "13 tests found, 13 run, 3 skipped, 0 failed groups, 1 s\n",
                 "No tests found\nRan 12 tests in 0.0s\n\nOK\n", "Ran 0 tests in 0.0s\n\nOK\nRan 5 tests in 0.1s\n\nOK (skipped=1)\n", "ok  \tshop\t(cached)\nok  \tcmd\t0.01s [no tests to run]\n",
@@ -158,11 +158,23 @@ class Workflow(test_audit_cost.Audit):
                 return engine.implement("claude", "write answer", self.repo, task_id=name, session_id="s",
                                         acceptance_commands=self.policy["commands"])[0]
         self.assertIn("+no", report([], "no", "clean"))
-        for number, (found, answer) in enumerate(((["answer:1 github-pat"], "yes"), (["answer:1 github-pat"], "no"), (None, "no"))):
-            text = report(found, answer, "host-%d" % number)
+        for answer in ("yes", "no"):
+            text = report(["answer:1 github-pat"], answer, "host-" + answer)
             self.assertNotIn("+" + answer, text)
             self.assertNotIn("value", text)
-            self.assertIn("answer:1 github-pat" if found else "Gitleaks failed", text)
+            self.assertIn("answer:1 github-pat", text)
+        with self.assertRaisesRegex(workspace.Unprovable, "Gitleaks failed"):
+            report(None, "no", "host-failed")
+        self.assertEqual(list(Path(self.repo, ".git").rglob("failed-checks.log"))[1:], [])  # Only the one of the clean change.
+
+    def test_a_failed_test_never_prints_a_secret_to_the_developer(self):
+        self.answers = ["no", "yes"]
+        self.sync(commands=[[sys.executable, "-c", "text = open('answer').read(); assert text == 'yes', 'printed ' + text"]])
+        with patch.object(tools, "secrets", side_effect=[["answer:1 github-pat"], []]):
+            self.go()
+        corrected = [call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement"][1]
+        self.assertIn("answer:1 github-pat", corrected)
+        self.assertNotIn("printed", corrected)
 
     def test_a_broken_search_stops_the_lot_without_another_call(self):
         with patch.object(tools, "secrets", return_value=None), self.assertRaisesRegex(workspace.Unprovable, "Gitleaks failed"):

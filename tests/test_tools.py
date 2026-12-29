@@ -182,6 +182,29 @@ class Secrets(unittest.TestCase):
         found, seen = self.scan("[]")
         self.assertEqual((found, "change/logo.png" in seen), ([], False))
 
+    def test_a_text_that_windows_wrote_in_utf_16_is_read(self):
+        for encoding in ("utf-16-le", "utf-16-be"):
+            Path(self.repo, "deploy.ps1").write_bytes(("\ufeff$token = 'new'\r\n").encode(encoding))
+            self.commit(old_py=encoding)
+            self.assertIn("$token = 'new'", self.scan("[]")[1]["change/deploy.ps1"])
+
+    def test_a_large_change_is_searched_whole(self):
+        self.commit(old_py="x = '%s'\n" % ("0123456789" * 10) * 25000 + "TOKEN = 'new'\n")
+        found, seen = self.scan("[]")
+        self.assertEqual(found, [])
+        self.assertTrue(seen["change/old.py"].endswith("TOKEN = 'new'"))
+
+    def test_a_proof_does_not_outlive_the_rules_that_others_extend(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "gitleaks.exe").write_text("1")
+            shared = Path(folder, "shared.toml")
+            Path(folder, "gitleaks.toml").write_text("[extend]\npath = %s\n" % json.dumps(str(shared)))
+            shared.write_text("a = 1")
+            with patch.object(tools, "program", return_value=str(Path(folder, "gitleaks.exe"))):
+                before = tools.judge()
+                shared.write_text("a = 2")
+                self.assertNotEqual(tools.judge(), before)
+
     def test_the_rules_never_come_from_the_environment(self):
         self.commit(old_py="a = 2\n")
         args = self.scan("[]")[1]["args"]
@@ -191,7 +214,7 @@ class Secrets(unittest.TestCase):
         self.commit(old_py="a = 2\n")
         self.assertEqual(self.scan("[]")[0], [])
         metrics.start()
-        for answer in (None, "", "not json"):
+        for answer in (None, "", "not json", "{}"):
             self.assertIsNone(self.scan(answer)[0])
         self.assertIn("gitleaks failed", metrics.report()["spans"])
         with patch.object(tools, "program", return_value=None):

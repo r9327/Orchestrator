@@ -486,14 +486,15 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, named, interm
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
     environment, results = workspace.environment_key(worktree, policy), list(prior)
     commands = settings.validate_acceptance(config["commands"])
-    records, passed, output = process.run_acceptance_commands(
+    # First: a test that fails can print the secret, and its output goes to a file and to the developer.
+    secrets = secret_check(worktree, base, tree)
+    records, passed, output = ([], False, "") if secrets else process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
     if records and not passed:
         output = keep_output(worktree, [dict(name="acceptance", status="FAIL", output=output)]) + output
-    secrets = secret_check(worktree, base, tree) if passed else []
-    if secrets:  # Before the review, which another provider does, and before any commit.
+    if secrets:
         results += secrets
-        passed, output = False, failure_report(secrets)
+        output = failure_report(secrets)
     elif checks and passed:
         passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
                                               workspace.changed_files(worktree, base, tree), config, intermediate,
@@ -743,9 +744,10 @@ def check_lot(request, lot, state):
 
 
 def host_report(request, lot, commands, report):
-    # A validation that passed has just searched this tree.
-    found = [] if lot.outcome["acceptance_status"] == "passed" else tools.secrets(lot.worktree, lot.base, lot.tree)
-    if found or found is None:  # The change, the words of its author and a failed test can hold the value.
+    # A validation has just searched this tree. It fails before any command when it found a secret.
+    status = lot.outcome["acceptance_status"]
+    found = tools.secrets(lot.worktree, lot.base, lot.tree) if status == "skipped" else [report] * (status == "failed" and not commands)
+    if found or found is None:  # The change and the words of its author can hold the value.
         return (f"Worktree: {lot.worktree}\nTask ID: {request.task_id}\nAcceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
                 "The diff and the answer are not shown: " + ("they hold secrets.\n" + "\n".join(found) if found else "Gitleaks failed."))
     diff = request.git(lot.worktree, "diff", "--no-ext-diff", "--binary", "--full-index", lot.base, lot.tree, "--")

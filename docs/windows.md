@@ -108,7 +108,7 @@ Testmon convient aux projets qui utilisent déjà pytest et dont la suite est le
 {"commands":[["python","-m","pytest","-q","--testmon"],["python","-m","pytest","-q"]]}
 ```
 
-Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cassé par un fichier de données, trouvé par la suite complète. `.testmondata` doit être ignoré par Git. S'il ne choisit aucun test, il réussit quand même, et le relecteur en est averti. Les résumés de unittest, pytest, Node, Mocha, Jest, Vitest, Cargo, Go et du lanceur de ce dépôt sont reconnus, y compris quand tous les tests sont ignorés. Go n'indique un test ignoré qu'avec `-v` : ce cas n'est pas signalé.
+Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cassé par un fichier de données, trouvé par la suite complète. `.testmondata` doit être ignoré par Git. S'il ne choisit aucun test, il réussit quand même, et le relecteur en est averti. Les résumés de unittest, pytest, Playwright, Node, Mocha, Jest, Vitest, Cargo, Go et du lanceur de ce dépôt sont reconnus, y compris quand tous les tests sont ignorés. Go n'indique un test ignoré qu'avec `-v` : ce cas n'est pas signalé.
 
 ### Autres contrôles d'un projet
 
@@ -118,13 +118,15 @@ Tout outil qui se lance en ligne de commande passe par les contrôles approuvés
 {"checks":[
   {"name":"ci","stage":"target","paths":[".github/workflows/*"],"argv":["actionlint","-no-color"]},
   {"name":"ci-securite","stage":"target","paths":[".github/workflows/*"],"argv":["zizmor","--offline","--no-progress",".github/workflows"]},
-  {"name":"web","stage":"final","argv":["node","node_modules/@playwright/test/cli.js","test"],"timeout":300},
+  {"name":"web","stage":"final","argv":["node","node_modules/@playwright/test/cli.js","test","--update-snapshots=none"],"timeout":300},
   {"name":"qt","stage":"final","argv":["python","-m","unittest","tests.test_ui"]}
 ]}
 ```
 
-- Web : Playwright pilote un navigateur déjà installé (`channel: "chrome"`), axe-core se charge dans les mêmes tests. Ne pas utiliser `--update-snapshots` : une image de référence se modifie à la main.
+- Web : Playwright pilote un navigateur déjà installé (`channel: "chrome"`), axe-core se charge dans les mêmes tests. Garder `--update-snapshots=none` : sans lui, Playwright écrit une image de référence absente. Une référence se modifie à la main.
 - Qt : QtTest fonctionne avec unittest. `QT_QPA_PLATFORM=offscreen` évite d'ouvrir une fenêtre.
+- `paths` choisit les contrôles d'un lot intermédiaire, mais la validation finale les lance tous. N'écrire `web` et `qt` que dans la politique d'une tâche qui touche l'interface.
+- Si le programme démarre mais qu'un module ou le navigateur manque, l'état est FAIL et non NOT_RUN. Une suite entièrement ignorée réussit : le relecteur en est averti et ne peut pas la citer comme preuve.
 - OSV-Scanner a besoin d'une base téléchargée. Hors ligne et sans elle, il annonce zéro vulnérabilité, mais son code de sortie 127 fait échouer le contrôle.
 - Un outil lancé par un script `.cmd` ou `.ps1` est refusé : nommer son programme, comme `node` ci-dessus.
 
@@ -132,16 +134,16 @@ Tout outil qui se lance en ligne de commande passe par les contrôles approuvés
 
 Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur contenu. [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 complète cette protection (MIT, archive `gitleaks_8.30.1_windows_x64.zip`, SHA-256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`). Il s'installe et se désactive comme ast-grep, sous le nom `gitleaks`.
 
-Après les commandes approuvées, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien.
+Avant les commandes approuvées, dont la sortie pourrait afficher le secret, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien, mais il n'est pas masqué : les deux IA lisent le dépôt, et le retirer le montre dans le diff. Le révoquer d'abord.
 
-Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Quatre cas à distinguer :
+Installer Gitleaks et ses règles hors du dépôt. Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Quatre cas à distinguer :
 
 - absent ou désactivé : rien ne change, seuls les noms de fichiers sont contrôlés ;
 - demandé dans `config.json` (`"gitleaks": true` ou un chemin) mais absent : le lot s'arrête avant le développement. C'est le réglage à choisir quand Gitleaks sert de porte avant publication ;
 - présent mais en échec : le lot s'arrête avant la relecture et le commit, sans nouvel appel d'IA. Le bilan compte `gitleaks failed`. Réparer l'outil ou le désactiver, puis reprendre : seule la validation est refaite ;
 - secret trouvé, ou échec, avec le pont MCP : ni le diff ni la réponse ne sont montrés.
 
-Limites : les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
+Un texte UTF-16 (avec sa marque de début) est lu en entier, donc un ancien secret y bloque aussi. Limites : les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
 
 ## Invocation explicite
 
