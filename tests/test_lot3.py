@@ -792,12 +792,16 @@ class AuditContext(test_lot2.Repository):
         self.assertNotIn("diff", evidence)
         self.assertRegex(prompt, "Inspect git diff HEAD TREE, where TREE is the last field below,")
 
-    def test_fresh_graph_replaces_the_text_search(self):
+    def test_fresh_graph_completes_the_text_search(self):
         Path(self.repo, "graphify-out").mkdir()
         Path(self.repo, "graphify-out/graph.json").write_text(json.dumps(dict(
             nodes=[dict(id="a", source_file="src\\a.py"), dict(id="b", source_file="src/b.py"), dict(id="c", source_file="c.py")],
             links=[dict(source="a", target="b"), dict(source="b", target="c")])))
         self.assertEqual(validation.related(self.repo, ["src/a.py"], graph=True), ["src/b.py"])
+        process.git(self.repo, "add", ".")
+        Path(self.repo, "a_user.py").write_text("import prices")
+        process.git(self.repo, "add", "a_user.py")
+        self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], graph=True), ["src/b.py", "a_user.py"])
 
 
 if __name__ == "__main__":

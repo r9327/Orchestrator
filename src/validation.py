@@ -240,8 +240,7 @@ def locate(root, paths, objective):
         paths = {os.path.abspath(os.path.join(root, name)): name for name in using}
         outlines = tools.definitions(paths)
         defined = [(name, paths.get(path)) for path, items in outlines.items() for name, _, _ in items]
-        kinds = {Path(path).suffix for path in outlines}  # A missing file of a known language could hold another definition.
-        if code <= {name for name, _ in defined} and not any(Path(path).suffix in kinds for path in paths.keys() - outlines.keys()):
+        if code <= {name for name, _ in defined} and paths.keys() <= outlines.keys():  # A missing file could define it too.
             using = {path for name, path in defined if name in code}
     found = named | using
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
@@ -249,23 +248,21 @@ def locate(root, paths, objective):
 
 @metrics.span("context")
 def related(root, files, graph=False):
-    """Name the tracked files that mention the changed ones: from a fresh graph, else from Git.
+    """Name the tracked files that mention the changed ones: a fresh graph completes Git.
 
     This is a reading hint, never a proof. It costs no call.
     """
-    names = set(files)
-    found = set()
+    names, linked = set(files), set()
+    found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - tools.UNSPECIFIC if len(stem) > 2)[:20])
     if graph:
         data = json.loads(Path(root, "graphify-out", "graph.json").read_text(encoding="utf-8"))
         source = {node.get("id"): str(node.get("source_file") or "").replace("\\", "/") for node in data["nodes"]}
         for link in data.get("links") or data.get("edges") or ():
             ends = {source.get(link.get("source")), source.get(link.get("target"))}
             if ends & names:
-                found |= ends
-    else:
-        found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - tools.UNSPECIFIC if len(stem) > 2)[:20])
+                linked |= ends
     kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
-    return sorted(found - names - {"", None}, key=lambda name: (Path(name).suffix not in kinds, name))[:MAX_RELATED]
+    return sorted((found | linked) - names - {"", None}, key=lambda name: (name not in linked, Path(name).suffix not in kinds, name))[:MAX_RELATED]
 
 
 def named_in(stems, text):
@@ -281,6 +278,16 @@ def uses(root, changed, files):
     other files of the same language that hold the word are only leads. The surest files come first.
     """
     lines, texts, found, leads = {}, {}, {}, set()
+
+    def text_of(name):
+        if name not in texts:
+            try:
+                with open(Path(root, name), encoding="utf-8", errors="replace") as source:
+                    texts[name] = source.read(MAX_NAMING)
+            except OSError:  # Git could read it, not this process: it stays a lead.
+                texts[name] = ""
+        return texts[name]
+
     for entry in grep(root, set().union(*changed.values()), "-n").split("\n"):
         name, _, rest = entry.partition("\0")
         number, _, text = rest.partition("\0")
@@ -298,22 +305,16 @@ def uses(root, changed, files):
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
         named = None
         if path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
-            for name in held.keys() - texts.keys():
-                try:
-                    with open(Path(root, name), encoding="utf-8", errors="replace") as source:
-                        texts[name] = source.read(MAX_NAMING)
-                except OSError:  # Git could read it, not this process: it stays a lead.
-                    texts[name] = ""
-            named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], texts[name])
+            named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code = Path(name).suffix == path.suffix
-            if aliases := {match[1] for _, text, _ in hits for match in renamed.finditer(text)} if named and code else ():
+            if aliases := {match[1] for _, text, _ in hits for match in renamed.finditer(text)} if Path(name).suffix in tools.IMPORTED_BY_NAME else ():
                 alias = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(aliases))
-                hits += [(number, text.strip(), match.start()) for number, text in enumerate(texts[name].split("\n"), 1)
+                hits += [(number, text.strip(), match.start()) for number, text in enumerate(text_of(name).split("\n"), 1)
                          if (match := alias.search(text.strip())) and not used.search(text)]
             exact = [hit for hit in hits if named and named_in(named, hit[1])]
-            if named and not named_in(named, texts[name]):
+            if named and not named_in(named, text_of(name)):
                 leads |= {name} if code else set()
                 continue
             rank, kept = found.get(name, ((True, True), {}))

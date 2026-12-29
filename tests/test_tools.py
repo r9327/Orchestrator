@@ -342,6 +342,10 @@ class Uses(test_audit_cost.Audit):
         self.add(prices_py="import os\ndef total(): return 1\n", shop_py="import prices\nprices.other\n")
         self.assertEqual(set(self.change(prices_py="import os\n\ndef total(): return 1\n")), {"diff", "whole_files"})
 
+    def test_a_blank_line_in_a_value_can_change_it(self):
+        self.add(prices_py='NOTE = """\na\nb\n"""\ndef total(): return 1\n', shop_py="from prices import NOTE\n")
+        self.assertEqual(list(self.change(prices_py='NOTE = """\na\n\nb\n"""\ndef total(): return 1\n')["sources"]), ["shop.py"])
+
     def test_a_closing_mark_can_change_a_value(self):
         self.add(prices_py="LIMIT = (\n1\n)\ndef total(): return 1\n", shop_py="from prices import LIMIT\n")
         self.assertEqual(list(self.change(prices_py="LIMIT = (\n1\n,)\ndef total(): return 1\n")["sources"]), ["shop.py"])
@@ -367,6 +371,17 @@ class Uses(test_audit_cost.Audit):
     def test_a_definition_imported_under_another_name_is_followed(self):
         self.add(prices_py="def total(): return 1\n", shop_py="from prices import total as t\nx = 1\nt()\n")
         self.assertEqual(self.change(prices_py="def total(): return 2\n")["uses"], {"shop.py": ["1: from prices import total as t", "3: t()"]})
+
+    def test_an_alias_is_followed_from_a_package_and_across_kinds_of_files(self):
+        Path(self.repo, "prices").mkdir()
+        for name, text in {"prices/__init__.py": "def total(): return 1\n", "shop.py": "from prices import total as t\nt()\n",
+                           "rates.ts": "export function rate() {}\n", "view.tsx": "import { rate as r } from './rates'\nr()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"prices/__init__.py": {"total"}, "rates.ts": {"rate"}}, [])[0] | {
+            "prices/__init__.py": None, "rates.ts": None}, {
+            "shop.py": ["1: from prices import total as t", "2: t()"], "prices/__init__.py": None, "rates.ts": None,
+            "view.tsx": ["1: import { rate as r } from './rates'", "2: r()"]})
 
     def test_a_constant_removed_during_a_move_keeps_the_text_search(self):
         body = "".join("def f%d():\n    return %d\n" % (i, i) for i in range(9))
@@ -436,6 +451,8 @@ class Locate(test_lot3.NaturalScope):
             self.assertEqual(validation.locate(self.repo, ["src/"], "Corrige total_price"), [])
 
     def test_a_partial_answer_does_not_locate(self):
+        """Even when the missing file is of another language: it can hold a second definition."""
+        process.git(self.repo, "mv", "src/three.py", "src/three.js")
         def partial(name, args, timeout=20):
             return json.dumps([entry for entry in json.loads(outline(name, args)) if "three" not in entry["path"]])
         with patch.object(tools, "run", side_effect=partial):

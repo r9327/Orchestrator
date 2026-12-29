@@ -287,7 +287,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 ### Ce qui change dans le moteur
 
-1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export. Périmètre de lecture : tous les fichiers suivis par Git, sauf ceux dont le nom peut cacher un secret. `paths` limite l'écriture ; un appelant oublié parce qu'il est ailleurs serait justement la régression à trouver.
+1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export. Périmètre de lecture : tous les fichiers suivis par Git, sauf ceux dont le nom peut cacher un secret. `paths` limite l'écriture ; un appelant oublié parce qu'il est ailleurs serait justement la régression à trouver. Limite : la recherche est textuelle. Elle suit un import renommé par `as`, pas un appel dynamique, une affectation à un autre nom ni une chaîne de ré-exports ; le relecteur en est averti.
 2. **Appel de planification évité (L01).** Un nom utilisé par plus de trois fichiers est localisé par sa définition. Les droits d'écriture ne changent pas.
 3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500. Avec plusieurs contrôles en échec, chacun garde son nom, le début et la fin de sa cause, les contrôles obligatoires d'abord. Au-delà d'environ trente échecs, les suivants sont comptés.
 4. **Succès sans test signalé (L03).** `node --test` dans un dossier vide, ou une suite entièrement ignorée, rend 0. Le relecteur le sait, et un audit n'est pas conservé si une commande cesse de tester.
@@ -359,5 +359,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `8a79c4e` | FAIL, 8,8 | 447 198 (399 630) | 4 904 | Appel masqué par la ligne d'import ; fichier déplacé sans autre changement ; réponse partielle d'ast-grep prise pour complète. Quatrième constat rejeté : limiter les lectures à `paths` cacherait les appelants |
 | L01 | `03e341f` | FAIL, 9,2 | 236 984 (189 601) | 3 343 | Appel par alias après un déplacement ; `diff.renames=false` ; fermeture suivie de code prise pour une ligne sans effet. Rejet du quatrième constat accepté |
 | L01 | `465a7be` | FAIL, 9,2 | 330 749 (278 156) | 3 978 | Constante retirée pendant un déplacement ; ligne de ponctuation qui change une valeur ; définition importée sous un autre nom ; localisation sur une réponse partielle |
+| L01 | `2ed3b80` | FAIL, 9,2 | 275 230 (235 589) | 4 282 | Ligne vide dans une valeur ; alias depuis un paquet ou entre `.ts` et `.tsx` ; graphe incomplet qui remplaçait la recherche ; réponse partielle sur deux langages |
 
 @@SUITE@@

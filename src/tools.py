@@ -105,6 +105,15 @@ def changed_lines(diff):
     return found
 
 
+def separates(path, line, items):
+    """Whether a blank line only stands before or after a definition: elsewhere, it can be a part of a value."""
+    with open(path, encoding="utf-8", errors="replace") as source:
+        texts = source.read().split("\n")
+    before = next((number for number in range(line - 1, 0, -1) if texts[number - 1].strip()), 0)
+    after = next((number for number in range(line + 1, len(texts) + 1) if texts[number - 1].strip()), 0)
+    return any(item[2] == before or item[1] == after for item in items)
+
+
 def changed_definitions(diff, before, after):
     """{file: names} that the change adds, edits or removes, and the files that these names explain whole.
 
@@ -134,7 +143,7 @@ def changed_definitions(diff, before, after):
             around = [item for item in items if item[1] <= line <= item[2]]
             if around:  # The innermost one: a changed method does not name its class.
                 names.add(min(around, key=lambda item: item[2] - item[1])[0])
-            elif not document and text.strip():  # What looks like a comment can be code in another language.
+            elif not document and line and (text.strip() or not separates(path, line, items)):
                 loose.add(name)
     return found, found.keys() - loose
 
