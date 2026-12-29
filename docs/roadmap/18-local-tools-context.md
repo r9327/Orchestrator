@@ -298,7 +298,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 664 | **8 626 (−37 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 666 | **8 634 (−37 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
@@ -362,5 +362,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `2ed3b80` | FAIL, 9,2 | 275 230 (235 589) | 4 282 | Ligne vide dans une valeur ; alias depuis un paquet ou entre `.ts` et `.tsx` ; graphe incomplet qui remplaçait la recherche ; réponse partielle sur deux langages |
 | L01 | `18fbb28` | FAIL, 9,1 | 540 729 (493 491) | 6 883 | Dix cas demandés d'un coup : graphe d'avant le développement, ré-export renommé, import par chemin configuré, paquet, diff de plus de 2 Mio, places prises par le graphe, appel masqué par les premières lignes, ligne vide, coupure de Git, script du même nom |
 | L01 | `cd45bda` | FAIL, 9,3 | 589 851 (532 844) | 7 200 | Piste effacée par un usage confirmé ou perdue au second passage ; `main.py` ; diff global redemandé ; pistes coupées sans le dire |
+| L01 | `6709fe7` | FAIL, 9,3 | 455 098 (391 013) | 6 772 | Filtre des lignes d'import trop étroit, retiré ; `src/main.py` importé comme `main` ; coupes non signalées ; appel hors de l'extrait ; alias `$nom` |
 
 @@SUITE@@

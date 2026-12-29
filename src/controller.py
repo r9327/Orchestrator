@@ -324,7 +324,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     changed, explained = tools.changed_definitions(diff or "", before, cwd)
     shown, unread, incomplete = {}, [], False
     try:
-        found, leads = validation.uses(cwd, changed, files)
+        found, leads, incomplete = validation.uses(cwd, changed, files)
         shown, unread = shown_uses(found)
         unread += leads
     except validation.Incomplete:

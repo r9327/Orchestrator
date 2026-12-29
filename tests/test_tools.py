@@ -285,13 +285,18 @@ class Uses(test_audit_cost.Audit):
         for name, text in (("a.go", "func Total() {}"), ("b.go", "x := shop.Total()")):
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
-        self.assertEqual(validation.uses(self.repo, {"a.go": {"Total"}}, ["a.go"]), ({"b.go": ["1: x := shop.Total()"]}, []))
+        self.assertEqual(validation.uses(self.repo, {"a.go": {"Total"}}, ["a.go"]), ({"b.go": ["1: x := shop.Total()"]}, [], False))
 
     def test_a_use_far_in_a_long_line_is_shown(self):
         self.add(a_py="x", b_py="import a; " + "y = 1; " * 100 + "a.total() # end")
         [[line]] = validation.uses(self.repo, {"a.py": {"total"}}, ["a.py"])[0].values()
         self.assertIn("a.total()", line)
         self.assertLessEqual(len(line), validation.MAX_LINE + 5)
+
+    def test_a_call_cut_out_of_a_long_line_leaves_a_lead(self):
+        self.add(prices_py="def total(): return 1\ndef rate(): return 1\n", shop_py="import prices\nprices.total('" + "x" * 200 + "'); prices.rate()\n")
+        evidence = self.change(prices_py="def total(): return 2\ndef rate(): return 2\n")
+        self.assertEqual((list(evidence["uses"]), evidence["unread"]), (["shop.py"], ["shop.py"]))
 
     def test_an_incomplete_search_is_no_answer_and_stops_nothing(self):
         self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n")
@@ -391,13 +396,13 @@ class Uses(test_audit_cost.Audit):
     def test_an_alias_is_followed_from_a_package_and_across_kinds_of_files(self):
         Path(self.repo, "prices").mkdir()
         for name, text in {"prices/__init__.py": "def total(): return 1\n", "shop.py": "from prices import total as t\nt()\n",
-                           "rates.ts": "export function rate() {}\n", "view.tsx": "import { rate as r } from './rates'\nr()\n"}.items():
+                           "rates.ts": "export function rate() {}\n", "view.tsx": "import { rate as $r } from './rates'\n$r()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"prices/__init__.py": {"total"}, "rates.ts": {"rate"}}, [])[0] | {
             "prices/__init__.py": None, "rates.ts": None}, {
             "shop.py": ["1: from prices import total as t", "2: t()"], "prices/__init__.py": None, "rates.ts": None,
-            "view.tsx": ["1: import { rate as r } from './rates'", "2: r()"]})
+            "view.tsx": ["1: import { rate as $r } from './rates'", "2: $r()"]})
 
     def test_a_definition_exported_under_another_name_is_followed(self):
         self.add(prices_py="def total(): return 1\n", api_py="from prices import total as amount\n", shop_py="from api import amount\namount()\n",
@@ -405,7 +410,7 @@ class Uses(test_audit_cost.Audit):
         self.assertEqual(self.change(prices_py="def total(): return 2\n")["uses"], {
             "api.py": ["1: from prices import total as amount"], "shop.py": ["1: from api import amount", "2: amount()"]})
 
-    def test_a_second_search_that_is_cut_leaves_a_lead(self):
+    def test_a_second_search_that_is_cut_is_said(self):
         self.add(prices_py="def total(): return 1\n", shop_py="from prices import total as t\nt()\n")
         real = validation.grep
         def cut(root, words, *args):
@@ -414,29 +419,30 @@ class Uses(test_audit_cost.Audit):
             return real(root, words, *args)
         with patch.object(validation, "grep", side_effect=cut):
             evidence = self.change(prices_py="def total(): return 2\n")
-        self.assertEqual((evidence["uses"], evidence["unread"]), ({"shop.py": ["1: from prices import total as t"]}, ["shop.py"]))
+        self.assertEqual((evidence["uses"], evidence["incomplete_search"]), ({"shop.py": ["1: from prices import total as t"]}, True))
 
     def test_an_import_by_a_configured_path_stays_a_lead(self):
         for name, text in {"rates.ts": "export function rate() {}\n", "view.tsx": "import { rate as r } from '@billing/current'\nr()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
-        self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), ({}, ["view.tsx"]))
+        self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), ({}, ["view.tsx"], False))
 
     def test_a_confirmed_use_does_not_hide_an_uncertain_one(self):
         for name, text in {"prices.ts": "export function total() {}\n", "rates.ts": "export function rate() {}\n",
                            "view.tsx": "import { total } from './prices'\nimport { rate as r } from '@billing/current'\ntotal(r())\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
-        shown, leads = validation.uses(self.repo, {"prices.ts": {"total"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
+        shown, leads, _ = validation.uses(self.repo, {"prices.ts": {"total"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
         self.assertEqual((list(shown), leads), (["view.tsx"], ["view.tsx"]))
 
     def test_an_export_imported_by_a_configured_path_stays_a_lead(self):
         for name, text in {"rates.ts": "export function rate() {}\n", "api.ts": "export { rate as dailyRate } from './rates'\n",
-                           "view.tsx": "import {\n  dailyRate,\n} from '@billing/current'\ndailyRate()\n", "other.ts": "f(dailyRate)\n"}.items():
+                           "view.tsx": "import {\n  dailyRate, // rounded\n} from '@billing/current'\ndailyRate()\n",
+                           "space.tsx": "import * as billing from '@billing/current'\nbilling.dailyRate()\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), (
-            {"api.ts": ["1: export { rate as dailyRate } from './rates'"]}, ["view.tsx"]))
+            {"api.ts": ["1: export { rate as dailyRate } from './rates'"]}, ["space.tsx", "view.tsx"], False))
 
     def test_leads_left_out_are_counted(self):
         self.add(main_py="LIMIT = 1\n", **{"user%02d_py" % i: "from main import LIMIT\n" + "#" * 3000 for i in range(30)})
@@ -456,6 +462,9 @@ class Uses(test_audit_cost.Audit):
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.related(self.repo, ["ui/__init__.py"], ["ui/__init__.py"]), (["shop.py"], False))
+        self.add(test_app_py="from main import app\n")
+        self.assertEqual(validation.related(self.repo, ["src/main.py"], ["src/main.py"])[0], ["test_app.py"])
+        self.assertTrue(validation.related(self.repo, ["module%d.py" % i for i in range(21)], [])[1])
 
     def test_the_graph_of_this_tree_is_used(self, key="current"):
         self.policy["checks"] = [dict(name="Graphify", stage="before", argv=[sys.executable, "-c", "pass"])]

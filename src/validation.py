@@ -14,11 +14,10 @@ from . import capabilities, library_docs, metrics, process, routing, settings, t
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
 MAX_RELATED = 20
+MAX_WORDS = 20  # Names of modules searched at once.
 MAX_USES = 4000
 MAX_LINE = 160
 MAX_SHOWN = 3  # Lines shown of each file.
-# A line that imports a name, or one name of an import on several lines.
-IMPORTS = re.compile(r"\b(?:import|export|require|use)\b|^\W*\w+(?:\s+as\s+\w+)?\W*$")
 MAX_NAMING = 1_000_000  # Characters read to see whether a file names a module. After them, it is only a lead.
 
 
@@ -256,9 +255,10 @@ def related(root, files, changed, graph=False):
 
     Git finds those that name a module, and a fresh graph the linked ones. This is a reading hint, never a proof. It costs no call.
     """
-    found, linked, cut = set(), set(), False
+    words = {tools.module(name) for name in files} | ({Path(name).stem for name in files} - {"__init__", "index"})
+    found, linked, cut = set(), set(), len(words) > MAX_WORDS
     try:
-        found = mentions(root, sorted({tools.module(name) for name in files})[:20])
+        found = mentions(root, sorted(words)[:MAX_WORDS])
     except Incomplete:
         cut = True
     if graph:
@@ -312,7 +312,7 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
             continue
         path, word = Path(origin), "(?<!\\w)(?:%s)(?!\\w)" % "|".join(map(re.escape, sorted(names)))
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
-        other = re.compile(word + r"\s+as\s+(\w+)")
+        other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
         named = [tools.module(origin)] if renamed else None
@@ -322,9 +322,8 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
         for name, hits in held.items():
             code = alike(name, origin)
             if named and name != origin and not named_in(named, text_of(name)):
-                # A name chosen by one file is common elsewhere: only an import of it is a lead.
-                if code and (not renamed or any(IMPORTS.search(text) for _, text, _ in hits)):
-                    leads.add(name)
+                if code and (not renamed or any(len(match[0]) > 2 for _, text, _ in hits for match in used.finditer(text))):
+                    leads.add(name)  # A name of one or two letters, chosen by another file, says nothing.
                 continue
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
@@ -333,6 +332,8 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
                 exact, calls = bool(named and named_in(named, text)), {(origin, one) for one in used.findall(handed.sub("", text))}
                 rank = min(rank, (not code, not exact))
                 line = kept.setdefault(number, [text[max(0, start - MAX_LINE // 2):][:MAX_LINE], exact, set()])
+                if len(used.findall(line[0])) < len(used.findall(text)):
+                    leads.add(name)
                 line[1:] = line[1] or exact, line[2] | calls
             found[name] = rank, kept
     return others
@@ -340,20 +341,20 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
 
 @metrics.span("context")
 def uses(root, changed, files):
-    """{file: ["line: text"]} of the lines outside these files that use a changed definition, and weaker leads.
+    """{file: ["line: text"]} of the lines outside these files that use a changed definition, the leads, and whether a search was cut.
 
     A text search: an indirect use is not there. Where a file is imported by its name, only the files that hold this
     name count, or the one of a file that hands the definition over. The other files of the same language that hold the
     word are only leads. A second search follows the other names that these files give to a definition, once. The surest
     files and lines come first. A file can be both: another definition, or a call that its first MAX_SHOWN lines do not hold.
     """
-    found, leads, texts = {}, set(), {}
+    found, leads, texts, cut = {}, set(), {}, False
     others = search_uses(root, changed, files, found, leads, texts)
     try:
         if others:
             search_uses(root, others, files, found, leads, texts, renamed=True)
     except Incomplete:
-        leads.update(others)
+        cut = True
     answer = {}
     for name, (_, kept) in sorted(found.items(), key=lambda item: (item[1][0], item[0])):
         numbers = sorted(kept, key=lambda number: (not kept[number][1], number))
@@ -366,7 +367,7 @@ def uses(root, changed, files):
             numbers = list(dict.fromkeys(first + numbers))
             leads |= {name} if len(first) > MAX_SHOWN else set()
         answer[name] = ["%d: %s" % (number, kept[number][0]) for number in numbers]
-    return answer, sorted(leads)
+    return answer, sorted(leads), cut
 
 
 def sources(root, names, rules=()):
