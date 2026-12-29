@@ -96,4 +96,37 @@ Aucun nouvel outil simplement parce qu'il existe. Toute fonction, dépendance, o
 
 Code réellement implémenté et minimal ; guides Windows et configuration exacte ; rapport avant/après par phase, fournisseur et outil ; résultats des tests, CI et audits, limites et décisions d'activation. Une commande utilisateur après configuration, sans sélection quotidienne des plugins. Si une capacité reste ambiguë, non gratuite, non prouvée ou incompatible, l'indiquer explicitement plutôt que la déclarer DONE.
 
-Préparation uniquement à la création de cette PR : aucun outil installé, aucun code modifié, aucun test natif lancé.
+## Suivi du développement
+
+Base : `main` après la fusion de #17 (`fd2d018`), réunie à la branche dans `c7a468c`. Mesures locales sur ce dépôt, Windows 11, sans appel d'IA sauf les audits Codex. Une mesure locale ne prouve ni un gain natif ni une économie de quota.
+
+### Décision par outil
+
+| Outil | Version, licence | Décision | Preuve |
+|---|---|---|---|
+| ast-grep | 0.51.4, MIT | **Retenu**, actif dès qu'il est installé | Symboles modifiés sur 70 commits, comparés à l'AST Python : précision 1,00, rappel 0,989, 68 ms par commit |
+| Graphify | 0.9.72, Apache-2.0 | Contrôle facultatif existant **conservé, sans ajout** | Il ajoute 3 usages sur 1 683 à la recherche textuelle ; seul, il en trouve 23 %. Par fichier, sa précision est meilleure que celle des noms (0,77 contre 0,52, même rappel) : le contrôle de politique garde son utilité. Extraction : 4,6 s à froid, 1,7 s à chaud |
+| ripgrep | 16.0.0, MIT ou Unlicense | **Non ajouté** | 51 ms contre 104 ms pour `git grep` sur 2 822 fichiers. `git grep` ne lit que les fichiers suivis et il est déjà là. La recherche lit désormais le dossier au lieu de l'index : 369 ms avant, 104 ms après |
+| RTK | 1.4.0, `rtk-oss` Apache-2.0 (les autres éditions contiennent du BUSL-1.1) | **Non retenu** | Aucun filtre unittest : cinq échecs deviennent « No tests collected ». Aucun fait gagné sur pytest ni go, 13 erreurs sur 40 au lieu de 11 pour tsc. Il conserve aussi les sorties brutes sur le disque |
+| Unlazy | `Leonxlnx/unlazy` `3abcc66`, MIT | **Composant non retenu, une idée reprise** | Commandes approuvées et liées par empreinte, vérification par l'hôte, revue indépendante et lots existent déjà. Ce qui manquait : une attente au-delà du code de sortie |
+| Context7 | API HTTP v2, service distant | **Retenu, inactif sans demande dans la politique** | Essai réel sur une question publique : 3 165 caractères sourcés et versionnés, sans clé. Gain sur une tâche réelle : NOT_RUN |
+| Ruff | 0.17.6, MIT | **Profil de contrôle existant**, documenté | 0,1 s sur le dépôt, aucun défaut réel parmi ses alertes. Aucun code spécifique |
+| Testmon | 2.4.2, MIT | **Commandes existantes**, documenté | Projet pytest de 30 tests : 4,0 s à 1,1 s après un changement. Il a manqué un test cassé par un fichier de données : jamais à la place de la suite |
+
+### Ce qui change dans le moteur
+
+1. **Relecture ciblée (L01).** Cause racine trouvée : la liste des fichiers voisins était coupée à vingt noms par ordre alphabétique, donc remplie de documents, et de petits fichiers sans rapport étaient envoyés en entier. Le relecteur reçoit maintenant les lignes qui utilisent chaque définition modifiée, y compris après un déplacement ou un ré-export.
+2. **Appel de planification évité (L01).** Un nom utilisé par plus de trois fichiers est localisé par sa définition. Les droits d'écriture ne changent pas.
+3. **Causes d'échec complètes (L02).** Le développeur reçoit 4 000 caractères au lieu de 1 500, pour les commandes comme pour les contrôles.
+4. **Succès sans test signalé (L03).** `node --test` dans un dossier vide, ou une suite entièrement ignorée, rend 0. Le relecteur le sait, et un audit n'est pas conservé si une commande cesse de tester.
+5. **Documentation publique à la demande (L04).** Au plus trois questions écrites dans la politique, cache de sept jours, aucune redirection suivie.
+6. **Bilan (L06).** Contre-audits séparés, variation de quota par phase, outil muet signalé, comparaison de deux tâches qui sépare les rôles équivalents des autres.
+
+| Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
+|---|---:|---:|---:|
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 567 | **6 146 (−55 %)** |
+| Temps local de préparation | 209 ms | 209 ms | 296 ms |
+| Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
+| Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
+
+@@SUITE@@

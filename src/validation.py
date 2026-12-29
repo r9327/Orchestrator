@@ -210,7 +210,7 @@ def locate(root, paths, objective):
     except Incomplete:
         return []
     if len(named | using) > SHORT_PLAN_FILES >= len(named):
-        paths = {os.path.normpath(os.path.join(root, name)): name for name in using}
+        paths = {os.path.abspath(os.path.join(root, name)): name for name in using}
         defined = [(name, paths.get(path)) for path, items in tools.definitions(paths).items() for name, _, _ in items]
         using = {path for name, path in defined if name in code} if code <= {name for name, _ in defined} else using
     found = named | using

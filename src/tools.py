@@ -97,7 +97,7 @@ def changed_definitions(diff, before, after):
     have no name: nothing uses their titles.
     """
     lines = changed_lines(diff)
-    paths = {os.path.normpath(os.path.join(folder, name)): (name, touched[side])
+    paths = {os.path.abspath(os.path.join(folder, name)): (name, touched[side])
              for name, touched in lines.items() for side, folder in enumerate((before, after)) if folder and touched[side]}
     found = {}
     for path, items in definitions(paths).items():
