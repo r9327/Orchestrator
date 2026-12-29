@@ -42,20 +42,20 @@ class Wording(unittest.TestCase):
         rows, verified = quota_sources.codex_snapshot(
             dict(ordinaryUsageAllowed=True, rateLimits=dict(
                 primary=dict(usedPercent=1), secondary=None, credits=dict(hasCredits=False, unlimited=False))), 500)
-        self.read.return_value = (None, rows, verified)
+        self.read.return_value = ("account", rows, verified)
         self.assertEqual(self.choose(500)["availability"]["codex"], "ready")
 
     def test_unknown_types_block_without_a_billing_claim(self):
         bucket = dict(rateLimitReachedType="future_kind", primary=dict(usedPercent=1))
         rows, _ = quota_sources.codex_snapshot(dict(ordinaryUsageAllowed=True, rateLimits=bucket), 100)
-        r.quota_state.save("codex", rows)
+        r.quota_state.save("codex", rows, account="account")
         r.quota_state.save("claude", quota_sources.events("claude", [limit_event("paused")], 100))
         self.assertEqual(self.choose()["availability"], dict.fromkeys(r.AGENTS, "unrecognized_limit"))
         paid = quota_sources.codex_bucket("codex", dict(rateLimitReachedType="workspace_owner_credits_depleted"), 1, "x")
         self.assertEqual([row["window"] for row in paid], ["billing-spend"])
         bucket["rateLimitReachedType"] = None
         rows, _ = quota_sources.codex_snapshot(dict(ordinaryUsageAllowed=True, rateLimits=bucket), 110)
-        r.quota_state.save("codex", rows)
+        r.quota_state.save("codex", rows, account="account")
         self.assertEqual(self.choose(111)["availability"]["codex"], "ready")
 
 

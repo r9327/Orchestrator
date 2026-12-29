@@ -12,6 +12,7 @@ from . import metrics, process, routing, settings, workspace
 
 SHORT_PLAN_FILES = 3
 MAX_SOURCES = 12000
+MAX_RELATED = 20
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 
 
@@ -186,7 +187,7 @@ def locate(root, paths, objective):
 
 
 @metrics.span("context")
-def related(root, files, graph=False, limit=20):
+def related(root, files, graph=False):
     """Name the tracked files that mention the changed ones: from a fresh graph, else from Git.
 
     This is a reading hint, never a proof. It costs no call.
@@ -202,10 +203,10 @@ def related(root, files, graph=False, limit=20):
                 found |= ends
     else:
         found = mentions(root, sorted(stem for stem in {Path(name).stem for name in files} - UNSPECIFIC if len(stem) > 2)[:20])
-    return sorted(found - names - {"", None})[:limit]
+    return sorted(found - names - {"", None})[:MAX_RELATED]
 
 
-def sources(root, names, rules=(), limit=MAX_SOURCES):
+def sources(root, names, rules=()):
     """Text of small files, the smallest first, so that a reviewer need not open them one by one.
 
     Only the approved rules and the regular files of the validated tree are sent: never an untracked file,
@@ -219,9 +220,9 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
         path = (root / name).resolve()
         if path.is_relative_to(root) and path.is_file() and (name in rules or path == root / name):
             sized.append((path.stat().st_size, name, path))
-    found = {}
+    found, left = {}, MAX_SOURCES
     for size, name, path in sorted(sized):
-        if size > limit:
+        if size > left:
             break
         try:
             if name not in rules:
@@ -229,7 +230,7 @@ def sources(root, names, rules=(), limit=MAX_SOURCES):
             found[name] = path.read_bytes().decode("utf-8")
         except (RuntimeError, ValueError):
             continue
-        limit -= size
+        left -= size
     return found
 
 
@@ -437,7 +438,7 @@ def graph_key(root, tree, checks):
     digest = hashlib.sha256(raw).hexdigest()
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
-    return workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator])])
+    return workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator], root)])
 
 
 AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplication",

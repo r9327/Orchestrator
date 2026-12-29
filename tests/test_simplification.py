@@ -30,7 +30,10 @@ class SimplificationTests(unittest.TestCase):
         self.assertEqual((code, answer, timed_out, usage, saved),
                          (0, "Done", False, dict(input_tokens=12, output_tokens=3), True))
         decode.assert_called_once_with(raw)
-        progress.assert_called_once_with("test", None, session="observed", provider_issue=None)
+        saved, details = progress.call_args_list
+        self.assertEqual((saved.args, saved.kwargs["session"], saved.kwargs["provider_issue"], saved.kwargs["attempt_metrics"]["usage"]),
+                         (("test", None), "observed", None, usage))
+        self.assertEqual(list(details.kwargs), ["call_details"])
 
     def test_tool_inventory_does_not_read_profiles(self):
         with patch.object(capabilities, "read_config", side_effect=AssertionError), \

@@ -36,6 +36,9 @@ class UnreadOutput(RuntimeError):
 
 
 CANCELLED = "Cancelled before agent launch."
+# Git gives them to its hooks and aliases. A program started from one of them would work in that repository.
+REPOSITORY = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+              "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
 
 
 def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None):
@@ -43,10 +46,14 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
         return 130, CANCELLED, ""
     env = dict(os.environ if env is None else env)
     env.pop("ORCHESTRATOR_POLICY", None)
+    for variable in REPOSITORY:
+        if variable in env and env[variable] == os.environ.get(variable):  # Inherited, not chosen by the caller.
+            del env[variable]
     for variable in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         if env.get(variable):
             env[variable] = os.path.realpath(os.path.expanduser(env[variable]))
-    env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
+    # git replace shows other objects, here only. Agents and checks must see the ones that are captured and delivered.
+    env.update(GIT_NO_REPLACE_OBJECTS="1", NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
                ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
     try:
         proc = launch(argv, cwd, env, request_id, separate)
@@ -95,13 +102,11 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
 
 
 def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_event=None, env=None):
-    """Запускает команды приёмки по порядку в workdir до первой неудачи.
+    """Run the approved commands in order in workdir, until the first failure.
 
-    Возвращает (records, passed, output): records годны для журнала исходов
-    (argv, exit code, длительность — без вывода), output — хвост для ответа
-    ведущему. Пропущенные после сбоя команды помечаются skipped, а не
-    запускаются: дорогой прогон тестов ради уже проваленной приёмки ни к
-    чему, но состав проверки в журнале должен остаться полным.
+    Return (records, passed, output). The records suit the call journal: argv, exit code and duration, without any
+    output. output is the end of what the commands said, for the host. The commands after a failure are recorded as
+    skipped: running them would cost time for a refused work, but the journal must show the whole check.
     """
     records, output, passed = [], "", bool(commands)
     for argv in commands:
@@ -204,7 +209,7 @@ def cancel_request(request_id):
 
 
 def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
-    """Читает поток в кольцевой буфер, не позволяя бесконечному выводу исчерпать память."""
+    """Read a stream into a ring buffer, so that an endless output cannot use up the memory."""
     chunks = deque()
     total, truncated = 0, False
     lock = threading.Lock()
@@ -238,7 +243,7 @@ def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
 
 
 def drain_reader(reader, pid):
-    """Дожидается закрытия stdout и принудительно останавливает потомков, удерживающих канал."""
+    """Wait for the end of the output, and stop the descendants that keep it open."""
     reader.join(timeout=1)
     if reader.is_alive():
         signal_child_group(pid, signal.SIGTERM)
@@ -250,7 +255,8 @@ def drain_reader(reader, pid):
 
 @metrics.span("git")
 def git(path, *args, request_id=None, cancel_event=None, env=None):
-    code, stdout, stderr = run_local(["git", "-C", path, *args], None, 30,
+    # Reading a checkout must not write in it, and a file monitor could answer in place of the folder.
+    code, stdout, stderr = run_local(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, *args], None, 30,
                                      request_id, cancel_event, env=env, separate=True)
     if code or stdout.startswith("...[earlier output truncated]"):
         raise RuntimeError("git {} failed: {}".format(args[0], (stderr or stdout[:200]).strip()))
@@ -258,7 +264,7 @@ def git(path, *args, request_id=None, cancel_event=None, env=None):
 
 
 def stop_active_children(grace_seconds=SHUTDOWN_GRACE_SECONDS):
-    """Останавливает активные группы дочерних процессов с эскалацией до SIGKILL."""
+    """Stop the running process groups, first gently, then by force."""
     with MCP_STATE_LOCK:
         for event in MCP_REQUESTS.values():
             event.set()

@@ -422,9 +422,9 @@ class ProtocolTests(unittest.TestCase):
 
     def test_agent_tool_descriptions_include_cost_aware_default(self):
         tools = {item["name"]: item for item in bridge.tools_for_host()}
-        self.assertIn("четыре запуска агента", tools["consult_agents"]["description"])
-        self.assertIn("только если независимые мнения могут изменить", tools["consult_agents"]["description"])
-        self.assertIn("повторяй вызов лишь после сбоя", tools["delegate_agent"]["description"])
+        self.assertIn("at most 4 agent calls and 3 distinct peer agents", tools["consult_agents"]["description"])
+        self.assertIn("only if independent opinions can change", tools["consult_agents"]["description"])
+        self.assertIn("repeat a call only after a failure", tools["delegate_agent"]["description"])
         self.assertIn("task_id", tools["consult_agents"]["inputSchema"]["required"])
         self.assertIn("session_id", tools["consult_agents"]["inputSchema"]["required"])
         self.assertIn("task_id", tools["delegate_agent"]["inputSchema"]["required"])
@@ -708,7 +708,7 @@ class ImplementAcceptanceTests(unittest.TestCase):
             command = [sys.executable, "-c", "print('session not found');exit(1)"]
             with mock.patch.object(store, "USAGE_DB", path), \
                     mock.patch("src.routing.preflight", return_value="ready"), \
-                    mock.patch("src.routing.quota_sources.read_codex", return_value=(None, [NO_CREDITS], ())), \
+                    mock.patch("src.routing.quota_sources.read_codex", return_value=("account", [NO_CREDITS], ())), \
                     mock.patch.object(engine, "cli_command", return_value=command + ["--", "task"]):
                 store.progress("ticket", session="expired")
                 engine.execute("codex", "task", "implement", tmp, 10, task_id="ticket",

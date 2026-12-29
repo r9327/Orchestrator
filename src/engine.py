@@ -20,6 +20,8 @@ MAX_TASK = 20000
 MAX_OUTPUT = 18000
 DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
+# Exit code of a call that was stopped on purpose: nothing starts again by itself.
+STOPPED = 125
 
 
 def validate_args(args, task_required=True):
@@ -79,8 +81,6 @@ def cli_command(agent, task, mode, profile=None, option=None):
     return args
 
 
-# Exit code of a call that was stopped on purpose: nothing starts again by itself.
-STOPPED = 125
 def agent_environment(agent, effort):
     # CLAUDE_CODE_EFFORT_LEVEL would silently replace the approved effort.
     return {name: value for name, value in (settings.clean_environment() if agent in routing.AGENTS else os.environ).items()
@@ -146,18 +146,33 @@ def stop_reason(agent, code, model, stream, events):
     return code, None, None
 
 
+def run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel_event):
+    """Run one provider call. Return its exit code, its output, whether it was too long, and why the output has no value."""
+    def observe(chunk):
+        stream.feed(chunk)
+        return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
+    try:
+        with metrics.span("provider"):
+            code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
+                                               env=agent_environment(agent, effort))
+        return code, output, False, None
+    except subprocess.TimeoutExpired as exc:
+        return 124, (exc.output or b"").decode("utf-8", "replace") + "\nTimed out", True, None
+    except process.UnreadOutput as exc:
+        return 1, "", False, str(exc)
+
+
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             request_id=None, cancel_event=None, usage_extra=None, defer_store=False, checkpoint=None,
-            reserve=False, admitted=None, phase=None):
-    """Запускает группу процессов и не отдаёт дочернему процессу stdin MCP.
+            reserve=False, admitted=None, phase=None, keep=None):
+    """Launch one provider call in its own process group. It never receives the stdin of the MCP server.
 
-    При defer_store строка журнала не пишется здесь: implement дополнит её
-    хэшем diff и приёмкой, которых в момент запуска ещё не существует, и
-    запишет сам. Возвращаемый флаг saved при этом всегда False — вызывающий
-    обязан записать строку сам.
+    With defer_store the caller writes the journal row itself, because it must hold the diff hash and the checks,
+    which do not exist yet. The returned saved flag is then always False.
 
     reserve takes the budget slot after the last refusal and before the launch.
     admitted is the choice with which a group passed the refusals and took its slots.
+    keep saves a complete answer as soon as it is known: reading the quota after it takes seconds, and can be stopped.
     """
     started = time.monotonic()
     # A lot written ahead has a name that only the pipeline can give. The entry points refuse it.
@@ -179,18 +194,10 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         raise
     if reserve:
         store.reserve_agent_calls(task_id, [agent])
-    timed_out = False
     observation_started = time.time()
     stream = cli_events.EventStream()
-
-    def observe(chunk):
-        stream.feed(chunk)
-        return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
-    failure = None
     try:
-        with metrics.span("provider"):
-            code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
-                                               env=agent_environment(agent, effort))
+        code, output, timed_out, failure = run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel_event)
         if (code, output) == (130, process.CANCELLED):
             if reserve or admitted:
                 store.release_agent_call(task_id, agent)
@@ -199,12 +206,6 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         if reserve or admitted:
             store.release_agent_call(task_id, agent)
         raise
-    except subprocess.TimeoutExpired as exc:
-        code, timed_out = 124, True
-        output = (exc.output or b"").decode("utf-8", "replace") + "\nTimed out"
-    except process.UnreadOutput as exc:
-        code, output = 1, ""
-        failure = str(exc)
     except BaseException:
         session = checkpoint is not None and cli_events.observed_session(agent, stream.events())
         if session:
@@ -222,17 +223,20 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if agent in routing.AGENTS and code != 130 and not expired and (other or not failure):
         provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
                                          substituted=bool(other))
+    output, usage = cli_events.extract_usage(agent, output, events)
+    output = (failure or output)[-MAX_OUTPUT:]
+    finished = code == 0 and not timed_out
+    if keep and finished:
+        keep(output)
+    if checkpoint is not None:
+        session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
+        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
+                 attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
     details = dict(phase=phase or mode, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
                    prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
                    quota=routing.consumption(before, routing.measure(agent), observation_started))
     if checkpoint is not None:
-        session = cli_events.observed_session(agent, events) or checkpoint.get("session")
-        if expired:
-            session = None
-        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
-                 **(dict(call_details=details) if defer_store else {}))
-    output, usage = cli_events.extract_usage(agent, output, events)
-    output = failure or output
+        store.progress(task_id, checkpoint.get("attempt"), call_details=details)
     saved = False
     if not defer_store:
         try:
@@ -241,7 +245,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             saved = True
         except (sqlite3.Error, OSError):
             print("Unable to save usage metrics", file=sys.stderr)
-    return code, output[-MAX_OUTPUT:], timed_out, usage, saved
+    return code, output, timed_out, usage, saved
 
 
 @dataclass(frozen=True)
@@ -367,7 +371,7 @@ def finish_task(root, task_id, action, checked=False):
 def cleanup_task(root, task_id):
     """Documented for hosts: remove the clean worktree of an integrated task."""
     with workspace.developer_lock(root):
-        workspace.cleanup_locked(root, store.progress(task_id))
+        workspace.cleanup_locked(root, store.progress(task_id), *process.git(root, "rev-parse", "HEAD", "HEAD^{tree}").split())
 
 
 @metrics.span("worktree")
@@ -408,16 +412,17 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
 
 
 @metrics.span("validation")
-def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate, request_id=None, cancel_event=None):
+def run_checks(run_git, task_id, state, policy, start_tree, prior, named, intermediate, request_id=None, cancel_event=None):
     """Run the approved commands and checks on the saved tree, without any provider call.
 
+    named is the outside_key of the inputs that the commands name, taken before the first check.
     The tree and the environment must be the same before and after. Return the command records,
     every check result, the output, and on success what this validation depends on.
     """
     config = json.loads(policy)
     checks = config.get("checks", [])  # The caller already refused an invalid profile.
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
-    environment, results = workspace.environment_key(policy), list(prior)
+    environment, results = workspace.environment_key(worktree, policy), list(prior)
     commands = settings.validate_acceptance(config["commands"])
     records, passed, output = process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
@@ -429,9 +434,11 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, intermediate,
     after = workspace.observe(run_git, worktree, state["branch"], ignored=True)
     if not after.holds(base, tree):
         raise RuntimeError("Validation changed the developer tree")
-    proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(policy))
+    proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(worktree, policy))
     if proof["environment"] != environment:
         raise RuntimeError("Environment changed during validation")
+    if passed and workspace.outside_key(worktree, policy, ignored=()) != named:  # The checks may write ignored files.
+        proof["outside"] = None  # Nobody knows which version the checks read.
     return records, results, output, proof if passed else None
 
 
@@ -450,6 +457,15 @@ def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request
         request_id, cancel_event, defer_store=True, checkpoint=dict(previous, attempt=attempt), reserve=True, phase=phase)
     return authors, dict(code=code, output=output, timed_out=timed_out, usage=usage,
                          duration=time.monotonic() - started, attempt_id=attempt)
+
+
+def developed(state):
+    """Whether the developer finished, so that only the checks are missing. A stop can come just after its answer.
+
+    Only a complete answer has attempt_metrics: execute saves them, and each launch clears them.
+    """
+    return state.get("phase") == "checking" and state.get("exit_code") == 0 or (
+        state.get("phase") == "running" and bool(state.get("attempt_metrics")))
 
 
 def provider_refusal(task_id, agent, code, output):
@@ -484,6 +500,7 @@ class Lot:
     start_tree: str
     tree: str  # The current one.
     results: list = field(default_factory=list)
+    named: str | None = None  # The inputs outside Git that the commands name, before the first check.
     call: dict | None = None
     outcome: dict = field(default_factory=lambda: dict(diff_hash=None, acceptance_status="not_run", acceptance=None))
 
@@ -521,8 +538,7 @@ def open_lot(request):
             raise RuntimeError("Task base, checkout, host session or policy changed; preserved worktree")
         if previous["phase"] in ("abandoned", "integrated", "integrating", "blocked"):
             raise RuntimeError("Task is " + previous["phase"])
-    if request.validate_only and (previous.get("phase") != "checking" or previous.get("exit_code") != 0
-                                  or previous.get("agent") != request.agent):
+    if request.validate_only and not (developed(previous) and previous.get("agent") == request.agent):
         raise RuntimeError("No completed implementation to validate")
     branch, worktree, base_tree = prepare_checkout(request.git, root, task_id, request.agent, base, policy, identity,
                                                    previous, dict(path=relative_path, session=request.session_id))
@@ -550,7 +566,8 @@ def preflight(request, lot):
     store.progress(request.task_id, graph_key=graph_key)
     if not validation.passed(lot.results):
         raise RuntimeError("Preflight failed: " + json.dumps(lot.results))
-    if lot.snapshot(request) != lot.start_tree:
+    ran = any(not result.get("reused") for result in lot.results)
+    if ran and lot.snapshot(request) != lot.start_tree:
         raise RuntimeError("Preflight changed the checkout")
 
 
@@ -594,8 +611,7 @@ def judge_call(request, lot):
     call, task_id = lot.call, request.task_id
     code, output, tree = call["code"], call["output"], lot.tree
     state = store.progress(task_id, call["attempt_id"], phase="checking", tree=tree, timeout=request.timeout,
-                           exit_code=124 if call["timed_out"] else code,
-                           attempt_metrics=dict(usage=call["usage"], duration=call["duration"]))
+                           exit_code=124 if call["timed_out"] else code)
     files, paths = workspace.changed_files(lot.worktree, lot.base, tree), lot.config.get("paths")
     if not code and not files:
         activity = (state.get("call_details") or {}).get("activity") or {}
@@ -628,7 +644,7 @@ def check_lot(request, lot, state):
         outcome["acceptance_status"] = "failed"
         intermediate = request.planner and state.get("index", 0) + 1 < len(lot.config.get("batches", []))
         records, results, report, proof = run_checks(request.git, task_id, state, lot.policy, lot.start_tree, lot.results,
-                                                     intermediate, request.request_id, request.cancel_event)
+                                                     lot.named, intermediate, request.request_id, request.cancel_event)
         store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
         if workspace.observe(request.git, request.root, lot.source_branch).clean() != lot.base:
             raise RuntimeError("Source repository changed during implementation")
@@ -664,14 +680,16 @@ def implement_locked(request):
     try:
         if previous:
             lot.start_tree = lot.tree = lot.snapshot(request)
-        done = (previous.get("phase") in ("checking", "validated") and previous.get("exit_code") == 0
-                and previous.get("tree") == lot.tree)
+        # The tree of a developer that was stopped with its controller is not saved yet: it is the one of the worktree.
+        done = (developed(previous) or previous.get("phase") == "validated" and previous.get("exit_code") == 0) and (
+            previous["phase"] == "running" or previous.get("tree") == lot.tree)
         if request.validate_only and not done:
             raise RuntimeError("Completed developer tree changed")
         # An expired validation is in phase checking: only new tests can restore it.
         if not lot.checks and done and previous["phase"] == "validated" and previous.get("key") and (
                 previous["key"] == lot.key(request, workspace.proof_inputs(lot.worktree, lot.policy))):
             return "Reused validated tree {} in {}".format(lot.tree, lot.worktree), True
+        lot.named = workspace.outside_key(lot.worktree, lot.policy, ignored=())
         if lot.checks:
             preflight(request, lot)
         if not request.validate_only:
@@ -698,7 +716,7 @@ def implement_locked(request):
             store.progress(request.task_id, call["attempt_id"], phase="failed", validation_error=True, error=str(exc)[:500])
         elif request.planner:
             raise
-        # При ошибке Git после запуска сообщаем путь к сохранённой рабочей копии.
+        # After a launch, even a Git error must name the worktree that was kept.
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
                 "Agent response:\n{}".format(request.agent, lot.worktree, lot.branch, lot.base, exc,

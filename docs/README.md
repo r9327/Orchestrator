@@ -1,14 +1,37 @@
-# Point de reprise
+# Documentation d'Orchestrator
 
-Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les autres selon la tâche. `archive/` garde les preuves : ne l'ouvrir que pour vérifier un fait précis.
+[AGENTS.md](../AGENTS.md) est l'unique fichier de consignes partagé par les agents. Cet index et les guides sont des références à consulter selon la tâche ; seul le cahier de la PR traitée est nécessaire pour connaître ses critères. Les archives conservent les preuves historiques.
 
-## Chantier actif : PR #16 (28 décembre 2026)
+## Chantier actif : PR #17 — fondations et qualité du code
 
-[Le cahier V1 unifiée Claude + Codex](roadmap/16-v1-performance-simplicity.md) est le contrat de développement actif sur cette branche. Repartir du moteur #15, reprendre sélectivement les corrections justifiées de [l'ancien candidat](https://github.com/r9327/Orchestrator/tree/archive/pr16-performance-51fe919) et vérifier chaque invariant. Le comparatif P-1 documente les trois candidats externes et les premiers essais Windows : conserver notre moteur, sélectionner seulement les mécanismes supérieurs démontrés, sans empiler les applications. Le moteur unifié est développé et testé avec des fournisseurs simulés. **La V1 n'est pas certifiée** : la campagne réelle et l'audit indépendant final demandent une autorisation. Le [tableau de suivi](roadmap/16-v1-performance-simplicity.md#suivi-et-ordre-de-travail-pour-claude) donne l'état de chaque priorité. Les états ci-dessous décrivent les essais réels de #15.
+[Le cahier #17](roadmap/17-code-quality-foundations.md) reprend le moteur hybride de #16 et toutes ses exigences V1 non prouvées. Priorité aux défauts confirmés de validation, puis à l'audit de chaque fichier, à la simplification, à la sobriété et à la certification. Le [contrat #16](roadmap/16-v1-performance-simplicity.md) conserve les preuves et limites du candidat précédent : ne pas relire les archives sans besoin. **V1 non certifiée** ; aucune fusion ou simulation ne constitue une certification. La campagne native exige toujours une autorisation explicite.
 
-## État au 27 décembre 2026
+Windows est l'unique plateforme de livraison et de certification actuelle ; la CI Ubuntu est retirée. Les preuves Linux historiques sont conservées et ne constituent pas une certification actuelle.
 
-**V1 : usage local et supervisé, sur de petits lots. Économie non démontrée.**
+## Roadmap des versions
+
+| Version | Périmètre | Condition de livraison |
+|---|---|---|
+| V1 — PR #17 | Moteur normal Claude + Codex, qualité, simplicité, fiabilité, validation et mesures. Aucune nouvelle extension du runtime. | Toutes les portes V1 obligatoires prouvées ; référence native et baseline reproductible. |
+| V1.0.1 — Statistiques et autodiagnostic | Après livraison de V1.0, exploiter ses métriques et son stockage existants : temps par rôle/phase, tokens avec cache séparé, quotas observables, appels, premières validations, reprises et défauts. Mesurer aussi CPU/RAM, opérations Git/SQLite, lectures répétées, coût du contexte, décisions de routage, causes d'échec, gains ou régressions entre versions et configurations ; n'enregistrer que les métadonnées utiles à une décision. Rapport local simple et recommandations fondées sur les mesures ; aucun dashboard lourd, appel IA systématique ni nouveau stockage si inutile. | Baseline reproductible sans extension ; valeurs inconnues explicites, attribution par rôle et modèle, comparaison à qualité égale. Détecter les répétitions, surcoûts, régressions et blocages, expliquer les causes étayées et proposer des actions classées par impact, preuve et confiance, sans modifier automatiquement les réglages. Rapport de session et historique comparatif simples ; aucune métrique d'intervention humaine imposée. |
+| V1.1 — Outils | Intégrations facultatives : Graphify local, Unlazy, Context7, puis outils complémentaires justifiés. | Comparaison avec la référence V1.0.1 sans outil puis avec chaque outil et combinaison utile ; bénéfice démontré, pas de régression. |
+| V1.2 — Skills | Sélection, adaptation et chargement à la demande des skills complémentaires, communs aux agents quand possible. | Comparaison avec V1.1, coût du contexte et qualité mesurés ; aucun chargement global inutile. |
+| V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
+| V1.4 — Multi-IA | Étendre les fournisseurs natifs au-delà de Claude/Codex : évaluer Gemini, Qwen et autres ; premier adaptateur de modèles locaux (Ollama ou équivalent), choix manuel ou automatique selon tâche, qualité, disponibilité et budget. Réutiliser les interfaces existantes ; ne pas créer un second moteur. | Prouver l'interchangeabilité et les capacités réelles des fournisseurs ; rôles, reprise, quotas et revue indépendante restent cohérents. Mode de base intact ; aucune API payante activée par défaut. |
+| V1.5 — IA locales personnalisables | Évaluer les modèles à poids ouverts moins restrictifs et utilisables hors ligne, lorsque leurs licences le permettent ; configuration des modèles, confidentialité et liberté de choix du fournisseur. Réutiliser le backend local de V1.4. | Mesurer qualité du code, fiabilité, temps, RAM/VRAM, autonomie hors ligne et équilibre avec Claude/Codex. Les droits système, limites de ressources et contrôles d'intégrité restent indépendants du modèle. |
+| V1.6 — Automatisation GitHub | Développer depuis une PR et son cahier, sans prompt manuel quand les critères sont suffisants ; préserver les instructions et les autorisations du dépôt. | Reprise et livraison sur la PR exacte sans relance de routine ; clarification uniquement pour blocage réel. |
+| V1.7 — Gestion multiprojets | Organiser les PR et projets par priorités et dépendances, réutiliser les worktrees et contrôles existants. | Aucun conflit d'écriture ni mélange de contexte ; budget partagé et progression vérifiables. |
+| V1.8 — Supervision autonome | Exploiter les statistiques, diagnostiquer les échecs et relances stériles, surveiller la progression et reprendre le travail selon les limites et autorisations. | Reprises utiles prouvées, pas de boucle ni de polling IA inutile ; recommandations factuelles. |
+| V1.9 — Maintenance et veille | Surveiller la santé des projets, les nouveaux outils GitHub, modèles et fonctionnalités ; proposer des corrections et des PR testées, y compris pour Orchestrator. | Prioriser les problèmes réels, comparer avant intégration ; pas de modification automatique de la version stable ni d'installation non autorisée. |
+| V2.0 — Assistant technique | Interface de pilotage unifiée et interaction naturelle (voix facultative) avec les mécanismes déjà prouvés. | Un seul moteur, état et contrôles partagés ; interface utile, pas de couche redondante. |
+
+V1.0.1 à V2.0 sont planifiées, non implémentées ni certifiées. Les extensions sont livrées progressivement avant l'assistant technique V2 ; aucune exigence obligatoire de V1 n'est repoussée. Les cahiers historiques restent des preuves. Chaque version traite son propre besoin, sur la version précédente stabilisée ; préciser les lots et critères détaillés au moment de préparer son développement, sans gonfler le périmètre de la V1 actuelle.
+
+Principes communs aux extensions : moteur de base utilisable sans elles, activation ciblée et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
+
+## Référence native historique : PR #15, 27 décembre 2026
+
+**Usage local et supervisé seulement, sur de petits lots. Économie non démontrée.** Les essais ci-dessous sont ceux de #15, pas une preuve native du moteur #16 ou du candidat #17.
 
 | Sujet | État | Preuve |
 |---|---|---|
@@ -24,12 +47,13 @@ Seul document à lire pour reprendre le travail, avec `AGENTS.md`. Ouvrir les au
 - Référence #15 : un développeur, puis une relecture par l'autre IA. #16 rend cette relecture obligatoire, sans option pour l'enlever. L'écriture d'un lot pendant la relecture du précédent (`pipeline`) est disponible mais inactive : le mode séquentiel reste le défaut tant qu'un bénéfice réel n'est pas prouvé.
 - Medium par défaut. High seulement avec `efforts` dans la politique.
 - Aucun appel réel sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
-- ECC, Graphify et les autres extensions intégrées au moteur attendent la V2. Graphify est utilisable dès maintenant comme outil local de développement de ce dépôt, sans intégration au moteur.
+- Les nouvelles intégrations du moteur sont réservées aux versions ultérieures selon la roadmap ci-dessus ; préserver sans expansion les fonctionnalités déjà présentes. Graphify est utilisable dès maintenant comme outil local de développement de ce dépôt, sans intégration au moteur. L'ancien pont MCP et son plugin existent mais ne sont pas requis pour développer #17.
 
 ## Commandes
 
 ```powershell
-python -m unittest discover -s tests
+python scripts/parallel_tests.py
+python scripts/parallel_tests.py test_routing test_quota_state
 python -m compileall -q src scripts
 .\scripts\test-launcher.ps1
 python -B scripts/benchmark.py --bounded
@@ -37,7 +61,7 @@ python -B scripts/benchmark.py --lots pipeline
 python -B scripts/native_evidence.py ID --bilan
 ```
 
-Les trois dernières mesurent un lot simulé, deux lots simulés et un lot déjà exécuté. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
+La première lance tous les tests sur tous les cœurs, la deuxième seulement les modules nommés. Les trois dernières mesurent un lot simulé, deux lots simulés et un lot déjà exécuté. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
 
 ## Graphify local (développement du dépôt)
 

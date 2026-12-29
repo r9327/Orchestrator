@@ -66,7 +66,7 @@ Delegated Codex and Claude calls do not load optional extensions. Repository rul
 
 A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. For both, the same action that fails six times without any file change stops the call. A stop is named, keeps the session and the worktree, and never restarts a call by itself.
 
-An agent does not receive the variables of the host that hold a billing setting or whose name ends with TOKEN, SECRET, PASSWORD, CREDENTIALS, API_KEY or PRIVATE_KEY. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
+An agent does not receive the variables of the host that hold a billing setting or whose name holds a word such as TOKEN, SECRET, PASSWORD, CREDENTIALS, KEY, PASS or PAT, nor one whose value is an address with a password, such as `DATABASE_URL`. A proxy keeps its address, since the CLI needs it to connect. A secret under another name is not recognized. The approved checks keep the whole environment. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
 
 MCP servers written in your personal Codex `config.toml` are turned off by name for each call. Those of a repository's own `.codex/config.toml` are still loaded.
 
@@ -118,9 +118,9 @@ Add an entry under `agents`. The bridge builds a subprocess argument list direct
 }
 ```
 
-Required fields are `command`, `label`, `args`, and `task_args`. Both modes are required. `model_args` is optional and is added only when a model is configured. Optional `parser` (`codex`, `claude`, `agy`, `opencode`, or `plain`) reuses structured output and token-usage parsing from a built-in CLI. Supported placeholders are `{task}`, `{model}`, `{agent}`, and `{mode}`. Each array item becomes one command-line argument, so spaces in a task stay within its argument. To disable a built-in agent without removing its settings, set `"enabled": false`.
+Required fields are `command`, `label`, `args`, and `task_args`. Both modes are required. `model_args` is optional and is added only when a model is configured, and so is `effort_args` for the effort of a phase, with the placeholder `{effort}`. Optional `parser` (`codex`, `claude`, `agy`, `opencode`, or `plain`) reuses structured output and token-usage parsing from a built-in CLI. Supported placeholders are `{task}`, `{model}`, `{agent}`, and `{mode}`. Each array item becomes one command-line argument, so spaces in a task stay within its argument. To disable a built-in agent without removing its settings, set `"enabled": false`.
 
-For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `AGY_BIN`, `CLAUDE_BIN`, and `OPENCODE_BIN`.
+For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `CODEX_BIN`, `CLAUDE_BIN`, `AGY_BIN`, and `OPENCODE_BIN`.
 
 After changing the file, restart the host application so it reloads the agent list and profile choices in the MCP tool schemas.
 
@@ -147,7 +147,9 @@ Reuse the same task_id, session_id, repository and policy when asking for a
 correction. The bridge retains the isolated checkout and resumes a native CLI
 session only when its structured response supplied an identifier. A missing
 session error clears that identifier for the next attempt. An agent switch
-starts a fresh conversation in the same checkout. Three consecutive failures
+starts a fresh conversation in the same checkout. The answer of a provider is saved as soon as its process ends,
+before its quota is read, and a resume uses it without a new call. Only a stop while the provider
+still runs, or in the instant before that save, loses an answer. Three consecutive failures
 with the same tree and exit codes block further attempts. The original task
 budget applies across restarts. Changed base commits require manual review.
 
@@ -203,7 +205,7 @@ For Claude, a structured refusal of unknown type needs `--confirm-quota
 claude:unrecognized` after checking `/usage`. An unknown text error alone blocks
 for five minutes.
 
-If the Codex account cannot be read, the controller cannot tell included usage
+If the Codex account cannot be read, or if Codex does not name it, the controller cannot tell included usage
 from paid credits. Codex becomes `unverified` and stays unavailable until a
 reading succeeds. Reads are retried at intervals of at least 30 seconds. A
 Claude window reported as allowed with a full counter also blocks calls until
@@ -293,22 +295,49 @@ the same folders in the worktree. When the root holds a pyproject.toml or a setu
 root if there is no `src` folder, then your own `PYTHONPATH`.
 
 Some installs cannot be moved this way: a package installed under another name than its folder,
-a package that the work removed or renamed, or a command with `-E` or `-I`. The task then stops when
+the strict mode of setuptools, a command with `-E` or `-I`, or another tool whose import hook names the main checkout. A module that
+the work removed or renamed is refused too when Python would still find it there: a folder without
+`__init__.py` is completed by the one of the main checkout. A Python that does not
+say where it imports from within 20 seconds proves nothing either. The task then stops when
 the checks start, and keeps the work. Install the project without `--editable` for that Python, then
-resume: a completed development is only checked. Launchers that hide their Python, such as `uv run`, and other tools
-with their own import hook are not recognized: name the right folder in the command itself.
+resume: a completed development is only checked. The Python of a program that pip, pipx or uv installed is read in that program,
+wherever it is. Launchers that hide their Python, such as `uv run`, a shell script or `make`, and a hook that
+computes its folder without storing it are not recognized: name the right folder in the command itself.
+
+### Edits hidden from Git
+
+`git update-index --assume-unchanged` and `--skip-worktree` tell Git to ignore the edits of a file, so the
+tests could read something else than what is reviewed. At the capture, Git reads the
+content of every file of the worktree, whatever its mark, size or date. After that, or in your own checkout, each step refuses such a mark and names the file.
+A sparse checkout uses the same mark, so it is refused as well. A file monitor is never asked.
+
+### What cannot be delivered
+
+A capture is refused, and the work kept, when it holds another Git repository or a new link that is absolute or
+leads outside the worktree, or that goes through a Windows junction. A link that Git writes as a text file, its usual form on Windows, is followed the same way. The checks would read files that the delivery does not contain. A repository named by the environment, as in
+a Git hook or alias, is ignored: only the checkout of the task is used. Objects replaced by `git replace` are not followed.
+
+The Git configuration of the machine and of the repository is trusted, as are its hooks. A `clean` filter, such as the one of
+Git LFS, records another content than the one that the checks read. After the capture, an edit that keeps the size and
+the date of a file is not seen on Windows.
 
 ### Inputs outside Git
 
-A saved validation also covers the approved executables, the list of Python
-packages beside an interpreter, the content of each file or folder named by an
+A saved validation also covers the content of the approved executables, the list of Python
+packages beside an interpreter with the size and date of their records, the content of each file or folder named by an
 absolute path in a command, and the ignored files of the worktree. When one of
 them changes, the checks run again locally. A passed audit is kept if the tree
-and the check results stay the same, so no provider call is spent. Beyond 5,000
+and the check results stay the same, so no provider call is spent. If a check, even an
+optional one, gives another result once the work is integrated, nothing is committed: restore
+its input, then resume. An input named in a command that changes while the checks run is not
+proven either, since nobody knows which version they read. Beyond 5,000
 files or 64 MiB the content is not fingerprinted. The dependencies of a tool other
-than Python are not known either. In both cases the checks run again before reuse,
+than Python are not known either. In these cases the checks run again before reuse,
 for the controller and for the MCP bridge. Name every other external input by an absolute path:
 nothing else on the machine is inspected.
+
+Files that Git ignores can help a test and are never delivered: the reviewer gets the first 30 names and the number of the others, except caches.
+One that another program changes while a test runs is not noticed, since the normal caches of the tests change too.
 
 ### Required capabilities
 
@@ -340,7 +369,7 @@ one before editing what it governs. If nothing or too much is found, every rule
 is sent, as before. This lookup costs no call and never changes what may be
 written. The dry run shows it as `located`.
 
- The optional batches list contains ordered
+The optional batches list contains ordered
 instructions for one objective. The default is one batch. A paired green batch
 needs two calls (development with a short plan, review), or three with a separate plan:
 see [Planning](#planning-and-acceptance-criteria). Configure max_session_calls
@@ -392,7 +421,7 @@ resumes polling an unchanged push. A required failing job ends delivery with
 
 ## Mandatory technical audit
 
-The controller replaces the old ACCEPT reply with a structured read-only review
+The controller asks for a structured read-only review
 of the validated tree, original goal and local evidence. It requires separate
 findings on objective, compliance, regressions, dead code, duplication,
 complexity and performance. The reviewer receives the diff when it is under 12,000

@@ -34,7 +34,7 @@ class TwoLots(unittest.TestCase):
         self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))
         no_credits = dict(group="subscription", window="billing-credits", status="allowed", used=None, reset=None,
                           observed=100, model=None, source="fixture")
-        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=(None, [no_credits], ())))
+        self.enterContext(patch.object(routing.quota_sources, "read_codex", return_value=("account", [no_credits], ())))
         self.log, self.lock = [], threading.Lock()
         self.writes = {"x": ["# x\n" + SEED["x.py"]], "y": ["# y\n" + SEED["y.py"]]}
         self.verdicts = []
@@ -68,6 +68,8 @@ class TwoLots(unittest.TestCase):
             if text is not None:
                 Path(cwd, lot + ".py").write_text(text)
             return "done"
+        if name.startswith("plan"):
+            return "change one line"
         issue = self.verdicts.pop(0) if self.verdicts else ""
         return json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"], status="FAIL" if issue else "PASS",
                                   findings=issue, evidence={area: "%s.py checked for %s" % (lot, area)
@@ -238,6 +240,78 @@ class TwoLots(unittest.TestCase):
         with patch.object(store, "progress", side_effect=killed):
             self.delivered(self.go())
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+
+    def test_a_stop_while_the_quota_is_read_loses_no_answer(self):
+        """The answer is paid once its process ends. Reading the quota then takes seconds."""
+        measure, progress = routing.measure, store.progress
+        for options, calls in ((dict(pipeline=True), 4), (dict(pipeline=False, planning="full"), 6)):
+            for number in range(1, calls + 1):
+                with self.subTest(number=number, **options):
+                    self.doCleanups()
+                    self.setUp()
+                    self.sync(**options)
+                    # A call that still ran at the stop is really lost. Without one, there is no room for a second one.
+                    self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", calls + options["pipeline"]))
+                    seen = []
+
+                    def killed(agent):
+                        with self.lock:
+                            seen.append(agent)
+                        return measure(agent) if alive() else None
+
+                    def alive():
+                        if len(seen) >= number:  # The whole program stops, whatever its threads do.
+                            raise KeyboardInterrupt
+                        return True
+                    with patch.object(routing, "measure", side_effect=killed), patch.object(threading, "excepthook"), \
+                            patch.object(store, "progress", side_effect=lambda *args, **changes: (
+                                not changes or alive()) and progress(*args, **changes)), self.assertRaises(KeyboardInterrupt):
+                        self.go()
+                    self.delivered(self.go())
+                    answered = [name for name, agent in self.log if agent == seen[number - 1]]
+                    self.assertEqual(len(answered), len(set(answered)), self.log)
+
+    def test_a_paid_verdict_is_used_even_when_it_took_the_last_quota(self):
+        def killed(agent):
+            if self.names() == ["review x", "write x"]:
+                routing.observe(agent, 1, "quota exceeded")
+                raise KeyboardInterrupt
+        self.sync(pipeline=False, batches=["change x"], batch_paths=[["x.py", "y.py"]])
+        with patch.object(routing, "measure", side_effect=killed), patch.object(routing, "consumption", return_value=[]), \
+                self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual((self.go()["delivery"], self.names()), ("COMMITTED", ["review x", "write x"]))
+
+    def test_a_kept_answer_never_replaces_the_check_of_the_next_call(self):
+        """The question changed after the stop: the answer is dropped, and the usual route decides who is asked."""
+        self.sync(pipeline=False, batches=["change x"], batch_paths=[["x.py", "y.py"]])
+        with patch.object(routing, "measure", side_effect=lambda agent: self.stop_after("review x")), \
+                patch.object(routing, "consumption", return_value=[]), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        store.progress("ticket", answer=dict(store.progress("ticket")["answer"], asked="another question"))
+        self.assertEqual((self.go()["delivery"], self.names()), ("COMMITTED", ["review x", "review x", "write x"]))
+        self.assertIsNone(store.progress("ticket")["answer"])
+
+    def stop_after(self, name):
+        if name in self.names():
+            raise KeyboardInterrupt
+
+    def test_an_interrupted_writer_is_not_taken_for_a_finished_one(self):
+        local, stopped = process.run_local.side_effect, []
+
+        def run_local(argv, cwd, *args, **kwargs):
+            result = local(argv, cwd, *args, **kwargs)
+            if argv[:3] == ["simulated-agent", argv[1], "implement"] and "batch: change y" in argv[-1] and not stopped:
+                stopped.append(True)
+                return 130, "", ""
+            return result
+        self.writes["y"].insert(0, "# half\n" + SEED["y.py"])
+        with patch.object(process, "run_local", side_effect=run_local), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 6):
+            with patch.object(c, "deliver", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.go()
+            self.assertEqual(store.progress("ticket#1")["phase"], "running")
+            self.delivered(self.go())
+        self.assertEqual(self.names(), ["review x", "review y", "write x", "write y", "write y"])
 
     def test_an_edit_during_an_interrupted_adoption_is_kept(self):
         original = store.progress

@@ -10,7 +10,6 @@ from src import controller as c, engine, process, settings, validation, workspac
 import test_lot2
 
 
-
 class Audit(test_lot2.Repository):
     def add(self, **files):
         for name, text in files.items():
@@ -67,6 +66,27 @@ class Sources(Audit):
         process.git(self.repo, "update-index", "--add", "--cacheinfo", "120000," + blob + ",alias.py")
         Path(self.repo, "alias.py").write_text("answer = 'hidden'")
         self.assertEqual(validation.sources(self.repo, ["local.py", "alias.py", ".env", "real.py"]), {"real.py": "answer"})
+
+    def test_the_reviewer_learns_which_files_helped_the_tests_but_are_not_delivered(self):
+        """Git ignores them, so neither the diff nor the tree shows that the tests could need them."""
+        self.add(**{".gitignore": "local.cfg\n__pycache__/\n.pytest_cache/\n"})
+        write = "import os; from pathlib import Path; [os.makedirs(n, exist_ok=True) for n in ('__pycache__', '.pytest_cache')]; "
+        for name in ("local.cfg", "__pycache__/a.pyc", ".pytest_cache/last"):
+            write += "Path(%r).write_text('x'); " % name
+        self.policy["commands"] = [[sys.executable, "-c", write]]
+        self.sync()
+        self.go()
+        [(_, prompt, evidence)] = self.reviews()
+        self.assertEqual(evidence["not_delivered"], ["local.cfg"])
+        self.assertIn("not_delivered", prompt.split("\n", 1)[0])
+
+    def test_a_cut_list_says_how_many_files_are_missing(self):
+        self.add(**{".gitignore": "*.cfg\n"})
+        self.policy["commands"] = [[sys.executable, "-c", "for i in range(33): open('%02d.cfg' % i, 'w').close()"]]
+        self.sync()
+        self.go()
+        names = self.reviews()[0][2]["not_delivered"]
+        self.assertEqual((len(names), names[-1]), (31, "and 3 more"))
 
     def test_rules_that_the_cli_does_not_load_are_supplied(self):
         self.policy["rules"] = ["contract.md"]

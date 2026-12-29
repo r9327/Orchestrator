@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Локальный stdio-мост MCP для контролируемой передачи задач кодовым CLI."""
+"""Local MCP server over stdio, which hands bounded tasks to coding CLIs."""
 from collections import Counter
 import concurrent.futures
 import json
@@ -23,10 +23,10 @@ MCP_STDOUT_LOCK = threading.Lock()
 
 
 def record_outcome(args):
-    """Записывает вердикт ведущего по последней реализации задачи.
+    """Record the verdict of the host on the last implementation of a task.
 
-    Вердикт ставит ведущий после проверки diff и интеграции; мост не может
-    узнать его сам, но обязан хранить, иначе исходы неотличимы от попыток.
+    The host gives it after its review and the integration. The server cannot guess it, but must keep it:
+    without it, a success looks like an attempt.
     """
     if not isinstance(args, dict):
         raise ValueError("arguments must be an object")
@@ -49,7 +49,7 @@ def record_outcome(args):
         if verdict == "accepted":
             if row["exit_code"] != 0 or row["timed_out"] or row["acceptance_status"] != "passed":
                 raise ValueError("accepted requires a successful implementation and passed acceptance checks")
-            state = store._saved_state(database, task_id)
+            state = store.saved_state(database, task_id)
             if not state:
                 raise ValueError("Missing validation receipt")
             if (not row["diff_hash"] or row["diff_hash"] != state.get("diff_hash")
@@ -60,7 +60,7 @@ def record_outcome(args):
 
 
 def outcome_summary(rows):
-    """Сворачивает приёмку и вердикты строк в одну строку; пусто, если исходов нет."""
+    """Sum up the checks and verdicts of these rows in one line, empty when there is none."""
     statuses = Counter(row["acceptance_status"] for row in rows)
     verdicts = Counter(row["verdict"] for row in rows)
     run = statuses["passed"] + statuses["failed"]
@@ -80,9 +80,7 @@ def tool(name, description, properties, required):
 
 
 def session_limit_phrase():
-    if (settings.MAX_SESSION_AGENT_CALLS, settings.MAX_SESSION_PEERS) == (settings.DEFAULT_MAX_SESSION_CALLS, settings.DEFAULT_MAX_SESSION_PEERS):
-        return "четыре запуска агента и не более трёх разных помощников"
-    return "{} запусков агента и не более {} разных помощников".format(settings.MAX_SESSION_AGENT_CALLS, settings.MAX_SESSION_PEERS)
+    return "at most {} agent calls and {} distinct peer agents".format(settings.MAX_SESSION_AGENT_CALLS, settings.MAX_SESSION_PEERS)
 
 
 def tools_for_host():
@@ -96,23 +94,23 @@ def tools_for_host():
              {"task_id": {"type": "string", "description": "Optional task group identifier; omitted lists recent task groups."},
               "session_id": {"type": "string", "description": "Optional chat identifier; shows reserved calls out of the session budget."},
               "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}, []),
-        tool("record_outcome", "Запиши вердикт по последней реализации для task_id после проверки diff и интеграции: accepted, rejected или needs_rework. Вызов не запускает агентов и не расходует бюджет.",
-             {"task_id": {"type": "string", "description": "Задача, чья последняя реализация получила вердикт."},
+        tool("record_outcome", "Record the verdict on the last implementation of task_id after the diff review and the integration: accepted, rejected or needs_rework. It starts no agent and uses no budget.",
+             {"task_id": {"type": "string", "description": "Task whose last implementation receives the verdict."},
               "verdict": {"type": "string", "enum": list(OUTCOME_VERDICTS)},
-              "session_id": {"type": "string", "description": "Необязательно: идентификатор чата, если он записан для этой задачи."}},
+              "session_id": {"type": "string", "description": "Optional chat identifier, when one was recorded for this task."}},
              ["task_id", "verdict"]),
     ]
     if len(names) >= 2:
         tools.append(tool(
             "consult_agents",
-            "Используй экономно: обычно достаточно одного исполнителя, а ведущий сам проверяет изменения и проверки. Запускай двух или трёх агентов параллельно, только если независимые мнения могут изменить важное или неопределённое решение; это заменяет отдельный исследовательский вызов. Жёсткий лимит на одну задачу (task_id) общий с delegate_agent: {}. Повторяй один task_id в рамках одной задачи и создавай новый task_id для следующей задачи в чате; session_id используется для идентификации чата. Превышение лимита отклоняется до запуска агентов. Не повторяй вызов без сбоя или конкретного замечания.".format(limit_phrase),
-            {"agents": {"type": "array", "items": {"type": "string", "enum": names}, "minItems": 2, "maxItems": min(MAX_CONSULTANTS, len(names))}, "task": {"type": "string"}, "cwd": {"type": "string"}, "profile": profile, "task_id": {"type": "string", "description": "Обязательный постоянный идентификатор одной задачи. Лимит на задачу: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Обязательный идентификатор чата."}},
+            "Use sparingly: one worker is usually enough, and the host reviews the changes and checks itself. Start two or three agents in parallel only if independent opinions can change an important or uncertain decision; this replaces a separate research call. Hard limit per task (task_id), shared with delegate_agent: {}. Reuse one task_id within a task and create a new one for the next task of the chat; session_id identifies the chat. A request over the limit is refused before any agent starts. Do not repeat a call without a failure or a specific finding.".format(limit_phrase),
+            {"agents": {"type": "array", "items": {"type": "string", "enum": names}, "minItems": 2, "maxItems": min(MAX_CONSULTANTS, len(names))}, "task": {"type": "string"}, "cwd": {"type": "string"}, "profile": profile, "task_id": {"type": "string", "description": "Required stable identifier of one task. Limit per task: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Required chat identifier."}},
             ["agents", "task", "cwd", "task_id", "session_id"]))
     if names:
         tools.append(tool(
             "delegate_agent",
-            "Передай одному установленному агенту ограниченную задачу. Обычно достаточно одного исполнителя: ведущий сам проверяет изменения и запускает проверки. Режим research используй для одного независимого мнения или проверки, если этого требует риск. Добавляй помощника только ради отдельного нерешённого вопроса; повторяй вызов лишь после сбоя или конкретного замечания. Жёсткий лимит на одну задачу (task_id) общий с consult_agents: {}. Повторяй один task_id в рамках одной задачи и создавай новый task_id для следующей задачи в чате. Превышение лимита отклоняется до запуска. Режим implement создаёт отдельную ветку и рабочую копию Git, возвращает diff и не объединяет и не отправляет изменения. Для implement обязательны acceptance_commands до делегирования: мост сам запустит их в рабочей копии после работы исполнителя и запишет результат; провал приёмки помечает вызов ошибкой. После проверки diff запиши вердикт через record_outcome.".format(limit_phrase),
-            {"agent": {"type": "string", "enum": names}, "task": {"type": "string"}, "cwd": {"type": "string"}, "mode": {"type": "string", "enum": ["research", "implement"]}, "profile": profile, "task_id": {"type": "string", "description": "Обязательный постоянный идентификатор одной задачи. Лимит на задачу: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Обязательный идентификатор чата."}, "acceptance_commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": settings.MAX_ACCEPTANCE_ARGV}, "maxItems": settings.MAX_ACCEPTANCE_COMMANDS, "description": "Обязательно для implement: массивы argv без оболочки, например [[\"python3\", \"-m\", \"unittest\", \"discover\", \"-s\", \"tests\"]]. Мост запускает их по порядку в корне рабочей копии и останавливается на первой неудаче."}, "acceptance_timeout": {"type": "integer", "minimum": 1, "maximum": 3600, "default": settings.ACCEPTANCE_TIMEOUT, "description": "Тайм-аут одной команды приёмки в секундах."}},
+            "Give one bounded task to one installed agent. One worker is usually enough: the host reviews the changes and runs checks itself. Use research mode for one independent opinion or check when the risk requires it. Add a helper only for a separate open question; repeat a call only after a failure or a specific finding. Hard limit per task (task_id), shared with consult_agents: {}. Reuse one task_id within a task and create a new one for the next task of the chat. A request over the limit is refused before the launch. implement mode creates a separate Git branch and worktree, returns the diff, and neither merges nor pushes. It requires acceptance_commands before the delegation: the server runs them in the worktree after the worker and records the result; a failed check marks the call as an error. After the diff review, record the verdict with record_outcome.".format(limit_phrase),
+            {"agent": {"type": "string", "enum": names}, "task": {"type": "string"}, "cwd": {"type": "string"}, "mode": {"type": "string", "enum": ["research", "implement"]}, "profile": profile, "task_id": {"type": "string", "description": "Required stable identifier of one task. Limit per task: {}.".format(limit_phrase)}, "session_id": {"type": "string", "description": "Required chat identifier."}, "acceptance_commands": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": settings.MAX_ACCEPTANCE_ARGV}, "maxItems": settings.MAX_ACCEPTANCE_COMMANDS, "description": "Required for implement: argv arrays without a shell, for example [[\"python3\", \"-m\", \"unittest\", \"discover\", \"-s\", \"tests\"]]. The server runs them in order at the root of the worktree and stops at the first failure."}, "acceptance_timeout": {"type": "integer", "minimum": 1, "maximum": 3600, "default": settings.ACCEPTANCE_TIMEOUT, "description": "Timeout of one acceptance command, in seconds."}},
             ["agent", "task", "cwd", "mode", "task_id", "session_id"]))
     return tools
 
@@ -137,6 +135,7 @@ def result(msg_id, value):
 def text_result(text, is_error=False):
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
+
 USAGE_LABELS = {"input_tokens": "input", "output_tokens": "output", "cached_input_tokens": "cached input",
                 "cache_write_tokens": "cache write", "reasoning_tokens": "reasoning", "total_tokens": "total"}
 
@@ -149,12 +148,11 @@ def usage_summary(usage):
 
 
 def counter_groups(rows):
-    """Суммирует счётчики только внутри одной пары агент/запрошенная модель.
+    """Add the counters inside one pair of agent and requested model only.
 
-    Разные провайдеры считают кэш и рассуждения по-разному, поэтому сложение между
-    группами дало бы число без смысла. NULL означает «не сообщено» и в сумму не входит,
-    а ноль — сообщённое значение, поэтому покрытие (сообщивших вызовов / всех вызовов)
-    считается отдельно от суммы.
+    Providers count cache and reasoning differently, so a sum across groups would mean nothing. NULL means not
+    reported and is left out, while zero is a reported value: the coverage (calls that reported / all calls)
+    is therefore given beside the sum.
     """
     groups = {}
     for row in rows:
@@ -371,7 +369,7 @@ def handle(request, executor=None):
     elif method == "initialize":
         result(msg_id, {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}},
                         "serverInfo": {"name": "agent-orchestrator", "version": "0.4.5"},
-                        "instructions": "Для каждой задачи создавай свой task_id и повторяй его во всех вызовах delegate_agent и consult_agents в рамках этой задачи; session_id используется для идентификации чата. Лимит действует на одну задачу (task_id): {}. Обычно достаточно одного исполнителя; ведущий сам проверяет diff и проверки. Для implement обязательны acceptance_commands до делегирования, мост запустит их в рабочей копии сам; после проверки diff запиши вердикт record_outcome. Подключай других только при конкретном риске или нерешённом вопросе.".format(session_limit_phrase())})
+                        "instructions": "Create one task_id per task and reuse it in every delegate_agent and consult_agents call of that task; session_id identifies the chat. The limit applies to one task (task_id): {}. One worker is usually enough; the host reviews the diff and the checks itself. implement requires acceptance_commands before the delegation, and the server runs them in the worktree itself; after the diff review, record the verdict with record_outcome. Involve others only for a specific risk or an open question.".format(session_limit_phrase())})
     elif method == "ping":
         result(msg_id, {})
     elif method == "tools/list":

@@ -9,7 +9,7 @@ import subprocess
 import time
 from typing import NamedTuple
 
-from . import cli_events, metrics, process, quota_sources, quota_state, settings, store
+from . import cli_events, metrics, process, quota_sources, quota_state, settings
 
 AGENTS = ("codex", "claude")
 FRESH_SECONDS = 300
@@ -154,20 +154,7 @@ def record(agent, reason, reset=None, now=None, claim=None):
         raise ValueError("Technical failures have no subscription reset")
     if reason in TECHNICAL:
         _LOGINS.pop(agent, None)
-    scope = quota_state.health_scope(agent)
-    with quota_state.transaction() as db:
-        if claim is not None and not db.execute("SELECT 1 FROM quota_account WHERE agent=? AND claimed=?", (
-                quota_state.storage_scope(agent), claim)).fetchone():
-            return
-        if reason in ("ready", "native_ready"):
-            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND (reason GLOB 'native_*')=?",
-                       (scope, now, reason == "native_ready"))
-        else:
-            if reason in NATIVE_DENIALS:
-                db.execute("DELETE FROM provider_health WHERE agent=? AND reason='native_pending'", (scope,))
-            db.execute("""INSERT INTO provider_health VALUES(?,?,?)
-                ON CONFLICT(agent,reason) DO UPDATE SET observed=excluded.observed
-                WHERE excluded.observed>provider_health.observed""", (scope, reason, now))
+    quota_state.save_health(agent, reason, now, claim)
 
 
 def _rejection(observed, reset=None, window="unscoped"):
@@ -206,12 +193,7 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
 
 
 def _failures(agent, now):
-    if not os.path.isfile(store.USAGE_DB):
-        return None, None
-    scope = quota_state.health_scope(agent)
-    with store.open_db() as db:
-        failures = db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (
-            scope,)).fetchall() if store.has_table(db, "provider_health") else []
+    failures = quota_state.health(agent)
     recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
     recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "unrecognized_limit", "cli")
                           if reason in recent), None)
@@ -237,7 +219,7 @@ def usable(agent, options, rows=None, now=None):
         return options[0]
     rows = quota_state.read(agent) if rows is None else rows
     now = time.time() if now is None else now
-    return next((option for option in options if _windows(agent, option[0], now, rows)[0] == "ready"), options[0])
+    return next((option for option in options if judge_windows(agent, option[0], now, rows).reason == "ready"), options[0])
 
 
 class Signal(NamedTuple):
@@ -248,14 +230,15 @@ class Signal(NamedTuple):
     warning: bool = False
 
 
-def _windows(agent, model, now, rows):
+def judge_windows(agent, model, now, rows):
+    """Read what the windows of this account say about one model."""
     absent = [row["observed"] + MODEL_RECHECK_SECONDS for row in rows if row["group"] == "model" and row["model"] == model]
     if absent and now < max(absent):
-        return "model", max(absent), None, False
+        return Signal("model", max(absent))
     rows = [row for row in rows if row["group"] != "model"]
     applicable = [row for row in rows if _applies(agent, row.get("model"), model)]
     if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
-        return "billing", None, None, False
+        return Signal("billing")
     rejected = [row for row in applicable if row["status"] == "rejected"]
     # An allowed status with a full counter is contradictory: it cannot authorize a call.
     # Its reset alone proves nothing for Claude, which has no reading that could confirm it.
@@ -272,7 +255,7 @@ def _windows(agent, model, now, rows):
     reason = "quota" if rejected or full else "ready"
     if rejected and not full and all(row["window"] == "unrecognized" for row in rejected):
         reason = "unrecognized_limit"
-    return reason, retry, used, warning
+    return Signal(reason, retry, used, warning)
 
 
 def _saturated(row):
@@ -356,7 +339,7 @@ def _reading_result(now):
 def _read_account(now, interval):
     """Read the Codex account without generation, unless a reading younger than interval exists."""
     if not quota_state.claim("codex", now, interval):
-        return False
+        return
     started = time.time()  # Not now, which is older than the login that was just checked.
     try:
         account, observations, verified = quota_sources.read_codex()
@@ -366,8 +349,9 @@ def _read_account(now, interval):
         record("codex", "native_" + (reason if reason in ("auth", "billing") else "unverified"), now=now, claim=now)
     else:
         quota_state.save("codex", observations, account, snapshot_started=started, verified_groups=verified)
-        record("codex", "native_ready" if states_credits(observations) else "native_billing_unverified", now=now, claim=now)
-    return True
+        # Without its name, nothing ties this answer to the account that will work.
+        record("codex", "native_billing_unverified" if not states_credits(observations) else
+               "native_ready" if account else "native_unverified", now=now, claim=now)
 
 
 def states_credits(rows):
@@ -381,7 +365,7 @@ def snapshot(agent):
 
 def measure(agent):
     """Date the counters after a call. The next routing reuses this Codex reading instead of its own."""
-    if agent == "codex" and os.path.isfile(store.USAGE_DB) and quota_state.claimed(agent) is not None:
+    if agent == "codex" and quota_state.claimed(agent) is not None:
         _read_account(time.time(), RESET_PROBE_SECONDS)
     return snapshot(agent)
 
@@ -409,8 +393,7 @@ def check(agent, model=None):
     technical, rows = _probe(agent, time.time())
     if technical != "ready":
         return technical, None
-    reason, retry, _, _ = _windows(agent, model, time.time(), rows)
-    return reason, retry
+    return judge_windows(agent, model, time.time(), rows)[:2]
 
 
 def _local_time(timestamp):
@@ -468,7 +451,7 @@ def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phas
         def ask(mode, phase, label):
             model, effort = usable(agent, settings.model_options(agent, profile, mode, phase), rows, now)
             models[agent + " " + label] = " ".join(filter(None, (model or "CLI default", effort)))
-            return model, Signal(*_windows(agent, model, now, rows))
+            return model, judge_windows(agent, model, now, rows)
         for mode in ("implement", "research"):
             if agent in unable:
                 signals[agent, mode] = Signal("capability")

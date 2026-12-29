@@ -19,19 +19,25 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Changed
 
+- The MCP tool descriptions are in English, 29 % shorter in bytes. Their names and fields are the same.
 - The review by the other provider is mandatory for every autonomous delivery, over all its batches. The rescue review by the same provider is removed and `"independent": false` is refused.
 - The engine is split into modules without import cycle. `agent_orchestrator.py` keeps the MCP server only, so code that imported its internal functions must use `engine`, `store`, `process`, `workspace` or `settings`.
-- Agents no longer receive the variables of the host that look like secrets.
+- Agents no longer receive the variables of the host that look like secrets, by a word of their name such as `SECRET_KEY` or by an address with a password.
 - The review and development prompts hold each fact once: no root rules that the CLI already loads, no empty item, no repeated criterion.
-- The state of a checkout is asked from Git once per step: 31 Git commands on the simulated batch instead of 46, and less time than before on every simulated scenario.
+- The state of a checkout is asked from Git once per step: 34 Git commands on the simulated batch instead of 46, and less time than before on every simulated scenario.
 - The cost report has one row per phase, agent, model and effort. It counts failed calls and separates zero, unknown and partial counters.
 - Removed the migration of the `availability` table and of audit receipts without provenance. Development versions wrote them, no numbered version did. An older receipt is audited again.
 
 ### Fixed
 
+- A capture reads the content of every file, and refuses another Git repository or a link that leads outside the worktree, also when Git writes this link as a text file on Windows. A repository named by the environment is ignored, and a saved proof covers the program that the worktree really starts.
 - The checks of a worktree import its own files, even when the main checkout is installed in editable mode. When it cannot be ensured, the task stops and keeps the work.
 - A task has one controller at a time: a second one is refused at once, even during a quota wait. A delivered commit replaced between two batches stops the task.
-- An edit of a file marked as unchanged in Git reaches the reviewer.
+- An edit of a file marked `assume-unchanged` or `skip-worktree` enters the captured tree. Set later, or in the source checkout, the mark stops the task: it could hide an edit until delivery. A sparse checkout is refused for the same reason.
+- The Python of an approved command is recognized in every form: options, `py -V:3.12`, the first line of a script given to `py`, and programs installed by pip, pipx or uv anywhere. An unknown form was taken for a command that imports nothing, so its imports were not checked.
+- A module removed by the work is no longer read in the main checkout through an editable install, a namespace package, the finder of setuptools or another import hook.
+- A stop while the quota is read after a call no longer loses the plan, the development or the review that was just paid.
+- The reviewer gets the names of the ignored files that the tests could read, since they are not delivered.
 - A reading of the previous Codex account never authorizes a call for the new one.
 - A verdict is saved as soon as it arrives, and an integration interrupted while Git writes the files can be completed. Files edited meanwhile are kept.
 - Outside Windows, no run starts while an agent of a killed controller still works.
@@ -41,6 +47,10 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - A review prompt cut in transit cannot give a verdict: the tree to copy is its last field.
 - Invalid counters, malformed native events and malformed MCP requests no longer lose a result, a record or the server. A damaged state is refused and kept.
 - A late result cannot overwrite the next attempt.
+- The recovery of an interrupted integration cannot overwrite an edit saved while it runs.
+- An interrupted correction or escalation is made again, instead of counting as a failed attempt.
+- A Codex account without a name allows no call.
+- An input outside Git that changes during the checks is not proven, and a check that changes its result after the review stops the delivery.
 - The review reads the diff of the validated tree, not of the live index.
 - The usage database is private to the user from its first write, also when a quota reading creates it.
 - Reject implementation requests without acceptance commands before launching an agent, and reject accepted verdicts unless implementation and checks both passed.

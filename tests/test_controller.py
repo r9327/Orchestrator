@@ -12,13 +12,13 @@ from test_routing import NO_CREDITS
 from src import controller as c, engine, process, settings, store, validation, workspace
 
 
-
 def record_launch(agent, args, kwargs):
     if kwargs.get("reserve"):
         store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
 
 
-class ControllerTests(unittest.TestCase):
+class Workflow(unittest.TestCase):
+    """One approved lot on a real repository, with simulated providers."""
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -33,7 +33,7 @@ class ControllerTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
         self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))  # Never the installed Codex.
-        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=(None, [NO_CREDITS], ())))
+        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
         self.calls = []
         self.answers = ["yes"]
         self.defects = []
@@ -63,12 +63,30 @@ class ControllerTests(unittest.TestCase):
     def go(self):
         return c.run(self.repo, "ticket", "write answer")
 
+
+class ControllerTests(Workflow):
     def test_correct_then_resume(self):
         self.answers = ["no", "yes"]
         result = self.go()
         self.assertEqual(result["delivery"], "COMMITTED")
         self.assertEqual(self.go()["sha"], result["sha"])
         self.assertEqual(self.calls, ["research", "implement", "implement", "research"])
+
+    def test_an_edit_hidden_after_the_checks_is_never_delivered(self):
+        """Until the commit, each step reads the checkout again: a mark cannot hide what the reviewer did not see."""
+        execute = engine.execute.side_effect
+        for mark in ("--assume-unchanged", "--skip-worktree"):
+            def hidden(agent, prompt, mode, cwd, *args, **kwargs):
+                result = execute(agent, prompt, mode, cwd, *args, **kwargs)
+                if mode == "research" and not prompt.startswith("Plan"):
+                    process.git(cwd, "update-index", mark, "answer")
+                    Path(cwd, "answer").write_text("hidden")
+                return result
+            self.answers = ["yes"]
+            with self.subTest(mark), patch.object(engine, "execute", side_effect=hidden), \
+                    self.assertRaisesRegex(workspace.Unprovable, "answer"):
+                c.run(self.repo, "ticket" + mark, "write answer")
+            self.assertFalse(Path(self.repo, "answer").exists())
 
     def test_quota(self):
         """A partial change has one author: only that provider can finish it, or nobody could review it."""

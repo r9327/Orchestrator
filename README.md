@@ -1,6 +1,6 @@
 # Agent orchestrator
 
-**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/README.md). The autonomous controller uses Codex and Claude Code only. V1 targets supervised local use on small lots; see its proven scope and limits.
+**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/README.md). The autonomous controller uses Codex and Claude Code only. V1 targets supervised local use on small lots and is not certified; see its proven scope and limits.
 
 Configure the authorized checkout, file scope and validation commands once.
 The controller uses project rules and optional [path-specific guidance](docs/configuration.md#ecc).
@@ -19,7 +19,7 @@ and [native certification gates](docs/README.md) before deployment.
 
 ## Original MCP bridge
 
-Use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The active orchestrator can route bounded tasks to its peers, ask for parallel advice, and review implementation changes in a separate Git worktree.
+The legacy host-managed MCP bridge below is separate from the autonomous V1 controller. It is not required for developing this repository. For its optional host-managed workflow, use Codex, Antigravity, Claude Code, or OpenCode as the orchestrator. The active orchestrator can route bounded tasks to its peers, ask for parallel advice, and review implementation changes in a separate Git worktree.
 
 **Website:** [aa-blinov.github.io/agent-orchestrator](https://aa-blinov.github.io/agent-orchestrator/) · [Русская версия](https://aa-blinov.github.io/agent-orchestrator/ru/)
 
@@ -75,7 +75,7 @@ Restart the CLIs after registering. Whichever one you launch is the lead for tha
 ## What it does
 
 - **`agent_catalog`** lists available command-line agents, preferred models, and model profiles.
-- **Default routing rule:** one lead and one implementer. The lead reviews the diff and runs checks. Add an independent reviewer only when risk warrants it; ask for research only when an unresolved question could change the plan. Retry only after a failed call or a concrete finding.
+- **Host-managed MCP routing rule:** one lead and one implementer. The host owns the review. Add another reviewer for the legacy bridge only when risk warrants it; ask for research only when an unresolved question could change the plan. Retry only after a failed call or a concrete finding. The autonomous V1 controller instead requires an independent reviewer for every modified lot; no same-author approval is allowed.
 - **Task budget:** `delegate_agent` and `consult_agents` require a stable `task_id` for one logical task and the same `session_id` for the whole chat. The bridge allows at most four agent CLI launches and three distinct peer agents per `task_id`; a parallel consultation consumes one launch per agent. Rejected calls start no agents. Start a new `task_id` for a new task in the same chat. The session ID is supplied by the lead because MCP does not provide a standard chat identifier to local servers; the bridge records it on each call but cannot authenticate it.
 - **`consult_agents`** asks two or three different agents for independent read-only opinions in parallel. Use it only when comparing independent views can materially change a high-stakes or uncertain decision; it replaces a single research call.
 - **`delegate_agent`** runs one agent in research mode or implementation mode. Implementation starts from the repository's current `HEAD` in a new Git worktree; optionally select a model profile. OpenCode delegates use a private server so the shared background server cannot redirect work into the lead session's project directory.
@@ -132,7 +132,7 @@ Codex-specific timeout and approval settings go in `~/.codex/config.toml`:
 | `tool_timeout_sec` | `26400` | Covers two hours of implementation, five one-hour checks and Git overhead. |
 | `default_tools_approval_mode` | `"prompt"` | Asks before a model invokes a bridge tool. |
 
-The bridge searches `PATH` for configured executables. Override built-in paths with `AGY_BIN`, `CLAUDE_BIN`, or `OPENCODE_BIN`; custom agent `my-agent` can use `AGENT_ORCHESTRATOR_BIN_MY_AGENT`. The variable must point to an installed executable. Authentication remains in each CLI; the bridge passes a model only when one is set in the selected profile or as the agent's preference for that role.
+The bridge searches `PATH` for configured executables. Override built-in paths with `CODEX_BIN`, `CLAUDE_BIN`, `AGY_BIN`, or `OPENCODE_BIN`; custom agent `my-agent` can use `AGENT_ORCHESTRATOR_BIN_MY_AGENT`. The variable must point to an installed executable. Authentication remains in each CLI; the bridge passes a model only when one is set in the selected profile or as the agent's preference for that role.
 
 | Bridge limit | Default | What it limits |
 | --- | --- | --- |
@@ -150,12 +150,15 @@ The active host calls the bridge over MCP (Model Context Protocol) using standar
 
 ## Development
 
-The bridge uses only the Python standard library. Run its checks with:
+The bridge uses only the Python standard library. Run the checks of the Windows CI, the only certified platform, with:
 
-```bash
-python3 -m unittest discover -s tests -v
-python3 -m compileall -q src
+```powershell
+python scripts/parallel_tests.py
+python -m compileall -q src scripts
+.\scripts\test-launcher.ps1
 ```
+
+`python -m unittest discover -s tests -v` runs the same tests one after the other.
 
 ## License
 

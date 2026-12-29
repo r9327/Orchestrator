@@ -199,6 +199,37 @@ def health_scope(agent):
     return storage_scope(agent) + ("@" + name if name else "")
 
 
+def health(agent):
+    """Every technical refusal still recorded for this provider, as (reason, time)."""
+    if not os.path.isfile(store.USAGE_DB):
+        return []
+    scope = health_scope(agent)
+    with store.open_db() as db:
+        return db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (scope,)).fetchall() if (
+            store.has_table(db, "provider_health")) else []
+
+
+def save_health(agent, reason, now, claim=None):
+    """Record a technical refusal, or lift the older ones: ready lifts those of calls, native_ready those of readings.
+
+    claim: only if this account reading is still the expected one.
+    """
+    scope = health_scope(agent)
+    with transaction() as db:
+        if claim is not None and not db.execute("SELECT 1 FROM quota_account WHERE agent=? AND claimed=?", (
+                storage_scope(agent), claim)).fetchone():
+            return
+        if reason in ("ready", "native_ready"):
+            db.execute("DELETE FROM provider_health WHERE agent=? AND observed<=? AND (reason GLOB 'native_*')=?",
+                       (scope, now, reason == "native_ready"))
+            return
+        if reason.startswith("native_"):  # The reading ended, whatever its answer.
+            db.execute("DELETE FROM provider_health WHERE agent=? AND reason='native_pending'", (scope,))
+        db.execute("""INSERT INTO provider_health VALUES(?,?,?)
+            ON CONFLICT(agent,reason) DO UPDATE SET observed=excluded.observed
+            WHERE excluded.observed>provider_health.observed""", (scope, reason, now))
+
+
 def identify(agent, name, started):
     """Name the connected account. The evidence of the others stays, and counts again when they return."""
     before, scope = account(agent), health_scope(agent)

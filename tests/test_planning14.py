@@ -122,7 +122,7 @@ class PlanningTests(unittest.TestCase):
         self.assertFalse(validation.audit_passed(store.progress("ticket")))
         self.assertFalse(Path(self.repo, "answer").exists())
         observations, verified = c.routing.quota_sources.codex_snapshot({"ordinaryUsageAllowed": True}, time.time())
-        c.routing.quota_state.save("codex", observations, verified_groups=verified)
+        c.routing.quota_state.save("codex", observations, account="account", verified_groups=verified)
         state = self.go()
         self.assertTrue(validation.audit_passed(state))
         self.assertEqual(state["audit"]["reviewer"], "codex")
