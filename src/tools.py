@@ -29,7 +29,7 @@ UNNAMED = "*"
 # Each comment has one way to match: with two, a line of slashes would take minutes.
 SPACE = r"(?:\s|//[^\n]*(?:\n|$)|/\*(?:(?!\*/)[\s\S])*\*/)+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
-DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default\b|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|([\w$]+)" + SPACE + "as" + SPACE + r"default\b")
+DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default(?![\w$])|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|(?:(?<![\w$])([\w$]+)[ \t]+)?\bas" + SPACE + r"default(?![\w$])")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
 RENAMED = re.compile(r"(?:type" + SPACE + r"(?!as(?![\w$])))?([\w$]+)(?![\w$])[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
 LISTS = "import_statement, export_statement:has(export_clause), import_specifier, export_specifier, import_statement > string, export_statement > string"
@@ -168,9 +168,9 @@ def changed_lines(diff):
 
 
 def gives(text, names):
-    """Whether a JavaScript module may give one of these definitions without its name. In doubt, as without a semicolon or in a comment, it does."""
+    """Whether a JavaScript module may give one of these definitions without its name. In doubt, as without a semicolon or beside a comment, it does."""
     for match in DEFAULT.finditer(text):
-        named = match if match[2] else NAMED.match(match[1])
+        named = match if match[2] else NAMED.match(match[1] or "")
         if not named or named[named.lastindex] in names:
             return True
     return False
@@ -209,7 +209,7 @@ def changed_definitions(diff, before, after):
         return {}, set()
     loose = {name for name, touched in lines.items() for side, folder in enumerate((before, after)) if touched[side] and (
         not folder or os.path.abspath(os.path.join(folder, name)) not in known)}
-    for path in paths.keys() - known.keys() if known else ():  # The other side was read: what this one held is not known.
+    for path in paths.keys() - known.keys() if known or program("ast-grep") else ():  # What it held is not known. Without the tool, nothing was asked.
         if Path(path).suffix in IMPORTED_BY_NAME:
             found.setdefault(paths[path][0], set()).add(UNNAMED)
     for path, items in known.items():

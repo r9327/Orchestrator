@@ -704,8 +704,23 @@ class Uses(test_audit_cost.Audit):
         started = time.monotonic()
         validation.uses(self.repo, {"rates.py": {"rate"}, "rates.ts": {"rate"}}, [])
         self.assertFalse(tools.gives("export " + marks + " const rate " + marks, {"rate"}))
+        self.assertFalse(tools.gives("// one line of prose\n" * 20000 + "export function rate() {}\n", {"rate"}))
         self.assertIsNone(tools.RENAMED.match("type " + marks))
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_a_module_is_named_by_its_whole_name_without_a_renaming(self):
+        self.add(far_py="from rates import (\n    rate" + "  # a long reason\n" * 40 + "    as gross,\n)\n", end_py="import far\nfar.gross()\n")
+        for name, text in {"other.ts": "import { rate } from './tax-rates'\nrate()\n", "shop.ts": "import { rate } from './rates'\nrate()\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        shown, leads, _ = validation.uses(self.repo, {"rates.ts": {"rate"}, "rates.py": {"rate"}}, [])
+        self.assertEqual((sorted(shown), "other.ts" in leads), (["end.py", "far.py", "shop.ts"], True))
+
+    def test_only_a_default_export_gives_without_a_name(self):
+        for text, given in (("export { rate as default$ }", False), ("export { rate as default }", True), ("export { fee as default }", False),
+                            ("export { rate // old\n as default }", True), ("export default$(rate)", False), ("export default rate;", True)):
+            with self.subTest(text):
+                self.assertEqual(tools.gives(text, {"rate"}), given)
 
     def test_a_module_is_named_by_its_whole_name(self):
         for source, names in (("./tax-rates", {"tax-rates"}), ("./rates", {"rates"}), ("../rates.js", {"rates"}), ("./rates.service", {"rates.service"}),
@@ -847,8 +862,12 @@ class Uses(test_audit_cost.Audit):
             return json.dumps([entry for entry in json.loads(outline(name, args)) if "/before/" not in entry["path"]])
         with patch.object(tools, "run", side_effect=half):
             evidence = self.change(prices_py="def new(): return 1\ndef total(): return 1\n")
-        self.assertEqual(list(evidence["sources"]), ["shop.py"])
-        self.assertTrue(evidence["incomplete_search"])
+        self.assertEqual((list(evidence["sources"]), evidence["incomplete_search"]), (["shop.py"], True))
+        diff = "--- a/prices.py\n+++ b/prices.py\n@@ -1 +1 @@\n-LIMIT = 1\n+LIMIT = 2\n"
+        for tool, names in (("ast-grep", {tools.UNNAMED}), (None, set())):  # A tool that failed is told, one that is absent never was asked.
+            with self.subTest(tool), patch.object(tools, "run", return_value=None), patch.object(tools, "program", return_value=tool):
+                found, explained = tools.changed_definitions(diff, self.repo, self.repo)
+                self.assertEqual((found.get("prices.py", set()), explained), (names, set()))
 
     def test_a_file_that_no_tool_understands_keeps_the_text_search(self):
         self.add(caller_py="open('answer')")
