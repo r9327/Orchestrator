@@ -33,7 +33,7 @@ SPACE = "(?:" + BLANK + ")+"
 DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default(?![\w$])|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|(?:(?<![\w$])([\w$]+)[ \t]+)?\bas" + SPACE + r"default(?![\w$])")
 NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
 RENAMED = re.compile(r"(?:type" + SPACE + r"(?!as(?![\w$])))?([\w$]+)(?![\w$])[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
-LISTS = "import_statement, export_statement:has(export_clause), import_specifier, export_specifier, import_statement > string, export_statement > string"
+LISTS = "import_statement, export_statement:has(export_clause), import_specifier, export_specifier, import_statement > string, export_statement > string, import_clause > identifier, namespace_import > identifier"
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -129,7 +129,7 @@ def renamings(root, names):
 
 
 def modules(source):
-    """The words by which a declaration names its module: the whole last part, or its folder for a file that stands for it."""
+    """The word by which a path names its module: its whole last part, or its folder for a file that stands for it."""
     parts = source.rstrip("/").split("/")
     last = Path(parts[-1]).stem if Path(parts[-1]).suffix in FAMILIES[1] else parts[-1]
     folder = parts[-2] if len(parts) > 1 else ""

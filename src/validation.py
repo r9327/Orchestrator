@@ -274,14 +274,14 @@ def related(root, files, changed, graph=None):
     return list(dict.fromkeys(name for pair in zip_longest(*sides) for name in pair if name)), cut
 
 
-def named_in(stems, text):
-    """Whether a text names one of these modules: './rates', './rates.js' and './rates/index' do.
+PACKAGES = re.compile(r"(?m)^(\s*(?:from|import)[ \t]+)(?:\w*[ \t]*\.[ \t]*)+(?=\w)")
 
-    './tax-rates', 'tax.rates', './rates.service', './rates/helpers' and 'from rates.helpers import' name another one."""
-    stems = "|".join(map(re.escape, stems))
-    whole = r"(?:/(?:index|main)?)?(?:\.(?:%s))?['\"]" % "|".join(sorted(one[1:] for one in tools.IMPORTED_BY_NAME))
-    return re.search(r"(?<![\w-])(?!(?<=\w\.)(?:%s)%s)(?:%s)(?![\w-]|(?!%s)[./][^\n'\"]*['\"]|[ \t]*\.(?:[\w. \t]|\\\r?\n)+\bimport\b)" % (
-        stems, whole, stems, whole), text)
+
+def named_in(stems, name, text):
+    """Whether the text of this file names one of these modules: a path in quotes in JavaScript, else a word, without the packages before it."""
+    if Path(name).suffix in tools.FAMILIES[1]:
+        return any(tools.modules(path) & set(stems) for path in re.findall(r"(?=['\"`]([^'\"`\n]+)['\"`])", text))
+    return bool(re.search(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, stems)), PACKAGES.sub(r"\1", re.sub(r"\\\r?\n", " ", text))))
 
 
 def alike(one, other):
@@ -345,10 +345,10 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
 
         named = [tools.module(origin), path.stem] if renamed else None
         if not renamed and path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
-            named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
+            named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], name, text_of(name))
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
-            code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
+            code, near = alike(name, origin), not named or name == origin or named_in(named, name, text_of(name))
             pairs = renames.get(name, ()) if path.suffix in parsed else (
                 (match[1], match[2], "") for _, text, _ in hits for match in other.finditer(text))
             if pairs := [(alias, source) for one, alias, source in pairs if one in names and alias not in names] if code else ():
@@ -357,6 +357,10 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 given_names.update((name, alias) for alias, _ in pairs)
                 confirmed.update((name, alias) for alias, source in pairs if (
                     tools.modules(source) & {tools.module(origin), path.stem} if source else near))
+            foreign = [alias for alias, source in pairs if source and not tools.modules(source) & {tools.module(origin), path.stem}]
+            if foreign:  # Their declarations name another module, whatever the rest of the file names.
+                away = re.compile(word + r"\s+as\s+(?:%s)(?![\w$])" % "|".join(map(re.escape, foreign)))
+                hits = [hit for hit in hits if used.search(away.sub("", hit[1]))]
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
@@ -369,7 +373,7 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 continue
             rank, kept = found.get(name, ((True, True), {}))
             for number, text, start in sure:
-                exact = bool(named and named_in(named, text))
+                exact = bool(named and named_in(named, name, text))
                 rank = min(rank, (not code, not exact))
                 line = kept.setdefault(number, [text[max(0, start - MAX_LINE // 2):][:MAX_LINE], exact, set()])
                 line[1:] = line[1] or exact, line[2] | seen(line[0])
@@ -395,13 +399,13 @@ def uses(root, changed, files):
     for aliases in (names for name, names in others.items() if Path(name).suffix in tools.FAMILIES[1]):
         cut = cut or "default" in aliases
         aliases.discard("default")
-    cut = cut or bool(unread)
     try:
         if others:
             search_uses(root, others, files, found, leads, texts, unsure, unread, renamed=True)
     except Incomplete:
         cut = True
         leads.update(dict.fromkeys(others.keys() - set(files), False))
+    cut = cut or bool(unread)
     answer = {}
     for name, (_, kept) in sorted(found.items(), key=lambda item: (item[1][0], item[0])):
         numbers = sorted(kept, key=lambda number: (not kept[number][1], number))
@@ -438,10 +442,16 @@ def sources(root, names, rules=()):
 
     left, places = MAX_SOURCES, MAX_RELATED
 
+    def size_of(name):
+        try:
+            return os.path.getsize(root / name)
+        except OSError:  # Removed or replaced since the search: it does not fit.
+            return MAX_SOURCES + 1
+
     def fits(name):
         path = (root / name).resolve()
         return path.is_relative_to(root) and path.is_file() and (name in rules or (
-            path == root / name and path.stat().st_size <= left and sendable(name)))
+            path == root / name and size_of(name) <= left and sendable(name)))
 
     def text_of(name):
         try:
@@ -454,7 +464,7 @@ def sources(root, names, rules=()):
         some = [name for name in names[start:start + MAX_RELATED] if name not in found and fits(name)]
         entries = process.git(str(root), "--literal-pathspecs", "ls-files", "-s", "-z", "--", *some).split("\0") if some else []
         tracked = [name for mode, _, name in (entry.partition("\t") for entry in entries) if mode.startswith("100")]
-        for size, name in sorted((os.path.getsize(root / name), name) for name in tracked):
+        for size, name in sorted((size_of(name), name) for name in tracked):
             if places and size <= left and (text := text_of(name)) is not None:
                 found[name] = text
                 left, places = left - size, places - 1

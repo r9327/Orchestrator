@@ -242,12 +242,14 @@ class Definitions(unittest.TestCase):
                     "e.ts": "import { rate } from './rates'\nexport { rate as old } from './legacy' /* once from './rates' */\n"
                             "export { rate as own, rate$ as live, type as kind, type as$ as Public }\n",
                     "b.tsx": "const text = `export { rate as fake } from './rates'`\nconst one = rate as Money\n",
-                    "c.js": "import'./it//s';import all, {\n  rate /* as told */ as\n    flat,\n} from'./rates' with { type: 'json' }\n", "d.vue": "", "f.js": "export { rate as gross }\nimport { rate as gross } from './legacy.js'\n"}.items():
+                    "c.js": "import'./it//s';import all, {\n  rate /* as told */ as\n    flat,\n} from'./rates' with { type: 'json' }\n", "d.vue": "", "f.js": "export { rate as gross }\nimport { rate as gross } from './legacy.js'\n",
+                    "g.ts": "import * as rate from './legacy'\nimport fee, { tax } from './x'\nexport { rate as net, fee as cost, tax as vat }\n"}.items():
                 Path(folder, name).write_text(text)
             self.assertEqual(tools.renamings(folder, ["a.ts", "b.tsx", "c.js", "d.vue", "e.ts"]), {
                 "a.ts": {("rate", "gross", "./rates"), ("Rate", "Fee", "./rates")}, "b.tsx": set(), "c.js": {("rate", "flat", "./rates")},
                 "e.ts": {("rate", "old", "./legacy"), ("rate", "own", "./rates"), ("rate$", "live", ""), ("type", "kind", ""), ("as$", "Public", "")}})
             self.assertEqual(tools.renamings(folder, ["b.tsx"]), {"b.tsx": set()})
+            self.assertEqual(tools.renamings(folder, ["g.ts"]), {"g.ts": {("rate", "net", "./legacy"), ("fee", "cost", "./x"), ("tax", "vat", "./x")}})
             self.assertEqual(tools.renamings(folder, ["f.js"]), {"f.js": {("rate", "gross", ""), ("rate", "gross", "./legacy.js")}})
 
     @unittest.skipUnless(tools.program("ast-grep"), "ast-grep is not installed")
@@ -619,6 +621,16 @@ class Uses(test_audit_cost.Audit):
             evidence = self.change(main_py="LIMIT = 2\n")
         self.assertEqual((list(evidence["sources"]), evidence["unread"]), (["view.py"], ["held.py"]))
 
+    def test_a_file_removed_during_the_preparation_stops_nothing(self):
+        self.add(gone_py="x = 1\n", kept_py="x = 2\n")
+        real = os.path.getsize
+        def size(path):
+            if Path(path).name == "gone.py":
+                raise FileNotFoundError(2, "gone")
+            return real(path)
+        with patch.object(os.path, "getsize", size):
+            self.assertEqual(list(validation.sources(self.repo, ["gone.py", "kept.py"], [])), ["kept.py"])
+
     def test_a_file_too_large_for_what_is_left_takes_no_place(self):
         self.add(a_py="a" * 40, b_py="b" * 40, c_py="c" * 10)
         with patch.object(validation, "MAX_SOURCES", 60), patch.object(validation, "MAX_RELATED", 2):
@@ -730,14 +742,17 @@ class Uses(test_audit_cost.Audit):
         self.assertEqual((sorted(shown), "other.ts" in leads, "dot.ts" in leads), (["end.py", "far.py", "js.ts", "shop.ts"], True, True))
 
     def test_a_module_is_not_named_by_a_part_of_a_longer_path(self):
-        for text, given in (("'./rates'", True), ("'./rates.js'", True), ("'./rates/index'", True), ("'../rates/index.js'", True), ("'./rates/'", True),
-                            ("'./rates.service'", False), ("'./rates/helpers'", False), ("'./rates.service/helpers'", False), ("'./tax-rates'", False),
-                            ("'../rates/tax/rates'", True), ("import rates", True), ("from billing.rates import rate", True),
-                            ("from .rates import rate", True), ("from rates.helpers import rate", False),
-                            ("'./rates/$helpers'", False), ("'./rates/fee table'", False), ("from rates . helpers import rate", False),
-                            ("'socket.rates'", False), ("'./tax.rates.js'", False), ("import billing.rates", True), ("from rates.helpers \\\n    import rate", False), ("rates.total()", True)):
-            with self.subTest(text):
-                self.assertEqual(bool(validation.named_in(["rates"], text)), given)
+        for name, texts in {
+                "a.ts": (["'./rates'", '"./rates.js"', "'./rates/index'", "'../rates/index.js'", "'./rates/'", "'../rates/tax/rates'", "it's from './rates'"],
+                         ["'./rates.service'", "'./rates/helpers'", "'./rates.service/helpers'", "'./tax-rates'", "'./rates/$helpers'", "'./rates/fee table'",
+                          "'./new rates'", "'socket.rates'", "'./tax.rates.js'", "rates.total()"]),
+                "a.py": (["import rates", "from billing.rates import rate", "from .rates import rate", "from . import rates", "import billing.rates as r", "rates.total()"],
+                         ["from rates.helpers import rate", "from rates.helpers \\\n    import rate", "from rates . helpers import rate",
+                          "from rates \\\n    . helpers import rate", "import rates.helpers as helpers"])}.items():
+            for given, some in zip((True, False), texts):
+                for text in some:
+                    with self.subTest(text):
+                        self.assertEqual(validation.named_in(["rates"], name, text), given)
 
     def test_a_changed_file_held_after_its_reading_is_told(self):
         Path(self.repo, "rates.ts").write_text("export function rate() {}\n")
@@ -757,9 +772,21 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         shown, leads, cut = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
         self.assertEqual(("old.ts" in shown, "old.ts" in leads, "new.ts" in shown, cut), (False, True, True, False))
-        with patch.object(validation, "open", side_effect=PermissionError(13, "held"), create=True):
-            _, leads, cut = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
-        self.assertEqual(("good.ts" in leads, cut), (True, True))
+        for held in ("good.ts", "new.ts"):  # In the first search, then in the second.
+            def read(path, *args, **kwargs):
+                if Path(path).name == held:
+                    raise PermissionError(13, "held")
+                return open(path, *args, **kwargs)
+            with self.subTest(held), patch.object(validation, "open", side_effect=read, create=True):
+                _, leads, cut = validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])
+                self.assertEqual((held in leads, cut), (True, True))
+
+    def test_the_line_of_another_module_is_not_shown(self):
+        Path(self.repo, "io.ts").write_text("export function connect() {}\n")
+        Path(self.repo, "chat.ts").write_text("import { close } from './io'\nimport { connect as open } from 'socket.io'\nopen(close)\n")
+        process.git(self.repo, "add", ".")
+        shown, leads, _ = validation.uses(self.repo, {"io.ts": {"connect"}}, ["io.ts"])
+        self.assertEqual((shown, leads), ({}, ["chat.ts"]))
 
     def test_a_graph_held_by_another_program_is_absent(self):
         Path(self.repo, "graphify-out").mkdir()

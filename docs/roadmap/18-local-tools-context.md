@@ -391,5 +391,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `cd32aa7` | FAIL, 9,4 | 461 142 (397 869) | 5 991 | Deux mineurs : `./rates/helpers` pris pour `rates`, fichier modifié verrouillé après sa lecture par ast-grep |
 | L01 | `2242b26` | FAIL, 9,4 | 661 636 (603 173) | 6 695 | Cinq mineurs : `./rates/$helpers`, `socket.io` pris pour `io`, ligne vide d'un fichier verrouillé, graphe verrouillé, homonymes d'un `__init__` (déclarés comme limite) |
 | L01 | `f842959` | FAIL, 9,4 | 594 552 (537 186) | 7 026 | Cinq mineurs : chemin avec espace, ligne d'import de `socket.io`, nom importé d'un module puis donné sous un autre nom, fichier ou graphe devenu illisible entre deux lectures |
+| L01 | `a132d42` | FAIL, 9,4 | 544 913 (485 703) | 6 140 | Six mineurs, dont quatre sur le motif qui reconnaît un module : remplacé par la comparaison du chemin cité entier. Les deux autres : fichier illisible au second passage, voisin supprimé pendant la préparation |
 
 @@SUITE@@
