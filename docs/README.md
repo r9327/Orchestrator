@@ -4,7 +4,7 @@
 
 ## Chantier actif : PR #18 — outils locaux, puis statistiques
 
-[Le cahier #18](roadmap/18-local-tools-context.md) prépare Claude Code Setup/CLAUDE.md Management en amont, Graphify, Ripgrep, ast-grep, Serena, RTK, Unlazy, Context7, QMD, Ruff/Testmon/Gitleaks et Ponytail/Code Simplifier/Elephant-Goldfish, puis statistiques/autodiagnostic et validation finale. Décision du mainteneur : les outils précèdent le chantier de statistiques ; la référence historique #17 et les mesures existantes sont conservées. #18 repose sur #17 non certifiée ; ne pas assimiler fusion, préparation ou simulation à une certification. Les portes V1 restent applicables à toute déclaration de certification.
+[Le cahier #18](roadmap/18-local-tools-context.md) prépare Claude Code Setup/CLAUDE.md Management en amont, Graphify, Ripgrep, ast-grep, Serena, RTK, Unlazy, Context7, QMD, Ruff/Testmon/Gitleaks, validation UI adaptée au profil et Ponytail/Code Simplifier/Elephant-Goldfish, puis statistiques/autodiagnostic et validation finale. Décision du mainteneur : les outils précèdent le chantier de statistiques ; la référence historique #17 et les mesures existantes sont conservées. #18 repose sur #17 non certifiée ; ne pas assimiler fusion, préparation ou simulation à une certification. Les portes V1 restent applicables à toute déclaration de certification.
 
 ## Socle précédent : PR #17 — fondations et qualité du code
 
@@ -17,7 +17,7 @@ Windows est l'unique plateforme de livraison et de certification actuelle ; la C
 | Version | Périmètre | Condition de livraison |
 |---|---|---|
 | V1 — PR #17 | Moteur normal Claude + Codex, qualité, simplicité, fiabilité, validation et mesures. Aucune nouvelle extension du runtime. | Toutes les portes V1 obligatoires prouvées ; référence native et baseline reproductible. |
-| V1.1 — Outils (#18, en premier) | Claude Code Setup et CLAUDE.md Management (configuration/consignes), Graphify local, Ripgrep, ast-grep, Serena (comparatif LSP), RTK, Unlazy, Context7, QMD (documentation locale) ; Ruff/Testmon/Gitleaks via validation compatible ; Ponytail/Code Simplifier (une seule approche de simplicité) et Elephant-Goldfish (revue indépendante). Outils disponibles en permanence après configuration, exécution intégrée au workflow sans répétitions inutiles. | Comparaison avec la référence #17 sans outil puis avec chaque outil et combinaison utile ; bénéfice démontré, pas de régression. |
+| V1.1 — Outils (#18, en premier) | Claude Code Setup et CLAUDE.md Management (configuration/consignes), Graphify local, Ripgrep, ast-grep, Serena (comparatif LSP), RTK, Unlazy, Context7, QMD (documentation locale) ; Ruff/Testmon/Gitleaks et validation UI Web (Playwright, axe-core, Lighthouse) ou Windows/Qt (QtTest, pytest-qt, pywinauto, Accessibility Insights) via profils compatibles ; Ponytail/Code Simplifier (une seule approche de simplicité) et Elephant-Goldfish (revue indépendante). Outils disponibles en permanence après configuration, exécution intégrée au workflow sans répétitions inutiles. | Comparaison avec la référence #17 sans outil puis avec chaque outil et combinaison utile ; bénéfice démontré, pas de régression. |
 | V1.1.1 — Statistiques et autodiagnostic (#18, après outils) | Après les intégrations, exploiter ses métriques et son stockage existants : temps par rôle/phase, tokens avec cache séparé, quotas observables, appels, premières validations, reprises et défauts. Mesurer aussi CPU/RAM, opérations Git/SQLite, lectures répétées, coût du contexte, décisions de routage, causes d'échec, gains ou régressions entre versions et configurations ; n'enregistrer que les métadonnées utiles à une décision. Rapport local simple et recommandations fondées sur les mesures ; aucun dashboard lourd, appel IA systématique ni nouveau stockage si inutile. | Baseline reproductible sans extension issue de #17 et des mesures existantes ; valeurs inconnues explicites, attribution par rôle et modèle, comparaison à qualité égale. Détecter les répétitions, surcoûts, régressions et blocages, expliquer les causes étayées et proposer des actions classées par impact, preuve et confiance, sans modifier automatiquement les réglages. Rapport de session et historique comparatif simples ; aucune métrique d'intervention humaine imposée. |
 | V1.2 — Skills | Sélection, adaptation et chargement à la demande des skills complémentaires, communs aux agents quand possible. | Comparaison avec V1.1, coût du contexte et qualité mesurés ; aucun chargement global inutile. |
 | V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. Évaluer Mindcorpus pour la mémoire intersession et Obsidian comme consultation facultative du Markdown existant ; aucune seconde source de vérité ni collecte généralisée. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
@@ -35,7 +35,7 @@ Principes communs aux extensions : moteur de base utilisable sans elles, disponi
 
 ## Priorité des outils étudiés (#18 et V1.3)
 
-Classement d'utilité prévisionnelle pour le moteur hybride (pas de gains mesurés à ce stade ; l'ordre de développement reste celui du cahier #18). Les 16 premiers outils relèvent de #18 ; Mindcorpus et Obsidian sont examinés en L00 mais reportés en V1.3 pour leur intégration éventuelle. Un outil comparé n'est retenu que s'il couvre un manque démontré.
+Classement d'utilité prévisionnelle pour le moteur hybride (pas de gains mesurés à ce stade ; l'ordre de développement reste celui du cahier #18). Les 16 premiers outils généralistes et les sept outils UI conditionnels ci-dessous relèvent de #18 ; Mindcorpus et Obsidian sont examinés en L00 mais reportés en V1.3 pour leur intégration éventuelle. Un outil comparé n'est retenu que s'il couvre un manque démontré.
 
 | Priorité | Outil | Fonction et périmètre |
 |---:|---|---|
@@ -57,6 +57,20 @@ Classement d'utilité prévisionnelle pour le moteur hybride (pas de gains mesur
 | 16 | Code Simplifier | Comparatif Ponytail ; mutualiser sans seconde revue. |
 | 17 | Mindcorpus (V1.3, candidat) | Mémoire locale intersession, bêta Windows sur invitation ; tester seulement après accès autorisé, sur corpus isolé. |
 | 18 | Obsidian (V1.3, facultatif) | Lire/organiser les notes Markdown existantes, sans dépendance d'exécution ou synchronisation payante. |
+
+Outils UI conditionnels (#18, lot L05a), par priorité dans leur environnement d'application :
+
+| Outil | Fonction |
+|---|---|
+| Playwright | Parcours web réels, captures et régressions visuelles. |
+| QtTest | Tests natifs Qt, widgets, signaux et événements. |
+| pytest-qt | Tests Qt si le projet utilise déjà pytest. |
+| pywinauto | Parcours de bout en bout des applications Windows. |
+| axe-core | Accessibilité automatisée des interfaces web. |
+| Lighthouse | Mesures de chargement/performance web sur scénarios choisis. |
+| Accessibility Insights for Windows | Inspection et diagnostic de l'accessibilité native, tests manuels signalés. |
+
+Ces outils complètent (sans remplacer) les futurs skills de conception UI/UX. Ne pas imposer de dépendance graphique aux projets backend ; analyser et réutiliser les outils/runner déjà présents. Le classement général de 18 outils est complété par ces sept candidats ciblés (25 au total, 23 en #18).
 
 Pour la mémoire intersession, Git et le stockage existant restent maîtres des exigences, décisions, preuves et état. Étudier l'accès local minimal et borné aux seules données du projet autorisé, avec provenance, horodatage, fraîcheur et séparation stricte entre projets et rôles (en particulier audit Goldfish), exclusion de secrets, suppression/révocation et absence de sync/cloud ou d'API payante. Prouver la réduction des relectures/tokens à qualité égale avant toute adoption ; ne pas conserver les conversations complètes dans le stockage d'Orchestrator par défaut. Obsidian doit pouvoir rester une interface facultative sans duplication ; Mindcorpus ne peut bloquer #18 ni devenir obligatoire. Les autres projets déjà inscrits en V1.3 (dont ECC) gardent leur calendrier.
 
