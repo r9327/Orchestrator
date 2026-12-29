@@ -22,7 +22,7 @@ IMPORTED_BY_NAME = set().union(*FAMILIES)
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
-IMPLICIT = re.compile(r"__\w+__|__construct|constructor|initialize")
+IMPLICIT = re.compile(r"\.py __\w+__|\.php __construct|\.rb initialize|\.\w+ constructor")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -152,7 +152,7 @@ def changed_definitions(diff, before, after):
         for line, text in touched.items():
             around = sorted((item for item in items if item[1] <= line <= item[2]), key=lambda item: item[2] - item[1])
             if around:  # The innermost one: a changed method does not name its class, unless its users only write this one.
-                names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(around[0][0]))])
+                names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(Path(name).suffix + " " + around[0][0]))])
             elif not document and line:
                 loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
     return found, found.keys() - loose

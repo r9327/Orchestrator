@@ -474,10 +474,14 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         shown, leads, _ = validation.uses(self.repo, {"prices.ts": {"total"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
         self.assertEqual((list(shown), leads), (["api.ts"], ["api.ts", "view.tsx"]))
+        Path(self.repo, "api.ts").write_text("export { total as grandTotal } from './prices'\nexport { rate as dailyRate } from '@billing/current'\n")
+        Path(self.repo, "view.tsx").write_text("import {\n  grandTotal,\n  dailyRate\n} from './api'\ngrandTotal()\ndailyRate()\n")
+        shown, leads, _ = validation.uses(self.repo, {"prices.ts": {"total"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
+        self.assertEqual((shown["view.tsx"], leads), (["2: grandTotal,", "5: grandTotal()"], ["api.ts", "view.tsx"]))
 
     def test_a_common_short_name_does_not_hide_its_import(self):
         for name, text in {"rates.ts": "export function rate() {}\n", "api.ts": "export { rate as id } from './rates'\n",
-                           "view.tsx": "import * as billing from '@billing/current'\nbilling.id()\n",
+                           "view.tsx": "import * as billing from '@billing/current'\nconst key = billing.id\n",
                            "wide.tsx": "import {\n  id,\n} from '@billing/current'\n", "a.ts": "type A = { id: string }\n"}.items():
             Path(self.repo, name).write_text(text)
         process.git(self.repo, "add", ".")
@@ -487,6 +491,10 @@ class Uses(test_audit_cost.Audit):
         self.add(shapes_py="class Box:\n    def __init__(self):\n        self.x = 1\n", use_py="from shapes import Box\nBox()\n")
         evidence = self.change(shapes_py="class Box:\n    def __init__(self, size):\n        self.x = 1\n")
         self.assertEqual(evidence["uses"], {"use.py": ["1: from shapes import Box", "2: Box()"]})
+
+    def test_an_ordinary_method_does_not_name_its_class(self):
+        self.add(shapes_py="class Box:\n    def initialize(self):\n        self.x = 1\n", use_py="from shapes import Box\nBox()\n")
+        self.assertNotIn("uses", self.change(shapes_py="class Box:\n    def initialize(self):\n        self.x = 2\n"))
 
     def test_a_diff_too_long_to_send_hides_no_use(self):
         body = "".join("x%d = %d\n" % (i, i) for i in range(700))
@@ -501,6 +509,14 @@ class Uses(test_audit_cost.Audit):
         with patch.object(tools, "run", return_value=None):
             evidence = self.change(prices_py="def total(): return 2\n", shop_py="import prices\nprices.total()\n" + long + "y = 1\n")
         self.assertEqual(evidence["unread"], ["shop.py"])
+
+    def test_two_changed_modules_of_the_same_name_stay_leads(self):
+        for name in ("legacy", "feature"):
+            Path(self.repo, name).mkdir()
+        Path(self.repo, "legacy/service.py").write_text("LIMIT = 1\n")
+        Path(self.repo, "feature/service.py").write_text("from legacy.service import LIMIT\n")
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.related(self.repo, ["legacy/service.py", "feature/service.py"], []), (["feature/service.py"], False))
 
     def test_a_use_that_a_partial_diff_does_not_show_is_given(self):
         long = "x = 1\n" * 3000

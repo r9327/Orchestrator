@@ -259,10 +259,6 @@ def related(root, files, changed, graph=False):
     found, linked, cut = set(), set(), len(words) > MAX_WORDS
     try:
         found = mentions(root, sorted(words)[:MAX_WORDS])
-        for name in found.intersection(files):  # Its own name proves nothing.
-            named = words - {tools.module(name), Path(name).stem}
-            if not named or not named_in(named, Path(root, name).read_text(encoding="utf-8", errors="replace")):
-                found.remove(name)
     except Incomplete:
         cut = True
     if graph:
@@ -328,23 +324,24 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         if not renamed and path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
             named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
                                   and any(handed.search(text) for _, text, _ in hits))]
+        dubious = {one for one in names if (origin, one) in unsure}
         for name, hits in held.items():
-            code = alike(name, origin)
-            doubt = all((origin, match[0]) in unsure for _, text, _ in hits for match in used.finditer(text)) if renamed else bool(
-                named and name != origin and not named_in(named, text_of(name)))
+            code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
-                unsure.update((name, alias) for alias in aliases if doubt)
+                unsure.update((name, alias) for alias in aliases if not near)
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
-            if doubt or named and name != origin and not named_in(named, text_of(name)):
-                if code:  # A name of one or two letters is common: it says less, unless it is imported or called from a module.
-                    leads[name] = min(leads.get(name, True), not any(
-                        len(match[0]) > 2 or re.search(r"\b(?:import|export|require)\b|\.%s\s*\(|^\W*%s\W*$" % ((re.escape(match[0]),) * 2), text)
-                        for _, text, _ in hits for match in used.finditer(text)))
+            sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
+            if code and (not near or any(dubious.intersection(used.findall(text)) for _, text, _ in hits)):
+                # A name of one or two letters is common: it says less, unless it is imported or read from a module.
+                leads[name] = min(leads.get(name, True), not any(
+                    len(one) > 2 or re.search(r"\b(?:import|export|require)\b|\.%s(?!\w)|^\W*%s\W*$" % ((re.escape(one),) * 2), text)
+                    for _, text, _ in hits for one in used.findall(text)))
+            if not sure:
                 continue
             rank, kept = found.get(name, ((True, True), {}))
-            for number, text, start in hits:
+            for number, text, start in sure:
                 exact = bool(named and named_in(named, text))
                 rank = min(rank, (not code, not exact))
                 line = kept.setdefault(number, [text[max(0, start - MAX_LINE // 2):][:MAX_LINE], exact, set()])
