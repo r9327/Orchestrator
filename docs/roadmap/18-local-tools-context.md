@@ -298,12 +298,12 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 673 | **9 325 (−32 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 14 518 | **9 127 (−33 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
 
-La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une partie de ce gain à des lignes ignorées à tort : un commentaire apparent peut être du code. Elles relancent maintenant la recherche par nom, d'où −37 %. Les usages cachés par un diff partiel sont ensuite ajoutés, et les fichiers déjà modifiés laissent leur place à un autre fichier voisin : −32 %.
+La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une partie de ce gain à des lignes ignorées à tort : un commentaire apparent peut être du code. Elles relancent maintenant la recherche par nom, d'où −37 %. Les usages cachés par un diff partiel sont ensuite ajoutés, et les fichiers déjà modifiés laissent leur place à un autre fichier voisin : −33 %.
 
 ### Comparaison avec #15, #16 et #17
 
@@ -322,7 +322,7 @@ La première mesure donnait −43 %. L'audit de L01 a montré qu'elle devait une
 
 Sans outil, #18 fait donc jeu égal avec #17 : les écarts sont dans le bruit. Les 269 caractères en plus viennent surtout de la consigne de simplicité. #16 reste le plus rapide, car #17 a ajouté des preuves. Cette mesure a révélé un surcoût de #18, 4 Mio et environ 50 ms dus à un module réseau chargé pour rien, corrigé ensuite.
 
-**Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−32 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
+**Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−33 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
 
 | Porte V1 encore ouverte | Dernière mesure | #18 |
 |---|---|---|
@@ -369,5 +369,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `349d8bc` | FAIL, 9,4 | 450 938 (393 155) | 7 044 | Que des mineurs : deux modules de même nom, alias sûr et incertain dans un même fichier, `billing.id` lu sans appel, `initialize` en Python, gros fichier relu en entier |
 | L01 | `6f2ef87` | FAIL, 9,4 | 309 336 (259 789) | 6 167 | Mineurs : place prise par un nom incertain, par les fichiers modifiés ou par un fichier protégé, `__repr__` pris pour un constructeur, graphe analysé deux fois. Un constat rejeté : les réglages Git de l'utilisateur sont déjà neutralisés, un test le prouve |
 | L01 | `9d3b528` | FAIL, 9,4 | 491 701 (445 975) | 6 552 | Mineurs : places prises avant les exclusions, `export default` importé sous un nom libre, graphe lu deux fois |
+| L01 | `38a4ac3` | FAIL, 9,4 | 311 767 (267 787) | 4 126 | Deux mineurs : places des fichiers déjà montrés ou trop gros ; `as default` et `export default (nom)` |
 
 @@SUITE@@

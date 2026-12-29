@@ -500,12 +500,29 @@ class Uses(test_audit_cost.Audit):
     def test_a_default_export_has_no_name_for_its_users(self):
         line = dict(start=dict(line=0), end=dict(line=0))
         for text, loose in (("export default function total() {}", True), ("function total() {} module.exports = total", True),
-                            ("export function total() {}; export default other", False)):
+                            ("function total() {} export { total as default }", True), ("function total() {} export default (total)", True),
+                            ("function total() {} module.exports = { total }", False), ("export function total() {}", False)):
             Path(self.repo, "prices.ts").write_text(text)
             answer = json.dumps([dict(path=str(Path(self.repo, "prices.ts")), language="TypeScript", items=[dict(name="total", range=line)])])
             with self.subTest(text), patch.object(tools, "run", side_effect=[answer]):
                 found, explained = tools.changed_definitions("+++ b/prices.ts\n@@ -0,0 +1 @@\n+" + text + "\n", None, self.repo)
                 self.assertEqual((found, explained), ({"prices.ts": {"total"}}, set() if loose else {"prices.ts"}))
+
+    def test_the_user_of_a_default_export_reaches_the_reviewer(self):
+        old, new = "function total() { return 1 }\nexport { total as default }\n", "function total() { return 2 }\nexport { total as default }\n"
+        for name, text in (("prices.ts", old), ("shop.ts", "import calculate from './prices'\ncalculate()\n")):
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        before = process.git(self.repo, "write-tree").strip()
+        Path(self.repo, "prices.ts").write_text(new)
+        process.git(self.repo, "add", ".")
+        line = dict(start=dict(line=0), end=dict(line=0))
+        def answer(name, args, timeout=20):
+            return json.dumps([dict(path=path, language="TypeScript", items=[dict(name="total", range=line)]) for path in args[args.index("structure") + 1:]])
+        with patch.object(tools, "run", side_effect=answer):
+            evidence = c.change_evidence(self.repo, before, process.git(self.repo, "write-tree").strip(), ["prices.ts"], self.policy, "codex",
+                                         before=self.repo)
+        self.assertEqual(list(evidence["sources"]), ["shop.ts"])
 
     def test_an_ordinary_method_does_not_name_its_class(self):
         for name in ("initialize", "__repr__"):
@@ -528,11 +545,19 @@ class Uses(test_audit_cost.Audit):
 
     def test_the_changed_files_come_after_the_other_users(self):
         for name in ("a_one", "a_two", "z_view"):
-            self.add(**{name + "_py": "X = 1\nimport a_one\n" + "x = 1\n" * 3000})
+            self.add(**{name + "_py": "X = 1\nimport a_one\n" + "x = 1\n" * (3000 if name != "z_view" else 0)})
+        self.add(b_large_py="import a_one\n" + "x = 1\n" * 3000)
         self.add(dist__a_py="import a_one\n", build__b_py="import a_one\n")
         with patch.object(validation, "MAX_RELATED", 1):
             evidence = self.change(a_one_py="X = 2\nimport a_one\n" + "x = 1\n" * 3000, a_two_py="X = 2\nimport a_one\n" + "x = 1\n" * 3000)
-        self.assertEqual(evidence["unread"], ["z_view.py", "and 4 more"])
+        self.assertEqual((list(evidence["sources"]), evidence["unread"][1:]), (["z_view.py"], ["and 4 more"]))
+
+    def test_a_file_already_shown_takes_no_place_of_a_whole_one(self):
+        self.add(prices_py="def total(): return 1\n", rates_py="LIMIT = 1\n", a_both_py="import prices, rates\nprices.total()\nrates.LIMIT\n",
+                 z_view_py="import rates\nrates.LIMIT\n")
+        with patch.object(validation, "MAX_RELATED", 1):
+            evidence = self.change(prices_py="def total(): return 2\n", rates_py="LIMIT = 2\n")
+        self.assertEqual((list(evidence["uses"]), list(evidence["sources"]), evidence["unread"]), (["a_both.py"], ["z_view.py"], ["a_both.py"]))
 
     def test_a_diff_too_long_to_send_hides_no_use(self):
         body = "".join("x%d = %d\n" % (i, i) for i in range(700))

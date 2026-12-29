@@ -395,6 +395,12 @@ def sendable(name):
     return True
 
 
+def fits(root, name):
+    """Whether this file could be sent whole."""
+    path = Path(root, name)
+    return sendable(name) and path.is_file() and path.stat().st_size <= MAX_SOURCES
+
+
 def sources(root, names, rules=()):
     """Text of small files, the smallest first, so that a reviewer need not open them one by one.
 

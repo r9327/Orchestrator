@@ -332,9 +332,10 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     others = [name for name in files if name not in explained]
     related, cut = validation.related(cwd, others, given, graph=graph) if others else ([], False)
     # What the reviewer has or cannot get takes no place of the others.
-    related.sort(key=lambda name: name in files or not validation.sendable(name))
+    candidates = [name for name in related if name not in files and name not in shown and validation.fits(cwd, name)][:validation.MAX_RELATED]
+    related = list(dict.fromkeys([*candidates, *related]))
     # A file shown for one definition can also use what changed outside of them: it stays a lead.
-    texts = validation.sources(cwd, [name for name in related[:validation.MAX_RELATED] if name not in shown and name not in files], rules)
+    texts = validation.sources(cwd, candidates, rules)
     unread = [name for name in dict.fromkeys([*unread, *related]) if name not in texts]
     if len(unread) > validation.MAX_RELATED:
         unread[validation.MAX_RELATED:] = ["and %d more" % (len(unread) - validation.MAX_RELATED)]

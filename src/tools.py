@@ -24,7 +24,7 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 # What a JavaScript module gives without a name: its users choose one.
-DEFAULT = r"\b(?:export\s+default|module\.exports\s*=)[\w\s*]*?\b(?:%s)\b"
+DEFAULT = re.compile(r"\b(?:export|as)\s+default\b|\bmodule\.exports\s*=\s*(?!\s|\{)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -159,7 +159,7 @@ def changed_definitions(diff, before, after):
                 loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
         if names and Path(name).suffix in FAMILIES[1]:
             with open(path, encoding="utf-8", errors="replace") as source:
-                loose |= {name} if re.search(DEFAULT % "|".join(map(re.escape, names)), source.read()) else set()
+                loose |= {name} if DEFAULT.search(source.read()) else set()
     return found, found.keys() - loose
 
 
