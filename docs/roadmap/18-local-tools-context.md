@@ -303,6 +303,29 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
 
+### Comparaison avec #15, #16 et #17
+
+**Équivalente, IA simulées.** Même travail scripté, cinq passages alternés, médianes, sans ast-grep ni Gitleaks. Elle mesure le coût du moteur, pas celui des IA.
+
+| Mesure | #15 | #16 | #17 | #18 |
+|---|---:|---:|---:|---:|
+| Lot simple | 2 276 ms | 1 783 ms | 1 930 ms | 1 930 ms |
+| Lot avec correction | 2 991 ms | 2 639 ms | 3 009 ms | 3 029 ms |
+| Lot de deux fichiers | 2 335 ms | 1 826 ms | 2 003 ms | 1 940 ms |
+| Reprise | 2 534 ms | 2 011 ms | 2 177 ms | 2 141 ms |
+| Commandes Git, lot simple | 46 | 32 | 35 | 35 |
+| Texte envoyé, lot simple | 19 120 car. | 10 293 car. | 10 293 car. | 10 562 car. |
+| Mémoire au plus, lot simple | 36,2 Mio | 34,2 Mio | 34,2 Mio | 34,5 Mio |
+| Appels d'IA, lot simple | 3 | 3 | 3 | 3 |
+
+Sans outil, #18 fait donc jeu égal avec #17 : les écarts sont dans le bruit. Les 269 caractères en plus viennent surtout de la consigne de simplicité. #16 reste le plus rapide, car #17 a ajouté des preuves. Cette mesure a révélé un surcoût de #18, 4 Mio et environ 50 ms dus à un module réseau chargé pour rien, corrigé ensuite.
+
+**Indicative seulement.** Le contexte d'audit plus court avec ast-grep (−43 %) est mesuré sur des changements passés, sans IA. Rien ne dit encore combien de jetons, de secondes ou de quota il épargne. Les chiffres natifs de #15 et #17 sont dans [le cahier #17](17-code-quality-foundations.md#campagne-finale) ; il n'en existe aucun pour #18.
+
+| Porte V1 encore ouverte | Dernière mesure | #18 |
+|---|---|---|
+| Durée au plus +15 % face à la paire directe, à rôles égaux | +33 % (#17, lot 1) | NOT_RUN : campagne native non autorisée à ce jour |
+
 ### Audits Codex indépendants
 
 `gpt-6.2-sol`, effort medium, lecture seule, clone propre du commit indiqué. Chaque constat confirmé a été corrigé avec un test avant l'audit suivant.
