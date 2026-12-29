@@ -4,7 +4,7 @@
 
 ## Chantier actif : PR #18 — outils locaux, puis statistiques
 
-[Le cahier #18](roadmap/18-local-tools-context.md) prépare Graphify, Ripgrep, ast-grep, RTK, Unlazy, Context7 et les contrôles compatibles Ruff/Testmon, puis statistiques/autodiagnostic et validation finale. Décision du mainteneur : les outils précèdent le chantier de statistiques ; la référence historique #17 et les mesures existantes sont conservées. #18 repose sur #17 non certifiée ; ne pas assimiler fusion, préparation ou simulation à une certification. Les portes V1 restent applicables à toute déclaration de certification.
+[Le cahier #18](roadmap/18-local-tools-context.md) prépare Claude Code Setup/CLAUDE.md Management en amont, Graphify, Ripgrep, ast-grep, Serena, RTK, Unlazy, Context7, QMD, Ruff/Testmon/Gitleaks et Ponytail/Code Simplifier/Elephant-Goldfish, puis statistiques/autodiagnostic et validation finale. Décision du mainteneur : les outils précèdent le chantier de statistiques ; la référence historique #17 et les mesures existantes sont conservées. #18 repose sur #17 non certifiée ; ne pas assimiler fusion, préparation ou simulation à une certification. Les portes V1 restent applicables à toute déclaration de certification.
 
 ## Socle précédent : PR #17 — fondations et qualité du code
 
@@ -17,10 +17,10 @@ Windows est l'unique plateforme de livraison et de certification actuelle ; la C
 | Version | Périmètre | Condition de livraison |
 |---|---|---|
 | V1 — PR #17 | Moteur normal Claude + Codex, qualité, simplicité, fiabilité, validation et mesures. Aucune nouvelle extension du runtime. | Toutes les portes V1 obligatoires prouvées ; référence native et baseline reproductible. |
-| V1.1 — Outils (#18, en premier) | Graphify local, Ripgrep, ast-grep, RTK, Unlazy, Context7 ; Ruff/Testmon via profils compatibles. Outils disponibles en permanence après configuration, exécution intégrée au workflow sans répétitions inutiles. | Comparaison avec la référence #17 sans outil puis avec chaque outil et combinaison utile ; bénéfice démontré, pas de régression. |
+| V1.1 — Outils (#18, en premier) | Claude Code Setup et CLAUDE.md Management (configuration/consignes), Graphify local, Ripgrep, ast-grep, Serena (comparatif LSP), RTK, Unlazy, Context7, QMD (documentation locale) ; Ruff/Testmon/Gitleaks via validation compatible ; Ponytail/Code Simplifier (une seule approche de simplicité) et Elephant-Goldfish (revue indépendante). Outils disponibles en permanence après configuration, exécution intégrée au workflow sans répétitions inutiles. | Comparaison avec la référence #17 sans outil puis avec chaque outil et combinaison utile ; bénéfice démontré, pas de régression. |
 | V1.1.1 — Statistiques et autodiagnostic (#18, après outils) | Après les intégrations, exploiter ses métriques et son stockage existants : temps par rôle/phase, tokens avec cache séparé, quotas observables, appels, premières validations, reprises et défauts. Mesurer aussi CPU/RAM, opérations Git/SQLite, lectures répétées, coût du contexte, décisions de routage, causes d'échec, gains ou régressions entre versions et configurations ; n'enregistrer que les métadonnées utiles à une décision. Rapport local simple et recommandations fondées sur les mesures ; aucun dashboard lourd, appel IA systématique ni nouveau stockage si inutile. | Baseline reproductible sans extension issue de #17 et des mesures existantes ; valeurs inconnues explicites, attribution par rôle et modèle, comparaison à qualité égale. Détecter les répétitions, surcoûts, régressions et blocages, expliquer les causes étayées et proposer des actions classées par impact, preuve et confiance, sans modifier automatiquement les réglages. Rapport de session et historique comparatif simples ; aucune métrique d'intervention humaine imposée. |
 | V1.2 — Skills | Sélection, adaptation et chargement à la demande des skills complémentaires, communs aux agents quand possible. | Comparaison avec V1.1, coût du contexte et qualité mesurés ; aucun chargement global inutile. |
-| V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
+| V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. Évaluer Mindcorpus pour la mémoire intersession et Obsidian comme consultation facultative du Markdown existant ; aucune seconde source de vérité ni collecte généralisée. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
 | V1.4 — Multi-IA | Étendre les fournisseurs natifs au-delà de Claude/Codex : évaluer Gemini, Qwen et autres ; premier adaptateur de modèles locaux (Ollama ou équivalent), choix manuel ou automatique selon tâche, qualité, disponibilité et budget. Réutiliser les interfaces existantes ; ne pas créer un second moteur. | Prouver l'interchangeabilité et les capacités réelles des fournisseurs ; rôles, reprise, quotas et revue indépendante restent cohérents. Mode de base intact ; aucune API payante activée par défaut. |
 | V1.5 — IA locales personnalisables | Évaluer les modèles à poids ouverts moins restrictifs et utilisables hors ligne, lorsque leurs licences le permettent ; configuration des modèles, confidentialité et liberté de choix du fournisseur. Réutiliser le backend local de V1.4. | Mesurer qualité du code, fiabilité, temps, RAM/VRAM, autonomie hors ligne et équilibre avec Claude/Codex. Les droits système, limites de ressources et contrôles d'intégrité restent indépendants du modèle. |
 | V1.6 — Automatisation GitHub | Développer depuis une PR et son cahier, sans prompt manuel quand les critères sont suffisants ; préserver les instructions et les autorisations du dépôt. | Reprise et livraison sur la PR exacte sans relance de routine ; clarification uniquement pour blocage réel. |
@@ -32,6 +32,33 @@ Windows est l'unique plateforme de livraison et de certification actuelle ; la C
 V1.1 à V2.0 sont planifiées, non implémentées ni certifiées. Les extensions sont livrées progressivement avant l'assistant technique V2 ; aucune exigence obligatoire de V1 n'est supprimée ni déclarée satisfaite sans preuve. Les cahiers historiques restent des preuves. #18 regroupe exceptionnellement les outils puis les statistiques, avec jalons séparés et conservation des preuves #17. Chaque version ultérieure traite son propre besoin, sur la version précédente stabilisée ; préciser les lots et critères détaillés au moment de préparer son développement, sans gonfler le périmètre de la V1 actuelle.
 
 Principes communs aux extensions : moteur de base utilisable sans elles, disponibilité permanente après configuration, exécution adaptée au workflow et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
+
+## Priorité des outils étudiés (#18 et V1.3)
+
+Classement d'utilité prévisionnelle pour le moteur hybride (pas de gains mesurés à ce stade ; l'ordre de développement reste celui du cahier #18). Les 16 premiers outils relèvent de #18 ; Mindcorpus et Obsidian sont examinés en L00 mais reportés en V1.3 pour leur intégration éventuelle. Un outil comparé n'est retenu que s'il couvre un manque démontré.
+
+| Priorité | Outil | Fonction et périmètre |
+|---:|---|---|
+| 1 | Graphify | Cartographie du code et impacts, local/code-only. |
+| 2 | Ripgrep | Recherche textuelle rapide et déterministe. |
+| 3 | RTK | Compression des sorties terminal, preuves intactes. |
+| 4 | Ponytail | Simplicité, mutualisation et suppression de code inutile. |
+| 5 | Elephant-Goldfish | Audit indépendant à contexte neuf, réutiliser Claude/Codex. |
+| 6 | Claude Code Setup | Configuration initiale/veille ciblée, exécutée en premier. |
+| 7 | ast-grep | Recherche de motifs syntaxiques. |
+| 8 | Context7 | Documentation de bibliothèques, accès public autorisé. |
+| 9 | QMD | Recherche locale ciblée des docs Markdown, comparer à Ripgrep. |
+| 10 | Serena | Références de symboles via LSP, comparer aux outils de code existants. |
+| 11 | Gitleaks | Détection locale des secrets dans les changements autorisés. |
+| 12 | Ruff | Contrôles statiques Python compatibles. |
+| 13 | Unlazy | Décomposition et preuve d'achèvement, identité amont à vérifier. |
+| 14 | CLAUDE.md Management | Cohérence des règles, adapter à AGENTS.md sans deuxième mémoire. |
+| 15 | Testmon | Sélection de tests pytest affectés, sans remplacer la suite finale. |
+| 16 | Code Simplifier | Comparatif Ponytail ; mutualiser sans seconde revue. |
+| 17 | Mindcorpus (V1.3, candidat) | Mémoire locale intersession, bêta Windows sur invitation ; tester seulement après accès autorisé, sur corpus isolé. |
+| 18 | Obsidian (V1.3, facultatif) | Lire/organiser les notes Markdown existantes, sans dépendance d'exécution ou synchronisation payante. |
+
+Pour la mémoire intersession, Git et le stockage existant restent maîtres des exigences, décisions, preuves et état. Étudier l'accès local minimal et borné aux seules données du projet autorisé, avec provenance, horodatage, fraîcheur et séparation stricte entre projets et rôles (en particulier audit Goldfish), exclusion de secrets, suppression/révocation et absence de sync/cloud ou d'API payante. Prouver la réduction des relectures/tokens à qualité égale avant toute adoption ; ne pas conserver les conversations complètes dans le stockage d'Orchestrator par défaut. Obsidian doit pouvoir rester une interface facultative sans duplication ; Mindcorpus ne peut bloquer #18 ni devenir obligatoire. Les autres projets déjà inscrits en V1.3 (dont ECC) gardent leur calendrier.
 
 ## Référence native historique : PR #15, 27 décembre 2026
 
