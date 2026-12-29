@@ -297,6 +297,10 @@ class Uses(test_audit_cost.Audit):
         self.add(prices_py="def total(): return 1\ndef rate(): return 1\n", shop_py="import prices\nprices.total('" + "x" * 200 + "'); prices.rate()\n")
         evidence = self.change(prices_py="def total(): return 2\ndef rate(): return 2\n")
         self.assertEqual((list(evidence["uses"]), evidence["unread"]), (["shop.py"], ["shop.py"]))
+        self.add(edge_py="import prices\nprices.total('" + "x" * 131 + "'); prices.rate()\n")
+        shown, leads, _ = validation.uses(self.repo, {"prices.py": {"total", "rate"}}, ["prices.py"])
+        self.assertTrue(shown["edge.py"][0].endswith("prices.rate"), shown["edge.py"][0][-20:])
+        self.assertIn("edge.py", leads)
 
     def test_an_incomplete_search_is_no_answer_and_stops_nothing(self):
         self.add(prices_py="def total(): return 1\n", shop_py="import prices\nprices.total()\n")
@@ -419,7 +423,8 @@ class Uses(test_audit_cost.Audit):
             return real(root, words, *args)
         with patch.object(validation, "grep", side_effect=cut):
             evidence = self.change(prices_py="def total(): return 2\n")
-        self.assertEqual((evidence["uses"], evidence["incomplete_search"]), ({"shop.py": ["1: from prices import total as t"]}, True))
+        self.assertEqual((evidence["uses"], evidence["unread"], evidence["incomplete_search"]), (
+            {"shop.py": ["1: from prices import total as t"]}, ["shop.py"], True))
 
     def test_an_import_by_a_configured_path_stays_a_lead(self):
         for name, text in {"rates.ts": "export function rate() {}\n", "view.tsx": "import { rate as r } from '@billing/current'\nr()\n"}.items():
@@ -443,6 +448,21 @@ class Uses(test_audit_cost.Audit):
         process.git(self.repo, "add", ".")
         self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), (
             {"api.ts": ["1: export { rate as dailyRate } from './rates'"]}, ["space.tsx", "view.tsx"], False))
+
+    def test_a_changed_file_that_renames_its_own_export_is_followed(self):
+        for name, text in {"rates.ts": "function rate() {}\nexport { rate as dailyRate, rate as id }\n",
+                           "view.tsx": "import { dailyRate } from './rates'\ndailyRate()\n",
+                           "short.cts": "import { id } from '@billing/current'\nid()\n", "none.ts": "const id = 1\n"}.items():
+            Path(self.repo, name).write_text(text)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"]), (
+            {"view.tsx": ["1: import { dailyRate } from './rates'", "2: dailyRate()"]}, ["short.cts"], False))
+
+    def test_a_definition_that_no_shown_line_holds_leaves_a_lead(self):
+        self.add(prices_py="".join("def %s(): return 1\n" % name for name in ("one", "two", "three", "hook")),
+                 shop_py="from prices import *\none()\ntwo()\nthree()\nregister(hook)\n")
+        evidence = self.change(prices_py="".join("def %s(): return 2\n" % name for name in ("one", "two", "three", "hook")))
+        self.assertEqual((evidence["uses"]["shop.py"][:3], evidence["unread"]), (["2: one()", "3: two()", "4: three()"], ["shop.py"]))
 
     def test_leads_left_out_are_counted(self):
         self.add(main_py="LIMIT = 1\n", **{"user%02d_py" % i: "from main import LIMIT\n" + "#" * 3000 for i in range(30)})
@@ -477,16 +497,19 @@ class Uses(test_audit_cost.Audit):
     def test_a_graph_of_an_earlier_tree_is_not_used(self):
         self.test_the_graph_of_this_tree_is_used("former")
 
-    def test_a_change_that_git_cannot_show_whole_is_still_reviewed(self):
+    def test_a_change_that_git_cannot_show_whole_is_still_reviewed(self, failure=process.TooLong("git diff exceeded the output limit")):
         self.add(prices_py="LIMIT = 1\n", shop_py="from prices import LIMIT\n")
         real = process.git
         def cut(path, *args, **kwargs):
             if args[0] == "diff" and "--no-ext-diff" in args:
-                raise process.TooLong("git diff answered too much")
+                raise failure
             return real(path, *args, **kwargs)
         with patch.object(process, "git", side_effect=cut):
             evidence = self.change(prices_py=None)
         self.assertEqual((evidence["files"], list(evidence["sources"])), (["prices.py"], ["shop.py"]))
+
+    def test_a_change_that_git_shows_too_late_is_still_reviewed(self):
+        self.test_a_change_that_git_cannot_show_whole_is_still_reviewed(subprocess.TimeoutExpired("git", 30))
 
     def test_a_constant_removed_during_a_move_keeps_the_text_search(self):
         body = "".join("def f%d():\n    return %d\n" % (i, i) for i in range(9))

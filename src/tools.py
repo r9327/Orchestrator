@@ -17,7 +17,7 @@ NAMES = ("ast-grep", "gitleaks")
 FOLDER = os.path.join(settings.DATA_ROOT, "agent-orchestrator", "tools")  # Installed for the engine alone.
 MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, nor fit in a Windows command.
 # Files that import each other by name, by family.
-FAMILIES = ({".py"}, {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".vue"}, {".java", ".kt"}, {".rb"}, {".php"})
+FAMILIES = ({".py"}, {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue"}, {".java", ".kt"}, {".rb"}, {".php"})
 IMPORTED_BY_NAME = set().union(*FAMILIES)
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")

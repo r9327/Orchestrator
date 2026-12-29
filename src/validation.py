@@ -18,6 +18,7 @@ MAX_WORDS = 20  # Names of modules searched at once.
 MAX_USES = 4000
 MAX_LINE = 160
 MAX_SHOWN = 3  # Lines shown of each file.
+IMPORTS = re.compile(r"\b(?:import|export|require|use)\b")
 MAX_NAMING = 1_000_000  # Characters read to see whether a file names a module. After them, it is only a lead.
 
 
@@ -287,7 +288,7 @@ def alike(one, other):
 def search_uses(root, changed, files, found, leads, texts, renamed=False):
     """Add to found the lines that hold these names, and to leads the files to read. Give the other names that files give to them.
 
-    found holds {file: (rank, {line number: [text, whether it also names the module, definitions that it calls]})}.
+    found holds {file: (rank, {line number: [text, whether it also names the module, {(definition, whether it is called)}]})}.
     """
     lines, others = {}, {}
 
@@ -305,7 +306,7 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
         number, _, text = rest.partition("\0")
         if rest and not number.isdigit():
             raise Incomplete("unknown answer of the text search")
-        if text and name not in files:
+        if text:
             lines.setdefault(name, []).append((int(number), text.strip()))
     for origin, names in changed.items():
         if not names:
@@ -315,6 +316,9 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
         other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
+        def seen(text):
+            return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part)}
+
         named = [tools.module(origin)] if renamed else None
         if not renamed and path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
             named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
@@ -322,19 +326,23 @@ def search_uses(root, changed, files, found, leads, texts, renamed=False):
         for name, hits in held.items():
             code = alike(name, origin)
             if named and name != origin and not named_in(named, text_of(name)):
-                if code and (not renamed or any(len(match[0]) > 2 for _, text, _ in hits for match in used.finditer(text))):
-                    leads.add(name)  # A name of one or two letters, chosen by another file, says nothing.
+                # A name of one or two letters, chosen by another file, only says something where it is imported.
+                if code and name not in files and (not renamed or any(
+                        len(match[0]) > 2 or IMPORTS.search(text) for _, text, _ in hits for match in used.finditer(text))):
+                    leads.add(name)
                 continue
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
                 others.setdefault(name, set()).update(aliases)
+            if name in files:  # The reviewer has it: only the names that it gives count.
+                continue
             rank, kept = found.get(name, ((True, True), {}))
             for number, text, start in hits:
-                exact, calls = bool(named and named_in(named, text)), {(origin, one) for one in used.findall(handed.sub("", text))}
+                exact = bool(named and named_in(named, text))
                 rank = min(rank, (not code, not exact))
                 line = kept.setdefault(number, [text[max(0, start - MAX_LINE // 2):][:MAX_LINE], exact, set()])
-                if len(used.findall(line[0])) < len(used.findall(text)):
+                line[1:] = line[1] or exact, line[2] | seen(line[0])
+                if seen(text) - line[2]:
                     leads.add(name)
-                line[1:] = line[1] or exact, line[2] | calls
             found[name] = rank, kept
     return others
 
@@ -355,15 +363,17 @@ def uses(root, changed, files):
             search_uses(root, others, files, found, leads, texts, renamed=True)
     except Incomplete:
         cut = True
+        leads.update(others.keys() - set(files))
     answer = {}
     for name, (_, kept) in sorted(found.items(), key=lambda item: (item[1][0], item[0])):
         numbers = sorted(kept, key=lambda number: (not kept[number][1], number))
         if len(numbers) > MAX_SHOWN:
-            calls = {}
-            for number in numbers:
-                for one in kept[number][2]:
-                    calls.setdefault(one, number)
-            first = sorted(set(calls.values()))
+            first = {}  # The first call of each definition, or its first mention when nothing calls it.
+            for called in (True, False):
+                for number in numbers:
+                    for one in {one for one, kind in kept[number][2] if kind == called} - first.keys():
+                        first[one] = number
+            first = sorted(set(first.values()))
             numbers = list(dict.fromkeys(first + numbers))
             leads |= {name} if len(first) > MAX_SHOWN else set()
         answer[name] = ["%d: %s" % (number, kept[number][0]) for number in numbers]

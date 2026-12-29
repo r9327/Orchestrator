@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import PurePosixPath
 import re
+import subprocess
 import time
 from urllib.parse import quote
 
@@ -316,7 +317,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
                 if os.path.isfile(path)) <= MAX_AUDIT_DIFF
     try:
         diff = process.git(cwd, "diff", "--no-ext-diff", "-M", *(["-U%d" % MAX_AUDIT_DIFF] if whole else []), base, tree)
-    except process.TooLong:  # A huge file was deleted: the reviewer reads what it needs.
+    except (process.TooLong, subprocess.TimeoutExpired):  # A huge change: the reviewer reads what it needs.
         diff = None
     # A binary file or a new mode has no hunk: its content is not in the diff.
     whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
