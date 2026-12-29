@@ -228,8 +228,8 @@ def recommendations(info):
         tool, _, outcome = name.rpartition(" ")
         if name == "gitleaks failed":
             advise("secrets", "haute", FACT, "Le contenu des changements n'a pas été contrôlé", "gitleaks : %d échec(s)" % work[name]["count"],
-                   "Un secret arrêté avant la relecture et le commit", "Seuls les noms de fichiers ont été contrôlés",
-                   "Vérifier le programme et gitleaks.toml, puis relancer")
+                   "Un secret arrêté avant la relecture et le commit", "Aucun : le lot reste arrêté tant que la recherche échoue",
+                   "Vérifier le programme et gitleaks.toml, puis reprendre")
         elif outcome in ("failed", "skipped"):
             advise("tool", "moyenne", FACT, "Un outil local n'a pas répondu" if outcome == "failed" else "Trop de fichiers pour un outil local",
                    "%s : %d fois" % (tool, work[name]["count"]), "Un contexte plus court et plus exact",
