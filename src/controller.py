@@ -297,14 +297,14 @@ def shown_uses(found):
     """The first lines of each file, within a fixed size, and the files that did not fit."""
     shown, left = {}, validation.MAX_USES
     for name, lines in found.items():
-        kept = lines[:validation.MAX_SHOWN] + ["and %d more lines" % (len(lines) - validation.MAX_SHOWN)] * (len(lines) > validation.MAX_SHOWN)
-        left -= len(name) + sum(map(len, kept))
-        if left < 0:
-            break
         try:
             workspace.check_paths([name], {})
         except RuntimeError:  # A name that could hold a secret is given, never its text.
             continue
+        kept = lines[:validation.MAX_SHOWN] + ["and %d more lines" % (len(lines) - validation.MAX_SHOWN)] * (len(lines) > validation.MAX_SHOWN)
+        left -= len(name) + sum(map(len, kept))
+        if left < 0:
+            break
         shown[name] = kept
     return shown, [name for name in found if name not in shown]
 
@@ -398,7 +398,8 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
                     checks_before_work=[check for check in checks if check["name"] in early])
     evidence.update({name: found for name, found in optional.items() if found})
     evidence.update(change_evidence(cwd, state["base"], state["tree"], files, policy, reviewer, ignored, graph=bool(
-        state.get("graph_key")) and state["graph_key"] == validation.graph_key(cwd, state["tree"], policy.get("checks", [])), before=state.get("root")))
+        state.get("graph_key")) and state["graph_key"] == validation.graph_key(
+            cwd, state["tree"], policy.get("checks", []), state["graph_key"]), before=state.get("root")))
     return evidence
 
 

@@ -22,7 +22,7 @@ IMPORTED_BY_NAME = set().union(*FAMILIES)
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
-IMPLICIT = re.compile(r"\.py __\w+__|\.php __construct|\.rb initialize|\.\w+ constructor")
+IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 

@@ -478,6 +478,11 @@ class Uses(test_audit_cost.Audit):
         Path(self.repo, "view.tsx").write_text("import {\n  grandTotal,\n  dailyRate\n} from './api'\ngrandTotal()\ndailyRate()\n")
         shown, leads, _ = validation.uses(self.repo, {"prices.ts": {"total"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
         self.assertEqual((shown["view.tsx"], leads), (["2: grandTotal,", "5: grandTotal()"], ["api.ts", "view.tsx"]))
+        # On one line with a sure name, the uncertain one takes no place.
+        Path(self.repo, "view.tsx").write_text("import { grandTotal, dailyRate } from './api'\nimport { one, two } from './prices'\n"
+                                               "grandTotal()\none()\ntwo()\n")
+        shown, leads, _ = validation.uses(self.repo, {"prices.ts": {"total", "one", "two"}, "rates.ts": {"rate"}}, ["prices.ts", "rates.ts"])
+        self.assertEqual((shown["view.tsx"][:3], leads), (["3: grandTotal()", "4: one()", "5: two()"], ["api.ts", "view.tsx"]))
 
     def test_a_common_short_name_does_not_hide_its_import(self):
         for name, text in {"rates.ts": "export function rate() {}\n", "api.ts": "export { rate as id } from './rates'\n",
@@ -493,8 +498,29 @@ class Uses(test_audit_cost.Audit):
         self.assertEqual(evidence["uses"], {"use.py": ["1: from shapes import Box", "2: Box()"]})
 
     def test_an_ordinary_method_does_not_name_its_class(self):
-        self.add(shapes_py="class Box:\n    def initialize(self):\n        self.x = 1\n", use_py="from shapes import Box\nBox()\n")
-        self.assertNotIn("uses", self.change(shapes_py="class Box:\n    def initialize(self):\n        self.x = 2\n"))
+        for name in ("initialize", "__repr__"):
+            body = "class Box:\n    def %s(self):\n        self.x = " % name
+            self.add(shapes_py=body + "1\n", use_py="from shapes import Box\nBox()\n# %s\n" % name[0])
+            self.assertEqual(tools.changed_definitions("+++ b/shapes.py\n@@ -3 +3 @@\n-        self.x = 1\n+        self.x = 2\n", None, self.repo)[0],
+                             {"shapes.py": {name}})
+
+    def test_the_settings_of_git_do_not_change_what_is_read(self):
+        name = "prix_\u00e9t\u00e9.py"
+        Path(self.repo, name).write_text("def total(): return 1\n")
+        self.add(shop_py="import prix_\u00e9t\u00e9\nprix_\u00e9t\u00e9.total()\n")
+        for setting in ("diff.noprefix", "diff.mnemonicPrefix", "core.quotePath"):
+            process.git(self.repo, "config", setting, "true")
+        self.assertEqual(self.change(**{name: "def total(): return 2\n"})["uses"], {"shop.py": ["2: prix_\u00e9t\u00e9.total()"]})
+
+    def test_a_protected_file_takes_no_place(self):
+        with patch.object(validation, "MAX_USES", 100):
+            self.assertEqual(c.shown_uses({"dist/a.js": ["1: " + "x" * 900], "b.js": ["1: a()"]}), ({"b.js": ["1: a()"]}, ["dist/a.js"]))
+
+    def test_the_changed_files_come_after_the_other_users(self):
+        for name in ("a_one", "a_two", "z_view"):
+            Path(self.repo, name + ".py").write_text("def %s(): pass\nimport a_one\n" % name)
+        process.git(self.repo, "add", ".")
+        self.assertEqual(validation.related(self.repo, ["a_one.py", "a_two.py"], [])[0], ["z_view.py", "a_one.py", "a_two.py"])
 
     def test_a_diff_too_long_to_send_hides_no_use(self):
         body = "".join("x%d = %d\n" % (i, i) for i in range(700))

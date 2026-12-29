@@ -298,7 +298,7 @@ Les autres capacités natives suivent l'arbitrage du 29 décembre : reprise, eff
 
 | Mesure, 14 changements passés | `main` | #18 sans outil | #18 avec ast-grep |
 |---|---:|---:|---:|
-| Contexte moyen d'un audit (caractères) | 13 646 | 13 850 | **8 924 (−35 %)** |
+| Contexte moyen d'un audit (caractères) | 13 646 | 13 666 | **8 908 (−35 %)** |
 | Temps local de préparation | 209 ms | 209 ms | 346 ms |
 | Fichiers appelants réels nommés (12 changements) | 12 % | 12 % | **100 %** |
 | Demandes qui nomment une fonction, localisées sans appel de planification (60 fonctions au hasard) | 31 sur 60 | 31 sur 60 | **59 sur 60** |
@@ -367,5 +367,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `40bd218` | FAIL, 9,3 | 480 945 (431 636) | 5 689 | Ré-export renommé par un chemin configuré ; alias court sur plusieurs lignes ; appel caché par un diff partiel |
 | L01 | `f8a51d1` | FAIL, 9,3 | 544 343 (487 916) | 7 058 | Constructeur modifié sans citer sa classe ; fichiers modifiés exclus alors que leur contenu n'est pas envoyé ; ordre des alias courts ; incertitude d'un ré-export perdue |
 | L01 | `349d8bc` | FAIL, 9,4 | 450 938 (393 155) | 7 044 | Que des mineurs : deux modules de même nom, alias sûr et incertain dans un même fichier, `billing.id` lu sans appel, `initialize` en Python, gros fichier relu en entier |
+| L01 | `6f2ef87` | FAIL, 9,4 | 309 336 (259 789) | 6 167 | Mineurs : place prise par un nom incertain, par les fichiers modifiés ou par un fichier protégé, `__repr__` pris pour un constructeur, graphe analysé deux fois. Un constat rejeté : les réglages Git de l'utilisateur sont déjà neutralisés, un test le prouve |
 
 @@SUITE@@

@@ -268,8 +268,8 @@ def related(root, files, changed, graph=False):
             ends = {source.get(link.get("source")), source.get(link.get("target"))}
             if ends & set(files):
                 linked |= ends
-    kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file: documents come last.
-    sides = [sorted(side - {*changed, "", None}, key=lambda name: (Path(name).suffix not in kinds, name)) for side in (linked, found)]
+    kinds = {Path(name).suffix for name in files}  # A caller is written like the changed file. Documents, then the changed files, come last.
+    sides = [sorted(side - {*changed, "", None}, key=lambda name: (name in files, Path(name).suffix not in kinds, name)) for side in (linked, found)]
     # One of each in turn: no search takes all the places.
     return list(dict.fromkeys(name for pair in zip_longest(*sides) for name in pair if name)), cut
 
@@ -312,19 +312,19 @@ def search_uses(root, changed, files, found, leads, texts, unsure, renamed=False
         if not names:
             continue
         path, word = Path(origin), "(?<!\\w)(?:%s)(?!\\w)" % "|".join(map(re.escape, sorted(names)))
+        dubious = {one for one in names if (origin, one) in unsure}
         used, handed = re.compile(word), re.compile(word + r"(?!\s*[(.\[=:])")  # Named without being called: imported.
         other = re.compile(word + r"\s+as\s+([\w$]+)")
         held = {name: hits for name, found_lines in lines.items() if (
             hits := [(number, text, match.start()) for number, text in found_lines if (match := used.search(text))])}
 
         def seen(text):
-            return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part)}
+            return {((origin, one), called) for called, part in ((False, text), (True, handed.sub("", text))) for one in used.findall(part) if one not in dubious}
 
         named = [tools.module(origin)] if renamed else None
         if not renamed and path.suffix in tools.IMPORTED_BY_NAME and path.stem not in tools.UNSPECIFIC:
             named = [path.stem, *(tools.module(name) for name, hits in held.items() if named_in([path.stem], text_of(name))
                                   and any(handed.search(text) for _, text, _ in hits))]
-        dubious = {one for one in names if (origin, one) in unsure}
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
             if aliases := {match[1] for _, text, _ in hits for match in other.finditer(text)} - names if code else ():
@@ -419,7 +419,7 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
     key = None
     for check in selected(checks, [], "before"):
         if check["name"] == "Graphify":
-            key = graph_key(root, tree, checks)
+            key = graph_key(root, tree, checks, previous)
             if key and previous == key and all(
                     any(r["name"] == n and r["status"] == "PASS" for r in results)
                     for n in check.get("needs", ())):
@@ -605,22 +605,21 @@ def graph_sources(root, tree, patterns):
             if any(fnmatchcase(entry.partition("\t")[2], pattern) for pattern in patterns)]
 
 
-def graph_key(root, tree, checks):
-    """Only reuse graph output when its sources, its generator and the graph still match."""
+def graph_key(root, tree, checks, previous=None):
+    """Only reuse graph output when its sources, its generator and the graph still match. previous is a key already verified."""
     graph = Path(root, "graphify-out", "graph.json")
     if not graph.is_file() or graph.is_symlink() or not graph.stat().st_size:
         return None
     import hashlib
-    try:
-        raw = graph.read_bytes()
-        if not json.loads(raw).get("nodes"):
-            return None
-    except (ValueError, AttributeError):
-        return None
+    raw = graph.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     generator = [c for c in checks if c["name"] == "Graphify"]
     sources = graph_sources(root, tree, [p for c in generator for p in c.get("paths", [])])
-    return workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator], root)])
+    key = workspace.fingerprint([sources, generator, digest, workspace.tools_key([c["argv"] for c in generator], root)])
+    try:
+        return key if key == previous or json.loads(raw).get("nodes") else None
+    except (ValueError, AttributeError):
+        return None
 
 
 AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplication",
