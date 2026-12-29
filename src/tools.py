@@ -2,6 +2,7 @@
 
 The engine runs them, so no agent installs or loads one. Their output is data: it gives no right and approves nothing.
 """
+import ast
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import warnings
 
 from . import metrics, process, settings
 
@@ -86,31 +88,49 @@ def definitions(paths):
 
 
 def renamings(root, names):
-    """{file: {(name, other name, module it comes from or "")}} of the import and export lists of these JavaScript files. A file that is not understood is absent."""
-    paths = {os.path.abspath(os.path.join(root, name)): name for name in names if not name.endswith(".vue")}
-    if not 0 < len(paths) <= MAX_PARSED:
-        return {}
-    output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths])
+    """{file: {(name, other name, module it comes from or "")}} of the imports and exports of these Python and JavaScript files.
+
+    A file that is not understood is absent."""
+    paths = {os.path.abspath(os.path.join(root, name)): name for name in names if not name.endswith((".py", ".vue"))}
+    found = {}
+    for name in (name for name in names if name.endswith(".py")):
+        try:
+            with warnings.catch_warnings(action="ignore"):
+                nodes = ast.walk(ast.parse(Path(root, name).read_bytes()))
+        except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
+            continue
+        found[name] = {(one.name, one.asname, "." * node.level + (node.module or ""))
+                       for node in nodes if isinstance(node, ast.ImportFrom) for one in node.names if one.asname}
+    output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths]) if 0 < len(paths) <= MAX_PARSED else None
     if output is None:
-        return {}
-    found = {name: set() for name in paths.values()}
+        return found
     try:
         entries = [(entry["file"], entry["range"]["byteOffset"], entry["text"]) for entry in json.loads(output)]
-        declared = None, 0, []  # The names come before the module.
+        declarations, end = [], (None, 0)
         for file, place, text in sorted(entries, key=lambda entry: (entry[0], entry[1]["start"], -entry[1]["end"])):
-            given = found[paths[os.path.normpath(file)]]
-            if file != declared[0] or place["start"] >= declared[1]:
-                declared = file, place["end"], []
+            if file != end[0] or place["start"] >= end[1]:
+                end = file, place["end"]
+                declarations.append([paths[os.path.normpath(file)], [], ""])
             elif text[0] in "'\"":
-                given.difference_update(declared[2])
-                given.update((*pair[:2], text[1:-1]) for pair in declared[2])
+                declarations[-1][2] = text[1:-1]
             elif match := RENAMED.match(text):
-                declared[2].append((*match.groups(), ""))
-                given.add(declared[2][-1])
+                declarations[-1][1].append(match.groups())
+        read = {name: set() for name in paths.values()}
+        for name, pairs, source in declarations:
+            read[name].update((*pair, source) for pair in pairs)
     except (ValueError, KeyError, TypeError):
         with metrics.span("ast-grep failed"):
-            return {}
-    return found
+            return found
+    return {**found, **read}
+
+
+def modules(source):
+    """The words by which a declaration names its module: the whole last part, and its folder for a file that stands for it."""
+    parts = re.split(r"[/\\]", source.rstrip("/"))
+    if len(parts) == 1 and not source.startswith("@"):
+        parts = source.split(".") if not Path(source).suffix in FAMILIES[1] else parts
+    last = Path(parts[-1]).stem if Path(parts[-1]).suffix in FAMILIES[1] else parts[-1]
+    return {last, *(parts[-2:-1] if last in UNSPECIFIC else ())}
 
 
 def module(name):

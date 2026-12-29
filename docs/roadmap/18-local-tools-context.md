@@ -383,5 +383,6 @@ Depuis le 29/12 à 6 h 09, un audit ne porte que sur un lot, avec la grille des 
 | L01 | `66ac7ff` | FAIL, 9,4 | 483 629 (433 144) | 6 335 | Trois mineurs : expression régulière ou gabarit pris pour un commentaire ou un export, lecture répétée. ast-grep, déjà présent à cette étape, lit maintenant les listes `import` et `export` ; les motifs sont retirés |
 | L01 | `216442f` | FAIL, 9,4 | 499 826 (447 164) | 6 320 | Anciens constats fermés, critères 6 et 9 à 1. Quatre mineurs : `rate$`, `type` suivi d'un commentaire, module d'origine d'un ré-export, fichier de plus d'un million de caractères |
 | L01 | `acdbaeb` | FAIL, 9,4 | 499 592 (446 731) | 6 745 | Quatre mineurs : module d'origine lu dans un commentaire, `as$`, façade Python, deux modules modifiés qui se déclassent |
+| L01 | `4e37a17` | FAIL, 9,4 | 486 132 (439 827) | 6 713 | Quatre mineurs : import Python sur plusieurs lignes, deux déclarations du même nom, `tax-rates` pris pour `rates`, fichier protégé lu localement (jamais transmis). La suite complète passe sur ce commit : 706 tests, 0 échec |
 
 @@SUITE@@

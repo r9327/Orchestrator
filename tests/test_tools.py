@@ -241,12 +241,13 @@ class Definitions(unittest.TestCase):
                     "e.ts": "import { rate } from './rates'\nexport { rate as old } from './legacy' /* once from './rates' */\n"
                             "export { rate as own, rate$ as live, type as kind, type as$ as Public }\n",
                     "b.tsx": "const text = `export { rate as fake } from './rates'`\nconst one = rate as Money\n",
-                    "c.js": "import'./it//s';import all, {\n  rate /* as told */ as\n    flat,\n} from'./rates' with { type: 'json' }\n", "d.vue": ""}.items():
+                    "c.js": "import'./it//s';import all, {\n  rate /* as told */ as\n    flat,\n} from'./rates' with { type: 'json' }\n", "d.vue": "", "f.js": "export { rate as gross }\nimport { rate as gross } from './legacy.js'\n"}.items():
                 Path(folder, name).write_text(text)
             self.assertEqual(tools.renamings(folder, ["a.ts", "b.tsx", "c.js", "d.vue", "e.ts"]), {
                 "a.ts": {("rate", "gross", "./rates"), ("Rate", "Fee", "./rates")}, "b.tsx": set(), "c.js": {("rate", "flat", "./rates")},
                 "e.ts": {("rate", "old", "./legacy"), ("rate", "own", ""), ("rate$", "live", ""), ("type", "kind", ""), ("as$", "Public", "")}})
             self.assertEqual(tools.renamings(folder, ["b.tsx"]), {"b.tsx": set()})
+            self.assertEqual(tools.renamings(folder, ["f.js"]), {"f.js": {("rate", "gross", ""), ("rate", "gross", "./legacy.js")}})
 
     @unittest.skipUnless(tools.program("ast-grep"), "ast-grep is not installed")
     def test_the_installed_tool_keeps_its_contract(self):
@@ -300,6 +301,11 @@ class Uses(test_audit_cost.Audit):
         evidence = self.change(prices_py="def total(): return 2\n")
         self.assertEqual(evidence["unread"], ["credentials.py"])
         self.assertNotIn("hidden", json.dumps(evidence))
+        Path(self.repo, "credentials.ts").write_text("import { rate as localRate } from './rates'\n")
+        process.git(self.repo, "add", ".")
+        with patch.object(tools, "renamings", side_effect=AssertionError("read")), \
+                patch.object(validation, "open", side_effect=AssertionError("read"), create=True):
+            self.assertEqual(validation.uses(self.repo, {"rates.ts": {"localRate"}}, ["rates.ts"])[:2], ({}, ["credentials.ts"]))
 
     def test_lines_are_bounded_and_the_rest_is_named(self):
         self.add(prices_py="def total(): return 1\n", many_py="import prices\n" + "prices.total()\n" * 9, wide_py="import prices\nprices.total()\n")
@@ -668,12 +674,21 @@ class Uses(test_audit_cost.Audit):
         self.assertEqual((sorted(shown), leads), (["api.ts", "new.ts"], ["api.ts", "legacy.ts", "old.ts"]))
         shown, leads, _ = validation.uses(self.repo, {name: {"rate"} for name in ("legacy.ts", "rates.ts")}, ["legacy.ts", "rates.ts"])
         self.assertEqual((sorted(shown), leads), (["api.ts", "new.ts", "old.ts"], []))
-        self.add(rates_py="", legacy_py="", api_py="from rates import rate\nfrom legacy import rate as sum\n", old_py="import api\napi.sum()\n")
+        self.add(rates_py="", legacy_py="", api_py="from rates import rate  # once rate as cost\nfrom legacy import (\n    rate as sum,\n)\nfrom .rates import rate as net\n",
+                 old_py="import api\napi.sum()\n", new_py="import api\napi.net()\n", cost_py="import api\napi.cost()\n")
         shown, leads, _ = validation.uses(self.repo, {"rates.py": {"rate"}}, ["rates.py"])
-        self.assertEqual(("api.py" in shown, "old.py" in shown, "old.py" in leads), (True, False, True))
+        self.assertEqual([name for name in shown if name.endswith(".py")], ["api.py", "new.py"])
+        self.assertEqual([name for name in leads if name.endswith(".py")], ["api.py", "old.py"])
         with patch.object(validation, "MAX_NAMING", 40):  # The end of a huge file is read by the tool alone.
             Path(self.repo, "api.ts").write_text("//" + "x" * 60 + "\nexport { rate as net } from './rates'\n")
             self.assertIn("new.ts", validation.uses(self.repo, {"rates.ts": {"rate"}}, ["rates.ts"])[0])
+
+    def test_a_module_is_named_by_its_whole_name(self):
+        for source, names in (("./tax-rates", {"tax-rates"}), ("./rates", {"rates"}), ("../rates.js", {"rates"}), ("./rates.service", {"rates.service"}),
+                              ("./rates/index.js", {"index", "rates"}), ("rates.js", {"rates"}), ("billing.rates", {"rates"}), (".rates", {"rates"}),
+                              (".", {""}), ("@billing/current", {"current"})):
+            with self.subTest(source):
+                self.assertEqual(tools.modules(source), names)
 
     def test_an_entry_point_that_hands_a_definition_over_is_named_by_its_file(self):
         Path(self.repo, "src").mkdir(exist_ok=True)

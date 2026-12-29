@@ -302,18 +302,24 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                 texts[name] = ""
         return texts[name]
 
+    hidden = {}
     for entry in grep(root, set().union(*changed.values()), "-n").split("\n"):
         name, _, rest = entry.partition("\0")
         number, _, text = rest.partition("\0")
         if rest and not number.isdigit():
             raise Incomplete("unknown answer of the text search")
-        if text:
+        if text and name not in hidden:
+            hidden[name] = not sendable(name)
+        if text and hidden[name]:  # It is named, and nothing of it is read.
+            leads.update({name: False} if name not in files else {})
+        elif text:
             lines.setdefault(name, []).append((int(number), text.strip()))
-    if not renamed:  # In JavaScript, "as" also reads a value as a type: only the lists of names count.
+    parsed = tools.FAMILIES[0] | tools.FAMILIES[1]
+    if not renamed:  # "as" has other uses: only the imports and the exports count.
         given = re.compile(r"(?<![\w$])(?:%s)%sas\b" % ("|".join(map(re.escape, sorted(set().union(*changed.values())))) or "(?!)", tools.SPACE))
-        scripts = [name for name in lines if Path(name).suffix in tools.FAMILIES[1]]
+        scripts = [name for name in lines if Path(name).suffix in parsed]
         asked = [name for name in scripts if given.search(text_of(name)) or len(text_of(name)) == MAX_NAMING]
-        renames = tools.renamings(root, asked)
+        renames = tools.renamings(root, asked) if asked else {}
         unread.update(set(asked) - renames.keys())
     for origin, names in changed.items():
         if not names:
@@ -336,14 +342,13 @@ def search_uses(root, changed, files, found, leads, texts, unsure, unread, renam
                                   and any(handed.search(text) for _, text, _ in hits))]
         for name, hits in held.items():
             code, near = alike(name, origin), not named or name == origin or bool(named_in(named, text_of(name)))
-            pairs = renames.get(name, ()) if path.suffix in tools.FAMILIES[1] else (
-                (match[1], match[2], (re.match(r"from\s+(\S+)\s+import\b", text) or ("", ""))[1])
-                for _, text, _ in hits if not text.startswith("#") for match in other.finditer(text))
+            pairs = renames.get(name, ()) if path.suffix in parsed else (
+                (match[1], match[2], "") for _, text, _ in hits for match in other.finditer(text))
             if pairs := [(alias, source) for one, alias, source in pairs if one in names and alias not in names] if code else ():
                 others.setdefault(name, set()).update(alias for alias, _ in pairs)
                 # A file can take two definitions of the same name from two modules: each declaration says which one.
                 given_names.update((name, alias) for alias, _ in pairs)
-                confirmed.update((name, alias) for alias, source in pairs if (near if not named or not source else named_in(named, source)))
+                confirmed.update((name, alias) for alias, source in pairs if (near if not named or not source else tools.modules(source).intersection(named)))
             if name in files:  # The reviewer has it: only the names that it gives count.
                 continue
             sure = [hit for hit in hits if near and not dubious.issuperset(used.findall(hit[1]))]
