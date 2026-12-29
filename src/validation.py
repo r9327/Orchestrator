@@ -622,8 +622,8 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
 
 
 def said(output):
-    """Fingerprint what a red check found, without the durations and the hours that change at each run."""
-    return workspace.fingerprint(re.sub(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|seconds?|minutes?)\b|\b\d\d?:\d\d(?::\d\d(?:\.\d+)?)?\b", "", output))[:12]
+    """Fingerprint what a red check found, without the durations, which change at each run."""
+    return workspace.fingerprint(re.sub(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|seconds?|minutes?)\b", "", output))[:12]
 
 
 def passed(results):
