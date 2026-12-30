@@ -206,7 +206,7 @@ class Overview(unittest.TestCase):
         rows = native_evidence.developers([self.info("claude"), self.info("claude", True), self.info("claude", audit=False)])
         row = rows["claude", "m", "medium"]
         self.assertEqual((row["lots"], row["accepted"], row["first"], len(row["calls"]), row["tokens"]), (3, 2, 1, 8, 60))
-        self.assertIn("0 tâche(s) comptées, 2 écartées", native_evidence.overview([self.info("claude", lost_calls=1), dict(status="NOT_RUN")]))
+        self.assertIn("0 tâche(s) du contrôleur comptées, 2 écartées", native_evidence.overview([self.info("claude", lost_calls=1), dict(status="NOT_RUN")]))
         [red] = native_evidence.developers([self.info("claude", delivery="PUSHED", ci="FAIL")]).values()
         self.assertEqual((red["accepted"], red["tokens"]), (0, None))
 

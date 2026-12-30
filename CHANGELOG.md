@@ -22,7 +22,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 ### Changed
 
 - Claude calls declare only the tools that a delegated work uses: 59 % less text at each step before any work. Web tools need explicit `args`.
-- `quota_wait_seconds` can cover a window of five hours (21600). After the known reset of a Claude window, one call is allowed without `--confirm-quota`.
+- `quota_wait_seconds` can cover a window of five hours (21600). After the known reset of a Claude window, one call is allowed without `--confirm-quota`, under the conditions of the configuration guide.
 - Without `max_task_calls`, the limit of a task follows its number of batches. With `pipeline`, a batch whose files name a module of the current one waits for it.
 - The reviewer is told when a changed definition is imported or exported under another name. The engine no longer follows it from module to module.
 - The MCP tool descriptions are in English, 29 % shorter in bytes. Their names and fields are the same.

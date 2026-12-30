@@ -54,7 +54,7 @@ Base : `cc5d717`, moteur de #19. Mesures du 30/12/2026 sur Windows, Claude Code 
 | L5 | PARTIAL | Deux petites modifications dans un même lot : 2 appels au lieu de 4, sans code nouveau. `--toutes` donne le coût d'un lot accepté par développeur. Aucun conseil automatique de rôle : le programme ne sait pas si deux séries de tâches sont comparables. Revue légère toujours désactivée : aucune preuve nouvelle |
 | L6 | DONE, reset réel NOT_RUN | Attente jusqu'à 6 h par tranches de 30 s, essai après un reset connu de Claude, budget de trois appels par lot sans limite explicite. TTL du cache : option présente dans le CLI, aucune preuve de gain, non modifié |
 | L7 | DONE, gain natif NOT_RUN | Un lot dont un fichier cite un module du lot en cours attend. Trois lots, ordre, conflit, correction, reprise testés. Inactif par défaut |
-| L8 | Voir « Certification » | |
+| L8 | DONE sans IA, campagne native NOT_RUN | Section « Certification » |
 
 ### Écarté, avec la raison
 
@@ -71,24 +71,25 @@ Base : `cc5d717`, moteur de #19. Mesures du 30/12/2026 sur Windows, Claude Code 
 |---|---:|---:|---:|
 | Claude : texte envoyé à chaque étape avant tout travail (car.) | 55 670 | 22 782 | - 59 % |
 | Codex : même mesure | 41 687 | 41 687 | 0 |
-| Lot simple : temps du moteur, médiane de 3 (ms) | 2 034 | 1 996 | bruit |
-| Lot corrigé (ms) | 3 259 | 3 119 | bruit |
-| Lot à deux fichiers (ms) | 2 124 | 2 087 | bruit |
-| Processeur du moteur, lot simple (ms) | 234 | 219 | bruit |
-| Mémoire du moteur (Mio) | 34,7 | 33,9 | bruit |
+| Lot simple : temps du moteur, médiane de 3 (ms) | 1 929 | 1 902 | bruit |
+| Lot corrigé (ms) | 3 058 | 3 014 | bruit |
+| Lot à deux fichiers (ms) | 1 962 | 1 972 | bruit |
+| Processeur du moteur, lot simple (ms) | 250 | 203 | bruit |
+| Mémoire du moteur (Mio) | 34,6 | 34,4 | bruit |
 | Commandes Git, lot simple / corrigé | 34 / 54 | 34 / 54 | 0 |
 | Appels, lot simple / corrigé | 2 / 3 | 2 / 3 | 0 |
 | Consignes du moteur, lot simple (car.) | 10 895 | 11 178 | + 2,6 % |
+| Lignes de `src/` / `scripts/` / `tests/` | 7 013 / 1 451 / 10 177 | 7 084 / 1 635 / 10 467 | + 1 % / + 13 % / + 3 % |
 
 Six petits lots simulés, 10 s par relecture et par modification :
 
 | Route | Durée (s) | Appels | Écart de durée |
 |---|---:|---:|---:|
-| L'un après l'autre (défaut) | 132,9 | 12 | |
-| `pipeline` | 86,9 | 12 | - 35 % |
-| Deux modifications par lot | 96,3 | 6 | - 27 % |
-| L'un après l'autre, avec une correction | 154,0 | 14 | |
-| `pipeline`, avec une correction | 108,7 | 14 | - 29 % |
+| L'un après l'autre (défaut) | 133,3 | 12 | |
+| `pipeline` | 87,4 | 12 | - 34 % |
+| Deux modifications par lot | 96,6 | 6 | - 28 % |
+| L'un après l'autre, avec une correction | 154,4 | 14 | |
+| `pipeline`, avec une correction | 109,3 | 14 | - 29 % |
 
 ### Objectifs
 
@@ -96,7 +97,7 @@ Six petits lots simulés, 10 s par relecture et par modification :
 |---|---|
 | - 20 à - 30 % de tokens par tâche acceptée | NOT_RUN. Projection : un développement Claude passerait d'environ 52 000 à 22 000 tokens, soit environ - 28 % du total de #19 (107 000 par lot). Ce n'est pas une preuve |
 | Moins d'appels et de corrections | Prouvé en simulation : 2 appels au lieu de 4 pour deux modifications d'un même lot, 3 au lieu de 4 avec une règle locale. Effet des critères partagés : NOT_RUN |
-| - 25 à - 40 % de temps sur séries indépendantes | Prouvé en simulation (- 29 à - 35 %). NOT_RUN avec de vraies IA |
+| - 25 à - 40 % de temps sur séries indépendantes | Prouvé en simulation (- 29 à - 34 %). NOT_RUN avec de vraies IA |
 | Sessions autonomes plus longues | Attente de 5 h prouvée avec une horloge simulée. Aucun vrai reset observé |
 | Quota réel, tokens par rôle, taux au premier passage, défauts échappés | NOT_RUN |
 
@@ -106,4 +107,24 @@ Dix tâches avec tests cachés, dont au moins quatre nouvelles, sur #19 puis #20
 
 ### Certification
 
-En cours : audit transversal, puis CI Windows.
+| Contrôle | État |
+|---|---|
+| Suite complète locale | DONE : 765 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec sur `e266e3e` |
+| `compileall`, `git diff --check` | DONE |
+| `test-launcher.ps1` | NOT_RUN en local, `pwsh` n'est pas installé ; fait par la CI Windows |
+| Audit Codex final | PASS sur `e266e3e` : 9,6/10, complexité 10/10, axe le plus bas 9,3, aucun défaut critique ou majeur. Ses deux remarques de texte sont corrigées ensuite, sans autre changement de code |
+| CI Windows | Résultat dans la description de la PR |
+
+Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
+
+| Candidat | Périmètre | Verdict | Entrée (cache) | Sortie |
+|---|---|---|---:|---:|
+| `14356ee` | L1, L2, L4, L5 | FAIL : 7 majeurs | 1 200 707 (1 112 474) | 12 263 |
+| `14356ee` | L3, L6, L7 | FAIL : 7 majeurs, dont 3 communs | 1 663 875 (1 553 177) | 13 740 |
+| `99e4cfc` | Transversal | FAIL 8,4 : 5 majeurs | 2 148 127 (2 022 931) | 13 516 |
+| `e9c563a` | Corrections | FAIL 8,8 : 1 majeur | 1 095 790 (986 293) | 7 825 |
+| `c5db1f2` | Corrections | FAIL 9,0 : 1 majeur | 1 354 185 (1 246 992) | 9 255 |
+| `23edfcb` | Corrections | FAIL 9,1 : 1 majeur | 1 550 004 (1 431 565) | 11 141 |
+| `e266e3e` | Corrections | PASS 9,6 | 726 933 (645 827) | 6 259 |
+
+Au total 9,7 millions de tokens d'entrée, dont 9,0 lus en cache, contre 19,2 millions pour #19.

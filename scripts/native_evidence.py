@@ -413,7 +413,7 @@ def overview(infos):
            "%.1f" % (len(row["calls"]) / row["accepted"]) if row["accepted"] else "UNKNOWN",
            *("UNKNOWN" if row[name] is None else "%.0f" % row[name] for name in COSTS))
           for key, row in sorted(rows.items()))),
-        "%d tâche(s) comptées, %d écartées car mesurées en partie ou par une version antérieure. Valeurs par lot accepté, c'est-à-dire relu, livré, "
+        "%d tâche(s) du contrôleur comptées, %d écartées car mesurées en partie ou par une version antérieure. Valeurs par lot accepté, c'est-à-dire relu, livré, "
         "et avec une CI verte s'il est publié : tous les appels d'un lot développé comptent, avec les relectures, les refus et les lots non acceptés. Un défaut vu après la livraison "
         "n'est pas connu ici. Pour choisir un rôle, comparer au moins %d lots acceptés par IA, sur des tâches de même nature." % (
             len(whole_ones), len(infos) - len(whole_ones), ENOUGH), *(["\n".join(["Constats des relectures refusées, à chercher en double (texte du relecteur, à relire avant de le partager) :", *("- " + text for text in found)])] if found else [])])
@@ -422,7 +422,7 @@ def overview(infos):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", nargs="?")
-    parser.add_argument("--toutes", action="store_true", help="coût d'un lot par développeur, sur toutes les tâches enregistrées")
+    parser.add_argument("--toutes", action="store_true", help="coût d'un lot par développeur, sur toutes les tâches du contrôleur")
     parser.add_argument("--bilan", action="store_true", help="phases, opérations locales et recommandations")
     parser.add_argument("--avec", metavar="ID", help="comparer à une autre tâche, phase par phase")
     options = parser.parse_args()
