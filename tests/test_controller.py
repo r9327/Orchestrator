@@ -184,8 +184,8 @@ class ControllerTests(Workflow):
     def test_automatic_quota_wait_is_bounded_and_unlocked(self):
         self.policy["quota_wait_seconds"] = 10
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
-        now = c.time.time()  # Stopped: a slow machine would use up the two seconds.
-        blocked = dict(mode="blocked", retry_at=now + 2)
+        now = [c.time.time()]  # Moved by the sleeps only: a slow machine would use up the two seconds.
+        blocked = dict(mode="blocked", retry_at=now[0] + 2)
         choose = c.routing.choose
         def route(*args, **kwargs):
             if not store.progress("ticket").get("provider_wait") and not self.calls:
@@ -197,8 +197,9 @@ class ControllerTests(Workflow):
             self.assertEqual(self.calls, [])
             with workspace.developer_lock(self.repo):
                 self.assertTrue(store.progress("ticket")["provider_wait"]["automatic"])
+            now[0] += delay
         with patch.object(c.routing, "choose", side_effect=route), patch.object(c, "time", wraps=c.time) as clock:
-            clock.sleep.side_effect, clock.time.side_effect = sleep, lambda: now
+            clock.sleep.side_effect, clock.time.side_effect = sleep, lambda: now[0]
             self.assertEqual(self.go()["delivery"], "COMMITTED")
         clock.sleep.assert_called_once()
         self.assertIsNone(store.progress("ticket")["provider_wait"])

@@ -14,7 +14,7 @@
 | V1.1 — Outils (#18) | Fait : ast-grep, Gitleaks et Context7 dans le moteur ; les autres outils utiles par les contrôles approuvés du projet. | Gain de contexte mesuré ; gain natif non prouvé. |
 | V1.1.1 — Statistiques (#18) | Fait : temps, tokens, cache, quotas, CPU et mémoire par appel, contre-audits, recommandations calculées sans IA. | Valeurs inconnues affichées comme telles. |
 | V1 — Certification (#19) | Audit intégral, simplification, campagne native. | Portes V1 prouvées, audit Codex, CI Windows. |
-| V1.1 — Économie et autonomie (#20) | Planifié : prévention des corrections, contexte ciblé, reprise et pipeline, validation indépendante préservée. | Comparaison native à qualité égale, aucun recul des protections, gains mesurés. |
+| V1.1 — Économie et autonomie (#20) | Développé, gain natif non prouvé : critères partagés, corrections ciblées, contexte Claude réduit, attente de cinq heures, regroupement et pipeline facultatifs ([cahier](roadmap/20-token-efficiency-autonomy.md)). | Comparaison native à qualité égale, aucun recul des protections, gains mesurés. |
 | V1.2 — Skills | Sélection, adaptation et chargement à la demande des skills complémentaires, communs aux agents quand possible. | Comparaison avec V1.1, coût du contexte et qualité mesurés ; aucun chargement global inutile. |
 | V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. Évaluer Mindcorpus pour la mémoire intersession et Obsidian comme consultation facultative du Markdown existant ; aucune seconde source de vérité ni collecte généralisée. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
 | V1.4 — Multi-IA | Étendre les fournisseurs natifs au-delà de Claude/Codex : évaluer Gemini, Qwen et autres ; premier adaptateur de modèles locaux (Ollama ou équivalent), choix manuel ou automatique selon tâche, qualité, disponibilité et budget. Réutiliser les interfaces existantes ; ne pas créer un second moteur. | Prouver l'interchangeabilité et les capacités réelles des fournisseurs ; rôles, reprise, quotas et revue indépendante restent cohérents. Mode de base intact ; aucune API payante activée par défaut. |
@@ -86,12 +86,14 @@ python scripts/parallel_tests.py test_routing test_quota_state
 python -m compileall -q src scripts
 .\scripts\test-launcher.ps1
 python -B scripts/benchmark.py --bounded
-python -B scripts/benchmark.py --lots pipeline
+python -B scripts/benchmark.py --lots pipeline --count 6
+python -B scripts/base_context.py
 python -B scripts/native_evidence.py ID --bilan
 python -B scripts/native_evidence.py ID --avec AUTRE_ID
+python -B scripts/native_evidence.py --toutes
 ```
 
-La première lance tous les tests sur tous les cœurs, la deuxième seulement les modules nommés. Les suivantes mesurent un lot simulé, deux lots simulés, un lot déjà exécuté, puis comparent deux lots déjà exécutés phase par phase. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
+La première lance tous les tests sur tous les cœurs, la deuxième seulement les modules nommés. Les suivantes mesurent un lot simulé, six lots simulés, ce que chaque CLI envoie avant tout travail, un lot déjà exécuté, puis comparent deux lots déjà exécutés phase par phase, et le coût d'un lot accepté selon le développeur. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
 
 ## Graphify local (développement du dépôt)
 

@@ -6,6 +6,9 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Added
 
+- The reviewer of a correction gets the earlier refusals and what changed since, with the complete change. The developer knows from the first call what a reviewer refuses.
+- Added `group_batches`: two small independent batches can share one development and one review. Off by default.
+- Added `native_evidence.py --toutes` (cost of an accepted lot for each developer, findings of refused reviews) and `base_context.py` (what each CLI sends before any work, without AI).
 - Added `batch_paths` and `pipeline`: an independent batch can be written while the other provider reviews the previous one, with the same calls. Off by default.
 - Agents receive the rules of CLAUDE.md, AGENTS.override.md and their imports inside the project. No agent can change them, nor `.claude` and `.codex`.
 - Each stop has a name: turn limit, repeated failures without progress, Codex sandbox that cannot start, empty change with the refused actions.
@@ -19,6 +22,9 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Changed
 
+- Claude calls declare only the tools that a delegated work uses: 59 % less text at each step before any work. Web tools need explicit `args`.
+- `quota_wait_seconds` can cover a window of five hours (21600). After the known reset of a Claude window, one call is allowed without `--confirm-quota`.
+- Without `max_task_calls`, the limit of a task follows its number of batches. With `pipeline`, a batch whose files name a module of the current one waits for it.
 - The reviewer is told when a changed definition is imported or exported under another name. The engine no longer follows it from module to module.
 - The MCP tool descriptions are in English, 29 % shorter in bytes. Their names and fields are the same.
 - The review by the other provider is mandatory for every autonomous delivery, over all its batches. The rescue review by the same provider is removed and `"independent": false` is refused.

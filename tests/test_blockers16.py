@@ -157,10 +157,9 @@ class Quotas(unittest.TestCase):
             return r.check("claude")
 
     def test_operator_lifts_only_the_window_that_was_reset(self):
-        r.quota_state.save("claude", [window("five_hour", status="rejected", reset=150),
+        r.quota_state.save("claude", [window("five_hour", status="rejected", reset=90),
                                       window("seven_day", status="rejected", reset=900),
                                       window("billing", status="rejected")])
-        self.assertEqual(r.unverified("claude", 149), [])
         self.assertEqual(r.unverified("claude", 151), ["claude:five_hour"])
         for target in ("claude:seven_day", "claude:billing", "claude:nope", "claude", "codex:primary"):
             with self.subTest(target), self.assertRaises(ValueError):
@@ -168,11 +167,22 @@ class Quotas(unittest.TestCase):
         self.assertEqual(r.confirm("claude:five_hour", 151), [])
         self.assertEqual({w["window"] for w in r.quota_state.read("claude")}, {"seven_day", "billing"})
 
-    def test_reset_alone_does_not_rearm_and_confirmation_does(self):
-        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
-        self.assertEqual(self.claude(5000), ("quota", None))
+    def test_only_a_known_reset_that_followed_the_refusal_rearms_without_a_confirmation(self):
+        def refused(name="seven_day", **changes):
+            r.quota_state.save("claude", [window(name, **dict(dict(status="rejected", reset=200), **changes))])
+        refused()
+        self.assertEqual([self.claude(now) for now in (199, 229, 230)], [("quota", 230)] * 2 + [("ready", None)])
+        refused(seen=231)  # The call allowed by the reset was refused: there is no second one.
+        self.assertEqual([self.claude(now) for now in (232, 5000)], [("quota", None)] * 2)
         r.confirm("claude:seven_day", 5000)
         self.assertEqual(self.claude(5001), ("ready", None))
+        for name, changes in (("seven_day", dict(reset=None)), ("unrecognized", {}), ("billing_overage", {})):
+            with self.subTest(name):
+                refused(name, **changes)
+                state, retry = self.claude(5000)
+                self.assertNotEqual(state, "ready")
+                self.assertIsNone(retry)
+            r.quota_state.save("claude", [window(name, seen=5001)])
         r.record("claude", "quota", now=5002)
         self.assertEqual(self.claude(5003), ("quota", None))
         self.assertEqual(r.confirm("claude:unscoped", 5004), [])
@@ -190,7 +200,7 @@ class Quotas(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 return cli.main(list(args)), out.getvalue(), err.getvalue()
-        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200, seen=201)])
         with patch.dict(os.environ, ORCHESTRATOR_CHILD="1"):
             code, _, err = run("--confirm-quota", "claude:seven_day")
             self.assertEqual((code, json.loads(err)["error"]), (3, "Blocked"))
@@ -211,11 +221,11 @@ class Quotas(unittest.TestCase):
         self.event(110, "allowed_warning", 0.97)
         self.assertEqual(self.claude(111), ("ready", None))
         self.event(120, "allowed", 1)
-        self.assertEqual(self.claude(121), ("quota", 600))
-        self.assertEqual(self.claude(599), ("quota", 600))
-        self.assertEqual(self.claude(601), ("quota", None))
+        self.assertEqual(self.claude(121), ("quota", 630))
+        self.assertEqual(self.claude(599), ("quota", 630))
+        self.assertEqual(self.claude(601), ("quota", 630))
         self.event(610, "allowed_warning", 1, 900)
-        self.assertEqual(self.claude(611), ("quota", 900))
+        self.assertEqual(self.claude(611), ("quota", 930))
         self.event(620, "allowed", 0.2, 900)
         self.assertEqual(self.claude(621), ("ready", None))
         self.event(630, "allowed", None, 900)

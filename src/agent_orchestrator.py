@@ -80,7 +80,7 @@ def tool(name, description, properties, required):
 
 
 def session_limit_phrase():
-    return "at most {} agent calls and {} distinct peer agents".format(settings.MAX_SESSION_AGENT_CALLS, settings.MAX_SESSION_PEERS)
+    return "at most {} agent calls and {} distinct peer agents".format(settings.call_limit(), settings.MAX_SESSION_PEERS)
 
 
 def tools_for_host():
@@ -171,7 +171,7 @@ def session_budget_line(task_id):
     """Shows consumed reservations for one task_id."""
     calls, agents = store.used_slots(task_id)
     return "Task agent budget ({}): {}/{} calls used; {}/{} distinct peer agents.".format(
-        task_id, calls, settings.MAX_SESSION_AGENT_CALLS, len(agents), settings.MAX_SESSION_PEERS)
+        task_id, calls, settings.call_limit(), len(agents), settings.MAX_SESSION_PEERS)
 
 
 def detail_texts(details):

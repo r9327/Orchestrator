@@ -10,7 +10,7 @@ import json
 import os
 import threading
 
-from . import engine, process, settings, store, validation, workspace
+from . import engine, process, search, settings, store, validation, workspace
 
 INLINE_PLAN = "Before editing, plan briefly against the criteria."
 
@@ -18,6 +18,15 @@ INLINE_PLAN = "Before editing, plan briefly against the criteria."
 def lot_id(task, index):
     """The state of a lot written ahead. Its calls are charged to the task."""
     return "%s#%d" % (task, index)
+
+
+def independent(root, current, following):
+    """Whether no file of the next lot names a module of the current one: it would be written against code that is about to change.
+
+    A text search: a namesake only makes the lots follow each other, as they do without this route.
+    """
+    users, cut = search.related(root, current, ())
+    return not cut and not any(workspace.in_scope(name, following) for name in users)
 
 
 def ready(lot):

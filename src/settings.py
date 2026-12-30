@@ -12,6 +12,7 @@ WORK_BRANCHES = ("feature/", "fix/", "roadmap/", "work/")
 MAX_ACCEPTANCE_COMMANDS = 5
 MAX_ACCEPTANCE_ARGV = 32
 DEFAULT_MAX_SESSION_CALLS = 4
+CALLS_PER_LOT = 3  # A development, its review, and room for a separate plan or for one correction every two lots.
 DEFAULT_MAX_SESSION_PEERS = 3
 
 CODEX_RULES = 1024 * 1024  # Codex cuts the project rules after 32 KiB, or a personal limit: no rule may be cut.
@@ -24,7 +25,10 @@ CODEX_MINIMAL = [part for setting in (
     "features.plugins=false", "features.apps=false", "features.memories=false", "features.hooks=false",
     "features.image_generation=false", "features.goals=false", "features.fast_mode=false",
     'service_tier="default"', "project_doc_max_bytes=%d" % CODEX_RULES) for part in ("-c", setting)] + ["{personal_mcp_off}"]
-CLAUDE_MINIMAL = ["--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
+# Claude sends the definition of every tool again at each step. These ones cover a delegated work: the others (workflows,
+# schedules, messages, web) were 59 % of what a call sends before any work. scripts/base_context.py measures it.
+CLAUDE_TOOLS = "--tools=Bash,PowerShell,Read,Edit,Write,Glob,Grep,NotebookEdit"
+CLAUDE_MINIMAL = [CLAUDE_TOOLS, "--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
                   "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false,"disableAllHooks":true,"apiKeyHelper":""}',
                   "--disallowedTools", "Agent"]
 MAX_TURNS = ["--max-turns", "80"]  # Far above a normal lot. The session is kept. Codex has no such option.
@@ -190,10 +194,10 @@ def load_config(user):
         if not isinstance(user.get(key, {}), dict):
             raise ValueError("config {!r} must be an object".format(key))
     limits = []
-    for key, older, default in (("max_task_calls", "max_session_calls", DEFAULT_MAX_SESSION_CALLS),
+    for key, older, default in (("max_task_calls", "max_session_calls", None),
                                 ("max_task_peers", "max_session_peers", DEFAULT_MAX_SESSION_PEERS)):
         limits.append(user.get(key, user.get(older, default)))
-        if type(limits[-1]) is not int or limits[-1] < 1:
+        if (key in user or older in user) and (type(limits[-1]) is not int or limits[-1] < 1):
             raise ValueError("config {!r} must be a positive integer".format(older))
     agents = copy.deepcopy(DEFAULT_AGENTS)
     for name, override in user.get("agents", {}).items():
@@ -285,6 +289,12 @@ def agent_model(agent, profile=None, mode=None):
 def trusted_policy():
     """The frozen host policy, or an empty one for a direct research call."""
     return json.loads(os.environ.get("ORCHESTRATOR_POLICY") or "{}")
+
+
+def call_limit():
+    """The calls that one task can make. The limit of the user is never changed. Without any, it follows the number of lots."""
+    lots = trusted_policy().get("batches")
+    return MAX_SESSION_AGENT_CALLS or max(DEFAULT_MAX_SESSION_CALLS, CALLS_PER_LOT * len(lots if isinstance(lots, list) else ()))
 
 
 def approved_commands(policy):

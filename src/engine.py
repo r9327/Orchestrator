@@ -669,7 +669,8 @@ def preflight(request, lot):
 # From the rules of Ponytail and Code Simplifier (both compared in docs/roadmap/18-local-tools-context.md).
 SIMPLE = ("Make the smallest change that is complete: reuse what this project, its dependencies and the standard library already have, "
           "fix a cause once in the shared code, update its callers and tests. Nothing that was not asked. "
-          "Keep validation, error handling and readability. ")
+          "Keep validation, error handling and readability. "
+          "An independent reviewer refuses a change that " + validation.REFUSED + ": check yours against that before you finish. ")
 
 
 def develop(request, lot, context, request_hash):

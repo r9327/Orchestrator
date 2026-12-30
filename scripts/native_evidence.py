@@ -10,7 +10,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import store
+from src import process, store
 from src.validation import audit_passed
 
 
@@ -37,7 +37,8 @@ def evidence(task):
                 calls.append(call)
         runs = [json.loads(data) for data, in db.execute("SELECT data FROM runs WHERE task_id=?", (task,))] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone() else []
-        return dict(status="RECORDED", calls=calls, runs=runs,
+        refused = [review["findings"] for lot in [*state.get("history", ()), state] for review in lot.get("reviews") or ()]
+        return dict(status="RECORDED", calls=calls, runs=runs, index=state.get("index", 0), refusals=list(map(process.redacted, refused)),
                     lost_calls=max(0, store.used_slots(task)[0] - len(calls)), sha=state.get("sha"),
                     delivery=state.get("delivery", "NOT_RUN"), ci=state.get("ci", "NOT_RUN"),
                     audit=bool(state.get("workflow") and audit_passed(state)),
@@ -202,8 +203,8 @@ def recommendations(info):
     if extra:
         advise("correction", "haute", FACT, "Des lots ont été corrigés ou relus de nouveau",
                "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
-               "Inconnu : le motif des corrections n'est pas enregistré", "Une correction utile n'est pas à éviter",
-               "Lire les constats ; si un critère manquait, l'écrire dans le prochain lot")
+               "Ces appels, pour chaque constat qu'un contrôle local arrêterait", "Une correction utile n'est pas à éviter",
+               "Lire les constats ; si l'un revient, ajouter au projet le test ou la règle locale qui l'arrête avant la relecture")
     broken = sum(map(failed, calls))
     if broken:
         advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % broken,
@@ -301,6 +302,8 @@ def render(info):
     if advice:
         parts.append(table(("Priorité", "Statut", "Cause", "Preuve", "Gain potentiel", "Risque", "Action"), *(
             [row[key] for key in ("priority", "status", "cause", "proof", "gain", "risk", "action")] for row in advice)))
+    if info.get("refusals"):
+        parts.append("\n".join(["Constats des relectures refusées :", *("- " + " ".join(text.split()) for text in info["refusals"])]))
     parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
                  "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
                  "Les tokens, surtout ceux du cache, ne mesurent pas le quota. Le quota est celui du compte autour des appels, entre deux "
@@ -350,15 +353,90 @@ def compare(info, other):
         "l'état du cache doivent aussi être les mêmes pour attribuer un écart au moteur. Aucun chiffre ne mesure le quota.")
 
 
+def tasks():
+    """The saved tasks, the oldest first."""
+    path = Path(store.USAGE_DB).resolve()
+    if not path.is_file():
+        return []
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        return [name for name, in db.execute("SELECT task_id FROM progress ORDER BY rowid")] if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone() else []
+
+
+ENOUGH = 10  # Accepted lots of each provider before their figures say anything about roles.
+
+
+def developers(infos):
+    """What a lot cost with each developer, every call counted, the refused and the failed ones too."""
+    rows = {}
+    for info in infos:
+        calls = info.get("calls") or ()
+        if not calls or info.get("lost_calls") or any(call.get("lot") is None for call in calls):
+            continue  # Its cost, or the lot that caused it, is not known.
+        for lot in sorted({call["lot"] for call in calls}):
+            own = [call for call in calls if call["lot"] == lot]
+            first = next((call for call in own if label(call) == "Développement"), None)
+            if not first:
+                continue
+            row = rows.setdefault((first["agent"], first.get("model") or "-", first.get("effort") or "-"), dict(
+                lots=0, accepted=0, first=0, calls=0, seconds=0.0, tokens=0, unknown=0, **dict.fromkeys(("fresh", "cache_read", "cache_write", "output"), 0)))
+            accepted = lot < info["index"] or lot == info["index"] and info["audit"] and info["delivery"] != "NOT_RUN"
+            row["lots"] += 1
+            row["accepted"] += accepted
+            row["first"] += accepted and not any(label(call) == "Correction" for call in own)
+            for call in own:
+                row["calls"] += 1
+                row["seconds"] += call.get("duration_seconds") or 0
+                row["unknown"] += whole(call) is None
+                row["tokens"] += whole(call) or 0
+                for key in ("fresh", "cache_read", "cache_write", "output"):
+                    row[key] += tokens(call)[key] or 0
+    return rows
+
+
+def roles(rows):
+    """Advice only: the route is never changed. Quality first, then tokens. Speed says nothing of the quota."""
+    best = {}
+    for (agent, model, effort), row in rows.items():
+        if row["accepted"] >= ENOUGH and not row["unknown"]:
+            score = -row["first"] / row["lots"], row["tokens"] / row["accepted"]
+            mine = score, "%s %s %s" % (agent, model, effort)
+            best[agent] = min(best.get(agent, mine), mine)
+    if len(best) < 2:
+        return "Rôles : aucun conseil. Il faut au moins %d lots acceptés et entièrement mesurés par IA." % ENOUGH
+    return "Rôles : %s développe avec le meilleur taux au premier passage, puis le moins de tokens. À confirmer sur des tâches comparables." % min(best.values())[1]
+
+
+def overview(infos):
+    rows = developers(infos)
+    each = lambda row, key: "%.0f" % (row[key] / row["accepted"]) if row["accepted"] else "UNKNOWN"
+    found = [text for info in infos for text in info.get("refusals") or ()]
+    return "\n\n".join([table(
+        ("Développeur", "Lots", "Acceptés", "Au premier passage", "Appels par lot accepté", "Durée (s)", "Entrée non cachée", "Cache lu",
+         "Cache écrit", "Sortie", "Total des tokens", "Appels sans mesure"),
+        *((" ".join(key), row["lots"], row["accepted"], "%.0f %%" % (100 * row["first"] / row["lots"]),
+           "%.1f" % (row["calls"] / row["accepted"]) if row["accepted"] else "UNKNOWN",
+           *(each(row, name) for name in ("seconds", "fresh", "cache_read", "cache_write", "output", "tokens")), row["unknown"])
+          for key, row in sorted(rows.items()))),
+        "Valeurs par lot accepté : tous les appels du lot sont comptés, relecture et refus compris. Un défaut vu après la livraison n'est pas connu ici.",
+        roles(rows), *(["\n".join(["Constats des relectures refusées, à chercher en double :", *("- " + " ".join(text.split()) for text in found)])] if found else [])])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task")
+    parser.add_argument("task", nargs="?")
+    parser.add_argument("--toutes", action="store_true", help="coût d'un lot par développeur, sur toutes les tâches enregistrées")
     parser.add_argument("--bilan", action="store_true", help="phases, opérations locales et recommandations")
     parser.add_argument("--avec", metavar="ID", help="comparer à une autre tâche, phase par phase")
     options = parser.parse_args()
-    result = evidence(options.task)
+    if bool(options.task) == options.toutes:
+        parser.error("donner une tâche, ou --toutes")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    if options.toutes:
+        print(overview(list(map(evidence, tasks()))))
+        sys.exit()
+    result = evidence(options.task)
     found = [result, *([evidence(options.avec)] if options.avec else [])]
     if any(item["status"] == "NOT_RUN" for item in found):
         print(json.dumps({"status": "NOT_RUN"}, indent=2))

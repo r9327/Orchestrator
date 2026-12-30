@@ -238,14 +238,15 @@ def judge_windows(agent, model, now, rows):
     applicable = [row for row in rows if _applies(agent, row.get("model"), model)]
     if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
         return Signal("billing")
+    if agent == "claude":  # Codex has a reading that settles its windows. Here, the next call tells.
+        applicable = [row for row in applicable if not (_dated(row) and row["reset"] + RESET_PROBE_SECONDS <= now)]
     rejected = [row for row in applicable if row["status"] == "rejected"]
     # An allowed status with a full counter is contradictory: it cannot authorize a call.
-    # Its reset alone proves nothing for Claude, which has no reading that could confirm it.
     full = [row for row in applicable if _saturated(row)]
     retry = None
-    if (rejected or full) and (agent == "codex" or not rejected) and all(
-            row.get("reset") and row["observed"] <= now for row in rejected + full):
-        retry = max(row["reset"] for row in rejected + full)
+    if (rejected or full) and all(row["observed"] <= now and (_dated(row) if agent == "claude" else row.get("reset"))
+                                  for row in rejected + full):
+        retry = max(row["reset"] for row in rejected + full) + RESET_PROBE_SECONDS * (agent == "claude")
         if retry <= now:
             retry = None
     fresh = [row for row in applicable if _fresh(row, now)]
@@ -261,9 +262,15 @@ def _saturated(row):
     return row["status"] != "rejected" and (row.get("used") or 0) >= 100
 
 
+def _dated(row):
+    """Whether this window, once its reset is past, permits a call. A refusal received after its own reset does not: there is one try."""
+    return bool(row.get("reset")) and row["observed"] < row["reset"] and not row["window"].startswith(("unrecognized", "billing")) and (
+        row["status"] == "rejected" or _saturated(row))
+
+
 def _needs_confirmation(row, now):
     """Refusals which no later local signal is guaranteed to lift."""
-    return (not row["window"].startswith("billing") and (row["status"] == "rejected" or _saturated(row))
+    return (not row["window"].startswith("billing") and not _dated(row) and (row["status"] == "rejected" or _saturated(row))
             and (row.get("reset") is None or row["reset"] <= now))
 
 
