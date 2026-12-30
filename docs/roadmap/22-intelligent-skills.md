@@ -315,6 +315,12 @@ Suites des derniers audits :
 
 **Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.
 
+## Correctif du dernier contre-audit (candidat isolé, non certifié)
+
+Base locale `063ff51`. Le dernier FAIL rapporté (9,1/10, complexité 6/10, deux majeurs) reste le verdict valide jusqu'à un nouvel audit du code exact. Correction groupée : le sélecteur reçoit l'index du lot déjà connu par le moteur, le dry-run et le pipeline ; pour plusieurs lots, seule la description autorisée du lot influence la sélection textuelle. Le prompt de développement/revue conserve l'objectif global et les critères. Les mots immédiatement niés, y compris les composés avec tirets, sont exclus par le même détecteur pour les fiches et le sujet ECC (aucune prétention de compréhension sémantique complète). Les lignes du diff sont extraites une fois et partagées entre la recherche d'usages et les fiches ; elles ne sont pas ajoutées au prompt. Le repli sans contexte reste borné. Ni le mode off, ni le budget, ni le contenu des fiches, ni ECC ne changent.
+
+Corpus déjà étiqueté : 18/24 fiches pertinentes sur 32 demandes inédites dans le corpus historique (rappel 75 %, 19 activations, précision 18/19). Seuils inchangés ; ce corpus a déjà été observé et ne prouve pas une généralisation. Les tests ajoutés reproduisent contamination entre lots, mots composés niés (et mentions positives ultérieures) et partage de la preuve du diff. Tests ciblés Windows : 207/207 (test_skills, test_pipeline, test_tools, test_controller, test_sobriety), zéro échec, zéro ignoré, 94 s. Aucun appel de fournisseur, aucune CI ni fusion ; coût économique toujours non prouvé. Suite globale et audit indépendant du candidat exact restent à faire avant fusion.
+
 ## Suivi et hors périmètre
 
 L'état des lots et les décisions par source sont dans [les résultats](#résultats-du-développement), seule source de vérité. Le serveur local V1.7 et interface PC/iPhone V2.0 restent dans le chantier documentaire #21 ; ne pas les développer, ni les écraser lors du rebase.

@@ -291,6 +291,23 @@ class TwoLots(unittest.TestCase):
             self.delivered(self.go())
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
 
+    def test_each_pipeline_lot_gets_only_its_own_skill_cards(self):
+        self.sync(skills="auto", batches=["change x after the login crash", "change y to speed up"])
+        seen = {}
+        select = skills.select
+
+        def observe(policy, role, objective, files, root, *args, **kwargs):
+            receipt, text = select(policy, role, objective, files, root, *args, **kwargs)
+            with self.lock:
+                seen[role, kwargs["batch"]] = [card["name"] for card in receipt["selected"]]
+            return receipt, text
+
+        with patch.object(skills, "select", side_effect=observe):
+            state = c.run(self.repo, "ticket", "Repair login crash and speed up")
+        self.delivered(state)
+        self.assertEqual(seen, {("developer", 0): ["security", "diagnosis"], ("reviewer", 0): ["security"],
+                                ("developer", 1): ["performance"], ("reviewer", 1): []})
+
     def test_a_paid_lot_written_ahead_is_recovered_without_its_skill_card(self):
         self.sync(skills="auto", batches=["change x", "change y after the login crash"])
         original = store.progress

@@ -337,7 +337,13 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if diff is not None and len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
     given = files if "diff" in change and whole else []  # A part of a changed file can hide a use of another change.
-    changed, explained = tools.changed_definitions(diff or "", before, cwd)
+    analysis_diff = diff
+    if analysis_diff is None and policy.get("skills", "off") != "off":
+        with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
+            analysis_diff = process.git(cwd, "diff", "--no-ext-diff", "-U0", base, tree)
+    parsed = tools.changed_lines(analysis_diff or "")
+    skill_lines = [text for sides in parsed.values() for side in sides for text in side.values()] if policy.get("skills", "off") != "off" else []
+    changed, explained = tools.changed_definitions(analysis_diff or "", before, cwd, parsed)
     shown, unread, incomplete = {}, [], False
     try:
         found, leads, incomplete = search.uses(cwd, changed, given)
@@ -353,8 +359,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     unread.sort(key=lambda name: name in files or name in shown or not search.sendable(name))
     if len(unread) > search.MAX_RELATED:
         unread[search.MAX_RELATED:] = ["and %d more" % (len(unread) - search.MAX_RELATED)]
-    unsent = diff if "diff" not in change and policy.get("skills", "off") != "off" else None  # Too long for the prompt, not for the choice of a card.
-    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, unsent=unsent, **change)
+    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, skill_lines=skill_lines, **change)
     return {name: value for name, value in evidence.items() if value}
 
 
@@ -443,16 +448,12 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
     return evidence
 
 
-def review_cards(task, state, policy, objective, files, evidence, diff):
+def review_cards(task, state, policy, objective, files, evidence, lines):
     """The skill cards for the review of this tree. Chosen once: the question of a paid verdict must stay the same."""
     saved = state.get("review_cards") or {}
     if saved.get("tree") != state["tree"]:
-        if not diff:  # Too long with its context: the changed lines alone can still fit.
-            with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
-                diff = process.git(state["worktree"], "diff", "--no-ext-diff", "-U0", state["base"], state["tree"])
-        lines = [text for sides in tools.changed_lines(diff).values() for side in sides for text in side.values()]
-        lines.extend(line for found in (evidence.get("uses") or {}).values() for line in found)
-        receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], lines)
+        lines = [*lines, *(line for found in (evidence.get("uses") or {}).values() for line in found)]
+        receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], lines, batch=state.get("index", 0))
         saved = dict(tree=state["tree"], receipt=receipt, text=text)
         store.progress(task, review_cards=saved)
     return dict(saved["receipt"]), saved["text"]
@@ -484,8 +485,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             raise Blocked("Empty change")
         evidence = audit_evidence(state, policy, objective, reviewer, files, checkout.ignored)
         if policy.get("skills", "off") != "off":
-            unsent = evidence.pop("unsent", "")
-            receipt, checklist = review_cards(task, state, policy, objective, files, evidence, evidence.get("diff") or unsent)
+            lines = evidence.pop("skill_lines", [])
+            receipt, checklist = review_cards(task, state, policy, objective, files, evidence, lines)
         else:
             receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
         if checklist:

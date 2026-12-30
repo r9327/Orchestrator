@@ -35,7 +35,8 @@ class Card(NamedTuple):
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
 # Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
 NOT = (r"\bdo not ", r"\bdon't ", r"\bne pas ", r"\bne rien ", r"\bne ", r"\bn'")
-WORD = r"(?<!\w)" + "".join("(?<!%s)" % words for words in NOT) + r"(?:%s)(?!\w)"
+WORD = r"(?<!\w)(?:%s)(?!\w)"
+NEGATED = re.compile(r"(?:%s)(\w+(?:[-\u2010-\u2015]\w+)*)" % "|".join(NOT), re.I)
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
@@ -112,17 +113,22 @@ def _text(name):
     return raw.decode("utf-8")
 
 
-def _reason(card, objective, files, certain, changed, root):
+def _asked(pattern, objective, negated):
+    """An immediately negated word (including a compound) is not a request. A later positive mention still counts."""
+    return next((match for match in re.finditer(WORD % pattern, objective, re.I)
+                 if not any(start <= match.start() < end for start, end in negated)), None)
+
+
+def _reason(card, objective, negated, files, certain, changed, root):
     """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
-    objective = objective.replace("\u2019", "'")
-    asked = re.search(WORD % card.asks, objective, re.I)
+    asked = _asked(card.asks, objective, negated)
     # userLogin is about a login, and so is logIn.
     named = card.files and next((name for name in files if re.search(card.files, name + " " + re.sub("(?<=[a-z0-9])(?=[A-Z])", " ", name), re.I)), None)
     written = card.change and re.search(card.change, changed)
-    topic = card.topic and card.topic in capabilities.topics(re.sub("(?:%s)\\w+" % "|".join(NOT), "", objective, flags=re.I), files)
+    topic = card.topic and card.topic in capabilities.topics(NEGATED.sub(" ", objective), files)
     if not (asked or named or written or topic):
         return None
-    if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
+    if card.stack and not _asked("|".join(card.stack), objective, negated):
         certain = [name for name in certain if not name.endswith("/")]  # A whole folder can hold several technologies.
         try:
             if not certain or not search.mentions(root, set(card.stack), *certain):
@@ -132,7 +138,7 @@ def _reason(card, objective, files, certain, changed, root):
     return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0] if written else "topic: " + card.topic
 
 
-def select(policy, role, objective, files, root, lines=(), located=()):
+def select(policy, role, objective, files, root, lines=(), located=(), batch=0):
     """Choose at most two cards for this role. Return a receipt for the state, and the text to send.
 
     files are the paths of the lot for a developer, the changed files for a reviewer. located are the files that the
@@ -142,10 +148,15 @@ def select(policy, role, objective, files, root, lines=(), located=()):
     """
     if policy.get("skills", "off") == "off":
         return dict(mode="DISABLED"), ""
+    batches = policy.get("batches") or [""]
+    if len(batches) > 1:
+        objective = batches[batch]  # The global objective is still in the agent prompt, not in this lot's selector.
+    objective = objective.replace("\u2019", "'")
+    negated = [match.span(1) for match in NEGATED.finditer(objective)]
     reasons, expected = {}, targets(policy, files, located) if role == "developer" else files
     if not all(DOCUMENT.search(name) for name in expected):  # Nothing known is nothing to advise.
         changed = "\n".join(lines)
-        found = {name: _reason(card, objective, expected, files, changed, root) for name, card in CARDS.items() if role in card.roles}
+        found = {name: _reason(card, objective, negated, expected, files, changed, root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:

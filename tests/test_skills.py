@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from fixtures import seed_repository
 from test_controller import Workflow
-from src import capabilities, cli, controller as c, engine, process, search, skills, store, validation
+from src import capabilities, cli, controller as c, engine, process, search, skills, store, tools, validation
 
 AUTO = {"skills": "auto"}
 CORPUS = json.loads(Path(__file__).with_name("skill_cases.json").read_text(encoding="utf-8"))
@@ -110,6 +110,24 @@ class Cards(unittest.TestCase):
         self.assertEqual(skills.targets(both, ["docs/"], ["docs/guide.md", "scripts/install.ps1"]), ["docs/"])
         for files in (["guide.md"], ["docs/"], []):
             self.assertEqual(skills.select(AUTO, "developer", both["batches"][0], files, ".")[0]["mode"], "NOT_APPLICABLE")
+
+    def test_only_the_current_batch_drives_selection(self):
+        policy = dict(AUTO, batches=["Fix the login crash", "Change installer text"],
+                      batch_paths=[["auth.py"], ["install.ps1"]])
+        for role in ("developer", "reviewer"):
+            with self.subTest(role=role):
+                request = c.lot_request("Fix login crash and change installer", policy["batches"][1])
+                self.assertEqual(names(skills.select(policy, role, request, ["install.ps1"], ".", batch=1)[0]), ["windows"])
+                self.assertIn("security", names(skills.select(policy, role, request, ["auth.py"], ".", batch=0)[0]))
+
+    def test_a_negated_compound_is_one_word_not_a_positive_request(self):
+        for request in ("Do not re-encrypt the export", "Do not re-login", "Don't re-authenticate",
+                        "Do not password-protect the export", "Do not re\u2011encrypt it"):
+            for role in ("developer", "reviewer"):
+                with self.subTest(request=request, role=role):
+                    self.assertEqual(names(skills.select(AUTO, role, request, ["export.py"], ".")[0]), [])
+        self.assertIn("security", names(skills.select(AUTO, "developer", "Re-encrypt the export", ["export.py"], ".")[0]))
+        self.assertIn("security", names(skills.select(AUTO, "developer", "Do not re-encrypt it. Add authentication", ["export.py"], ".")[0]))
 
     def test_a_direct_negation_asks_for_nothing(self):
         for request in ("Ne refactorise pas", "N\u2019optimise rien", "Do not refactor", "Don\u2019t optimize", "Ne rien optimiser", "Do not encrypt it"):
@@ -278,7 +296,8 @@ class Lot(Workflow):
         for evidence, diff in ((dict(files=["a.py"]), change % "subprocess.run(a)"), (dict(uses={"b.py": ["b.py:3: subprocess.run(x())"]}), change % 1)):
             with self.subTest(evidence):
                 store.progress("ticket", review_cards=None)
-                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, diff)
+                lines = [text for sides in tools.changed_lines(diff).values() for side in sides for text in side.values()]
+                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, lines)
                 self.assertEqual(names(receipt), ["security"])
                 self.assertIn(skills._text("security"), text)
 
@@ -287,7 +306,8 @@ class Lot(Workflow):
         Path(repo, "cr\u00e9er.py").write_text("x = eval(a)\n", encoding="utf-8")
         Path(repo, "\u00e9t\u00e9.py").write_text("y = 2\n", encoding="utf-8")
         diff = process.git(repo, "diff")
-        receipt, _ = c.review_cards("ticket", dict(tree="t", base="b", worktree=repo), AUTO, "Add a button", ["cr\u00e9er.py"], {}, diff)
+        lines = [text for sides in tools.changed_lines(diff).values() for side in sides for text in side.values()]
+        receipt, _ = c.review_cards("ticket", dict(tree="t", base="b", worktree=repo), AUTO, "Add a button", ["cr\u00e9er.py"], {}, lines)
         self.assertEqual(names(receipt), ["security"])
 
     def test_a_change_too_long_for_the_prompt_is_read_once_and_not_sent(self):
@@ -295,15 +315,30 @@ class Lot(Workflow):
             self.work(skills="auto")
         sent = json.loads(self.prompts()[1].split("\n", 1)[1])
         self.assertTrue(sent["files"])
-        self.assertFalse({"diff", "unsent"} & set(sent))
+        self.assertFalse({"diff", "unsent", "skill_lines"} & set(sent))
         self.assertEqual([call.args for call in git.call_args_list if "-U0" in call.args], [])
 
     def test_a_change_too_long_with_its_context_is_read_without_it(self):
-        state = dict(tree="t", base="b", worktree=self.repo)
-        for answer, cards in ((dict(return_value="--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = eval(a)\n"), ["security"]), (dict(side_effect=process.TooLong("")), [])):
-            with self.subTest(cards), patch.object(process, "git", **answer):
+        state = dict(tree=self.base, base=self.base, worktree=self.repo)
+        git = process.git
+        for fallback in (True, False):
+            def diff(*args, **kwargs):
+                if "-M" in args:
+                    raise process.TooLong("")
+                if "-U0" in args:
+                    if not fallback:
+                        raise process.TooLong("")
+                    return "--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = eval(a)\n"
+                return git(*args, **kwargs)
+            with self.subTest(fallback=fallback), patch.object(process, "git", side_effect=diff), patch.object(
+                    tools, "changed_lines", wraps=tools.changed_lines) as parse:
                 store.progress("ticket", review_cards=None)
-                self.assertEqual(names(c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], {}, "")[0]), cards)
+                evidence = c.change_evidence(self.repo, self.base, self.base, ["a.py"], dict(self.policy, **AUTO), "codex")
+                lines = evidence.pop("skill_lines", [])
+                receipt, _ = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, lines)
+                self.assertEqual(names(receipt), ["security"] if fallback else [])
+                self.assertEqual(parse.call_count, 1)
+                self.assertNotIn("diff", evidence)
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
         self.defects = ["defect"]
