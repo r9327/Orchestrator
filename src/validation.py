@@ -248,7 +248,7 @@ def freeze(policy):
     if data.get("skills", "off") not in skills.MODES:
         raise ValueError("skills must be one of " + ", ".join(skills.MODES))
     if data.get("skills", "off") != "off" and data.get("ecc", "off") != "off":
-        raise ValueError("skills and ecc give advice to the same reviewer: choose one")
+        raise ValueError("skills and ecc are two sources of advice for the same reviewer: choose one")
     check_lots(data)
     batches = data.get("batches")
     library_docs.check(data.get("docs", []), len(batches) if isinstance(batches, list) else 1)

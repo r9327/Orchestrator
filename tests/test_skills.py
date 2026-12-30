@@ -41,15 +41,19 @@ class Cards(unittest.TestCase):
 
     def test_labelled_requests(self):
         """cards is what a person would choose, got what the rules choose when they differ: a known miss stays visible."""
-        right = chosen = wanted = 0
-        for case in CORPUS:
-            with self.subTest(case["request"], role=case["role"]):
-                found = choose(case)
-                self.assertEqual(found, case.get("got", case["cards"]))
-                right += len(set(found) & set(case["cards"]))
-                chosen, wanted = chosen + len(found), wanted + len(case["cards"])
+        totals = []
+        for unseen in (False, True):  # Those that never tuned the rules count apart: the others must not hide a loss.
+            right = chosen = wanted = 0
+            for case in (case for case in CORPUS if case.get("unseen", False) is unseen):
+                with self.subTest(case["request"], role=case["role"]):
+                    found = choose(case)
+                    self.assertEqual(found, case.get("got", case["cards"]))
+                    right += len(set(found) & set(case["cards"]))
+                    chosen, wanted = chosen + len(found), wanted + len(case["cards"])
+            self.assertGreaterEqual(right / wanted, .75)
+            totals.append((right, chosen))
+        right, chosen = map(sum, zip(*totals))
         self.assertGreaterEqual(right / chosen, .95)
-        self.assertGreaterEqual(right / wanted, .65)
 
     def test_at_most_two_cards_and_never_a_part_of_one(self):
         receipt, text = skills.select(AUTO, "developer", "Refactor the slow login to fix a crash", ["a.py"], ".")
@@ -78,9 +82,6 @@ class Cards(unittest.TestCase):
                 with self.subTest(fault), patch.object(skills, "FOLDER", folder):
                     receipt, text = skills.select(AUTO, "developer", "login crash", ["a.py"], ".")
                     self.assertEqual((receipt["mode"], receipt["selected"], text), ("UNAVAILABLE", [], ""))
-                    # Required: the stop comes at the first use, even for a card of another request.
-                    with self.assertRaisesRegex(RuntimeError, "Required skill card unavailable: security"):
-                        skills.select({"skills": "required"}, "developer", "rename a label", ["a.py"], ".")
             with patch.object(skills, "ONLINE_ONLY", 0x20 | 0x80):  # Stands for a file that is only online: any file has one of these.
                 self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE" if os.name == "nt" else "ADVISORY")
             if os.name == "nt":  # A real junction to the right cards. It needs no privilege.
@@ -118,26 +119,36 @@ class Cards(unittest.TestCase):
             with self.subTest(request):
                 self.assertEqual(names(skills.select(AUTO, "developer", request, ["a.py"], ".")[0]), [card])
 
-    def test_a_technology_is_named_by_the_request_or_read_in_the_changed_files(self):
+    def test_a_technology_is_named_by_the_request_or_read_in_certain_files(self):
         with tempfile.TemporaryDirectory() as home:
+            store_file = "src/sqlite/migration.py"
             repo = seed_repository(Path(home, "p"), "main", {
-                "view.py": "from PySide6.QtWidgets import QWidget\n", "src/sqlite/migration.py": "import sqlite3\n", "pg.py": "import psycopg\n"})
-            for request, file, cards in (("Rename the title", "view.py", ["qt"]), ("Rename the title", "src/sqlite/migration.py", []),
-                                         ("Add a column", "src/sqlite/migration.py", ["sqlite"]), ("Add a column", "pg.py", [])):
-                with self.subTest(request, file=file):
-                    self.assertEqual(names(skills.select(AUTO, "reviewer", request, [file], repo)[0]), cards)
-            # A file found by its name can be of another technology than the request: a developer gets no guess.
-            for request, cards in (("Fix postgres migration rollback", []), ("Fix the SQLite migration rollback", ["sqlite"])):
-                files = skills.targets({}, ["src/"], search.locate(repo, ["src/"], request))
-                self.assertEqual(files, ["src/sqlite/migration.py"])
+                "view.py": "from PySide6.QtWidgets import QWidget\n", store_file: "import sqlite3\n", "pg.py": "import psycopg\n"})
+            for request, file, cards in (("Rename the title", "view.py", ["qt"]), ("Rename the title", store_file, []),
+                                         ("Add a column", store_file, ["sqlite"]), ("Add a column", "pg.py", []),
+                                         ("Fix postgres migration rollback", store_file, []),
+                                         ("Move the tables from Postgres to SQLite", "pg.py", ["sqlite"])):
+                for role in ("developer", "reviewer"):
+                    with self.subTest(request, file=file, role=role):
+                        self.assertEqual(names(skills.select(AUTO, role, request, [file], repo)[0]), cards)
+            # A file found by its name is a guess: it proves no technology.
+            for request, cards in (("Fix the migration rollback", []), ("Fix postgres migration rollback", []), ("Fix the SQLite migration rollback", ["sqlite"])):
+                located = search.locate(repo, ["src/"], request)
+                self.assertEqual(located, [store_file])
                 with self.subTest(request):
-                    self.assertEqual(names(skills.select(AUTO, "developer", request, files, repo)[0]), cards)
+                    self.assertEqual(names(skills.select(AUTO, "developer", request, ["src/"], repo, located=located)[0]), cards)
+
+    def test_one_rule_says_what_a_security_request_is(self):
+        for word in capabilities.SECURITY.split("|"):
+            with self.subTest(word):
+                self.assertEqual(capabilities.topics(word, []), ["security"])
+                self.assertIn("security", names(skills.select(AUTO, "reviewer", "Change the " + word, ["a.py"], ".")[0]))
 
     def test_wrong_settings_are_refused_before_the_work(self):
-        for policy in (dict(skills=True), dict(skills="all"), dict(skills=["qt"]), dict(skills="auto", ecc="auto")):
+        for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"]), dict(skills="auto", ecc="auto")):
             with self.subTest(policy), self.assertRaises((ValueError, TypeError)):
                 validation.freeze(json.dumps(policy))
-        validation.freeze(json.dumps(dict(skills="required", ecc="off")))
+        validation.freeze(json.dumps(dict(skills="auto", ecc="off")))
 
 
 class Lot(Workflow):
@@ -223,21 +234,6 @@ class Lot(Workflow):
         self.assertEqual(self.calls, ["implement"])
         self.assertEqual(names(store.progress("ticket")["skills"]), ["security", "diagnosis"])
 
-    def test_a_required_card_that_vanishes_is_already_kept_for_the_lot(self):
-        """A session goes on with the text that it got. The next choice, that of the reviewer for another tree, stops."""
-        execute = engine.execute.side_effect
-
-        def vanish(agent, prompt, mode, *args, **kwargs):
-            result = execute(agent, prompt, mode, *args, **kwargs)
-            if mode == "research":
-                self.enterContext(patch.object(skills, "FOLDER", Path(self.repo, "absent")))
-            return result
-        self.defects, self.answers = ["defect"], ["yes", "yes "]
-        with patch.object(engine, "execute", side_effect=vanish), self.assertRaisesRegex(RuntimeError, "Required skill card"):
-            self.work(skills="required")
-        self.assertEqual(self.calls, ["implement", "research", "implement"])
-        self.assertEqual(store.progress("ticket")["phase"], "validated")  # Kept: the review resumes once the card is back.
-
     def test_a_paid_verdict_is_used_without_its_card(self):
         execute = engine.execute.side_effect
 
@@ -273,17 +269,10 @@ class Lot(Workflow):
         self.assertEqual([review["findings"] for review in state["reviews"]], ["defect"])
         self.assertEqual(self.calls, ["implement", "research", "implement", "research"])
 
-    def test_a_required_card_that_is_missing_stops_before_any_call(self):
+    def test_a_missing_card_does_not_stop_the_work(self):
         with tempfile.TemporaryDirectory() as empty, patch.object(skills, "FOLDER", Path(empty)):
-            with self.assertRaisesRegex(RuntimeError, "Required skill card unavailable"):
-                self.work(skills="required")
-            self.assertEqual(self.calls, [])
-            self.assertEqual(self.work_again(), "COMMITTED")
-
-    def work_again(self):
-        """The same lot with optional cards: the usual route."""
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, criteria=["yes"], skills="auto"))
-        return c.run(self.repo, "other", self.ASK)["delivery"]
+            state = self.work(skills="auto")
+        self.assertEqual((state["delivery"], state["skills"]["mode"], state["ecc_review"]["mode"]), ("COMMITTED", "UNAVAILABLE", "UNAVAILABLE"))
 
     def test_the_dry_run_shows_the_choice_and_its_reason(self):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, skills="auto"))

@@ -117,11 +117,12 @@ def manifest(root, agents, policy):
     return found
 
 
+# The words of a security request: one rule for the ECC checklists and for the skill cards.
+SECURITY = "auth|authentication|authorization|login|password|token|security|sécurité|credentials|oauth|jwt|authentification"
 # Standalone MIT checklists from affaan-m/ECC 88e768f5966094ce7ee163d205ce61c0a566ae31.
 # They are review data only. Do not load agent instructions or executable hooks.
 _CHECKS = {
-    "security": ("auth|authentication|authorization|login|password|token|security|sécurité|credentials|oauth|jwt|authentification",
-                   "dc3e7839b92ff62aa0b27a7fba78773ff99d43f9870b21e7cda554481dcfd48d"),
+    "security": (SECURITY, "dc3e7839b92ff62aa0b27a7fba78773ff99d43f9870b21e7cda554481dcfd48d"),
     "queries": ("sql|query|queries|pagination|requête|requêtes|postgres|sqlite|mysql",
                    "bf9c9e39dfb306f3663e974b43e01751aae9124b8cd347bac744801bacdb3bef"),
     "architecture": ("architecture|coupling|couplage|refactor|refactoring|modularity|modularité",

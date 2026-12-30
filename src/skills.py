@@ -8,9 +8,9 @@ from pathlib import Path
 import re
 from typing import NamedTuple
 
-from . import search
+from . import capabilities, search
 
-MODES = ("off", "auto", "required")
+MODES = ("off", "auto")
 MAX_CARDS = 2
 MAX_BYTES = 4000
 FOLDER = Path(__file__).with_name("skill_cards")
@@ -20,13 +20,15 @@ DOCUMENT = re.compile(r"^docs?/|\.(?:md|rst|txt|adoc)$", re.I)
 class Card(NamedTuple):
     """When one card applies: its words are asked, or its files are named, or its code is in the changed lines.
 
-    With stack, one of these words must also be in the request, or in the files that a reviewer reads."""
+    With stack, one of these words must also be in the request, or in the files that are certain. When the request names
+    another technology of the same kind instead, the files prove nothing."""
     digest: str
     roles: tuple
     asks: str
     files: str = ""
     change: str = ""
     stack: tuple = ()
+    other: str = ""
 
 
 # Said with the cards, for either role. It is a part of them, so that a prompt without a card does not change.
@@ -39,9 +41,9 @@ BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 CARDS = {
     "security": Card(
         "6739c87792dca268f5e592edf8249c16b5100144bdc9354c810197e6f31574dc", BOTH,
-        r"authenti\w*|authoriz\w*|autorisations?|login|passwords?|mots? de passe|credentials?|oauth\w*|jwt|csrf|xss|secrets?"
+        capabilities.SECURITY + r"|authenti\w*|authoriz\w*|autorisations?|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
         r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
-        r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|security|sécurité|path traversal",
+        r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",
         r"(?:^|/)(?:auth|login|security|permission|crypto)\w*(?:[./]|$)",
         r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
         r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b"),
@@ -62,7 +64,7 @@ CARDS = {
         "2c499060a1c6b695d38709ba421beeb86d3b72200807ca1c6ba3faf210db6291", BOTH,
         r"sqlite3?|sql|databases?|bases? de données|transactions?|migrations?|tables?|requêtes?|quer(?:y|ies)|colonnes?|columns?",
         change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\bBEGIN\b|\bPRAGMA\b|\b(?:CREATE|ALTER) TABLE\b",
-        stack=("sqlite3", "sqlite", "aiosqlite")),
+        stack=("sqlite3", "sqlite", "aiosqlite"), other=r"postgres\w*|mysql|mariadb|oracle|sql server|mongo\w*|redis|duckdb"),
     "qt": Card(
         "3f9bb42af22ca408bdf7bd893177ce73858d1f0a96e4d48bedf5e2c003f76cee", BOTH, r"qt\d?|pyside\d?|pyqt\d?|qml|qthread|qwidget", r"\.(?:pyw?|qml|ui|qss)$",
         stack=("PySide6", "PySide2", "PyQt6", "PyQt5", "PySide", "PyQt", "Qt", "QML")),
@@ -108,11 +110,8 @@ def _text(name):
     return raw.decode("utf-8")
 
 
-def _reason(card, role, objective, files, changed, root):
-    """What makes this card useful here, or None.
-
-    The files of a developer are only expected ones: a technology that the request does not name is read in the changed files alone.
-    """
+def _reason(card, objective, files, certain, changed, root):
+    """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
     objective = objective.replace("\u2019", "'")
     asked = re.search(WORD % card.asks, objective, re.I)
     named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
@@ -120,40 +119,40 @@ def _reason(card, role, objective, files, changed, root):
     if not (asked or named or written):
         return None
     if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
+        # A whole folder can hold several technologies, and so can a file: the request may name the other one.
+        if any(name.endswith("/") for name in certain) or card.other and re.search(WORD % card.other, objective, re.I):
+            return None
         try:
-            if role == "developer" or not search.mentions(root, set(card.stack), *files):
+            if not search.mentions(root, set(card.stack), *certain):
                 return None
         except search.Incomplete:
             return None
     return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0]
 
 
-def select(policy, role, objective, files, root, lines=()):
+def select(policy, role, objective, files, root, lines=(), located=()):
     """Choose at most two cards for this role. Return a receipt for the state, and the text to send.
 
-    lines are those that the change touches, or that use it: only a reviewer has them. The caller saves the answer:
-    a resume must neither ask again a paid question nor leave a session for another choice. When off, nothing is read.
+    files are the paths of the lot for a developer, the changed files for a reviewer. located are the files that the
+    engine guessed from the request. lines are those that the change touches, or that use it: only a reviewer has them.
+    The caller saves the answer: a resume must neither ask again a paid question nor leave a session for another choice.
+    When off, nothing is read.
     """
-    mode = policy.get("skills", "off")
-    if mode == "off":
+    if policy.get("skills", "off") == "off":
         return dict(mode="DISABLED"), ""
-    reasons = {}
-    if not all(DOCUMENT.search(name) for name in files):  # Nothing known is nothing to advise.
-        found = {name: _reason(card, role, objective, files, "\n".join(lines), root) for name, card in CARDS.items() if role in card.roles}
+    reasons, expected = {}, targets(policy, files, located) if role == "developer" else files
+    if not all(DOCUMENT.search(name) for name in expected):  # Nothing known is nothing to advise.
+        found = {name: _reason(card, objective, expected, files, "\n".join(lines), root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:
-        # Required: a card of the reviewer must not be found missing once the development is paid.
-        checked = {name: _text(name) for name in (CARDS if mode == "required" else ())}
         for name in reasons:
-            text = None if len(texts) == MAX_CARDS else checked.get(name) or _text(name)
+            text = None if len(texts) == MAX_CARDS else _text(name)
             if text is None or sum(len(part.encode()) for part in [HEADER, *texts.values(), text]) > MAX_BYTES:
                 left.append(name)
             else:
                 texts[name] = text
-    except (OSError, ValueError) as exc:
-        if mode == "required":
-            raise RuntimeError("Required skill card unavailable: " + str(exc)) from exc
+    except (OSError, ValueError):
         return dict(mode="UNAVAILABLE", role=role, selected=[]), ""
     receipt = dict(mode="ADVISORY" if texts else "NOT_APPLICABLE", role=role, selected=[
         dict(name=name, version=CARDS[name].digest[:12], bytes=len(text.encode()), reason=reasons[name]) for name, text in texts.items()])

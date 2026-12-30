@@ -529,17 +529,19 @@ diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidd
 a partial trial with real providers did not prove a gain. Set it for a trial on one task.
 
 Local rules choose the cards, without any call. The developer gets those that fit the request and its files. The reviewer
-gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. The developer
-gets SQLite or Qt advice only when the request names that technology: expected files prove nothing. The choice is kept
+gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. SQLite and Qt
+advice needs proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder,
+a file guessed from the request, or a request about another database proves nothing. The choice is kept
 for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes
 in all, sent whole. Work whose known files are all documentation (`docs/`, Markdown, text) gets none, and neither does the planner. With several
 `batches`, the developer gets cards only when `batch_paths` tells the files of each one. The words are French and English.
 Only a direct negation such as "do not optimize" is understood.
 
 A card is text checked against a SHA-256 in the code. It opens no tool and no permission, and the request and the project
-rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on. With `"required"`, each
-choice checks all the cards first: a wrong one stops the lot before its first call, or before the review of a version. The
-work already chosen goes on with the text kept in its state. `skills` cannot be used together with `ecc`.
+rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on.
+
+`ecc` and `skills` are two sources of advice for one reviewer, so a policy sets one of them at most. The words of a
+security request are the same for both, in `src/capabilities.py`.
 
 A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
 keeps the same receipt for the developer in `skills`, and for the reviewer in `ecc_review`, whose `role` is then

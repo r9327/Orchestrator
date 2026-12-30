@@ -105,7 +105,7 @@ Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d
 | L0 | DONE | Mécanismes lus ; journaux natifs de #20 relus sans nouvel appel ; ECC inventorié |
 | L1 | PARTIAL | Dépôts du tableau lus en local au commit indiqué, jamais exécutés ; fichiers et licences des fiches retenues ci-dessous. Awesome Copilot (506 skills) et Microsoft (216) : inventaire complet, contenu lu pour les seuls skills utiles à ce dépôt |
 | L2 | DONE | `src/skills.py` : un seul sélecteur, aucun appel ; prompts identiques à #20 quand l'option est coupée ; premières requêtes réelles des deux CLI capturées avec et sans fiches |
-| L3 | DONE | Empreinte, taille, lien et jonction, encodage, absence, session, correction, appels payés repris, mode obligatoire (`tests/test_skills.py`) |
+| L3 | DONE | Empreinte, taille, lien et jonction, encodage, absence, session, correction, appels payés repris (`tests/test_skills.py`) |
 | L4 | DONE pour le développement, PARTIAL pour la valeur native (`limits` seule essayée) | Six fiches P0 et transverses |
 | L5 | DONE pour le développement de quatre fiches, valeur native NOT_RUN, le reste reporté | SQLite, Qt, Windows, interface web |
 | L6 | PARTIAL | Activation, coût local et prompts mesurés. Essai natif : deux paires sur quatre, budget dépassé de 19 % |
@@ -113,11 +113,10 @@ Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d
 
 ### Fonctionnement
 
-Une clé de politique, `skills` : `off` (défaut), `auto` ou `required`. Au plus deux fiches entières et 4 000 octets par rôle et par lot.
+Une clé de politique, `skills` : `off` (défaut) ou `auto`. Au plus deux fiches entières et 4 000 octets par rôle et par lot.
 
 - **Développeur** : demande et fichiers visés. Le choix et son texte sont gardés pour tout le lot, même s'il est vide : une correction garde sa session, et un appel déjà payé est repris même si une fiche a changé ou disparu.
 - **Relecteur** : demande, fichiers réellement changés, lignes réellement modifiées et lignes d'appelants que le moteur montre au relecteur (trois par fichier). C'est là qu'un risque absent de la demande apparaît. Le choix est gardé pour cette version du code : un verdict payé reste utilisable.
-- **`required`** : toutes les fiches sont vérifiées à chaque choix, donc avant le premier appel du lot et avant la revue d'une version. Ensuite, le texte gardé suffit.
 - **Planificateur** : rien.
 - **Doute** : aucune fiche. Un lot dont les fichiers connus sont tous de la documentation n'en reçoit pas.
 
@@ -133,8 +132,8 @@ Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources
 | `diagnosis` | 851 | développeur | bug, crash, régression | Rouge sur le bon symptôme, une cause qui explique tout, retirer une correction ratée | Superpowers, Pocock, Trail of Bits (variant-analysis) |
 | `simplification` | 855 | les deux | refactor, code mort | Consommateurs indirects, test de suppression, comportement gardé | Pocock, Osmani, code-simplifier |
 | `performance` | 730 | développeur | lenteur, mémoire | Mesurer avant et après, retirer un gain nul | Osmani |
-| `sqlite` | 882 | les deux | vocabulaire de base de données **et** SQLite, dans la demande ou, pour le relecteur, dans les fichiers modifiés | Transactions, migrations, WAL | Aucun skill amont utile ; documentation Python et SQLite |
-| `qt` | 1 207 | les deux | demande qui nomme Qt, PySide ou PyQt ; pour le relecteur, fichier modifié qui les utilise | Thread graphique, durée de vie des objets, fermeture | UI/UX Pro Max (données PySide6), documentation Qt |
+| `sqlite` | 882 | les deux | vocabulaire de base de données **et** SQLite, dans la demande ou dans un fichier certain (nommé par la politique, ou modifié) | Transactions, migrations, WAL | Aucun skill amont utile ; documentation Python et SQLite |
+| `qt` | 1 207 | les deux | demande qui nomme Qt, PySide ou PyQt, ou fichier certain qui les utilise | Thread graphique, durée de vie des objets, fermeture | UI/UX Pro Max (données PySide6), documentation Qt |
 | `windows` | 833 | les deux | `.ps1`, `.bat`, PowerShell | Codes de sortie, encodage, jonctions, arbre de processus | Documentation PowerShell ; Awesome Copilot (style seulement) |
 | `web_ui` | 868 | les deux | `.tsx`, `.vue`, `.html`, `.css`… | États de l'écran, clavier, contraste, réponses en retard | Impeccable, Frontend Design, Vercel, WCAG |
 | `failures` | 835 | les deux | reprise, délai, repli ; `except` ou `catch` dans le diff | Erreurs avalées, faux succès, état après un échec au milieu | silent-failure-hunter, Sentry |
@@ -201,10 +200,12 @@ Corpus étiqueté à la main, avant l'exécution des règles : `tests/skill_case
 | Conception, premier passage | 68 | 95 % | 77 % | 23 sur 25 |
 | Conception, après réglage | 68 | 98 % | 83 % | 24 sur 25 |
 | Demandes neuves, sans réglage ensuite (`unseen`) | 32 | 95 % | 75 % | 8 sur 9 |
-| Conception, règles livrées | 68 | 97 % | 72 % | 24 sur 25 |
-| Demandes neuves, règles livrées | 32 | 100 % | 62 % | 9 sur 9 |
+| Conception, règles livrées | 68 | 98 % | 83 % | 24 sur 25 |
+| Demandes neuves, règles livrées | 32 | 95 % | 75 % | 8 sur 9 |
 
-Les demandes neuves sont le jeu le plus honnête. Les deux dernières lignes suivent le dernier audit : la technologie n'est plus déduite des fichiers attendus par le développeur. Moins de fausses fiches, plus d'oublis ; le seuil de rappel du test passe de 75 à 65 %. Le même auteur a écrit règles et étiquettes : c'est une limite. Les oublis sont surtout des bugs décrits sans mot de bug (« le total affiché est faux »). Un oubli laisse le comportement de #20.
+Les demandes neuves sont le jeu le plus honnête. Le même auteur a écrit règles et étiquettes : c'est une limite. Les oublis sont surtout des bugs décrits sans mot de bug (« le total affiché est faux »). Un oubli laisse le comportement de #20.
+
+**Régression corrigée.** Dans `d291fab`, le rappel des demandes neuves était tombé de 75 à 62 % et le seuil du test avait été baissé à 65 %. Cause : deux sortes de fichiers étaient confondues. Ceux que la politique nomme sont certains ; ceux que le moteur retrouve d'après un mot de la demande sont supposés. Pour arrêter une fausse fiche SQLite, la technologie n'était plus lue dans aucun des deux. Elle est de nouveau lue dans les fichiers certains, jamais dans un dossier entier ni dans un fichier supposé, et une demande qui nomme une autre base de données ne reçoit pas la fiche SQLite. Le seuil de rappel revient à 75 % et s'applique maintenant à chaque jeu séparément ; celui de précision reste à 95 % sur l'ensemble.
 
 Sur les dix tâches de #20, une seule fiche s'active, `limits`, sept fois sur dix.
 
@@ -269,7 +270,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - Demande en plusieurs lots sans `batch_paths` : le développeur ne reçoit aucune fiche, faute de savoir quels fichiers concernent chaque lot. Le relecteur choisit d'après le vrai diff.
 - « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
-- Le développeur n'a une fiche SQLite ou Qt que si la demande nomme la technologie, même si le fichier visé l'utilise. Le relecteur la reçoit d'après les fichiers modifiés.
+- Quand tout un dossier est ouvert, le développeur n'a une fiche SQLite ou Qt que si la demande nomme la technologie. Le relecteur la reçoit d'après les fichiers modifiés.
 
 ### Certification
 
@@ -292,12 +293,16 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `edec822` | Corrections | FAIL 9,3 : 1 majeur | 412 226 (347 671) | 4 519 |
 | `a3e514c` | Corrections | FAIL 9,4 : 1 majeur | 429 875 (363 378) | 4 998 |
 | `af64c5e` | Corrections, essai natif | FAIL 9,1 : 1 majeur, complexité 6/10 | 714 417 (649 663) | 6 467 |
+| `d291fab` | Corrections | FAIL 9,3 : 0 majeur, complexité 7/10 | 477 229 (421 511) | 4 856 |
 
-La fiche SQLite partait à tort pour une demande PostgreSQL : dans `a3e514c`, puis dans `af64c5e` par un fichier retrouvé d'après son nom. Deux échecs de suite, donc la déduction est retirée pour le développeur. En `required`, une fiche n'est plus lue deux fois. Le verdict du candidat final est dans la description de la PR.
+Suites des deux derniers audits :
 
-Le critère de complexité 9 (« Coût justifié ») demande un bénéfice prouvé et refuse un outil gardé sans lui. Le mainteneur garde les dix fiches désactivées, sans nouvelle campagne : ce critère reste donc sans preuve.
+- **SQLite** : voir « Régression corrigée » ci-dessus.
+- **`required`** : supprimé. Il relisait les dix fiches à chaque choix, avait échoué à deux contre-audits, et rendre obligatoire un conseil sans bénéfice prouvé n'a pas d'usage.
+- **ECC** : les mots d'une demande de sécurité sont définis une seule fois, dans `src/capabilities.py`, et servent aux deux. `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
+- **Plusieurs lots avec les mêmes chemins** : aucune fiche pour le développeur, au lieu d'une déduction.
 
-Le mode `required` a échoué à deux contre-audits de suite. Il a donc été simplifié, comme le demande AGENTS.md : une seule vérification, au moment du choix, au lieu d'un contrôle avant chaque appel. Même décision pour une demande en plusieurs lots qui partagent leurs chemins : aucune fiche pour le développeur, au lieu d'une déduction.
+**Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.
 
 ## Suivi et hors périmètre
 

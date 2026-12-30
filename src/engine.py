@@ -677,7 +677,7 @@ def skill_cards(request, lot):
     """The cards of this lot, as a part of its context. Chosen once: a session and a paid call go on with what they got."""
     text = lot.previous.get("skills_text")
     if text is None:
-        receipt, text = skills.select(lot.config, "developer", request.task, skills.targets(lot.config, lot.config.get("paths") or [], lot.located), lot.worktree)
+        receipt, text = skills.select(lot.config, "developer", request.task, lot.config.get("paths") or [], lot.worktree, located=lot.located)
         if receipt["mode"] == "DISABLED":
             return ""
         store.progress(request.task_id, skills=receipt, skills_text=text)
