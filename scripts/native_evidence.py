@@ -387,7 +387,8 @@ def developers(infos):
             first = next((call for call in written if not failed(call)), written[0])
             row = rows.setdefault((first["agent"], first.get("model") or "-", first.get("effort") or "-"), dict(
                 lots=0, accepted=0, first=0, calls=[]))
-            accepted = lot < info["index"] or lot == info["index"] and info["audit"] and (info["delivery"] in ("STAGED", "COMMITTED") or info["ci"] == "PASS")
+            accepted = (info["delivery"] != "PUSHED" or info["ci"] == "PASS") and (
+                lot < info["index"] or lot == info["index"] and info["audit"] and info["delivery"] != "NOT_RUN")
             row["lots"] += 1
             row["accepted"] += accepted
             row["first"] += accepted and not any(label(call) == "Correction" for call in own)

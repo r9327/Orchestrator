@@ -201,6 +201,11 @@ class Quotas(unittest.TestCase):
             self.assertEqual(r.unverified("claude", 5000), ["claude:unscoped"])
             r.confirm("claude:unscoped", 5000)
 
+    def test_a_window_saved_by_an_older_version_still_waits_for_the_operator(self):
+        r.quota_state.save("claude", [dict(window("five_hour", status="rejected", reset=200), source="claude_event")])
+        self.assertEqual(self.claude(5000), ("quota", None))
+        self.assertEqual(r.unverified("claude", 5000), ["claude:five_hour"])
+
     def test_newer_refusal_survives_a_stale_confirmation(self):
         r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
         rows = r.quota_state.read("claude")
