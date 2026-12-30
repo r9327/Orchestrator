@@ -16,6 +16,9 @@ MCP bridge also supports configured providers.
 | engine | One provider call, then one development with its local checks: open the lot, call the developer, judge the call, run the checks |
 | pipeline | Optional: write the next independent lot during the review of the current one |
 | validation.context / freeze / run | Applicable rules, local location of a request, policy checks and deterministic project commands |
+| validation.uses / locate | Lines that use a changed definition, and the files that a request is about. Reading hints, never a proof. They cover every tracked file, except the ones that could hold a secret: `paths` limits what a task can write, not what its reviewer must see |
+| tools | Optional local programs, today ast-grep and Gitleaks: found once, run outside the repository, no answer on any failure |
+| library_docs | Public documentation that the policy asks for: the only network access that is not a provider, GitHub or its quota pages |
 | capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
 | metrics | Own time of each local operation, CPU and memory of the engine and its commands, activity seen in Claude events. Names and numbers only, one row per run in the same database |
 | quota_sources / quota_state | Reading of the subscription windows, and the only record of windows, accounts and provider refusals |
@@ -70,6 +73,6 @@ The process registry, cancellation events and engine configuration remain module
 state, behind locks where two calls can run together.
 
 A worktree separates ordinary edits and is not an OS sandbox. The configured
-executables, hooks and validation commands must be trusted. The engine starts no
+executables, Git hooks and validation commands must be trusted. The engine starts no
 model API, background learner or remote service. Provider counters remain
 unavailable when the native CLI does not report them.

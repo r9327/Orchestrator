@@ -14,6 +14,7 @@ _LOCK = threading.Lock()
 _STACK = threading.local()
 _SPANS = {}
 _STARTED = [0.0, 0.0]
+_BUSY = [0, 0.0, 0.0]  # Open spans of all the threads, since when, and the time with at least one before.
 
 
 def counter(value):
@@ -25,7 +26,8 @@ def start():
     """Forget the previous run of this process."""
     with _LOCK:
         _SPANS.clear()
-        _STARTED[:] = time.monotonic(), time.process_time()
+        _STARTED[:] = time.perf_counter(), time.process_time()  # monotonic() has steps of 16 ms on Windows before Python 3.13.
+        _BUSY[1:] = _STARTED[0], 0.0
 
 
 @contextlib.contextmanager
@@ -33,20 +35,23 @@ def span(name):
     """Time one operation. Its seconds exclude the operations inside it, so all of them add up.
 
     total adds the work of parallel threads. wall counts the moments when at least one was running.
+    It gives a record, which receives the cost of the last command that this operation started.
     """
     stack = _STACK.__dict__.setdefault("frames", [])
-    frame = [name, 0.0]
-    outer = all(name != other for other, _ in stack)
+    frame = [name, 0.0, {}]
+    outer = all(name != other for other, *_ in stack)
     stack.append(frame)
-    began = time.monotonic()
+    began = time.perf_counter()
     with _LOCK:
         row = _row(name)
         row["since"] = row["since"] if row["open"] else began
         row["open"] += 1
+        _BUSY[1] = _BUSY[1] if _BUSY[0] else began
+        _BUSY[0] += 1
     try:
-        yield
+        yield frame[2]
     finally:
-        elapsed = time.monotonic() - began
+        elapsed = time.perf_counter() - began
         stack.pop()
         if stack:
             stack[-1][1] += elapsed
@@ -55,7 +60,10 @@ def span(name):
             row["count"] += 1
             row["open"] = max(0, row["open"] - 1)
             if not row["open"]:
-                row["wall"] += time.monotonic() - max(row["since"], _STARTED[0])
+                row["wall"] += time.perf_counter() - max(row["since"], _STARTED[0])
+            _BUSY[0] -= 1
+            if not _BUSY[0]:
+                _BUSY[2] += time.perf_counter() - _BUSY[1]
             row["seconds"] += elapsed - frame[1]
             row["total"] += elapsed * outer
 
@@ -70,6 +78,8 @@ def child(cpu, memory):
     One unavailable counter makes the sum unknown.
     """
     stack = _STACK.__dict__.get("frames")
+    if stack:
+        stack[-1][2].update(child_cpu_s=cpu and round(cpu, 3), child_ram_mib=memory and round(memory / 2**20))
     with _LOCK:
         row = _row(stack[-1][0] if stack else "other")
         spent, peak = row.get("child_cpu_s", 0.0), row.get("child_ram_mib", 0)
@@ -100,11 +110,13 @@ def peak_kib():
 
 
 def report():
-    """The costs since start. Commands report their own CPU and memory on Windows only."""
+    """The costs since start. Commands report their own CPU and memory on Windows only. rest is the time without any span."""
     with _LOCK:
         spans = {name: {key: value and round(value, 3) for key, value in row.items()
                         if key not in ("open", "since")} for name, row in _SPANS.items()}
-    return dict(seconds=round(time.monotonic() - _STARTED[0], 3), cpu_s=round(time.process_time() - _STARTED[1], 3),
+        now = time.perf_counter()
+        rest = now - _STARTED[0] - _BUSY[2] - (now - _BUSY[1] if _BUSY[0] else 0)
+    return dict(seconds=round(now - _STARTED[0], 3), rest=round(rest, 3), cpu_s=round(time.process_time() - _STARTED[1], 3),
                 ram_mib=round(peak_kib() / 1024, 1), spans=spans)
 
 

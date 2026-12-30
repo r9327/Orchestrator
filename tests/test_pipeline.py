@@ -195,6 +195,19 @@ class TwoLots(unittest.TestCase):
                 self.delivered(self.go())
                 self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
 
+    def test_a_refused_resume_leaves_the_next_lot_to_the_right_policy(self):
+        with patch.object(c.pipeline, "adopt", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        right = dict(self.policy)
+        self.policy["criteria"] = ["something else"]
+        self.sync()
+        with self.assertRaisesRegex(c.Blocked, "Changed objective or policy"):
+            self.go()
+        self.policy = right
+        self.sync()
+        self.delivered(self.go())
+        self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+
     def test_a_worktree_changed_meanwhile_is_kept_and_named(self):
         def meddle(*args):
             Path(store.progress("ticket#1")["worktree"], "y.py").write_text("someone else")

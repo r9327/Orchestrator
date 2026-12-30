@@ -4,12 +4,13 @@
 - Construire un orchestrateur local-first, fiable, sobre et générique. Préférer la solution la plus simple qui satisfait réellement le besoin.
 - Corriger la cause racine. Responsabilités claires, dépendances acycliques, interfaces explicites et une seule source de vérité par décision. Mutualiser la logique réellement commune.
 - Supprimer le code mort, les doublons et les dépendances inutiles après vérification des usages directs et indirects. Éviter les abstractions, options et fichiers sans bénéfice démontré. Préserver les comportements et contrats utiles.
+- Porte de livraison permanente : [maîtrise de la complexité 10/10](docs/README.md#maîtrise-de-la-complexité--porte-de-livraison-1010), prouvée par lot puis audit indépendant global. Appliquer aux nouvelles capacités la priorité aux commandes/profils existants ; le catalogue n'est pas une liste d'installations obligatoires. Aucun PASS si un critère manque.
 - Écrire du code lisible, testable et maintenable ; les commentaires expliquent le pourquoi. Code, commentaires et messages en anglais ; cahiers et suivi en français. Optimiser sur des mesures, jamais au détriment de la fiabilité.
 
 ## Contexte et méthode
 - Lire le cahier de la PR concernée dans [docs/roadmap](docs/roadmap/) : périmètre, critères et suivi. [docs/README.md](docs/README.md) indique le chantier actif ; architecture, configuration et archives se consultent uniquement selon le besoin.
 - Reprendre l'état réel de Git et les preuves existantes. Travailler de façon autonome par lots cohérents, paralléliser ce qui est indépendant, éviter les relectures et appels IA superflus. Adapter l'effort au risque.
-- Claude et Codex partagent ces règles. Pour #17, Claude développe et Codex audite indépendamment en lecture seule le candidat exact ; contre-audit ciblé si nécessaire, sans passer par le runtime ni installer d'extension.
+- Claude et Codex partagent ces règles. Pour les PR #17 et #18, Claude développe et Codex audite indépendamment en lecture seule le candidat exact ; contre-audit ciblé si nécessaire, sans passer par le runtime ni installer d'extension. Pour #18, appliquer l'arbitrage des capacités natives et les profils minimaux du cahier ; éviter d'imbriquer les boucles Claude/Codex dans le contrôleur.
 - Pour le développement de ce dépôt, Graphify reste un outil facultatif local, indépendant du moteur. Pour un audit transversal, actualiser si nécessaire avec `graphify extract . --code-only --max-workers 4`, puis cibler les lectures. Vérifier ses conclusions dans les sources et tests ; aucun modèle, cloud, hook, skill ou MCP, aucun graphe commité.
 
 ## Repères techniques

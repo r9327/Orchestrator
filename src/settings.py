@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+from urllib.parse import unquote
 
 HOME = os.path.realpath(os.path.expanduser("~"))
 ACCEPTANCE_TIMEOUT = 900
@@ -16,14 +17,15 @@ DEFAULT_MAX_SESSION_PEERS = 3
 CODEX_RULES = 1024 * 1024  # Codex cuts the project rules after 32 KiB, or a personal limit: no rule may be cut.
 # Optional extensions stay installed, but a delegated call does not load them. The personal
 # settings are never written. Override "args" in config.json to load more.
-# {personal_mcp_off} turns off each MCP server of the personal Codex settings for this call only.
+# {personal_mcp_off} turns off each MCP server of the personal and repository Codex settings for this call only.
+# Claude reads the settings of the repository for its rules: a hook or a key program written there must not start.
 CODEX_MINIMAL = [part for setting in (
     "agents.enabled=false", "skills.include_instructions=false", "skills.bundled.enabled=false",
     "features.plugins=false", "features.apps=false", "features.memories=false", "features.hooks=false",
     "features.image_generation=false", "features.goals=false", "features.fast_mode=false",
     'service_tier="default"', "project_doc_max_bytes=%d" % CODEX_RULES) for part in ("-c", setting)] + ["{personal_mcp_off}"]
 CLAUDE_MINIMAL = ["--strict-mcp-config", "--setting-sources", "project,local", "--disable-slash-commands", "--no-chrome",
-                  "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false}',
+                  "--settings", '{"fastMode":false,"enableArtifact":false,"autoMemoryEnabled":false,"disableAllHooks":true,"apiKeyHelper":""}',
                   "--disallowedTools", "Agent"]
 MAX_TURNS = ["--max-turns", "80"]  # Far above a normal lot. The session is kept. Codex has no such option.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -90,13 +92,22 @@ CONFIG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 CONFIG_PATH = os.path.join(CONFIG_ROOT, "agent-orchestrator", "config.json")
 DATA_ROOT = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
 
+FOLDERS = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
+
+
+def profile_folder(agent, env=None):
+    """The personal folder that this CLI reads: the same one for its settings, its quota and its launch."""
+    variable, default = FOLDERS[agent]
+    return os.path.realpath(os.path.expanduser((os.environ if env is None else env).get(variable) or os.path.join("~", default)))
+
 
 # Variables that can make a CLI pay, or answer from another service than the subscription.
 BILLING = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
            "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "CODEX_API_KEY", "OPENAI_API_BASE",
            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
            "CLAUDE_CODE_OAUTH_TOKEN")
-SECRET = re.compile(r"(?:TOKEN|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|KEY|_PASS|_PWD|_PAT)\d*(?:_|$)", re.IGNORECASE)
+SECRET = re.compile(r"(?:TOKEN|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|KEY|_PASS|_PWD|_PAT"
+                    r"|_AUTH(?!_SOCK)|CONNECTION_?STRINGS?|WEBHOOK)\d*(?:_|$)", re.IGNORECASE)  # The socket of ssh-agent is no secret.
 # An address with a password. The one of a proxy stays: the provider program could not connect without it.
 SECRET_ADDRESS = re.compile(r"\w://[^/\s@]*:[^/\s@]+@")
 
@@ -105,6 +116,24 @@ def clean_environment():
     """The environment of every provider program: no secret, nor any key that could pay, even for another provider."""
     return {name: value for name, value in os.environ.items() if name not in BILLING and not SECRET.search(name)
             and (name.upper().endswith("_PROXY") or not SECRET_ADDRESS.search(value))}
+
+
+def masked(output):
+    """What an approved check said, without the exact secrets of its environment: a provider will read it.
+
+    A value under 8 characters stays: hiding every "test" or "1" would make the output unreadable.
+    """
+    kept, hidden = clean_environment(), {}
+    for name, value in os.environ.items():
+        users = re.findall(r"://([^/\s]*)@", value)  # A token or name:password, up to the last @. A list of addresses has several.
+        secrets = [*users, *(user.partition(":")[2] for user in users)]
+        if name not in kept or SECRET_ADDRESS.search(value):  # An agent needs its proxy, not to read its password.
+            secrets.append(value)
+        # A key has several lines, whose ends change when a program prints them.
+        hidden.update({form: name for secret in secrets for form in (secret, unquote(secret), *secret.splitlines()) if len(form) >= 8})
+    for secret in sorted(hidden, key=len, reverse=True):
+        output = output.replace(secret, "[%s]" % hidden[secret])
+    return output
 
 
 def _texts(value):
@@ -209,7 +238,19 @@ def check_phases(name, phases, agents):
                 raise ValueError("agent {!r} needs model_args and effort_args for phase {!r}".format(agent, phase))
 
 
+def load_tools(path=CONFIG_PATH):
+    """Optional local tools of the user: false turns one off, a text gives its path. The others come from the PATH."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as source:
+        tools = json.load(source).get("tools", {})
+    if not isinstance(tools, dict) or not all(isinstance(value, (bool, str)) and value != "" for value in tools.values()):
+        raise ValueError("config 'tools' must map tool names to true, false or a path")
+    return tools
+
+
 AGENTS, PROFILES, DEFAULT_PROFILE, MAX_SESSION_AGENT_CALLS, MAX_SESSION_PEERS = load_config()
+TOOLS = load_tools()
 
 # The host that loaded this MCP server is the orchestrator. Excluding it avoids
 # recursive calls while leaving every other installed CLI available.

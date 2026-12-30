@@ -484,7 +484,7 @@ class Launch(unittest.TestCase):
     def run_cli(self, agent, *events, code=0, phase=None, pause=0):
         script = "import time\nfor line in %r: print(line, flush=True)\ntime.sleep(%d)\nraise SystemExit(%d)" % (
             [json.dumps(event) for event in events], pause, code)
-        def command(agent, task, mode, profile, option=None):
+        def command(agent, task, mode, profile, option=None, root=None):
             self.options.append(option)
             return [sys.executable, "-c", script]
         with patch.object(engine, "cli_command", side_effect=command):
@@ -568,14 +568,34 @@ class Launch(unittest.TestCase):
 
     def test_personal_codex_servers_are_off_for_the_call_only(self):
         config = Path(self.root, "config.toml")
-        config.write_text('[mcp_servers.alpha]\ncommand = "a"\n[mcp_servers.beta]\ncommand = "b"\n')
+        config.write_text('[mcp_servers.alpha]\ncommand = "a"\n[mcp_servers."b.c"]\ncommand = "b"\n')
         before = config.read_bytes()
         with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
             command = engine.cli_command("codex", "x", "research")
-        self.assertIn("mcp_servers.alpha.enabled=false", command)
-        self.assertIn("mcp_servers.beta.enabled=false", command)
+        with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(  # The CLI starts with this folder expanded.
+                os.environ, CODEX_HOME="~/profile", HOME=self.root, USERPROFILE=self.root):
+            Path(self.root, "profile").mkdir()
+            Path(self.root, "profile/config.toml").write_text('[mcp_servers.work]\ncommand = "a"\n')
+            self.assertIn('mcp_servers={"work"={enabled=false}}', engine.cli_command("codex", "x", "research"))
+        self.assertIn('mcp_servers={"alpha"={enabled=false},"b.c"={enabled=false}}', command)
         self.assertNotIn("{personal_mcp_off}", command)
         self.assertEqual(config.read_bytes(), before)
+
+    def test_nothing_that_a_repository_declares_starts_with_an_agent(self):
+        """Its servers and hooks run outside the sandbox. Observed with the real programs: docs/roadmap/18-local-tools-context.md."""
+        inner = Path(self.root, "repo", "app")
+        for folder, text in ((inner, '[mcp_servers.near]\ncommand = "a"\n'), (inner.parent, '[mcp_servers.far]\nurl = "http://a"\n'),
+                             (inner.parent.parent, '[mcp_servers.outside]\ncommand = "a"\n')):
+            Path(folder, ".codex").mkdir(parents=True)
+            Path(folder, ".codex/config.toml").write_text(text)
+        Path(inner.parent, ".git").mkdir()
+        with patch.object(settings, "agent_binary", return_value="cli"), patch.dict(os.environ, CODEX_HOME=self.root):
+            command = engine.cli_command("codex", "x", "research", root=str(inner))
+            claude = engine.cli_command("claude", "x", "implement", root=str(inner))
+        self.assertIn('mcp_servers={"far"={enabled=false,url="off"},"near"={enabled=false,command="off"}}', command)
+        self.assertNotIn("outside", " ".join(command))
+        given = json.loads(claude[claude.index("--settings") + 1])
+        self.assertEqual((given["disableAllHooks"], given["apiKeyHelper"]), (True, ""))
 
     def test_paid_usage_stops_the_running_call(self):
         for number, event in enumerate((limit_event(1, isUsingOverage=True),
@@ -676,7 +696,7 @@ class IndependentAudit(test_lot2.Repository):
         with patch.dict(settings.PROFILES, mixed=profile), patch.object(engine, "cli_command", side_effect=ValueError("stop")) as command, \
                 self.assertRaisesRegex(ValueError, "stop"):
             execute("codex", "x", "research", self.repo, 5, "mixed", "t", phase="critical_audit")
-        self.assertEqual(tuple(command.call_args.args[-1]), ("auditor", ""))
+        self.assertEqual(tuple(command.call_args.args[4]), ("auditor", ""))
 
     def test_hook_that_rewrites_the_commit_is_undone(self):
         hook = Path(self.repo, ".git/hooks/pre-commit")
@@ -770,14 +790,20 @@ class AuditContext(test_lot2.Repository):
             self.go()
         prompt, evidence = self.evidence()
         self.assertNotIn("diff", evidence)
-        self.assertRegex(prompt, "Inspect git diff HEAD TREE, where TREE is the last field below,")
+        self.assertRegex(prompt, "Inspect git diff HEAD TREE -- PATH for the paths in files, where TREE is the last field below,")
 
-    def test_fresh_graph_replaces_the_text_search(self):
-        Path(self.repo, "graphify-out").mkdir()
-        Path(self.repo, "graphify-out/graph.json").write_text(json.dumps(dict(
+    def test_fresh_graph_completes_the_text_search(self):
+        graph = json.dumps(dict(
             nodes=[dict(id="a", source_file="src\\a.py"), dict(id="b", source_file="src/b.py"), dict(id="c", source_file="c.py")],
-            links=[dict(source="a", target="b"), dict(source="b", target="c")])))
-        self.assertEqual(validation.related(self.repo, ["src/a.py"], graph=True), ["src/b.py"])
+            links=[dict(source="a", target="b"), dict(source="b", target="c")]))
+        self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], False))
+        Path(self.repo, "a_user.py").write_text("import prices")
+        process.git(self.repo, "add", "a_user.py")
+        self.assertEqual(validation.related(self.repo, ["src/a.py", "prices.py"], ["src/a.py"], graph=graph), (["src/b.py", "a_user.py"], False))
+        with patch.object(validation, "mentions", return_value={"x.py", "y.py"}):
+            self.assertEqual(validation.related(self.repo, ["src/b.py"], ["src/b.py"], graph=graph)[0][:2], ["c.py", "x.py"])
+        with patch.object(validation, "mentions", side_effect=validation.Incomplete):
+            self.assertEqual(validation.related(self.repo, ["src/a.py"], ["src/a.py"], graph=graph), (["src/b.py"], True))
 
 
 if __name__ == "__main__":

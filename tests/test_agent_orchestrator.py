@@ -534,7 +534,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertEqual([record["exit_code"] for record in records], [0, 3, None])
         self.assertTrue(records[2]["skipped"])
-        self.assertIn("ok", output)
+        self.assertTrue(output.startswith("$ ") and "sys.exit(3)" in output and "print('ok')" not in output)  # Only the failure.
 
     def test_run_acceptance_timeout_is_a_failure(self):
         sleep = [sys.executable, "-c", "import time; time.sleep(30)"]
@@ -724,6 +724,25 @@ class ImplementAcceptanceTests(unittest.TestCase):
                          ["codex", "exec", "resume", "abc", "--", "fix"])
         self.assertEqual(engine.session_command("claude", ["claude", "--", "fix"], "def"),
                          ["claude", "--resume", "def", "--", "fix"])
+
+    def test_a_marker_inside_a_task_arrives_unchanged(self):
+        task = "Keep {mode}, {model}, {effort}, {agent}, {task} and {personal_mcp_off} \\1"
+        with mock.patch.object(settings, "agent_binary", return_value="cli"):
+            for agent in ("codex", "claude"):
+                self.assertEqual(engine.cli_command(agent, task, "research")[-1], task)
+            self.assertEqual(engine.cli_command("agy", task, "research")[-1], "--print=" + task)
+
+    def test_a_prompt_too_long_for_a_command_line_still_reaches_the_agent(self):
+        show = "import json, sys; print(json.dumps([sys.argv[1:], len(sys.stdin.buffer.read().decode('utf-8'))]))"
+        long = "é\"\n" * 11000
+        for agent, prompt, expected in (("codex", "short", [["--", "short"], 0]), ("codex", long, [["-"], len(long)]),
+                                        ("codex", "\U0001F600" * 20000, [["-"], 20000]), ("claude", long, [[], len(long)])):
+            with self.subTest(agent, size=len(prompt)):
+                code, output, _, failure = engine.run_cli(agent, [sys.executable, "-c", show, "--", prompt], None, 30, None, None,
+                                                          cli_events.EventStream(), None, None)
+                self.assertEqual((code, failure, json.loads(output)), (0, None, expected))
+        resumed = engine.session_command("codex", ["codex", "exec", "--ephemeral", "--", long], "abc")
+        self.assertEqual(engine.from_stdin("codex", resumed), (["codex", "exec", "resume", "abc", "-"], long))
 
     def test_failed_acceptance_marks_implementation_as_error(self):
         with tempfile.TemporaryDirectory() as directory:

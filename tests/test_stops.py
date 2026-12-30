@@ -58,7 +58,7 @@ class StoppedCall(unittest.TestCase):
         with patch.object(store, "progress") as progress, patch.object(routing, "record") as record:
             code, text, *_ = self.call(script, checkpoint={})
         record.assert_not_called()
-        saved = progress.call_args_list[0].kwargs  # Before the quota is read.
+        saved = next(call.kwargs for call in progress.call_args_list if call.kwargs)  # Before the quota is read.
         self.assertEqual((code, saved["session"], saved["attempt_metrics"]), (engine.STOPPED, "s1", None))
         self.assertEqual(saved["provider_issue"], text)
         return text

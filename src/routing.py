@@ -44,8 +44,7 @@ _LOGINS = {}
 
 def _login_files(agent, binary):
     """What decides the login: the CLI and its saved credentials. None: this cannot be observed."""
-    variable, default = quota_state.PROFILES[agent]
-    folder = os.environ.get(variable) or os.path.join(os.path.expanduser("~"), default)
+    folder = settings.profile_folder(agent)
     try:
         return [(path, stat.st_size, max(stat.st_mtime, stat.st_ctime)) for path in (
             binary, os.path.join(folder, "auth.json" if agent == "codex" else ".credentials.json")) for stat in [os.stat(path)]]
@@ -382,7 +381,7 @@ def consumption(before, after, started):
         known = (old and row["observed"] >= started and row["observed"] > old["observed"]
                  and started - old["observed"] <= FRESH_SECONDS
                  and abs((old["reset"] or 0) - (row["reset"] or 0)) <= 120)
-        result.append(dict(window=row["window"], model=row["model"], before=old and old["used"], after=row["used"],
+        result.append(dict(group=row["group"], window=row["window"], model=row["model"], before=old and old["used"], after=row["used"],
                            before_at=old and old["observed"], after_at=row["observed"], reset=row["reset"],
                            change=round(row["used"] - old["used"], 2) if known else None))
     return result

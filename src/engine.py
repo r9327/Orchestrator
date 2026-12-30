@@ -12,11 +12,13 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import uuid
 
-from . import capabilities, cli_events, metrics, process, quota_sources, quota_state, routing, settings, store, validation, workspace
+from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, quota_state, routing, settings, store, tools, validation, workspace
 
 MAX_TASK = 20000
+MAX_COMMAND = 32000  # Windows starts no process whose command line passes 32,767 units of UTF-16.
 MAX_OUTPUT = 18000
 DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
@@ -46,16 +48,24 @@ def validate_args(args, task_required=True):
     return task, path
 
 
-def personal_mcp_off():
-    """Codex has no option that ignores all its MCP servers, but each one can be turned off by name."""
-    variable, default = quota_state.PROFILES["codex"]
-    folder = os.environ.get(variable) or os.path.join(os.path.expanduser("~"), default)
-    servers = capabilities.read_config(Path(folder, "config.toml")).get("mcp_servers", {})
-    return [part for name in sorted(servers) if re.fullmatch(r"[\w-]+", name)
-            for part in ("-c", "mcp_servers.{}.enabled=false".format(name))]
+def personal_mcp_off(root=None):
+    """Codex has no option that ignores all its MCP servers, but each one can be turned off by name.
+
+    Those of the repository too: Codex starts them outside its sandbox. Their transport is replaced as well,
+    because Codex refuses a bare name when it does not trust the repository and so ignores its settings.
+    """
+    off = {name: "enabled=false" for name in capabilities.read_config(capabilities.codex_config()).get("mcp_servers", {})}
+    for folder in (Path(root), *Path(root).parents) if root else ():  # Codex reads each one up to the repository.
+        if (local := folder / ".codex/config.toml").is_file():
+            for name, server in tomllib.loads(local.read_text(encoding="utf-8")).get("mcp_servers", {}).items():
+                off.setdefault(name, 'enabled=false,%s="off"' % ("url" if "url" in server else "command"))
+        if (folder / ".git").exists():
+            break
+    # One table: Codex cuts a dotted key at each dot, even inside quotes.
+    return ["-c", "mcp_servers={%s}" % ",".join("%s={%s}" % (json.dumps(name, ensure_ascii=False), off[name]) for name in sorted(off))] if off else []
 
 
-def cli_command(agent, task, mode, profile=None, option=None):
+def cli_command(agent, task, mode, profile=None, option=None, root=None):
     if agent not in settings.available_agents():
         raise ValueError("unknown agent: {}".format(agent))
     if mode not in ("research", "implement"):
@@ -63,14 +73,16 @@ def cli_command(agent, task, mode, profile=None, option=None):
     binary = settings.agent_binary(agent)
     spec = settings.AGENTS[agent]
     model, effort = option or settings.model_options(agent, profile, mode)[0]
+    given = dict(task=task, model=model, effort=effort, agent=agent, mode=mode)
+
     def expand(parts):
         values = []
         for part in parts:
             if part == "{personal_mcp_off}":
-                values.extend(personal_mcp_off())
+                values.extend(personal_mcp_off(root))
                 continue
-            value = str(part).replace("{task}", task).replace("{model}", model).replace("{effort}", effort).replace("{agent}", agent).replace("{mode}", mode)
-            values.append(value)
+            # In one pass: a task can hold the same markers, and must arrive unchanged.
+            values.append(re.sub(r"\{(%s)\}" % "|".join(given), lambda match: given[match[1]], str(part)))
         return values
     args = [binary] + expand(spec["args"][mode])
     if model and spec.get("model_args"):
@@ -146,15 +158,24 @@ def stop_reason(agent, code, model, stream, events):
     return code, None, None
 
 
+def from_stdin(agent, argv):
+    """Both CLIs read a prompt that is too long for a command line on their standard input. Return the command and this text."""
+    if agent not in routing.AGENTS or argv[-2:-1] != ["--"] or (
+            len(subprocess.list2cmdline(argv).encode("utf-16-le", "surrogatepass")) // 2 <= MAX_COMMAND):
+        return argv, None
+    return argv[:-2] + ["-"] * (agent == "codex"), argv[-1]
+
+
 def run_cli(agent, argv, cwd, timeout, model, effort, stream, request_id, cancel_event):
     """Run one provider call. Return its exit code, its output, whether it was too long, and why the output has no value."""
     def observe(chunk):
         stream.feed(chunk)
         return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
+    argv, text = from_stdin(agent, argv)
     try:
-        with metrics.span("provider"):
+        with metrics.span("provider") as stream.child:
             code, output, _ = process.run_local(argv, cwd, timeout, request_id, cancel_event, observe=observe,
-                                               env=agent_environment(agent, effort))
+                                               env=agent_environment(agent, effort), text=text)
         return code, output, False, None
     except subprocess.TimeoutExpired as exc:
         return 124, (exc.output or b"").decode("utf-8", "replace") + "\nTimed out", True, None
@@ -184,8 +205,9 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     if refusal:
         return (*refusal, False, {}, False)
     before = routing.snapshot(agent)
+    lot = int(task_id.partition("#")[2] or store.progress(task_id).get("index", 0))  # Lots can overlap: a cost names its own.
     try:
-        argv = cli_command(agent, task, mode, profile, option)
+        argv = cli_command(agent, task, mode, profile, option, cwd)
         if checkpoint is not None:
             argv = session_command(agent, argv, checkpoint.get("session"))
     except Exception:
@@ -220,28 +242,32 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     expired = code and any(m in output.lower() for m in (
         "session not found", "no conversation found", "thread not found"))
     provider_issue = None
-    if agent in routing.AGENTS and code != 130 and not expired and (other or not failure):
+    paid = agent == "claude" and quota_sources.paid(events)
+    if agent in routing.AGENTS and code != 130 and not expired and (paid or other or not failure):
         provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
                                          substituted=bool(other))
+    if paid and not code:  # It ended before the stop: its answer must not look like one of the subscription.
+        code, failure = 1, "Stopped: Claude reported paid usage"
     output, usage = cli_events.extract_usage(agent, output, events)
     output = (failure or output)[-MAX_OUTPUT:]
     finished = code == 0 and not timed_out
     if keep and finished:
         keep(output)
-    if checkpoint is not None:
+    duration = time.monotonic() - started  # Without the reading of the quota, for a recovered call too.
+    details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
+                   prompt_chars=len(task), duration=duration, first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
+    if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
         session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
-        store.progress(task_id, checkpoint.get("attempt"), session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
-                 attempt_metrics=dict(usage=usage, duration=time.monotonic() - started) if finished else None)
-    details = dict(phase=phase or mode, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
-                   prompt_chars=len(task), first_event_s=stream.first_event_s, activity=stream.activity.report(),
-                   quota=routing.consumption(before, routing.measure(agent), observation_started))
+        store.progress(task_id, checkpoint.get("attempt"), call_details=details, session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
+                 attempt_metrics=dict(usage=usage, duration=duration) if finished else None)
+    details["quota"] = routing.consumption(before, routing.measure(agent), observation_started)
     if checkpoint is not None:
         store.progress(task_id, checkpoint.get("attempt"), call_details=details)
     saved = False
     if not defer_store:
         try:
             store.store_usage(task_id, agent, model or "cli-default", mode, code, timed_out,
-                        time.monotonic() - started, usage, details=details, **(usage_extra or {}))
+                        duration, usage, details=details, **(usage_extra or {}))
             saved = True
         except (sqlite3.Error, OSError):
             print("Unable to save usage metrics", file=sys.stderr)
@@ -267,6 +293,7 @@ class Request:
     phase: str | None = None
     scope: list | None = None  # Narrows the approved paths to those of this lot.
     develop_only: bool = False  # Leaves the checks for the tree that will really be delivered.
+    batch: int = 0  # Which batch of the policy this lot is.
 
     def git(self, *args):
         # A lot written ahead is stopped with its agent. Reading what the agent left must still succeed: it is paid.
@@ -275,7 +302,7 @@ class Request:
 
 def implement(agent, task, path, profile=None, task_id=None, session_id=None,
               request_id=None, cancel_event=None, acceptance_commands=None, acceptance_timeout=None,
-              planner=None, validate_only=False, phase=None, scope=None):
+              planner=None, validate_only=False, phase=None, scope=None, batch=0):
     task_id = store.resolve_task_id(task_id)
     session_id = store.resolve_task_id(session_id)
     acceptance_commands = settings.validate_acceptance(acceptance_commands)
@@ -292,7 +319,7 @@ def implement(agent, task, path, profile=None, task_id=None, session_id=None,
         with workspace.developer_lock(root):
             report, ok = implement_locked(Request(
                 root, agent, task, path, task_id, session_id, acceptance_commands, acceptance_timeout, profile,
-                request_id, cancel_event, planner, validate_only, phase, scope))
+                request_id, cancel_event, planner, validate_only, phase, scope, batch=batch))
     except Exception as exc:
         print("Implementation refused:", type(exc).__name__, file=sys.stderr)
         raise
@@ -323,7 +350,7 @@ def revalidate(root, task_id, state, policy):
         settings.validate_acceptance(json.loads(policy)["commands"]), state["timeout"], state.get("profile"),
         validate_only=True))
     if not ok:
-        raise RuntimeError("The local checks no longer pass: " + report[-500:])
+        raise RuntimeError("The local checks no longer pass: " + process.excerpt(report, process.MAX_FAILURE))
     return store.progress(task_id)
 
 
@@ -408,7 +435,61 @@ def supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
         store.progress(task_id, graph_key=key)
     stage = "batch" if config.get("targeted") and intermediate else "final"
     results.extend(validation.run(worktree, checks, files, stage, request_id, cancel_event, results))
-    return validation.passed(results), json.dumps(results, ensure_ascii=False)
+    failed = [row for row in results if row["status"] != "PASS"]
+    passed = validation.passed(results)
+    names = [row["name"] + ": PASS" for row in results if passed and row["status"] == "PASS"]
+    return passed, "\n".join(([failure_report(failed, keep_output(worktree, failed))] if failed else []) + names)
+
+
+def keep_output(worktree, failed):
+    """Save all that the failed checks said, since a check with effects cannot run again to be read. Return where.
+
+    The private Git folder of the worktree is outside its tree, and goes away with it."""
+    path = os.path.normpath(process.git(worktree, "rev-parse", "--absolute-git-dir").strip() + "/failed-checks.log")
+    with open(path, "w", encoding="utf-8") as file:
+        file.write("\n".join("%s (%s)\n%s" % (row["name"], row["status"], row.get("output", "")) for row in failed))
+    return "Full output: %s\n" % path
+
+
+def kept_output(worktree):
+    """The start and the end of what keep_output saved, and where, or nothing."""
+    path = os.path.normpath(process.git(worktree, "rev-parse", "--absolute-git-dir").strip() + "/failed-checks.log")
+    try:
+        with open(path, encoding="utf-8") as file:
+            said = file.read()
+        shown = settings.masked(said)
+        if shown != said:  # An older version wrote it whole, and an agent can open this path. A stop leaves one or the other.
+            Path(path + ".new").write_text(shown, encoding="utf-8")
+            os.replace(path + ".new", path)
+        return "Full output: %s\n%s" % (path, process.excerpt(shown, process.MAX_FAILURE))
+    except OSError:
+        return ""
+
+
+def failure_report(failed, start=""):
+    """What the developer gets of these checks after start: each one with its name and an equal part for its cause."""
+    failed = sorted(failed, key=lambda row: not row.get("required", True))  # What blocks the delivery comes first.
+    titles = ["%s (%s%s):\n" % (process.excerpt(row["name"], 200), row["status"], ", exit code %s" % row["exit_code"] if row.get("exit_code") else "")
+              for row in failed]
+    room, count = process.MAX_FAILURE - 40 - len(start), len(failed)
+    while count > 1 and room - sum(map(len, titles[:count])) < 60 * count:  # A cause cut shorter would say nothing.
+        count -= 1
+    share = (room - sum(map(len, titles[:count]))) // count - 1
+    return start + "\n".join([title + process.excerpt(row.get("output", ""), share) for title, row in zip(titles[:count], failed)]
+                     + ["%d more failed checks" % (len(failed) - count)] * (count < len(failed)))
+
+
+NO_SEARCH = "Gitleaks failed, is absent or lies inside the repository: no change can be searched for secrets. Repair or move it, or set tools.gitleaks to false in config.json, then resume"
+
+
+def secret_check(worktree, base, tree):
+    """A failed check when the change holds a secret, else nothing. A tool that nobody asked for can be absent, not broken."""
+    started = time.monotonic()
+    found = tools.secrets(worktree, base, tree)
+    if found is None:  # The developer cannot repair it: no call is spent.
+        raise workspace.Unprovable(NO_SEARCH)
+    return [dict(name="gitleaks", status="FAIL", exit_code=1, required=True, seconds=round(time.monotonic() - started, 3),
+                 output="Secrets in the change. Remove them and read them from the environment:\n" + "\n".join(found))] if found else []
 
 
 @metrics.span("validation")
@@ -424,13 +505,20 @@ def run_checks(run_git, task_id, state, policy, start_tree, prior, named, interm
     worktree, base, tree = state["worktree"], state["base"], state["tree"]
     environment, results = workspace.environment_key(worktree, policy), list(prior)
     commands = settings.validate_acceptance(config["commands"])
-    records, passed, output = process.run_acceptance_commands(
+    # First: a test that fails can print the secret, and its output goes to a file and to the developer.
+    secrets = secret_check(worktree, base, tree)
+    records, passed, output = ([], False, "") if secrets else process.run_acceptance_commands(
         worktree, commands, state["timeout"], request_id, cancel_event, workspace.tree_environment(worktree, commands))
-    if checks and passed:
+    if records and not passed:
+        output = keep_output(worktree, [dict(name="acceptance", status="FAIL", output=output)]) + output
+    if secrets:
+        results += secrets
+        output = failure_report(secrets, keep_output(worktree, secrets))
+    elif checks and passed:
         passed, details = supplemental_checks(worktree, tree, start_tree, task_id, checks, results,
                                               workspace.changed_files(worktree, base, tree), config, intermediate,
                                               request_id, cancel_event)
-        output += "\n" + details
+        output = output + "\n" + details if passed else details  # The commands passed: only the failed checks matter.
     after = workspace.observe(run_git, worktree, state["branch"], ignored=True)
     if not after.holds(base, tree):
         raise RuntimeError("Validation changed the developer tree")
@@ -455,8 +543,9 @@ def run_developer(agent, prompt, cwd, profile, task_id, previous, phase, request
     code, output, timed_out, usage, _ = execute(
         agent, prompt, "implement", cwd, DELEGATE_TIMEOUT, profile, task_id,
         request_id, cancel_event, defer_store=True, checkpoint=dict(previous, attempt=attempt), reserve=True, phase=phase)
+    measured = store.progress(task_id).get("call_details") or {}  # Of a failed call too.
     return authors, dict(code=code, output=output, timed_out=timed_out, usage=usage,
-                         duration=time.monotonic() - started, attempt_id=attempt)
+                         duration=measured.get("duration", time.monotonic() - started), attempt_id=attempt)
 
 
 def developed(state):
@@ -564,16 +653,28 @@ def preflight(request, lot):
     lot.results, graph_key = validation.preflight(lot.worktree, lot.checks, lot.start_tree, lot.previous.get("graph_key"),
                                                   request.request_id, request.cancel_event)
     store.progress(request.task_id, graph_key=graph_key)
+    failed = [row for row in lot.results if row["status"] != "PASS"]
+    # A resumed work can hold a secret that no validation has searched yet. An optional check that shows it is kept until the end.
+    if failed and lot.start_tree != process.git(lot.worktree, "rev-parse", lot.base + "^{tree}").strip() and (
+            tools.secrets(lot.worktree, lot.base, lot.start_tree) != []):
+        for row in failed:
+            row["output"] = "Not shown: the change held a secret, or it could not be searched"
     if not validation.passed(lot.results):
-        raise RuntimeError("Preflight failed: " + json.dumps(lot.results))
+        raise RuntimeError("Preflight failed: " + failure_report(failed))
     ran = any(not result.get("reused") for result in lot.results)
     if ran and lot.snapshot(request) != lot.start_tree:
         raise RuntimeError("Preflight changed the checkout")
 
 
+# From the rules of Ponytail and Code Simplifier (both compared in docs/roadmap/18-local-tools-context.md).
+SIMPLE = ("Make the smallest change that is complete: reuse what this project, its dependencies and the standard library already have, "
+          "fix a cause once in the shared code, update its callers and tests. Nothing that was not asked. "
+          "Keep validation, error handling and readability. ")
+
+
 def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
-    previous, context_hash = lot.previous, workspace.fingerprint(context)
+    previous, context_hash = lot.previous, workspace.fingerprint(SIMPLE + context)
     prompt = request.task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
                              "Summarize edits. ") + test_advice(request.agent, request.root, request.commands)
     if previous and previous["agent"] != request.agent:
@@ -585,7 +686,12 @@ def develop(request, lot, context, request_hash):
     if previous and not resumed:
         previous["session"] = None
     evidence = [(r["name"], r["status"]) for r in lot.results]
-    prompt += ("" if resumed else "\n" + context) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
+    documents = ""
+    wanted = [item for item in lot.config.get("docs", []) if item.get("batch", request.batch + 1) == request.batch + 1]
+    if not resumed and wanted:
+        documents, states = library_docs.gather(wanted)
+        store.progress(request.task_id, docs=states)
+    prompt += ("" if resumed else "\n" + SIMPLE + "\n" + context + documents) + ("\nCheck data: " + json.dumps(evidence) if evidence else "")
     if request.planner:
         instructions = request.planner(lot.worktree, evidence)
         if not resumed or previous.get("plan") != instructions:
@@ -645,7 +751,7 @@ def check_lot(request, lot, state):
         intermediate = request.planner and state.get("index", 0) + 1 < len(lot.config.get("batches", []))
         records, results, report, proof = run_checks(request.git, task_id, state, lot.policy, lot.start_tree, lot.results,
                                                      lot.named, intermediate, request.request_id, request.cancel_event)
-        store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "tail"} for r in results])
+        store.progress(task_id, checks=[{k: v for k, v in r.items() if k != "output"} for r in results])
         if workspace.observe(request.git, request.root, lot.source_branch).clean() != lot.base:
             raise RuntimeError("Source repository changed during implementation")
         if workspace.approved_policy(request.root, request.commands)[1] != lot.policy:
@@ -658,19 +764,28 @@ def check_lot(request, lot, state):
                    failure=failure, repeats=repeats, diff_hash=outcome["diff_hash"],
                    key=lot.key(request, proof) if valid and not lot.checks else None,
                    validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
-                                    seconds=r["duration_seconds"]) for r in records],
+                                    seconds=r["duration_seconds"], **{k: r[k] for k in ("no_test",) if k in r}) for r in records],
                    profile=request.profile, attempt_metrics=None, **(proof if valid else {}))
-    return (report[-1500:] if request.planner else host_report(request, lot, len(records), report)), valid
+    return (process.excerpt(report, process.MAX_FAILURE) if request.planner or request.validate_only else host_report(request, lot, len(records), report)), valid
 
 
 def host_report(request, lot, commands, report):
-    diff = request.git(lot.worktree, "diff", lot.base, "--no-ext-diff", "--binary", "--full-index", "--")
+    # A validation has just searched this tree. It fails before any command when it found a secret.
+    status = lot.outcome["acceptance_status"]
+    found = tools.secrets(lot.worktree, lot.base, lot.tree) if status == "skipped" else [report] * (status == "failed" and not commands)
+    if found or found is None:  # The change and the words of its author can hold the value.
+        return (f"Worktree: {lot.worktree}\nTask ID: {request.task_id}\nAcceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
+                "The diff and the answer are not shown: " + ("they hold secrets.\n" + "\n".join(found) if found else "Gitleaks failed."))
+    try:
+        diff = request.git(lot.worktree, "diff", "--no-ext-diff", "--binary", "--full-index", lot.base, lot.tree, "--")
+    except process.TooLong:  # The verdict stands without it.
+        diff = "[too large to show: read it in the worktree]"
     if len(diff) > MAX_OUTPUT:
         diff = diff[:MAX_OUTPUT] + "\n...[full diff in worktree]"
     return (f"Agent: {request.agent}\nExit code: {lot.call['code']}\nWorktree: {lot.worktree}\nBranch: {lot.branch}\n"
             f"Base commit: {lot.base}\nTree: {lot.tree}\nTask ID: {request.task_id}\nDiff:\n{diff}\n"
             f"Acceptance: {lot.outcome['acceptance_status']} ({commands} commands)\n"
-            f"{report}\nAgent response:\n{lot.call['output']}")
+            f"{process.excerpt(report, process.MAX_ACCEPTANCE_OUTPUT)}\nAgent response:\n{lot.call['output']}")
 
 
 def implement_locked(request):
@@ -701,6 +816,8 @@ def implement_locked(request):
             lot.call = dict(code=0, output="Recovered completed CLI call. Review the saved worktree.", timed_out=False,
                             usage=saved.get("usage"), duration=saved.get("duration", 0.0),
                             attempt_id=previous.get("attempt_id"))
+        elif tools.unguarded():  # Known before the work: no call is spent.
+            raise workspace.Unprovable(NO_SEARCH)
         elif not develop(request, lot, context, request_hash):
             return process.CANCELLED + " Worktree: " + lot.worktree, False
         state, answer = judge_call(request, lot)
@@ -717,7 +834,9 @@ def implement_locked(request):
         elif request.planner:
             raise
         # After a launch, even a Git error must name the worktree that was kept.
+        searched = call and tools.secrets(lot.worktree, lot.base, lot.tree) == []
         return ("Agent: {}\nWorktree: {}\nBranch: {}\nBase commit: {}\n"
                 "The worktree was preserved for inspection. Error collecting the final report: {}\n"
                 "Agent response:\n{}".format(request.agent, lot.worktree, lot.branch, lot.base, exc,
-                                             call["output"] if call else "(agent did not start)"), False)
+                                             call["output"] if searched else
+                                             "(not shown: secrets were found, or the search failed)" if call else "(agent did not start)"), False)

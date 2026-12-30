@@ -8,6 +8,12 @@ import re
 import tomllib
 from functools import lru_cache
 
+from . import settings
+
+
+def codex_config():
+    return Path(settings.profile_folder("codex"), "config.toml")
+
 
 def read_config(path):
     if not path.is_file():
@@ -31,6 +37,9 @@ def _catalog(path, mtime, size, inode, ctime):
         result[key] = {name: item if type(item) is bool else
                        item.get("enabled", True) if isinstance(item, dict) and item else None
                        for name, item in entries.items()}
+    projects = value.get("projects")  # Codex gives no rule of a project that the user marked so.
+    result["untrusted"] = [path for path, item in (projects if isinstance(projects, dict) else {}).items()
+                           if isinstance(item, dict) and item.get("trust_level") == "untrusted"]
     return result
 
 
@@ -47,12 +56,12 @@ def inventory(root, agent, requests):
         if kind not in ("agent", "command", "hook", "tool", "skill", "plugin", "mcp"):
             raise ValueError("Unsupported capability type")
     if agent == "codex":
-        config = Path(os.environ.get("CODEX_HOME", home / ".codex"))
-        files = [config / "config.toml", root / ".codex/config.toml"]
+        config = codex_config().parent
+        files = [codex_config(), root / ".codex/config.toml"]
         catalogs = dict(mcp=(files, "mcp_servers"), plugin=(files, "plugins"))
         skills = [home / ".agents/skills", root / ".agents/skills", config / "skills"]
     else:
-        config = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
+        config = Path(settings.profile_folder("claude"))
         catalogs = dict(mcp=([home / ".claude.json", root / ".mcp.json"], "mcpServers"),
                         plugin=([config / "settings.json", root / ".claude/settings.json",
                                  root / ".claude/settings.local.json"], "enabledPlugins"))

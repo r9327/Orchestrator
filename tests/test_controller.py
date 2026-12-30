@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fixtures import seed_repository
 from test_routing import NO_CREDITS
-from src import controller as c, engine, process, settings, store, validation, workspace
+from src import controller as c, engine, process, settings, store, tools, validation, workspace
 
 
 def record_launch(agent, args, kwargs):
@@ -33,6 +33,7 @@ class Workflow(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
         self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))  # Never the installed Codex.
+        self.enterContext(patch.dict(settings.TOOLS, dict.fromkeys(tools.NAMES, False)))  # Nor an installed tool.
         self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
         self.calls = []
         self.answers = ["yes"]
@@ -46,9 +47,11 @@ class Workflow(unittest.TestCase):
                     text = "write answer"
                 else:
                     issue = self.defects.pop(0) if self.defects else ""
-                    text = json.dumps(dict(tree=json.loads(prompt.split("\n", 1)[1])["tree"],
+                    given = json.loads(prompt.split("\n", 1)[1])
+                    red = "".join(", %s is not from the change" % row["name"] for row in given.get("checks", []) if row["status"] == "FAIL")
+                    text = json.dumps(dict(tree=given["tree"],
                         status="FAIL" if issue else "PASS", findings=issue,
-                        evidence={k: "answer checked against test for " + k for k in validation.AUDIT_AREAS}))
+                        evidence={k: "answer checked against test for " + k + red for k in validation.AUDIT_AREAS}))
             else:
                 value = self.answers.pop(0)
                 if value == "quota":

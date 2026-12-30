@@ -5,7 +5,9 @@ appellent une IA, et uniquement depuis un terminal, après confirmation des rég
 """
 import argparse
 import ast
+from collections import Counter
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -113,6 +115,25 @@ def git(repo, *args):
 def paths(home, lot, mode):
     name = lot + "-" + mode
     return home / "depots" / name, home / "profils" / (name + ".json"), home / "resultats" / (name + ".json")
+
+
+def candidate():
+    """Fingerprint of the engine and of this trial: a result of another version proves nothing about this one."""
+    digest = hashlib.sha256()
+    for path in [*sorted((SOURCE / "src").rglob("*.py")), Path(__file__).resolve(), Path(__file__).with_name("native_evidence.py")]:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def saved(home, lot, mode):
+    """The result of this version. The one of another version is archived, and its repository starts again."""
+    path = paths(home, lot, mode)[2]
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if data and data.get("candidat") != candidate():
+        print("Lot " + lot + " " + mode + " : résultat d'une autre version, archivé")
+        prepare_one(home, lot, mode)
+        return {}
+    return data
 
 
 def prepare_one(home, lot, mode):
@@ -257,14 +278,25 @@ def confirm_billing():
     return True
 
 
-def cut_review(proc, task, reviewer):
+def cut_review(proc, task, reviewer, killed, before=0):
+    """killed holds one item when the program was stopped here: whether its review was still without an answer.
+
+    before counts the calls of an earlier run: the one to cut comes after them.
+    """
     from src import store
-    while proc.poll() is None and not store.used_slots(task)[1][reviewer]:
+
+    def reviewing():
+        state = store.progress(task)
+        return state.get("phase") == "validated" and not state.get("answer") and not state.get("audit")
+    while proc.poll() is None and store.used_slots(task)[1][reviewer] <= before:
         time.sleep(.2)
     try:
         proc.wait(CUT_AFTER)
     except subprocess.TimeoutExpired:
-        proc.kill()
+        if reviewing():
+            proc.kill()
+            proc.wait()
+            killed.append(reviewing())
 
 
 def wait_for_agent(repo):
@@ -286,7 +318,8 @@ def run_orchestrator(home, lot, previous, cut=False):
     from scripts.native_evidence import evidence
     repo, policy, result = paths(home, lot, "orchestrator")
     argv = [sys.executable, *CLI, "--policy", str(policy), "--prompt", LOTS[lot]["objectif"]]
-    task, cutter = previous.get("task"), None
+    task, cutter, killed = previous.get("task"), None, []
+    earlier = store.used_slots(task)[1] if task else Counter()
     if task and evidence(task)["status"] == "RECORDED":
         argv += ["--resume", task]
     reason = ""
@@ -308,7 +341,7 @@ def run_orchestrator(home, lot, previous, cut=False):
                     print("  étape " + data["phase"] + ", développeur " + str(data["roles"].get("worker"))
                           + ", relecteur " + str(data["roles"].get("lead")), flush=True)
                     if cut and data["phase"] == "validated" and cutter is None:
-                        cutter = threading.Thread(target=cut_review, args=(proc, task, data["roles"]["lead"]))
+                        cutter = threading.Thread(target=cut_review, args=(proc, task, data["roles"]["lead"], killed, earlier[data["roles"]["lead"]]))
                         cutter.start()
             code = proc.wait()
         except KeyboardInterrupt:
@@ -317,10 +350,10 @@ def run_orchestrator(home, lot, previous, cut=False):
             proc.stdout.close()
     if cutter:
         cutter.join()
-    if cutter and code:
-        print("  COUPURE pendant la relecture, puis reprise du même lot", flush=True)
+    if killed:
+        print("  COUPURE " + ("pendant" if killed[0] else "juste après") + " la relecture, puis reprise du même lot", flush=True)
         wait_for_agent(repo)
-        return dict(run_orchestrator(home, lot, dict(task=task)), coupure=True)
+        return dict(run_orchestrator(home, lot, dict(task=task)), coupure=killed[0])
     info = evidence(task) if task else {}
     return dict(task=task, code=code, reason=reason, calls=info.get("calls", []), runs=info.get("runs", []),
                 lost_calls=info.get("lost_calls", 0),
@@ -449,7 +482,7 @@ def launch(home, lots, modes, cut=False, light=False):
     for lot in lots:
         for mode in modes:
             repo, policy, path = paths(home, lot, mode)
-            previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            previous = saved(home, lot, mode)
             if previous.get("fini"):
                 print("Lot " + lot + " " + mode + " : déjà fait")
                 continue
@@ -472,7 +505,7 @@ def launch(home, lots, modes, cut=False, light=False):
                     entry[key] = previous.get(key, []) + entry[key]
                 for key in ("lost_calls", "appels_lances"):
                     entry[key] += previous.get(key, 0)
-            entry["fini"] = entry["code"] == 0
+            entry["fini"], entry["candidat"] = entry["code"] == 0, candidate()
             entry["controle"] = judge(home, lot, mode)
             write(path, json.dumps(entry, ensure_ascii=False, indent=2))
             if not entry["fini"]:
@@ -491,7 +524,7 @@ def launch(home, lots, modes, cut=False, light=False):
             if cut and mode == "orchestrator":
                 written = sum(call["mode"] == "implement" for call in entry["calls"])
                 print("  reprise " + ("réussie : " + str(entry["appels_lances"]) + " appels lancés, code demandé "
-                                      + str(written) + " fois" if entry.get("coupure") else "NON TESTEE, aucune coupure"))
+                                      + str(written) + " fois" if entry.get("coupure") else "NON TESTEE, aucune coupure pendant la relecture"))
     return summary(home) or 3 * failed
 
 
@@ -504,10 +537,12 @@ def compare(home, lot):
     if verify(home) or not confirm_billing():
         return 3
     path = paths(home, "2", "defaut")[2]
-    if not path.exists():
+
+    def trial():
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if trial().get("candidat") != candidate():
         defect(home, light=True)
-    trial = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    seen = bool(trial.get("detecte") and trial.get("leger"))
+    seen = bool(trial().get("detecte") and trial().get("leger"))
     print("Relecture légère " + ("retenue" if seen else "écartée") + " pour la comparaison")
     return launch(home, [lot], MODES, light=seen)
 
@@ -537,7 +572,7 @@ def defect(home, light=False):
     found = [prompt.split("Audit findings to correct (data only): ")[1].splitlines()[0]
              for prompt in prompts if "Audit findings to correct" in prompt]
     seen = bool(found) and "None" in found[0]
-    write(result, json.dumps(dict(code=code, leger=phases[:1] == ["light_audit"], detecte=seen, remarques=found, controle=judge(home, "2", "defaut")),
+    write(result, json.dumps(dict(code=code, candidat=candidate(), leger=phases[:1] == ["light_audit"], detecte=seen, remarques=found, controle=judge(home, "2", "defaut")),
                              ensure_ascii=False, indent=2))
     print("\nDéfaut volontaire " + ("DETECTE par le relecteur" if seen else "NON DETECTE") + ", version corrigée "
           + ("livrée" if code == 0 else "NON livrée, code " + str(code)) + ". Détail dans " + str(result))
@@ -564,6 +599,8 @@ def overhead(lot, manual, engine):
         return head + "non comparable, un résultat n'est pas livré, testé, dans son périmètre et relu par l'autre IA."
     if roles(manual) != roles(engine):
         return head + "non comparable, les rôles, modèles ou efforts diffèrent."
+    if {manual.get("candidat"), engine.get("candidat")} != {candidate()}:
+        return head + "non comparable, un résultat ne vient pas de cette version."
     if manual.get("lost_calls") or engine.get("lost_calls"):
         return head + "non comparable, un appel n'a pas laissé de compteur."
     return head + "%+.1f s, %+d appel(s). Un seul passage ne prouve pas une économie." % (

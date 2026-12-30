@@ -5,23 +5,17 @@ import os
 import sqlite3
 import time
 
-from . import store
+from . import settings, store
 
 
 _STATUSES = ("unknown", "allowed", "allowed_warning", "rejected")
 _MAX_EPOCH = 253402300799
-PROFILES = {"codex": ("CODEX_HOME", ".codex"), "claude": ("CLAUDE_CONFIG_DIR", ".claude")}
 
 
 def storage_scope(agent):
     """Share one provider profile across repos without storing its path."""
-    variable, default = PROFILES[agent]
-    directory = os.environ.get(variable)
-    if not directory:
-        return agent
-    resolved = os.path.normcase(os.path.realpath(os.path.expanduser(directory)))
-    default_dir = os.path.normcase(os.path.realpath(os.path.expanduser(os.path.join("~", default))))
-    if resolved == default_dir:
+    resolved, default = (os.path.normcase(settings.profile_folder(agent, env)) for env in (None, {}))
+    if resolved == default:
         return agent
     return agent + ":" + hashlib.sha256(os.fsencode(resolved)).hexdigest()
 
@@ -136,7 +130,7 @@ def read(agent=None):
     """Return only the windows for each provider's currently observed account."""
     if not os.path.isfile(store.USAGE_DB):
         return []
-    providers = {storage_scope(name): name for name in (PROFILES if agent is None else (agent,))}
+    providers = {storage_scope(name): name for name in (settings.FOLDERS if agent is None else (agent,))}
     placeholders = ",".join("?" for _ in providers)
     with store.open_db() as db:
         db.row_factory = sqlite3.Row

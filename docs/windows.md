@@ -53,6 +53,100 @@ révision avant la mise à jour, puis réinstaller en précisant `-Policy`.
 la transmission du texte au contrôle de revue, sans prouver son interprétation
 par le modèle. Voir [configuration](configuration.md#ecc) et [audit](archive/selective-audit.md).
 
+## Outils locaux facultatifs
+
+Le moteur fonctionne sans eux. Rien n'est téléchargé ni installé automatiquement. Un seul binaire est utile, ast-grep (MIT), version testée 0.51.4 :
+
+```powershell
+$dossier = "$HOME\.local\share\agent-orchestrator\tools"
+New-Item -ItemType Directory -Force $dossier | Out-Null
+gh release download 0.51.4 --repo ast-grep/ast-grep --pattern "*x86_64-pc-windows-msvc.zip" --dir $env:TEMP
+Get-FileHash "$env:TEMP\app-x86_64-pc-windows-msvc.zip"
+Expand-Archive "$env:TEMP\app-x86_64-pc-windows-msvc.zip" "$env:TEMP\ast-grep" -Force
+Copy-Item "$env:TEMP\ast-grep\ast-grep.exe" $dossier
+```
+
+L'empreinte attendue est `815abb95d923b4468dc5cae419b8e5af337de2622711cff51545539294114295`. Ce dossier n'est pas dans le PATH : seul Orchestrator voit l'outil. `winget install ast-grep.ast-grep` convient aussi, l'outil est alors trouvé par le PATH. La simulation (`-DryRun`) affiche ensuite `"tools": {"ast-grep": "AVAILABLE"}`.
+
+Le moteur cherche dans ce dossier, puis dans le PATH. L'objet `tools` de `config.json` désactive un outil ou donne son chemin :
+
+```json
+{"tools": {"ast-grep": "D:/tools/ast-grep.exe", "context7": false}}
+```
+
+| Outil | Apport | Sans lui |
+|---|---|---|
+| [ast-grep](https://github.com/ast-grep/ast-grep) | Le relecteur reçoit les lignes exactes qui utilisent une définition modifiée. Un nom très utilisé est localisé par sa définition, sans appel de planification | Recherche des noms de fichiers, puis petits fichiers voisins |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | Un secret dans les lignes ajoutées arrête le lot avant la relecture et le commit | Seuls les noms de fichiers sont contrôlés |
+| [Context7](https://context7.com) | Documentation publique d'une bibliothèque nommée par la politique | Rien n'est envoyé ni reçu |
+
+ast-grep ne reçoit que des chemins de fichiers, travaille hors du dépôt, ne réécrit rien et dispose de 20 secondes. En cas d'échec, le moteur reprend sa propre recherche et le bilan compte `ast-grep failed`, ou `ast-grep skipped` au-delà de 80 fichiers. Les lignes viennent d'une recherche de texte : un usage indirect n'y figure pas.
+
+### Documentation de bibliothèques
+
+Context7 est un service distant. Il n'est contacté que si la politique approuvée contient `docs`, avec trois demandes au plus :
+
+```json
+{"docs": [{"library": "/pallets/flask", "version": "3.0.0", "topic": "Register a blueprint with a URL prefix"}]}
+```
+
+Seuls ces mots sont envoyés : jamais l'objectif, le code, les chemins, un diff ou un compte. Écrire une question publique. `library` est le chemin de la page sur context7.com. Aucune clé n'est utilisée, la limite gratuite du service s'applique. Une redirection est refusée. Avec plusieurs lots, `"batch": 2` réserve une demande au deuxième lot ; sans ce champ, chaque lot la reçoit. Les demandes d'un lot disposent ensemble de 15 secondes. Une réponse vide, coupée, trop longue ou en HTML est refusée. La réponse est gardée sept jours dans `~/.local/share/agent-orchestrator/docs` (ou sous `XDG_DATA_HOME`). Le développeur reçoit au plus 6 000 caractères d'extraits, avec leur origine et leur date, comme des données ; une coupe est signalée. Si le service échoue, une copie plus ancienne est utilisée et signalée, sinon rien n'est ajouté. `--status` montre l'état de chaque demande dans `docs`, y compris celles des lots déjà livrés.
+
+### Ruff et pytest-testmon
+
+Ils passent par les commandes et contrôles approuvés, le moteur n'a pas de code pour eux. Aucun n'est nécessaire.
+
+Ruff convient aux projets Python qui ont déjà leurs règles. Le contrôle ne doit rien réécrire, même si le projet le demande :
+
+```json
+{"name":"ruff","stage":"always","paths":["*.py"],"argv":["ruff","check","--no-fix","--no-cache","."]}
+```
+
+Un contrôle `always` tourne à chaque lot : son champ `paths` ne le limite pas. `target` permet de l'éviter dans un lot intermédiaire, selon la règle de `paths` donnée plus bas ; le dernier lot le lance toujours.
+
+Testmon convient aux projets qui utilisent déjà pytest et dont la suite est lente. Le placer avant la suite complète, jamais à sa place : les commandes s'arrêtent au premier échec, une correction échoue donc plus tôt.
+
+```json
+{"commands":[["python","-m","pytest","-q","--testmon"],["python","-m","pytest","-q"]]}
+```
+
+Testmon ne suit que le code Python. Dans notre essai, il a manqué un test cassé par un fichier de données, trouvé par la suite complète. `.testmondata` doit être ignoré par Git. S'il ne choisit aucun test, il réussit quand même, et le relecteur en est averti. Les résumés de unittest, pytest, Playwright, Node, Mocha, Jest, Vitest, Cargo, Go et du lanceur de ce dépôt sont reconnus, y compris quand tous les tests sont ignorés. Go n'indique un test ignoré qu'avec `-v` : ce cas n'est pas signalé.
+
+### Autres contrôles d'un projet
+
+Tout outil qui se lance en ligne de commande passe par les contrôles approuvés : le moteur n'a pas de code pour lui et n'installe rien. Un outil absent donne NOT_RUN, un dépassement TIMEOUT. Un contrôle obligatoire bloque alors le lot. Un contrôle facultatif (`"required": false`) ne le bloque jamais, même s'il trouve un défaut : le relecteur reçoit sa sortie et doit le nommer et dire si le défaut vient du changement, sinon son approbation est refusée. L'approbation porte aussi sur sa sortie exacte : si ses données changent avant la livraison et que cette sortie change, même d'une durée, le lot est relu, ou arrêté s'il est déjà intégré. Remettre les données d'origine suffit alors pour reprendre. Une sortie coupée, au-delà de 2 Mio, compte toujours comme différente. Les valeurs exactes des variables secrètes, à partir de huit caractères, sont masquées dans la sortie avant tout envoi à une IA. Une variable est secrète d'après les mots de son nom (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `_AUTH`, `CONNECTION_STRING`, `WEBHOOK`...) ou si sa valeur est une adresse avec identifiants : un secret sous un autre nom n'est pas reconnu. Si le moteur est mis à jour au milieu d'un lot, garder ces variables jusqu'à sa fin : le journal déjà écrit est masqué avec les valeurs présentes à la reprise. Lancer depuis la racine du projet un script dont la première ligne choisit un autre Python. Pour un contrôle qui doit empêcher la livraison, garder `required`. Un changement de fichier de configuration (`.yml`, `.toml`, `.json`...) sélectionne tous les contrôles, y compris `final`. Exemples essayés sur Windows avec un cas valide et un défaut :
+
+```json
+{"checks":[
+  {"name":"ci","stage":"target","paths":[".github/workflows/*"],"argv":["actionlint","-no-color"]},
+  {"name":"ci-securite","stage":"target","paths":[".github/workflows/*"],"argv":["zizmor","--offline","--no-progress",".github/workflows"]},
+  {"name":"web","stage":"final","argv":["node","node_modules/@playwright/test/cli.js","test","--update-snapshots=none"],"timeout":300},
+  {"name":"qt","stage":"final","argv":["python","-m","unittest","tests.test_ui"]}
+]}
+```
+
+- Web : Playwright pilote un navigateur déjà installé (`channel: "chrome"`), axe-core se charge dans les mêmes tests. Garder `--update-snapshots=none` : sans lui, Playwright écrit une image de référence absente. Une référence se modifie à la main.
+- Qt : QtTest fonctionne avec unittest. `QT_QPA_PLATFORM=offscreen` évite d'ouvrir une fenêtre.
+- `paths` ne trie que les lots intermédiaires, avec `targeted`, et si chaque fichier modifié correspond à un contrôle `target`. Sinon, et à la validation finale, tous sont lancés. N'écrire `ci` et `ci-securite` que dans la politique d'une tâche qui touche les workflows, `web` et `qt` que si elle touche l'interface.
+- Si le programme démarre mais qu'un module ou le navigateur manque, l'état est FAIL et non NOT_RUN. Une suite entièrement ignorée réussit : le relecteur en est averti et ne peut pas la citer comme preuve.
+- OSV-Scanner a besoin d'une base téléchargée. Hors ligne et sans elle, il annonce zéro vulnérabilité, mais son code de sortie 127 fait échouer le contrôle.
+- Un outil lancé par un script `.cmd` ou `.ps1` est refusé : nommer son programme, comme `node` ci-dessus.
+
+### Gitleaks
+
+Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur contenu. [Gitleaks](https://github.com/gitleaks/gitleaks) 8.30.1 complète cette protection (MIT, archive `gitleaks_8.30.1_windows_x64.zip`, SHA-256 `d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`). Il s'installe et se désactive comme ast-grep, sous le nom `gitleaks`.
+
+Avant les commandes approuvées, dont la sortie pourrait afficher le secret, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien, mais il n'est pas masqué : les deux IA lisent le dépôt, et le retirer le montre dans le diff. Le révoquer d'abord.
+
+Gitleaks doit être installé hors du dépôt, sinon la recherche est refusée. Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Quatre cas à distinguer :
+
+- absent ou désactivé : rien ne change, seuls les noms de fichiers sont contrôlés ;
+- demandé dans `config.json` (`"gitleaks": true` ou un chemin) mais absent : le lot s'arrête avant le développement. C'est le réglage à choisir quand Gitleaks sert de porte avant publication ;
+- présent mais en échec : le lot s'arrête avant la relecture et le commit, sans nouvel appel d'IA. Le bilan compte `gitleaks failed`. Réparer l'outil ou le désactiver, puis reprendre : seule la validation est refaite ;
+- secret trouvé, ou échec, avec le pont MCP : ni le diff ni la réponse ne sont montrés.
+
+Un texte UTF-16 avec sa marque de début, comme l'écrit Windows PowerShell, est lu en entier, donc un ancien secret y bloque aussi. Limites : un texte UTF-16 sans cette marque, les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
+
 ## Invocation explicite
 
 ```powershell

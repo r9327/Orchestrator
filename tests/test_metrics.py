@@ -36,14 +36,15 @@ class Spans(unittest.TestCase):
                 pass
         spans = metrics.report()["spans"]
         self.assertEqual(spans["git"]["count"], 2)
-        self.assertLess(spans["validation"]["seconds"], .1)
+        self.assertLessEqual(spans["validation"]["seconds"], spans["validation"]["total"] - .09)
         self.assertGreaterEqual(spans["validation"]["total"], .14)
         self.assertLess(sum(row["seconds"] for row in spans.values()), spans["validation"]["total"] + .02)
 
     def test_a_span_inside_itself_does_not_double_its_total(self):
         with metrics.span("context"), metrics.span("context"):
             time.sleep(.05)
-        self.assertLess(metrics.report()["spans"]["context"]["total"], .09)
+        report = metrics.report()
+        self.assertLessEqual(report["spans"]["context"]["total"], report["seconds"])
 
     def test_failed_work_still_counts(self):
         with self.assertRaises(ValueError), metrics.span("git"):

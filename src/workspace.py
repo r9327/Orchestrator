@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import metrics, process, settings
+from . import metrics, process, settings, tools
 
 MAX_OUTSIDE_FILES = 5000
 MAX_OUTSIDE_BYTES = 64 * 1024 * 1024
@@ -410,7 +410,7 @@ def file_digest(path):
 
 
 class Unprovable(RuntimeError):
-    """The checks would read another checkout. Nothing is wrong with the work, which is kept."""
+    """The checks would read another checkout, or one cannot run. Nothing is wrong with the work, which is kept."""
 
 
 # What an interpreter really imports from: its path, what the finder of setuptools redirects, and the settings of any
@@ -716,7 +716,7 @@ def require_proof(state, policy, checked=False, ignored=None):
 
 def environment_key(worktree, policy, packages=None):
     return fingerprint([sys.version, sys.executable, os.name, {k: v for k, v in os.environ.items() if k not in ("_", "SHLVL", "OLDPWD")},
-                        tools_key(settings.approved_commands(json.loads(policy)), worktree, packages)])
+                        tools_key(settings.approved_commands(json.loads(policy)), worktree, packages), tools.judge()])
 
 
 @metrics.span("fingerprints")
