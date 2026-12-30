@@ -528,9 +528,10 @@ arbitrary third-party code.
 diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidden failures, limits. It is `off` by default:
 a partial trial with real providers did not prove a gain. Set it for a trial on one task.
 
-Local rules choose the cards, without any call. The developer gets those that fit the request and its files. The reviewer
+Local rules choose the cards, without any call. They are short lists of words (`CARDS` in `src/skills.py`), a hint and not an
+analysis: some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
 gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. SQLite and Qt
-advice needs two things. The subject: a database word in the request or in the changed lines, a Qt word, or a Python or Qt file.
+advice needs two things. The subject: a database word in the request, a database call or an SQL keyword in capitals in the changed lines, a Qt word, or a Python or Qt file.
 The proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder or a file guessed
 from the request proves nothing. The file is a proof even when the request is about another database. The choice is kept
 for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes

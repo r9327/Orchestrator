@@ -60,7 +60,7 @@ CARDS = {
     "sqlite": Card(
         "2c499060a1c6b695d38709ba421beeb86d3b72200807ca1c6ba3faf210db6291", BOTH,
         r"sqlite3?|sql|databases?|bases? de données|transactions?|migrations?|tables?|requêtes?|quer(?:y|ies)|colonnes?|columns?",
-        change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\bBEGIN\b|\bPRAGMA\b|\b(?:CREATE|ALTER) TABLE\b",
+        change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\bBEGIN\b|\bPRAGMA\b|\b(?:CREATE|ALTER) TABLE\b|\b(?:SELECT|INSERT|UPDATE|DELETE)\b",
         stack=("sqlite3", "sqlite", "aiosqlite")),
     "qt": Card(
         "3f9bb42af22ca408bdf7bd893177ce73858d1f0a96e4d48bedf5e2c003f76cee", BOTH, r"qt\d?|pyside\d?|pyqt\d?|qml|qthread|qwidget", r"\.(?:pyw?|qml|ui|qss)$",

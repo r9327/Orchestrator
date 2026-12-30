@@ -130,6 +130,8 @@ class Cards(unittest.TestCase):
                 for role in ("developer", "reviewer"):
                     with self.subTest(request, file=file, role=role):
                         self.assertEqual(names(skills.select(AUTO, role, request, [file], repo)[0]), cards)
+            lines = ['+query = "SELECT DISTINCT id FROM orders"']
+            self.assertEqual(names(skills.select(AUTO, "reviewer", "Remove duplicate results", [store_file], repo, lines)[0]), ["sqlite"])
             # A folder open beside a named file takes nothing from it.
             self.assertEqual(names(skills.select(AUTO, "developer", "Add a column", [store_file, "tests/"], repo)[0]), ["sqlite"])
             # A file found by its name is a guess: it proves no technology.
@@ -144,7 +146,7 @@ class Cards(unittest.TestCase):
         def card(request, files):
             with patch.object(search, "mentions", return_value=set()):
                 return "security" in names(skills.select(AUTO, "reviewer", request, files, ".")[0])
-        for path in ("src/loginHandler.ts", "LoginForm.tsx", "login_view.py", "src/auth_token.py", "authService.ts", "authservice.py", "auth/x.py",
+        for path in ("src/loginHandler.ts", "src/logIn.ts", "LogInForm.tsx", "userLogin.ts", "LoginForm.tsx", "login_view.py", "src/auth_token.py", "authService.ts", "authservice.py", "auth/x.py",
                      "authorization.py", "OAuthClient.cs", "permissionSet.py", "securityconfig.py", "crypto_utils.py", "certificate/authority.py"):
             with self.subTest(path):
                 self.assertTrue(card("Rename a label", [path]) and "security" in capabilities.topics("", [path]))
