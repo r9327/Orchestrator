@@ -526,10 +526,11 @@ arbitrary third-party code.
 
 `"skills": "auto"` sends short advice cards of this repository (`src/skill_cards/`) with the work that they fit: security,
 diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidden failures, limits. It is `off` by default:
-no gain has been measured yet with real providers. Set it for a trial on one task.
+a partial trial with real providers did not prove a gain. Set it for a trial on one task.
 
 Local rules choose the cards, without any call. The developer gets those that fit the request and its files. The reviewer
-gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. The choice is kept
+gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. The developer
+gets SQLite or Qt advice only when the request names that technology: expected files prove nothing. The choice is kept
 for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes
 in all, sent whole. Work whose known files are all documentation (`docs/`, Markdown, text) gets none, and neither does the planner. With several
 `batches`, the developer gets cards only when `batch_paths` tells the files of each one. The words are French and English.

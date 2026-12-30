@@ -2,7 +2,7 @@
 
 ## Mission et statut
 
-Développé, désactivé par défaut : la valeur avec de vraies IA n'est pas mesurée. Voir [les résultats](#résultats-du-développement). Le reste du cahier est la demande d'origine. Succède à #20 fusionnée. L'objectif est d'améliorer la justesse du code, de la relecture et de la maintenance, et le nombre de tâches acceptées par quota, pas de disposer du plus grand catalogue. Orchestrator reste générique (Atlas et autres dépôts), local-first et Windows-only pour sa certification. Claude étudie les sources et développe ; Codex vérifie indépendamment les choix, les preuves et le candidat en lecture seule. Pas de deuxième étude intégrale de chaque dépôt, ni de sous-agent par skill.
+Développé, désactivé par défaut : un essai partiel avec de vraies IA ne prouve pas de gain. Voir [les résultats](#résultats-du-développement). Le reste du cahier est la demande d'origine. Succède à #20 fusionnée. L'objectif est d'améliorer la justesse du code, de la relecture et de la maintenance, et le nombre de tâches acceptées par quota, pas de disposer du plus grand catalogue. Orchestrator reste générique (Atlas et autres dépôts), local-first et Windows-only pour sa certification. Claude étudie les sources et développe ; Codex vérifie indépendamment les choix, les preuves et le candidat en lecture seule. Pas de deuxième étude intégrale de chaque dépôt, ni de sous-agent par skill.
 
 Sources internes : [AGENTS.md](../../AGENTS.md), [architecture](../architecture.md), [configuration](../configuration.md#minimal-cli-profiles), [#18](18-local-tools-context.md), [#19](19-full-audit-certification.md), [#20](20-token-efficiency-autonomy.md). #20 : -9 % de tokens totaux, -29 % Claude, +14 % Codex sur dix tâches, 8/10 premiers PASS, surcoût temporel global +71 % (appel aberrant, +3 % sans lui). Ne pas assimiler cache, caractères et quota. Protéger la réduction du contexte fixe de Claude (55 670 à 22 782 caractères), les profils minimaux de chaque CLI, la revue indépendante et les reprises. Le rapport #20 constitue la baseline ; pas de répétition coûteuse sans hypothèse et accord.
 
@@ -133,8 +133,8 @@ Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources
 | `diagnosis` | 851 | développeur | bug, crash, régression | Rouge sur le bon symptôme, une cause qui explique tout, retirer une correction ratée | Superpowers, Pocock, Trail of Bits (variant-analysis) |
 | `simplification` | 855 | les deux | refactor, code mort | Consommateurs indirects, test de suppression, comportement gardé | Pocock, Osmani, code-simplifier |
 | `performance` | 730 | développeur | lenteur, mémoire | Mesurer avant et après, retirer un gain nul | Osmani |
-| `sqlite` | 882 | les deux | vocabulaire de base de données **et** SQLite dans les fichiers | Transactions, migrations, WAL | Aucun skill amont utile ; documentation Python et SQLite |
-| `qt` | 1 207 | les deux | fichier qui utilise PySide ou PyQt | Thread graphique, durée de vie des objets, fermeture | UI/UX Pro Max (données PySide6), documentation Qt |
+| `sqlite` | 882 | les deux | vocabulaire de base de données **et** SQLite, dans la demande ou, pour le relecteur, dans les fichiers modifiés | Transactions, migrations, WAL | Aucun skill amont utile ; documentation Python et SQLite |
+| `qt` | 1 207 | les deux | demande qui nomme Qt, PySide ou PyQt ; pour le relecteur, fichier modifié qui les utilise | Thread graphique, durée de vie des objets, fermeture | UI/UX Pro Max (données PySide6), documentation Qt |
 | `windows` | 833 | les deux | `.ps1`, `.bat`, PowerShell | Codes de sortie, encodage, jonctions, arbre de processus | Documentation PowerShell ; Awesome Copilot (style seulement) |
 | `web_ui` | 868 | les deux | `.tsx`, `.vue`, `.html`, `.css`… | États de l'écran, clavier, contraste, réponses en retard | Impeccable, Frontend Design, Vercel, WCAG |
 | `failures` | 835 | les deux | reprise, délai, repli ; `except` ou `catch` dans le diff | Erreurs avalées, faux succès, état après un échec au milieu | silent-failure-hunter, Sentry |
@@ -201,8 +201,10 @@ Corpus étiqueté à la main, avant l'exécution des règles : `tests/skill_case
 | Conception, premier passage | 68 | 95 % | 77 % | 23 sur 25 |
 | Conception, après réglage | 68 | 98 % | 83 % | 24 sur 25 |
 | Demandes neuves, sans réglage ensuite (`unseen`) | 32 | 95 % | 75 % | 8 sur 9 |
+| Conception, règles livrées | 68 | 97 % | 72 % | 24 sur 25 |
+| Demandes neuves, règles livrées | 32 | 100 % | 62 % | 9 sur 9 |
 
-Le troisième jeu est le plus honnête. Le même auteur a écrit règles et étiquettes : c'est une limite. Les oublis sont surtout des bugs décrits sans mot de bug (« le total affiché est faux »). Un oubli laisse le comportement de #20.
+Les demandes neuves sont le jeu le plus honnête. Les deux dernières lignes suivent le dernier audit : la technologie n'est plus déduite des fichiers attendus par le développeur. Moins de fausses fiches, plus d'oublis ; le seuil de rappel du test passe de 75 à 65 %. Le même auteur a écrit règles et étiquettes : c'est une limite. Les oublis sont surtout des bugs décrits sans mot de bug (« le total affiché est faux »). Un oubli laisse le comportement de #20.
 
 Sur les dix tâches de #20, une seule fiche s'active, `limits`, sept fois sur dix.
 
@@ -267,7 +269,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - Demande en plusieurs lots sans `batch_paths` : le développeur ne reçoit aucune fiche, faute de savoir quels fichiers concernent chaque lot. Le relecteur choisit d'après le vrai diff.
 - « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
-- Dans un lot dont tout un dossier est ouvert, le développeur n'a une fiche de technologie que si la demande la nomme ou désigne des fichiers. Le relecteur la reçoit d'après le diff.
+- Le développeur n'a une fiche SQLite ou Qt que si la demande nomme la technologie, même si le fichier visé l'utilise. Le relecteur la reçoit d'après les fichiers modifiés.
 
 ### Certification
 
@@ -289,8 +291,11 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `4efbdd7` | Corrections | FAIL 9,2 : 1 majeur | 334 997 (274 537) | 4 607 |
 | `edec822` | Corrections | FAIL 9,3 : 1 majeur | 412 226 (347 671) | 4 519 |
 | `a3e514c` | Corrections | FAIL 9,4 : 1 majeur | 429 875 (363 378) | 4 998 |
+| `af64c5e` | Corrections, essai natif | FAIL 9,1 : 1 majeur, complexité 6/10 | 714 417 (649 663) | 6 467 |
 
-Le dernier défaut (SQLite reconnu dans tout un dossier) est corrigé ensuite, avec un test de l'exemple donné par Codex. **Cette correction d'une ligne n'a pas été relue par Codex** : aucun PASS n'est donc prononcé. Les critères de complexité 6, 9 et 10 y valaient 0 (7/10). Le 9 demande un bénéfice prouvé, que l'essai natif, mené ensuite, n'établit pas. Six audits, 3,3 millions de tokens d'entrée, dont 2,9 lus en cache.
+La fiche SQLite partait à tort pour une demande PostgreSQL : dans `a3e514c`, puis dans `af64c5e` par un fichier retrouvé d'après son nom. Deux échecs de suite, donc la déduction est retirée pour le développeur. En `required`, une fiche n'est plus lue deux fois. Le verdict du candidat final est dans la description de la PR.
+
+Le critère de complexité 9 (« Coût justifié ») demande un bénéfice prouvé et refuse un outil gardé sans lui. Le mainteneur garde les dix fiches désactivées, sans nouvelle campagne : ce critère reste donc sans preuve.
 
 Le mode `required` a échoué à deux contre-audits de suite. Il a donc été simplifié, comme le demande AGENTS.md : une seule vérification, au moment du choix, au lieu d'un contrôle avant chaque appel. Même décision pour une demande en plusieurs lots qui partagent leurs chemins : aucune fiche pour le développeur, au lieu d'une déduction.
 

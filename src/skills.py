@@ -20,7 +20,7 @@ DOCUMENT = re.compile(r"^docs?/|\.(?:md|rst|txt|adoc)$", re.I)
 class Card(NamedTuple):
     """When one card applies: its words are asked, or its files are named, or its code is in the changed lines.
 
-    With stack, one of these words must also be in the request or in the files."""
+    With stack, one of these words must also be in the request, or in the files that a reviewer reads."""
     digest: str
     roles: tuple
     asks: str
@@ -108,8 +108,11 @@ def _text(name):
     return raw.decode("utf-8")
 
 
-def _reason(card, objective, files, changed, root):
-    """What makes this card useful here, or None."""
+def _reason(card, role, objective, files, changed, root):
+    """What makes this card useful here, or None.
+
+    The files of a developer are only expected ones: a technology that the request does not name is read in the changed files alone.
+    """
     objective = objective.replace("\u2019", "'")
     asked = re.search(WORD % card.asks, objective, re.I)
     named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
@@ -118,8 +121,7 @@ def _reason(card, objective, files, changed, root):
         return None
     if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
         try:
-            known = [name for name in files if not name.endswith("/")]  # A whole folder can hold several technologies.
-            if not known or not search.mentions(root, set(card.stack), *known):
+            if role == "developer" or not search.mentions(root, set(card.stack), *files):
                 return None
         except search.Incomplete:
             return None
@@ -137,15 +139,14 @@ def select(policy, role, objective, files, root, lines=()):
         return dict(mode="DISABLED"), ""
     reasons = {}
     if not all(DOCUMENT.search(name) for name in files):  # Nothing known is nothing to advise.
-        found = {name: _reason(card, objective, files, "\n".join(lines), root) for name, card in CARDS.items() if role in card.roles}
+        found = {name: _reason(card, role, objective, files, "\n".join(lines), root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:
         # Required: a card of the reviewer must not be found missing once the development is paid.
-        for name in CARDS if mode == "required" else ():
-            _text(name)
+        checked = {name: _text(name) for name in (CARDS if mode == "required" else ())}
         for name in reasons:
-            text = None if len(texts) == MAX_CARDS else _text(name)
+            text = None if len(texts) == MAX_CARDS else checked.get(name) or _text(name)
             if text is None or sum(len(part.encode()) for part in [HEADER, *texts.values(), text]) > MAX_BYTES:
                 left.append(name)
             else:
