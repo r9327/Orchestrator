@@ -75,6 +75,32 @@ class TargetedReview(Lot):
         self.assertEqual(self.calls, ["implement", "research"] * 2)
         self.assertEqual(self.given()[-1]["previous_reviews"], ["first defect"])
 
+    def test_what_changed_since_is_no_part_of_the_question(self):
+        """A saved answer must stay usable when Git lost the refused tree: the difference is only a reading hint."""
+        self.answers, self.defects = ["yes", " yes"], ["first defect"]
+        with patch.object(c, "research", side_effect=c.research) as research:
+            self.go()
+        prompt, question = research.call_args.args[1], research.call_args.args[-1]
+        self.assertIn('"changed_since":', prompt)
+        self.assertNotIn('"changed_since":', question)
+        self.assertIn('"previous_reviews":', question)
+
+    def test_code_that_was_refused_is_never_reviewed_again(self):
+        """The stop comes once the empty correction is validated, before the controller compares it."""
+        self.answers, self.defects = ["yes", "yes"], ["first defect"]
+        develop = c.develop
+
+        def stopped(*args):
+            result = develop(*args)
+            if self.calls.count("implement") == 2:
+                raise KeyboardInterrupt
+            return result
+        with patch.object(c, "develop", side_effect=stopped), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        with self.assertRaisesRegex(c.Blocked, "changed nothing.*first defect"):
+            self.go()
+        self.assertEqual(self.calls, ["implement", "research", "implement"])
+
     def test_the_difference_is_named_when_it_cannot_be_given(self):
         tree = process.git(self.repo, "rev-parse", "HEAD^{tree}").strip()
         state = dict(worktree=self.repo, tree=tree, reviews=[dict(tree="0" * 40, findings="old")])
@@ -103,57 +129,12 @@ class LocalRule(Lot):
         self.assertEqual(self.calls_for(commands=[*self.policy["commands"], self.RULE]), ["implement", "implement", "research"])
 
 
-class Grouping(Lot):
-    def group(self, **changes):
-        policy = dict(repo=self.repo, group_batches=True, batches=["say yes", "write notes"], batch_paths=[["answer"], ["notes"]],
-                      paths=["answer", "notes"], commands=self.policy["commands"], criteria=["both"], branch="work/demo", commit=True)
-        policy.update(changes)
-        return validation.grouped(policy)
-
-    def test_two_small_independent_batches_cost_one(self):
-        joined = self.group()
-        self.assertEqual(joined["batch_paths"], [["answer", "notes"]])
-        [text] = joined["batches"]
-        self.assertTrue(text.startswith(validation.GROUPED))
-        self.assertIn("[1] say yes\n[2] write notes", text)
-        self.assertEqual(len(self.group(batches=["a", "b", "c"], batch_paths=[["a"], ["b"], ["d"]], paths=["a", "b", "d"])["batches"]), 2)  # Two at most.
-
-    def test_the_others_stay_alone(self):
-        for name, changes in dict(
-                off=dict(group_batches=False), same_file=dict(batch_paths=[["answer"], ["Answer"]], paths=["answer", "Answer"]),
-                folder=dict(batch_paths=[["answer"], ["notes/"]], paths=["answer", "notes/"]),
-                wide=dict(batch_paths=[["answer", "a"], ["notes", "b"]], paths=["answer", "a", "notes", "b"]),
-                sensitive=dict(batches=["say yes", "Repair the authentication of the login"]),
-                complex=dict(complex=True), critical=dict(critical=True), no_paths=dict(batch_paths=None)).items():
-            with self.subTest(name):
-                self.assertEqual(len(self.group(**changes)["batches"]), 2)
-
-    def deliver(self):
-        self.policy = self.group()
-        self.sync()
-        real = engine.execute.side_effect
-
-        def both(agent, prompt, mode, cwd, *args, **kwargs):
-            result = real(agent, prompt, mode, cwd, *args, **kwargs)
-            if mode == "implement":
-                Path(cwd, "notes").write_text("notes")
-                return result
-            answer = json.loads(result[1])
-            answer["evidence"]["objective"] = self.objectives.pop(0)
-            return (0, json.dumps(answer), *result[2:])
-        engine.execute.side_effect = both
-        return self.go()
-
-    def test_one_development_and_one_review_deliver_both(self):
-        self.objectives = ["[1] answer says yes. [2] notes exists."]
-        self.assertEqual(self.deliver()["delivery"], "COMMITTED")
-        self.assertEqual(self.calls, ["implement", "research"])
-        self.assertIn("judges each one after its mark", self.sent("research")[0])
-
-    def test_an_approval_that_forgets_one_requirement_is_not_accepted(self):
-        self.objectives = ["[1] answer says yes.", "[1] answer says yes. [2] notes exists."]
-        self.assertEqual(self.deliver()["delivery"], "COMMITTED")
-        self.assertEqual(self.calls, ["implement", "research", "research"])
+class Findings(unittest.TestCase):
+    def test_a_quoted_secret_is_not_shown(self):
+        text = native_evidence.finding("conf.py:3 DB_PASSWORD = 'hunter2 x' reaches the log, token: abc, and\n" + "a real defect " * 100)
+        self.assertNotIn("hunter2", text)
+        self.assertNotIn("abc", text)
+        self.assertGreater(len(text), 1400)
 
 
 class LongSession(Lot):
@@ -207,13 +188,15 @@ class Overview(unittest.TestCase):
                                        input_tokens=10, output_tokens=5, cached_input_tokens=0)
         other = {"claude": "codex", "codex": "claude"}[agent]
         calls = [call(agent, "implement"), call(other, "audit")] + corrected * [call(agent, "correction"), call(other, "audit")]
-        return dict(dict(calls=calls, index=0, audit=True, delivery="COMMITTED", refusals=corrected * ["missing test"]), **changes)
+        return dict(dict(calls=calls, index=0, audit=True, delivery="COMMITTED", ci="NOT_RUN", refusals=corrected * ["missing test"]), **changes)
 
     def test_every_call_of_the_lot_counts_until_it_is_accepted(self):
         rows = native_evidence.developers([self.info("claude"), self.info("claude", True), self.info("claude", audit=False)])
         row = rows["claude", "m", "medium"]
-        self.assertEqual([row[key] for key in ("lots", "accepted", "first", "calls", "tokens")], [3, 2, 1, 8, 120])
+        self.assertEqual((row["lots"], row["accepted"], row["first"], len(row["calls"]), row["tokens"]), (3, 2, 1, 8, 60))
         self.assertEqual(native_evidence.developers([self.info("claude", lost_calls=1)]), {})
+        [red] = native_evidence.developers([self.info("claude", delivery="PUSHED", ci="FAIL")]).values()
+        self.assertEqual((red["accepted"], red["tokens"]), (0, None))
 
     def test_roles_are_advised_from_enough_lots_of_both_only(self):
         few = [self.info("claude")] * 10 + [self.info("codex")] * 9

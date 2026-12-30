@@ -6,12 +6,19 @@ import argparse
 import contextlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src import process, store
 from src.validation import audit_passed
+
+
+def finding(text):
+    """A finding of a review, without the values that a reviewer could have quoted from the settings of the project."""
+    return " ".join(process.redacted(re.sub(
+        r"(?i)([\w-]*(?:password|passwd|secret|token|api[_-]?key)[\w-]*[\"'`]?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;)]+)", r"\1***", text), 4000).split())
 
 
 def evidence(task):
@@ -38,7 +45,7 @@ def evidence(task):
         runs = [json.loads(data) for data, in db.execute("SELECT data FROM runs WHERE task_id=?", (task,))] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone() else []
         refused = [review["findings"] for lot in [*state.get("history", ()), state] for review in lot.get("reviews") or ()]
-        return dict(status="RECORDED", calls=calls, runs=runs, index=state.get("index", 0), refusals=list(map(process.redacted, refused)),
+        return dict(status="RECORDED", calls=calls, runs=runs, index=state.get("index", 0), refusals=list(map(finding, refused)),
                     lost_calls=max(0, store.used_slots(task)[0] - len(calls)), sha=state.get("sha"),
                     delivery=state.get("delivery", "NOT_RUN"), ci=state.get("ci", "NOT_RUN"),
                     audit=bool(state.get("workflow") and audit_passed(state)),
@@ -203,7 +210,7 @@ def recommendations(info):
     if extra:
         advise("correction", "haute", FACT, "Des lots ont été corrigés ou relus de nouveau",
                "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
-               "Ces appels, pour chaque constat qu'un contrôle local arrêterait", "Une correction utile n'est pas à éviter",
+               "La relecture qui a refusé, pour un constat qu'un contrôle local arrêterait ; la correction reste nécessaire", "Une correction utile n'est pas à éviter",
                "Lire les constats ; si l'un revient, ajouter au projet le test ou la règle locale qui l'arrête avant la relecture")
     broken = sum(map(failed, calls))
     if broken:
@@ -303,7 +310,7 @@ def render(info):
         parts.append(table(("Priorité", "Statut", "Cause", "Preuve", "Gain potentiel", "Risque", "Action"), *(
             [row[key] for key in ("priority", "status", "cause", "proof", "gain", "risk", "action")] for row in advice)))
     if info.get("refusals"):
-        parts.append("\n".join(["Constats des relectures refusées :", *("- " + " ".join(text.split()) for text in info["refusals"])]))
+        parts.append("\n".join(["Constats des relectures refusées :", *("- " + text for text in info["refusals"])]))
     parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
                  "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
                  "Les tokens, surtout ceux du cache, ne mesurent pas le quota. Le quota est celui du compte autour des appels, entre deux "
@@ -354,15 +361,16 @@ def compare(info, other):
 
 
 def tasks():
-    """The saved tasks, the oldest first."""
+    """The names of the saved tasks."""
     path = Path(store.USAGE_DB).resolve()
     if not path.is_file():
         return []
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        return [name for name, in db.execute("SELECT task_id FROM progress ORDER BY rowid")] if db.execute(
+        return [name for name, in db.execute("SELECT task_id FROM progress ORDER BY task_id")] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone() else []
 
 
+COSTS = ("seconds", "fresh", "cache_read", "cache_write", "output", "tokens")
 ENOUGH = 10  # Accepted lots of each provider before their figures say anything about roles.
 
 
@@ -379,18 +387,17 @@ def developers(infos):
             if not first:
                 continue
             row = rows.setdefault((first["agent"], first.get("model") or "-", first.get("effort") or "-"), dict(
-                lots=0, accepted=0, first=0, calls=0, seconds=0.0, tokens=0, unknown=0, **dict.fromkeys(("fresh", "cache_read", "cache_write", "output"), 0)))
-            accepted = lot < info["index"] or lot == info["index"] and info["audit"] and info["delivery"] != "NOT_RUN"
+                lots=0, accepted=0, first=0, calls=[]))
+            accepted = lot < info["index"] or lot == info["index"] and info["audit"] and (info["delivery"] in ("STAGED", "COMMITTED") or info["ci"] == "PASS")
             row["lots"] += 1
             row["accepted"] += accepted
             row["first"] += accepted and not any(label(call) == "Correction" for call in own)
-            for call in own:
-                row["calls"] += 1
-                row["seconds"] += call.get("duration_seconds") or 0
-                row["unknown"] += whole(call) is None
-                row["tokens"] += whole(call) or 0
-                for key in ("fresh", "cache_read", "cache_write", "output"):
-                    row[key] += tokens(call)[key] or 0
+            row["calls"] += own
+    for row in rows.values():
+        measured = [dict(tokens(call), tokens=whole(call), seconds=call.get("duration_seconds")) for call in row["calls"]]
+        for key in COSTS:  # Codex has no counter of cache writes: those of Claude are then all of them.
+            values = [found[key] for found, call in zip(measured, row["calls"]) if key != "cache_write" or call["agent"] == "claude"]
+            row[key] = None if None in values or not row["accepted"] else sum(values) / row["accepted"]
     return rows
 
 
@@ -398,28 +405,27 @@ def roles(rows):
     """Advice only: the route is never changed. Quality first, then tokens. Speed says nothing of the quota."""
     best = {}
     for (agent, model, effort), row in rows.items():
-        if row["accepted"] >= ENOUGH and not row["unknown"]:
-            score = -row["first"] / row["lots"], row["tokens"] / row["accepted"]
+        if row["accepted"] >= ENOUGH and row["tokens"] is not None:
+            score = -row["first"] / row["lots"], row["tokens"]
             mine = score, "%s %s %s" % (agent, model, effort)
             best[agent] = min(best.get(agent, mine), mine)
     if len(best) < 2:
         return "Rôles : aucun conseil. Il faut au moins %d lots acceptés et entièrement mesurés par IA." % ENOUGH
-    return "Rôles : %s développe avec le meilleur taux au premier passage, puis le moins de tokens. À confirmer sur des tâches comparables." % min(best.values())[1]
+    return "Rôles : %s développe avec le meilleur taux sans correction, puis le moins de tokens. À confirmer sur des tâches comparables." % min(best.values())[1]
 
 
 def overview(infos):
     rows = developers(infos)
-    each = lambda row, key: "%.0f" % (row[key] / row["accepted"]) if row["accepted"] else "UNKNOWN"
     found = [text for info in infos for text in info.get("refusals") or ()]
     return "\n\n".join([table(
-        ("Développeur", "Lots", "Acceptés", "Au premier passage", "Appels par lot accepté", "Durée (s)", "Entrée non cachée", "Cache lu",
-         "Cache écrit", "Sortie", "Total des tokens", "Appels sans mesure"),
+        ("Développeur", "Lots", "Acceptés", "Sans correction", "Appels par lot accepté", "Durée (s)", "Entrée non cachée", "Cache lu",
+         "Cache écrit", "Sortie", "Total des tokens"),
         *((" ".join(key), row["lots"], row["accepted"], "%.0f %%" % (100 * row["first"] / row["lots"]),
-           "%.1f" % (row["calls"] / row["accepted"]) if row["accepted"] else "UNKNOWN",
-           *(each(row, name) for name in ("seconds", "fresh", "cache_read", "cache_write", "output", "tokens")), row["unknown"])
+           "%.1f" % (len(row["calls"]) / row["accepted"]) if row["accepted"] else "UNKNOWN",
+           *("UNKNOWN" if row[name] is None else "%.0f" % row[name] for name in COSTS))
           for key, row in sorted(rows.items()))),
-        "Valeurs par lot accepté : tous les appels du lot sont comptés, relecture et refus compris. Un défaut vu après la livraison n'est pas connu ici.",
-        roles(rows), *(["\n".join(["Constats des relectures refusées, à chercher en double :", *("- " + " ".join(text.split()) for text in found)])] if found else [])])
+        "Valeurs par lot accepté : tous les appels comptent, avec les relectures, les refus et les lots non acceptés. Un défaut vu après la livraison n'est pas connu ici.",
+        roles(rows), *(["\n".join(["Constats des relectures refusées, à chercher en double :", *("- " + text for text in found)])] if found else [])])
 
 
 if __name__ == "__main__":

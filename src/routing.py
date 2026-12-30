@@ -263,8 +263,8 @@ def _saturated(row):
 
 
 def _dated(row):
-    """Whether this window, once its reset is past, permits a call. A refusal received after its own reset does not: there is one try."""
-    return bool(row.get("reset")) and row["observed"] < row["reset"] and not row["window"].startswith(("unrecognized", "billing")) and (
+    """Whether this window, once its reset is past, permits a call. A refusal received after its own reset does not: it would be tried forever."""
+    return bool(row.get("reset")) and row["observed"] < row["reset"] and row["window"] in quota_sources.CLAUDE_WINDOWS and (
         row["status"] == "rejected" or _saturated(row))
 
 

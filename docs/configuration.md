@@ -190,10 +190,10 @@ refreshes are at least five minutes apart. An expired rejection with a known
 reset allows a recheck at intervals of at least 30 seconds. Claude window data
 comes from the structured stream of work already requested. Without a verified
 non-generating read, Claude has no automatic account snapshot after a reset.
-So when a Claude window was refused or full before its known reset, one call is
-allowed 30 seconds after that reset. If it is refused again, the new reset is awaited,
+So when a five-hour or weekly Claude window was refused or full before its known reset, calls are
+allowed again 30 seconds after that reset, one for each task that runs. If it is refused again, the new reset is awaited,
 or the calls stay blocked when none is given: nothing is tried in a loop.
-After a Claude refusal whose reset is unknown, or that came after its reset, open `/usage` in
+After any other Claude refusal, without a known reset or received after it, open `/usage` in
 Claude Code. If the window is available again, run
 `--confirm-quota claude:WINDOW` with the name shown by `--status` or the
 blocking message. This lifts only that window. It refuses a reset still ahead
@@ -233,7 +233,7 @@ while leaving the provider eligible. Routing preserves the previous worker
 when fresh margins differ by less than ten percentage points. The comparison
 uses the tightest applicable window, without adding quotas or estimating task
 consumption. A rejected applicable window remains blocking until newer
-evidence for the same scope or a verified account change. Signing in again
+evidence for the same scope, a verified account change, or the known reset of a Claude window as described above. Signing in again
 with the same account cannot clear an unknown quota rejection.
 
 The subscription state is local and can lag consumption from outside
@@ -414,13 +414,10 @@ writes the next batch while the other provider reviews the current one. The call
 same, only the waiting is shorter. The paths must not overlap and commits must be
 allowed, otherwise the policy is refused. It is off by default: the gain is
 measured on simulated calls only. When in doubt about a dependency, leave it off.
-When a file of the next batch names a module of the current one, these two batches follow each other.
+When an existing file of the next batch names a module of the current one, these two batches follow each other.
 
-`group_batches: true` joins neighbouring batches by two, so that one development and one review serve both.
-It needs `batch_paths`. It joins only batches of exact files, three at most together and none in common, without a
-sensitive subject, in a policy without `complex`, `critical` or `docs` tied to a batch. The reviewer
-judges each requirement apart, and an approval that forgets one is not accepted. The two then share one commit, and one
-refusal holds both. Off by default.
+Two small changes that share the same checks cost one development and one review when they are one batch:
+write both in it, with one criterion for each, on at most three files. They then share one commit, and one refusal holds both.
 
 The default outcome is STAGED. commit=true permits local commits and is required
 for multiple batches. The optional publish object requires url (exact origin
@@ -557,8 +554,8 @@ The original developer can stay unavailable during this review. A provider call
 that already started consumes its reserved slot.
 
 Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
-of automatic waiting across a run (0 by default, maximum 21600, which covers a window of five hours; a weekly
-window stops the run). A route must
+of automatic waiting across a run (0 by default, maximum 21600, which covers a window of five hours). A reset
+farther than what is left stops the run, as a weekly one mostly does. A route must
 have a verifiable retry time for its unavailable quota windows. The controller
 releases the repository lock before waiting and checks provider availability
 again after the deadline. If a Codex reset has passed but the last account

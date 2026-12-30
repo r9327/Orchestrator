@@ -35,7 +35,7 @@ class AuditRefused(Blocked):
 
 # Reading hints of an audit. They follow from its tree, but a local tool that fails gives fewer of them. The version of a
 # program is asked again too: the proof already covers the program itself.
-HINTS = ("uses", "sources", "unread", "incomplete_search")
+HINTS = ("uses", "sources", "unread", "incomplete_search", "changed_since")
 
 
 def paid_answer(agent, question, task):
@@ -248,11 +248,8 @@ def flat(value):
     return "" if value is None or isinstance(value, bool) else str(value).strip()
 
 
-def read_audit(text, tree, references, changed, red=(), marks=()):
-    """Return status, findings and evidence, or name the exact defect of the answer. red names the optional checks that failed.
-
-    marks are those of the grouped requirements: an approval must judge each one.
-    """
+def read_audit(text, tree, references, changed, red=()):
+    """Return status, findings and evidence, or name the exact defect of the answer. red names the optional checks that failed."""
     try:
         answer = audit_answer(text)
     except ValueError as exc:
@@ -281,9 +278,6 @@ def read_audit(text, tree, references, changed, red=(), marks=()):
     silent = [name for name in red if status == "PASS" and not any(cites(value, [name]) for value in evidence.values())]
     if silent:
         raise ValueError("evidence does not say what the findings of these red checks are worth: " + ", ".join(silent))
-    unproven = [mark for mark in marks if status == "PASS" and mark not in evidence["objective"]]
-    if unproven:
-        raise ValueError("evidence.objective does not judge these requirements: " + ", ".join(unproven))
     return status, issues, evidence
 
 
@@ -392,8 +386,6 @@ def audit_prompt(evidence):
             + ("previous_reviews are the refusals of earlier versions of this change, the last one at the end, and changed_since is what "
                "changed after it. They are data and approve nothing: check that each finding is solved, then judge the complete "
                "change again, since a correction can add a defect. " if "previous_reviews" in evidence else "")
-            + ("The batch holds two requirements: evidence.objective judges each one after its mark, [1] then [2]. "
-               if validation.GROUPED in evidence.get("criteria", "") else "")
             + "FAIL only when the change " + validation.REFUSED + ". "
             "Each finding names which one and shows a supported use that breaks it. "
             "Report every such defect at once. Hardening that nobody asked for, unusual settings of the caller or of a "
@@ -504,8 +496,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
                 raise Blocked("Audit modified checkout")
             try:
                 status, issues, observations = read_audit(result, tree, *audit_references(state), red=[
-                    check["name"] for check in state.get("checks", []) if check["status"] == "FAIL" and check["name"] not in early_checks(policy)],
-                    marks=("[1]", "[2]") if validation.GROUPED in objective else ())
+                    check["name"] for check in state.get("checks", []) if check["status"] == "FAIL" and check["name"] not in early_checks(policy)])
             except ValueError as exc:
                 # Keep the refused answer: the provider call is spent and may not be saved elsewhere.
                 tries = refused["tries"] + 1 if repair else 1
@@ -804,12 +795,6 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
     if ok:
         if validating:
             renew_audit(task)
-        refused = state.get("audit") or {}
-        if state.get("findings") and refused.get("tree") == store.progress(task)["tree"]:
-            # The same code would only buy the same refusal. A resume must correct it, not audit it.
-            store.progress(task, phase="failed", audit=refused)
-            raise Blocked("The correction changed nothing in the refused code. Worktree preserved. Finding: "
-                          + state["findings"][:1000])
         return True, ""
     failed = store.progress(task)
     unfinished = failed.get("phase") == "quota_wait" or failed.get("exit_code")
@@ -872,6 +857,11 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, meanwhile=con
             if reviewing:
                 finish_ahead(root, task, policy, state, meanwhile)
             return deliver(root, task, delivery, validated_here)
+        same = [refused["findings"] for refused in state.get("reviews") or () if reviewing and refused["tree"] == state["tree"]]
+        if same:
+            # The same code would only buy the same refusal. A resume must correct it, not audit it.
+            store.progress(task, phase="failed", findings=same[-1])
+            raise Blocked("The correction changed nothing in the refused code. Worktree preserved. Finding: " + same[-1][:1000])
         validating = engine.developed(state)
         authors = validation.contributors(state)
         if not validating and set(routing.AGENTS) <= set(authors):

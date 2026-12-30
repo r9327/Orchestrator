@@ -7,7 +7,6 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 ### Added
 
 - The reviewer of a correction gets the earlier refusals and what changed since, with the complete change. The developer knows from the first call what a reviewer refuses.
-- Added `group_batches`: two small independent batches can share one development and one review. Off by default.
 - Added `native_evidence.py --toutes` (cost of an accepted lot for each developer, findings of refused reviews) and `base_context.py` (what each CLI sends before any work, without AI).
 - Added `batch_paths` and `pipeline`: an independent batch can be written while the other provider reviews the previous one, with the same calls. Off by default.
 - Agents receive the rules of CLAUDE.md, AGENTS.override.md and their imports inside the project. No agent can change them, nor `.claude` and `.codex`.

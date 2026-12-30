@@ -2,7 +2,7 @@
 
 ## Statut et objectif
 
-Préparation uniquement, développement NON_DONE. Succède à #19, fusionnée avec audit PASS (9,6/10, complexité 10/10) et CI Windows verte. Réutiliser les mécanismes existants ; aucune refonte. Priorité : maximiser le nombre de tâches acceptées par quota et la durée de travail sans intervention, à qualité égale. La vitesse absolue du moteur local n'est pas prioritaire.
+Développé et vérifié sans IA. Gain natif NOT_RUN : il demande une campagne avec accord explicite. Suivi et preuves en fin de page. Succède à #19, fusionnée avec audit PASS (9,6/10, complexité 10/10) et CI Windows verte. Réutiliser les mécanismes existants ; aucune refonte. Priorité : maximiser le nombre de tâches acceptées par quota et la durée de travail sans intervention, à qualité égale. La vitesse absolue du moteur local n'est pas prioritaire.
 
 Sources : [mesures et plan P1–P7 de #19](19-full-audit-certification.md), [règles permanentes](../../AGENTS.md), [notes sessions longues](https://github.com/r9327/Orchestrator/pull/19#issuecomment-8195207705). La campagne #19 (3 petites tâches, un passage) donne 321 327 contre 329 117 tokens, 129,5 contre 126,1 secondes ; elle ne prouve ni économie durable ni économie de quota. L'écart local #16/#19 (environ 0,24 s sur un lot simple) ne justifie pas le retrait de contrôles.
 
@@ -42,4 +42,67 @@ Les skills relèvent de V1.2 : préserver leur future sélection locale à la de
 
 ## Suivi
 
-L0 à L8 : NON_DONE. Cette PR de préparation ne change aucun code du moteur et ne déclenche volontairement aucun essai natif. Aucun gain promis avant preuve.
+Base : `cc5d717`, moteur de #19. Mesures du 30/12/2026 sur Windows, Claude Code 2.1.358, Codex CLI 0.179.0, sans appel d'IA sauf les audits Codex.
+
+| Lot | État | Résultat et preuve |
+|---|---|---|
+| L0 | DONE | 743 tests verts sur la base, bancs simulés, requête réelle de chaque CLI captée par un serveur local, médianes des anciennes campagnes |
+| L1 | DONE, gain natif NOT_RUN | `validation.REFUSED` : une définition, donnée au développeur et au relecteur, sans appel en plus (+ 283 caractères par lot) |
+| L2 | DONE, gain natif NOT_RUN | Le relecteur reçoit les trois derniers refus et ce qui a changé, avec le diff complet. Le développeur reçoit les constats à corriger et les anciens. Un code déjà refusé n'est jamais relu deux fois. Tests : second défaut ajouté par la correction, arrêt, reprise, version refusée effacée par Git |
+| L3 | DONE pour Claude, gain natif NOT_RUN | Outils déclarés limités à ceux d'un travail délégué : 55 670 caractères par étape deviennent 22 782 (- 59 %). Codex inchangé : 41 687 caractères fixes, aucun réglage propre pour les réduire |
+| L4 | DONE | Les constats des refus sont conservés et affichés (`--bilan`, `--toutes`). Même défaut : 4 appels sans règle locale, 3 avec. Aucune règle ajoutée d'office |
+| L5 | PARTIAL | Deux petites modifications dans un même lot : 2 appels au lieu de 4, sans code nouveau. Conseil de rôle à partir de 10 lots acceptés par IA. Revue légère toujours désactivée : aucune preuve nouvelle |
+| L6 | DONE, reset réel NOT_RUN | Attente jusqu'à 6 h par tranches de 30 s, essai après un reset connu de Claude, budget de trois appels par lot sans limite explicite. TTL du cache : option présente dans le CLI, aucune preuve de gain, non modifié |
+| L7 | DONE, gain natif NOT_RUN | Un lot dont un fichier cite un module du lot en cours attend. Trois lots, ordre, conflit, correction, reprise testés. Inactif par défaut |
+| L8 | Voir « Certification » | |
+
+### Écarté, avec la raison
+
+- **Regroupement automatique de lots** (`group_batches`) : développé, puis retiré après audit. Il fallait prouver l'indépendance et juger chaque exigence à part, pour un résultat qu'un seul lot avec un critère par modification donne déjà.
+- **Fichiers sources fournis d'avance à Claude** : son outil d'édition exige de lire le fichier lui-même, il serait donc payé deux fois.
+- **Reprise de la session du relecteur** : elle renverrait l'ancien contexte et réduirait l'indépendance.
+- **Réservation du premier essai après un reset** : deux tâches lancées ensemble peuvent faire un essai chacune. Un refus ne coûte rien et bloque la suite ; un verrou commun aux dépôts serait plus lourd que le risque.
+- **Nouvelle relecture quand seul l'environnement des tests change** : règle de #19 conservée. Les contrôles sont relancés ; l'approbation tient seulement si l'arbre et tous les résultats sont ceux que le relecteur a jugés.
+
+### Mesures sans IA, #19 puis #20
+
+| Mesure | #19 | #20 | Écart |
+|---|---:|---:|---:|
+| Claude : texte envoyé à chaque étape avant tout travail (car.) | 55 670 | 22 782 | - 59 % |
+| Codex : même mesure | 41 687 | 41 687 | 0 |
+| Lot simple : temps du moteur, médiane de 3 (ms) | 2 034 | 1 996 | bruit |
+| Lot corrigé (ms) | 3 259 | 3 119 | bruit |
+| Lot à deux fichiers (ms) | 2 124 | 2 087 | bruit |
+| Processeur du moteur, lot simple (ms) | 234 | 219 | bruit |
+| Mémoire du moteur (Mio) | 34,7 | 33,9 | bruit |
+| Commandes Git, lot simple / corrigé | 34 / 54 | 34 / 54 | 0 |
+| Appels, lot simple / corrigé | 2 / 3 | 2 / 3 | 0 |
+| Consignes du moteur, lot simple (car.) | 10 895 | 11 178 | + 2,6 % |
+
+Six petits lots simulés, 10 s par relecture et par modification :
+
+| Route | Durée (s) | Appels | Écart de durée |
+|---|---:|---:|---:|
+| L'un après l'autre (défaut) | 132,9 | 12 | |
+| `pipeline` | 86,9 | 12 | - 35 % |
+| Deux modifications par lot | 96,3 | 6 | - 27 % |
+| L'un après l'autre, avec une correction | 154,0 | 14 | |
+| `pipeline`, avec une correction | 108,7 | 14 | - 29 % |
+
+### Objectifs
+
+| Objectif | État |
+|---|---|
+| - 20 à - 30 % de tokens par tâche acceptée | NOT_RUN. Projection : un développement Claude passerait d'environ 52 000 à 22 000 tokens, soit environ - 28 % du total de #19 (107 000 par lot). Ce n'est pas une preuve |
+| Moins d'appels et de corrections | Prouvé en simulation : 2 appels au lieu de 4 pour deux modifications d'un même lot, 3 au lieu de 4 avec une règle locale. Effet des critères partagés : NOT_RUN |
+| - 25 à - 40 % de temps sur séries indépendantes | Prouvé en simulation (- 29 à - 35 %). NOT_RUN avec de vraies IA |
+| Sessions autonomes plus longues | Attente de 5 h prouvée avec une horloge simulée. Aucun vrai reset observé |
+| Quota réel, tokens par rôle, taux au premier passage, défauts échappés | NOT_RUN |
+
+### Campagne native proposée, accord requis
+
+Dix tâches avec tests cachés, dont au moins quatre nouvelles, sur #19 puis #20 en ordre alterné, mêmes modèles et efforts : 40 appels, 60 au plus avec corrections. Prévision : 1,9 million de tokens, surtout du cache lu, et 20 minutes. Arrêt au premier signal de quota ou de facturation. Sans elle, le gain en tokens reste une projection et `pipeline` reste inactif.
+
+### Certification
+
+En cours : audit transversal, puis CI Windows.

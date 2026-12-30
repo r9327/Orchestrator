@@ -170,8 +170,10 @@ def counter_groups(rows):
 def session_budget_line(task_id):
     """Shows consumed reservations for one task_id."""
     calls, agents = store.used_slots(task_id)
-    return "Task agent budget ({}): {}/{} calls used; {}/{} distinct peer agents.".format(
-        task_id, calls, settings.call_limit(), len(agents), settings.MAX_SESSION_PEERS)
+    # The limit of a controller task without an explicit one follows its policy, which this server does not have.
+    followed = not settings.MAX_SESSION_AGENT_CALLS and store.progress(task_id).get("workflow")
+    return "Task agent budget ({}): {}{} calls used; {}/{} distinct peer agents.".format(
+        task_id, calls, "" if followed else "/%d" % settings.call_limit(), len(agents), settings.MAX_SESSION_PEERS)
 
 
 def detail_texts(details):

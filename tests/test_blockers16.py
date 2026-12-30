@@ -176,12 +176,14 @@ class Quotas(unittest.TestCase):
         self.assertEqual([self.claude(now) for now in (232, 5000)], [("quota", None)] * 2)
         r.confirm("claude:seven_day", 5000)
         self.assertEqual(self.claude(5001), ("ready", None))
-        for name, changes in (("seven_day", dict(reset=None)), ("unrecognized", {}), ("billing_overage", {})):
+        for name, changes in (("seven_day", dict(reset=None)), ("unrecognized", {}), ("restriction", {}), ("billing_overage", {})):
             with self.subTest(name):
                 refused(name, **changes)
                 state, retry = self.claude(5000)
                 self.assertNotEqual(state, "ready")
                 self.assertIsNone(retry)
+            for target in r.unverified("claude", 5001):
+                r.confirm(target, 5001)
             r.quota_state.save("claude", [window(name, seen=5001)])
         r.record("claude", "quota", now=5002)
         self.assertEqual(self.claude(5003), ("quota", None))

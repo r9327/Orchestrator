@@ -11,8 +11,6 @@ import time
 
 from . import capabilities, library_docs, metrics, process, routing, settings, workspace
 
-GROUPED_FILES = 3  # Beyond, the joined batch would need a plan of its own.
-
 def inside(root, folder, name):
     """A regular file of the project, reached without any link. Anything else is not read."""
     path = Path(os.path.normpath(folder / name))
@@ -231,29 +229,6 @@ def check_lots(data):
                     raise ValueError("The batches of a pipeline overlap: keep them sequential")
 
 
-GROUPED = "Two independent requirements, both mandatory:"
-
-
-def grouped(data):
-    """The policy with its small ordinary batches joined by two, when group_batches asks for it: one development and one review
-    then serve both. A batch that is sensitive, wide or tied to another one stays alone."""
-    texts, lots = data.get("batches"), data.get("batch_paths")
-    if not data.get("group_batches") or not lots or data.get("complex") or data.get("critical") or any(
-            "batch" in item for item in data.get("docs", [])):
-        return data
-    check_lots(data)
-    pairs = []
-    for text, lot in zip(texts, lots):
-        small = not capabilities.topics(text, lot) and not any(path.endswith("/") for path in lot)
-        names = {posixpath.normpath(path).casefold() for path in lot}
-        if pairs and small and pairs[-1][2] and not names & pairs[-1][2] and len(names | pairs[-1][2]) <= GROUPED_FILES:
-            before, paths, _ = pairs[-1]
-            pairs[-1] = "%s\n[1] %s\n[2] %s" % (GROUPED, before, text), paths + lot, None
-        else:
-            pairs.append((text, lot, names if small else None))
-    return dict(data, batches=[text for text, *_ in pairs], batch_paths=[lot for _, lot, _ in pairs])
-
-
 def freeze(policy):
     data = json.loads(policy)
     scoped = data.get("scoped_rules", {})
@@ -267,7 +242,7 @@ def freeze(policy):
         raise ValueError("Expected nonempty acceptance criteria")
     if data.get("planning", "auto") not in ("auto", "full"):
         raise ValueError("Expected planning auto or full")
-    for key in ("complex", "critical", "escalate", "light_audit", "pipeline", "group_batches"):
+    for key in ("complex", "critical", "escalate", "light_audit", "pipeline"):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
     check_lots(data)

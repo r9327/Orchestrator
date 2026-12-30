@@ -85,13 +85,13 @@ def lots(route, seconds, count, correction):
             time.sleep(seconds * len(names) if mode == "implement" else seconds)
             with self.lock:
                 self.log.append((mode, len(prompt)))
-                refused = correction and mode != "implement" and not self.verdicts and self.verdicts.append(1) is None
+                refused = correction and [mode for mode, _ in self.log].count("research") == 1 and mode == "research"
             if mode == "implement":
                 for name in names:
                     Path(cwd, name + ".py").write_text("# %d\n" % len(self.log))
                 return "done"
             return json.dumps(dict(tree=data["tree"], status="FAIL" if refused else "PASS", findings="defect" if refused else "", evidence={
-                area: "[1] and [2]: %s.py checked for %s" % (names[0], area) for area in validation.AUDIT_AREAS}))
+                area: "%s.py checked for %s" % (names[0], area) for area in validation.AUDIT_AREAS}))
 
     names_of = ["part%02d" % number for number in range(count)]
     case, work = Lots(), names_of + ["x", "y"]
@@ -104,9 +104,10 @@ def lots(route, seconds, count, correction):
         process.git(case.repo, "commit", "-qm", "parts")
         case.sync(pipeline=route == "pipeline", batches=["change %s." % name for name in names_of], paths=[name + ".py" for name in work],
                   batch_paths=[[name + ".py"] for name in names_of])
-        if route == "grouped":
-            case.policy = validation.grouped(dict(case.policy, group_batches=True))
-            case.sync()
+        if route == "grouped":  # No option of the engine: the request puts two small changes in one batch.
+            pairs = [names_of[start:start + 2] for start in range(0, count, 2)]
+            case.sync(batches=[" ".join("change %s." % name for name in pair) for pair in pairs],
+                      batch_paths=[[name + ".py" for name in pair] for pair in pairs])
         start = time.monotonic()
         result = case.go()
         elapsed = time.monotonic() - start
@@ -128,6 +129,6 @@ if __name__ == "__main__":
     parser.add_argument("--tools", action="store_true", help="with the installed local tools")
     parser.add_argument("--lots", choices=("sequential", "pipeline", "grouped"), help="independent lots, by one of the routes")
     parser.add_argument("--count", type=int, default=2, help="with --lots, their number")
-    parser.add_argument("--provider-seconds", type=float, default=5, help="with --lots, the length of each simulated call")
+    parser.add_argument("--provider-seconds", type=float, default=5, help="with --lots, the length of each review and of each developed change")
     args = parser.parse_args()
     print(json.dumps(lots(args.lots, args.provider_seconds, args.count, args.correction)) if args.lots else json.dumps(measure(args.correction, args.preflight, args.bounded, args.complex, args.resume, args.tools)))

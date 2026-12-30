@@ -8,9 +8,11 @@ import contextlib
 import contextvars
 import json
 import os
+from pathlib import Path
+import re
 import threading
 
-from . import engine, process, search, settings, store, validation, workspace
+from . import engine, process, settings, store, tools, validation, workspace
 
 INLINE_PLAN = "Before editing, plan briefly against the criteria."
 
@@ -23,10 +25,14 @@ def lot_id(task, index):
 def independent(root, current, following):
     """Whether no file of the next lot names a module of the current one: it would be written against code that is about to change.
 
-    A text search: a namesake only makes the lots follow each other, as they do without this route.
+    The policy states that the lots are independent. This finds an oversight in the files that exist. A namesake only makes
+    the lots follow each other, as they do without this route.
     """
-    users, cut = search.related(root, current, ())
-    return not cut and not any(workspace.in_scope(name, following) for name in users)
+    names = [*current, *process.git(root, "--literal-pathspecs", "ls-files", "-z", "--", *current).split("\0")]
+    words = {word for name in names if name and not name.endswith("/") for word in (tools.module(name), Path(name).stem)}
+    used = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, sorted(words))))
+    files = [Path(root, name) for name in following]
+    return not any(used.search(file.read_text(encoding="utf-8", errors="replace")) for file in files if file.is_file())
 
 
 def ready(lot):

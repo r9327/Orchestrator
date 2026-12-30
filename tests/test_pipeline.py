@@ -117,6 +117,14 @@ class TwoLots(unittest.TestCase):
         process.git(self.repo, "commit", "-qam", "y uses x")
         self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
         self.assertFalse(pipeline.independent(self.repo, ["x.py"], ["y.py"]))
+        Path(self.repo, "lib").mkdir()
+        Path(self.repo, "lib", "parser.py").write_text("")
+        process.git(self.repo, "add", "lib")
+        Path(self.repo, "use.py").write_text("from parser import parse")
+        self.assertFalse(pipeline.independent(self.repo, ["lib/"], ["use.py"]))  # The files of a folder count, not its name.
+        self.assertTrue(pipeline.independent(self.repo, ["x.py"], ["new.py"]))
+        process.git(self.repo, "rm", "-qrf", "lib")
+        Path(self.repo, "use.py").unlink()
         self.delivered(self.go())
         self.assertEqual([name for name, _ in self.log], ["write x", "review x", "write y", "review y"])
 

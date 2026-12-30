@@ -123,8 +123,6 @@ def main(args=None):
         root = os.path.realpath(opts.repo or policy["repo"])
         if "perimeter" in policy:
             policy["paths"] = workspace.scope_paths(policy, controller.request_text(policy, opts.prompt or ""))
-        validation.freeze(raw)
-        policy = validation.grouped(policy)
         policy["report_progress"] = True
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(policy, sort_keys=True)
         os.environ["ORCHESTRATOR_REPO"] = root
@@ -134,6 +132,7 @@ def main(args=None):
         checkout = workspace.observe(process.git, root, branch, ignored=True)
         if not policy["commands"] or not policy.get("paths"):
             raise controller.Blocked("Missing approved paths or commands")
+        validation.freeze(raw)
         ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
             validation.context(root, json.loads(raw))

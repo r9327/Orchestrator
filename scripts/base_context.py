@@ -7,7 +7,6 @@ import argparse
 import http.server
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,7 +58,7 @@ def size(value):
 
 
 def claude(options):
-    request = first_request([shutil.which("claude") or "claude", *options, "--", PROMPT],
+    request = first_request([settings.agent_binary("claude"), *options, "--", PROMPT],
                             CLAUDE_CONFIG_DIR="{home}", ANTHROPIC_API_KEY="sk-ant-false", ANTHROPIC_BASE_URL="{url}",
                             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_MAX_RETRIES="0")
     return dict(characters=size(request), instructions=size(request.get("system")), tools={
@@ -68,7 +67,7 @@ def claude(options):
 
 def codex(options):
     provider = 'model_providers.local={name="local",base_url="{url}/v1",env_key="FALSE_KEY",wire_api="responses",request_max_retries=0,stream_max_retries=0}'
-    request = first_request([shutil.which("codex") or "codex", *options, "-c", 'model_provider="local"', "-c", provider,
+    request = first_request([settings.agent_binary("codex"), *options, "-c", 'model_provider="local"', "-c", provider,
                              "--", PROMPT], CODEX_HOME="{home}", FALSE_KEY="false")
     return dict(characters=size(request), instructions=size(request.get("instructions")), tools={
         tool.get("name") or tool["type"]: size(tool) for tool in request.get("tools", ())})
