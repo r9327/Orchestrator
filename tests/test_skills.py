@@ -112,7 +112,7 @@ class Cards(unittest.TestCase):
             self.assertEqual(skills.select(AUTO, "developer", both["batches"][0], files, ".")[0]["mode"], "NOT_APPLICABLE")
 
     def test_a_direct_negation_asks_for_nothing(self):
-        for request in ("Ne refactorise pas", "N\u2019optimise rien", "Do not refactor", "Don\u2019t optimize", "Ne rien optimiser"):
+        for request in ("Ne refactorise pas", "N\u2019optimise rien", "Do not refactor", "Don\u2019t optimize", "Ne rien optimiser", "Do not encrypt it"):
             with self.subTest(request):
                 self.assertEqual(names(skills.select(AUTO, "developer", request, ["a.py"], ".")[0]), [])
         for request, card in (("Le bouton ne marche pas", "diagnosis"), ("Allow access without authentication", "security")):
@@ -130,8 +130,8 @@ class Cards(unittest.TestCase):
                 for role in ("developer", "reviewer"):
                     with self.subTest(request, file=file, role=role):
                         self.assertEqual(names(skills.select(AUTO, role, request, [file], repo)[0]), cards)
-            lines = ['+query = "SELECT DISTINCT id FROM orders"']
-            self.assertEqual(names(skills.select(AUTO, "reviewer", "Remove duplicate results", [store_file], repo, lines)[0]), ["sqlite"])
+            for line in ('+query = "SELECT DISTINCT id FROM orders"', '+stmt = "DROP TABLE IF EXISTS cache_v1"'):
+                self.assertEqual(names(skills.select(AUTO, "reviewer", "Remove the old rows", [store_file], repo, [line])[0]), ["sqlite"])
             # A folder open beside a named file takes nothing from it.
             self.assertEqual(names(skills.select(AUTO, "developer", "Add a column", [store_file, "tests/"], repo)[0]), ["sqlite"])
             # A file found by its name is a guess: it proves no technology.
@@ -269,12 +269,19 @@ class Lot(Workflow):
 
     def test_a_large_change_and_its_users_count_for_the_reviewer(self):
         state = dict(tree="t", base="b", worktree=self.repo)
-        for evidence, diff in ((dict(files=["a.py"]), "+x = subprocess.run(a)"), (dict(diff="+x", uses={"b.py": ["b.py:3: subprocess.run(x())"]}), "")):
-            with self.subTest(evidence), patch.object(process, "git", return_value=diff):
+        for evidence, diff in ((dict(files=["a.py"]), "+x = subprocess.run(a)"), (dict(uses={"b.py": ["b.py:3: subprocess.run(x())"]}), "+x")):
+            with self.subTest(evidence):
                 store.progress("ticket", review_cards=None)
-                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence)
+                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, diff)
                 self.assertEqual(names(receipt), ["security"])
                 self.assertIn(skills._text("security"), text)
+
+    def test_a_change_too_long_for_the_prompt_is_read_once_and_not_sent(self):
+        with patch.object(c, "MAX_AUDIT_DIFF", 10):
+            self.work(skills="auto")
+        sent = json.loads(self.prompts()[1].split("\n", 1)[1])
+        self.assertTrue(sent["files"])
+        self.assertFalse({"diff", "unsent"} & set(sent))
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
         self.defects = ["defect"]

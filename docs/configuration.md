@@ -528,10 +528,10 @@ arbitrary third-party code.
 diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidden failures, limits. It is `off` by default:
 a partial trial with real providers did not prove a gain. Set it for a trial on one task.
 
-Local rules choose the cards, without any call. They are short lists of words (`CARDS` in `src/skills.py`), a hint and not an
-analysis: some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
+Local rules choose the cards, without any call. They are short lists of words, a hint and not an analysis. `CARDS` in
+`src/skills.py` holds the exact ones (`src/capabilities.py` for security), this page only sums them up. Some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
 gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. SQLite and Qt
-advice needs two things. The subject: a database word in the request, a database call or an SQL keyword in capitals in the changed lines, a Qt word, or a Python or Qt file.
+advice needs two things. The subject: a database word in the request, a database call or one of the main SQL statements in capitals in the changed lines, a Qt word, or a Python or Qt file.
 The proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder or a file guessed
 from the request proves nothing. The file is a proof even when the request is about another database. The choice is kept
 for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes
@@ -543,7 +543,8 @@ A card is text checked against a SHA-256 in the code. It opens no tool and no pe
 rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on.
 
 `ecc` and `skills` are two sources of advice for one reviewer, so a policy sets one of them at most. One rule, in
-`src/capabilities.py`, says for both whether a request or a file name is about security.
+`src/capabilities.py`, says for both whether a request or a file name is about security; the
+cards also skip a direct negation.
 
 A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
 keeps the same receipt for the developer in `skills`, and for the reviewer in `ecc_review`, whose `role` is then

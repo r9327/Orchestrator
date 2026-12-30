@@ -133,8 +133,8 @@ _CHECKS = {
 
 def mentioned(topic, text):
     """The first word of this subject in a text, or None. One rule for the light audit, the ECC checklists and the skill cards."""
-    words = text + "\n" + re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)  # userLogin is about a login, and so is logIn.
-    return re.search(r"(?<![^\W_])(?:%s)(?![^\W_])" % _CHECKS[topic][0], words, re.I)
+    words = (text + "\n" + re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)).casefold()  # userLogin is about a login, and so is logIn.
+    return re.search(r"(?<![^\W_])(?:%s)(?![^\W_])" % _CHECKS[topic][0], words)
 
 
 def topics(objective, paths):

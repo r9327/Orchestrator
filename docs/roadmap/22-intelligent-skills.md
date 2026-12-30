@@ -126,6 +126,8 @@ Le format est celui du moteur (texte court et table dans le code), pas `SKILL.md
 
 Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources sont des inspirations. Décision commune : **ADAPT**, à confirmer par un essai natif plus large avant toute activation par défaut.
 
+Les déclencheurs sont résumés ici ; les listes exactes sont dans `CARDS` (`src/skills.py`) et, pour la sécurité, dans `src/capabilities.py`.
+
 | Fiche | Octets | Rôle | Déclencheur | Apport que le moteur n'a pas | Inspirations |
 |---|---|---|---|---|---|
 | `security` | 1 040 | les deux | authentification, droits, secrets, envoi de fichiers ; `subprocess`, `eval`, `extractall`… dans le diff | Suivre la valeur de l'entrée à l'effet, contrôle retiré, droit sur l'objet | Trail of Bits (differential-review), OWASP, Sentry |
@@ -269,9 +271,9 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 - Les mots reconnus sont français et anglais. Une négation collée au mot (« ne rien optimiser », « ne refactorise pas », « do not refactor ») n'active rien ; les autres ne sont pas comprises.
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - Demande en plusieurs lots sans `batch_paths` : le développeur ne reçoit aucune fiche, faute de savoir quels fichiers concernent chaque lot. Le relecteur choisit d'après le vrai diff.
-- La fiche `sqlite` demande un mot de base de données (demande), un appel ou un mot-clé SQL en majuscules (lignes modifiées), et une preuve de SQLite. Un fichier certain qui l'utilise est cette preuve, même si la demande parle d'une autre base. Une liste des autres bases a été essayée puis retirée : elle oubliait toujours un nom (`MSSQL`).
+- La fiche `sqlite` demande un mot de base de données (demande), un appel ou une instruction SQL courante en majuscules (lignes modifiées), et une preuve de SQLite. Un fichier certain qui l'utilise est cette preuve, même si la demande parle d'une autre base. Une liste des autres bases a été essayée puis retirée : elle oubliait toujours un nom (`MSSQL`).
 - « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
-- Quand tout un dossier est ouvert, le développeur n'a une fiche SQLite ou Qt que si la demande nomme la technologie. Le relecteur la reçoit d'après les fichiers modifiés.
+- Quand la politique n'ouvre que des dossiers, le développeur n'a une fiche SQLite ou Qt que si la demande nomme la technologie. Le relecteur la reçoit d'après les fichiers modifiés.
 
 ### Certification
 
@@ -298,6 +300,7 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `05f7d79` | Corrections | FAIL 9,0 : 2 majeurs, complexité 6/10 | 538 873 (463 193) | 5 799 |
 | `eaa7dc0` | Corrections | FAIL 9,0 : 2 majeurs, complexité 7/10 | 919 029 (835 897) | 7 468 |
 | `ab2e8f6` | Corrections | FAIL 9,0 : 2 majeurs, complexité 7/10 | 445 128 (379 124) | 6 179 |
+| `a5fa6ce` | Corrections | FAIL 9,1 : 2 majeurs, complexité 7/10 | 719 328 (646 885) | 8 864 |
 
 Suites des derniers audits :
 

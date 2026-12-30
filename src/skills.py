@@ -35,6 +35,7 @@ class Card(NamedTuple):
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
 # Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
 WORD = r"(?<!\w)(?<!do not )(?<!don't )(?<!ne pas )(?<!ne rien )(?<!\bne )(?<!\bn')(?:%s)(?!\w)"
+NEGATED = r"(?:\b(?:do not|don't|ne pas|ne rien|ne) |\bn')\w+"  # The same, for the words that capabilities looks for.
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
@@ -60,7 +61,7 @@ CARDS = {
     "sqlite": Card(
         "2c499060a1c6b695d38709ba421beeb86d3b72200807ca1c6ba3faf210db6291", BOTH,
         r"sqlite3?|sql|databases?|bases? de données|transactions?|migrations?|tables?|requêtes?|quer(?:y|ies)|colonnes?|columns?",
-        change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\bBEGIN\b|\bPRAGMA\b|\b(?:CREATE|ALTER) TABLE\b|\b(?:SELECT|INSERT|UPDATE|DELETE)\b",
+        change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|BEGIN|COMMIT|ROLLBACK|PRAGMA|VACUUM)\b",
         stack=("sqlite3", "sqlite", "aiosqlite")),
     "qt": Card(
         "3f9bb42af22ca408bdf7bd893177ce73858d1f0a96e4d48bedf5e2c003f76cee", BOTH, r"qt\d?|pyside\d?|pyqt\d?|qml|qthread|qwidget", r"\.(?:pyw?|qml|ui|qss)$",
@@ -110,7 +111,7 @@ def _text(name):
 def _reason(card, objective, files, certain, changed, root):
     """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
     objective = objective.replace("\u2019", "'")
-    asked = capabilities.mentioned(card.topic, objective) if card.topic else re.search(WORD % card.asks, objective, re.I)
+    asked = capabilities.mentioned(card.topic, re.sub(NEGATED, "", objective, flags=re.I)) if card.topic else re.search(WORD % card.asks, objective, re.I)
     named = next((name for name in files if (capabilities.mentioned(card.topic, name) if card.topic
                                              else card.files and re.search(card.files, name, re.I))), None)
     written = card.change and re.search(card.change, changed)
