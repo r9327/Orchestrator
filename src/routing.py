@@ -183,8 +183,10 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
     if reason == "quota" and not any(w["status"] == "rejected" for w in windows):
         # Codex gives no date in text, but its account reading can lift this window.
         windows.append(_rejection(now, window="restriction" if agent == "codex" else "unscoped"))
-    if windows:
-        quota_state.save(agent, windows, snapshot_started=started)
+    # Nothing dates the end of a billing refusal of Claude, and nothing reads it: the operator checks it.
+    unpaid = [_rejection(now)] if agent == "claude" and reason == "billing" else []
+    if windows or unpaid:
+        quota_state.save(agent, windows + unpaid, snapshot_started=started)
     if reason in TECHNICAL and not (reason in ("cli", "unrecognized_limit")
                                     and any(w["status"] == "rejected" for w in windows)):
         record(agent, reason, now=now)
@@ -238,14 +240,15 @@ def judge_windows(agent, model, now, rows):
     applicable = [row for row in rows if _applies(agent, row.get("model"), model)]
     if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
         return Signal("billing")
+    if agent == "claude":  # Codex has a reading that settles its windows. Here, the next call tells.
+        applicable = [row for row in applicable if not (_dated(row) and row["reset"] + RESET_PROBE_SECONDS <= now)]
     rejected = [row for row in applicable if row["status"] == "rejected"]
     # An allowed status with a full counter is contradictory: it cannot authorize a call.
-    # Its reset alone proves nothing for Claude, which has no reading that could confirm it.
     full = [row for row in applicable if _saturated(row)]
     retry = None
-    if (rejected or full) and (agent == "codex" or not rejected) and all(
-            row.get("reset") and row["observed"] <= now for row in rejected + full):
-        retry = max(row["reset"] for row in rejected + full)
+    if (rejected or full) and all(row["observed"] <= now and (_dated(row) if agent == "claude" else row.get("reset"))
+                                  for row in rejected + full):
+        retry = max(row["reset"] for row in rejected + full) + RESET_PROBE_SECONDS * (agent == "claude")
         if retry <= now:
             retry = None
     fresh = [row for row in applicable if _fresh(row, now)]
@@ -261,9 +264,17 @@ def _saturated(row):
     return row["status"] != "rejected" and (row.get("used") or 0) >= 100
 
 
+def _dated(row):
+    """Whether this window, once its reset is past, permits a call. A refusal received after its own reset does not: it would be tried forever.
+    An older version named its source claude_event and did not keep a billing refusal beside it: that one waits for the operator."""
+    return bool(row.get("reset")) and row["observed"] < row["reset"] and row["window"] in quota_sources.CLAUDE_WINDOWS and (
+        row["source"] != "claude_event") and (
+        row["status"] == "rejected" or _saturated(row))
+
+
 def _needs_confirmation(row, now):
     """Refusals which no later local signal is guaranteed to lift."""
-    return (not row["window"].startswith("billing") and (row["status"] == "rejected" or _saturated(row))
+    return (not row["window"].startswith("billing") and not _dated(row) and (row["status"] == "rejected" or _saturated(row))
             and (row.get("reset") is None or row["reset"] <= now))
 
 

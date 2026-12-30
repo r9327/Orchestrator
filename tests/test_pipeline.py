@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, routing, settings, store, tools, validation, workspace
+from src import controller as c, engine, pipeline, process, routing, settings, store, tools, validation, workspace
 from tests.fixtures import seed_repository
 
 CHECK = ("import os, runpy; ns = [runpy.run_path(name) for name in ('x.py', 'y.py')]; "
@@ -59,7 +59,7 @@ class TwoLots(unittest.TestCase):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
 
     def call(self, agent, prompt, mode, cwd):
-        lot = "x" if "batch: change x" in prompt else "y"
+        lot = next((name for name in "xz" if "batch: change " + name in prompt), "y")
         name = ("write " if mode == "implement" else "review " if "technical audit" in prompt else "plan ") + lot
         with self.lock:
             self.log.append((name, agent))
@@ -110,6 +110,42 @@ class TwoLots(unittest.TestCase):
         self.sync(pipeline=False)
         self.delivered(self.go())
         self.assertEqual([name for name, _ in self.log], ["write x", "review x", "write y", "review y"])
+
+    def test_a_lot_that_uses_the_current_one_is_not_written_ahead(self):
+        self.assertTrue(pipeline.independent(self.repo, ["x.py"], ["y.py"]))
+        Path(self.repo, "y.py").write_text("# uses x\n" + SEED["y.py"])
+        process.git(self.repo, "commit", "-qam", "y uses x")
+        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
+        self.assertFalse(pipeline.independent(self.repo, ["x.py"], ["y.py"]))
+        Path(self.repo, "lib").mkdir()
+        Path(self.repo, "lib", "parser.py").write_text("")
+        process.git(self.repo, "add", "lib")
+        Path(self.repo, "use.py").write_text("from parser import parse")
+        self.assertFalse(pipeline.independent(self.repo, ["lib/"], ["use.py"]))  # The files of a folder count, not its name.
+        self.assertTrue(pipeline.independent(self.repo, ["x.py"], ["new.py"]))
+        self.assertTrue(pipeline.independent(self.repo, ["empty/"], ["use.py"]))
+        with patch.object(Path, "read_bytes", side_effect=PermissionError):
+            self.assertFalse(pipeline.independent(self.repo, ["x.py"], ["y.py"]))
+        Path(self.repo, "use.ps1").write_bytes("# é\nimport parser".encode("utf-16"))
+        self.assertFalse(pipeline.independent(self.repo, ["lib/"], ["use.ps1"]))
+        Path(self.repo, "use.ps1").unlink()
+        process.git(self.repo, "rm", "-qrf", "lib")
+        Path(self.repo, "use.py").unlink()
+        self.delivered(self.go())
+        self.assertEqual([name for name, _ in self.log], ["write x", "review x", "write y", "review y"])
+
+    def test_three_lots_keep_their_order(self):
+        self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 8))
+        Path(self.repo, "z.py").write_text("")
+        process.git(self.repo, "add", "z.py")
+        process.git(self.repo, "commit", "-qm", "z")
+        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
+        self.writes["z"] = ["# z\n"]
+        self.sync(paths=["x.py", "y.py", "z.py"], batches=["change x", "change y", "change z"], batch_paths=[["x.py"], ["y.py"], ["z.py"]])
+        state = self.go()
+        self.assertEqual((state["delivery"], state["index"], len(self.log)), ("COMMITTED", 2, 6))
+        changed = process.git(self.repo, "log", "--reverse", "--name-only", "--format=", self.base + "..HEAD").split()
+        self.assertEqual(changed, ["x.py", "y.py", "z.py"])
 
     def test_both_directions(self):
         roles = routing.choose

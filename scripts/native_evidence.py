@@ -6,12 +6,19 @@ import argparse
 import contextlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src import store
+from src import process, store
 from src.validation import audit_passed
+
+
+def finding(text):
+    """A finding of a review, without the values that a reviewer could have quoted from the settings of the project."""
+    return " ".join(process.redacted(re.sub(
+        r"(?i)([\w-]*(?:password|passwd|secret|token|api[_-]?key)[\w-]*[\"'`]?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;)]+)", r"\1***", text), 4000).split())
 
 
 def evidence(task):
@@ -37,7 +44,8 @@ def evidence(task):
                 calls.append(call)
         runs = [json.loads(data) for data, in db.execute("SELECT data FROM runs WHERE task_id=?", (task,))] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone() else []
-        return dict(status="RECORDED", calls=calls, runs=runs,
+        refused = [review["findings"] for lot in [*state.get("history", ()), state] for review in lot.get("reviews") or ()]
+        return dict(status="RECORDED", calls=calls, runs=runs, index=state.get("index", 0), refusals=list(map(finding, refused)),
                     lost_calls=max(0, store.used_slots(task)[0] - len(calls)), sha=state.get("sha"),
                     delivery=state.get("delivery", "NOT_RUN"), ci=state.get("ci", "NOT_RUN"),
                     audit=bool(state.get("workflow") and audit_passed(state)),
@@ -202,8 +210,8 @@ def recommendations(info):
     if extra:
         advise("correction", "haute", FACT, "Des lots ont été corrigés ou relus de nouveau",
                "%d appel(s) en plus, %.1f s" % (len(extra), sum(call.get("duration_seconds") or 0 for call in extra)),
-               "Inconnu : le motif des corrections n'est pas enregistré", "Une correction utile n'est pas à éviter",
-               "Lire les constats ; si un critère manquait, l'écrire dans le prochain lot")
+               "La relecture qui a refusé, pour un constat qu'un contrôle local arrêterait ; la correction reste nécessaire", "Une correction utile n'est pas à éviter",
+               "Lire les constats ; si l'un revient, ajouter au projet le test ou la règle locale qui l'arrête avant la relecture")
     broken = sum(map(failed, calls))
     if broken:
         advise("failed", "haute", FACT, "Des appels ont échoué après leur lancement", "%d appel(s)" % broken,
@@ -301,6 +309,8 @@ def render(info):
     if advice:
         parts.append(table(("Priorité", "Statut", "Cause", "Preuve", "Gain potentiel", "Risque", "Action"), *(
             [row[key] for key in ("priority", "status", "cause", "proof", "gain", "risk", "action")] for row in advice)))
+    if info.get("refusals"):
+        parts.append("\n".join(["Constats des relectures refusées (texte du relecteur, à relire avant de le partager) :", *("- " + text for text in info["refusals"])]))
     parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
                  "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
                  "Les tokens, surtout ceux du cache, ne mesurent pas le quota. Le quota est celui du compte autour des appels, entre deux "
@@ -350,17 +360,82 @@ def compare(info, other):
         "l'état du cache doivent aussi être les mêmes pour attribuer un écart au moteur. Aucun chiffre ne mesure le quota.")
 
 
+def tasks():
+    """The names of the saved tasks of the controller. It has no verdict for those of the MCP server."""
+    path = Path(store.USAGE_DB).resolve()
+    if not path.is_file():
+        return []
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        return [name for name, state in db.execute("SELECT task_id, state FROM progress ORDER BY task_id") if json.loads(state).get("workflow")] if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone() else []
+
+
+COSTS = ("seconds", "fresh", "cache_read", "cache_write", "output", "tokens")
+ENOUGH = 10  # Accepted lots of each provider before their figures say anything about roles.
+
+
+def developers(infos):
+    """What a lot cost with each developer, every call counted, the refused and the failed ones too."""
+    rows = {}
+    for info in infos:
+        calls = info["calls"]
+        for lot in sorted({call["lot"] for call in calls}):
+            own = [call for call in calls if call["lot"] == lot]
+            written = [call for call in own if label(call) == "Développement"]
+            if not written:
+                continue
+            first = next((call for call in written if not failed(call)), written[0])
+            row = rows.setdefault((first["agent"], first.get("model") or "-", first.get("effort") or "-"), dict(
+                lots=0, accepted=0, first=0, calls=[]))
+            accepted = (info["delivery"] != "PUSHED" or info["ci"] == "PASS") and (
+                lot < info["index"] or lot == info["index"] and info["audit"] and info["delivery"] != "NOT_RUN")
+            row["lots"] += 1
+            row["accepted"] += accepted
+            row["first"] += accepted and not any(label(call) == "Correction" for call in own)
+            row["calls"] += own
+    for row in rows.values():
+        measured = [dict(tokens(call), tokens=whole(call) if call["agent"] == "codex" or tokens(call)["cache_read"] is not None else call.get("total_tokens"), seconds=call.get("duration_seconds")) for call in row["calls"]]
+        for key in COSTS:  # Codex has no counter of cache writes: those of Claude are then all of them.
+            values = [found[key] for found, call in zip(measured, row["calls"]) if key != "cache_write" or call["agent"] == "claude"]
+            row[key] = None if None in values or not row["accepted"] else sum(values) / row["accepted"]
+    return rows
+
+
+def overview(infos):
+    # Elsewhere the cost, or the lot that caused it, is not known.
+    whole_ones = [info for info in infos if info.get("calls") and not info.get("lost_calls") and all(call.get("lot") is not None for call in info["calls"])]
+    rows = developers(whole_ones)
+    found = [text for info in infos for text in info.get("refusals") or ()]
+    return "\n\n".join([table(
+        ("Développeur", "Lots", "Acceptés", "Sans correction", "Appels par lot accepté", "Durée (s)", "Entrée non cachée", "Cache lu",
+         "Cache écrit", "Sortie", "Total des tokens"),
+        *((" ".join(key), row["lots"], row["accepted"], "%.0f %%" % (100 * row["first"] / row["lots"]),
+           "%.1f" % (len(row["calls"]) / row["accepted"]) if row["accepted"] else "UNKNOWN",
+           *("UNKNOWN" if row[name] is None else "%.0f" % row[name] for name in COSTS))
+          for key, row in sorted(rows.items()))),
+        "%d tâche(s) du contrôleur comptées, %d écartées car mesurées en partie ou par une version antérieure. Valeurs par lot accepté, c'est-à-dire relu, livré, "
+        "et avec une CI verte s'il est publié : tous les appels d'un lot développé comptent, avec les relectures, les refus et les lots non acceptés. Un défaut vu après la livraison "
+        "n'est pas connu ici. Pour choisir un rôle, comparer au moins %d lots acceptés par IA, sur des tâches de même nature." % (
+            len(whole_ones), len(infos) - len(whole_ones), ENOUGH), *(["\n".join(["Constats des relectures refusées, à chercher en double (texte du relecteur, à relire avant de le partager) :", *("- " + text for text in found)])] if found else [])])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("task")
+    parser.add_argument("task", nargs="?")
+    parser.add_argument("--toutes", action="store_true", help="coût d'un lot par développeur, sur toutes les tâches du contrôleur")
     parser.add_argument("--bilan", action="store_true", help="phases, opérations locales et recommandations")
     parser.add_argument("--avec", metavar="ID", help="comparer à une autre tâche, phase par phase")
     options = parser.parse_args()
-    result = evidence(options.task)
+    if bool(options.task) == options.toutes:
+        parser.error("donner une tâche, ou --toutes")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+    if options.toutes:
+        print(overview(list(map(evidence, tasks()))))
+        sys.exit()
+    result = evidence(options.task)
     found = [result, *([evidence(options.avec)] if options.avec else [])]
     if any(item["status"] == "NOT_RUN" for item in found):
         print(json.dumps({"status": "NOT_RUN"}, indent=2))
         sys.exit(3)
-    print(compare(*found) if options.avec else render(result) if options.bilan else json.dumps(result, indent=2))
+    print(compare(*found) if options.avec else render(result) if options.bilan else json.dumps(dict(result, refusals=len(result["refusals"])), indent=2))

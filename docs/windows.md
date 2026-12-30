@@ -172,10 +172,11 @@ Un texte UTF-16 avec sa marque de début, comme l'écrit Windows PowerShell, est
   est séparé. Un nouvel essai conserve le budget. Après refus de quota, relancer avec
   le même identifiant à partir de retry_at. Aucun ordonnanceur permanent.
 - Pour enchaîner plusieurs tâches sans intervention, lister les étapes dans `batches`,
-  avec `commit: true`, `quota_wait_seconds` (3600 au maximum) et un `max_task_calls`
-  suffisant. `-DryRun` indique les appels nécessaires (`budget_needed`) et refuse un
+  avec `commit: true`, `quota_wait_seconds` (21600 au maximum, soit une fenêtre de cinq heures). Sans
+  `max_task_calls`, le plafond suit le nombre d'étapes. `-DryRun` indique les appels nécessaires (`budget_needed`) et refuse un
   plafond trop bas. Une attente plus longue s'arrête proprement et reprend avec `-Resume ID`.
-- Après un refus de Claude, vérifier `/usage` dans Claude Code puis lancer
+- Après un refus de Claude sur cinq heures ou la semaine, reçu avant son échéance connue, un appel par tâche en cours est permis 30 secondes après cette échéance (sauf refus enregistré par une version antérieure).
+  Dans les autres cas, vérifier `/usage` dans Claude Code puis lancer
   `-ConfirmQuota claude:FENETRE`, avec le nom affiché par le blocage ou le statut.
   Seule cette fenêtre est levée. Une échéance future ou un signal de facturation reste bloquant.
 - Limiter capabilities aux noms utiles, préfixés par tool:, mcp:, plugin: skill:, agent:, command: ou hook:.

@@ -157,10 +157,9 @@ class Quotas(unittest.TestCase):
             return r.check("claude")
 
     def test_operator_lifts_only_the_window_that_was_reset(self):
-        r.quota_state.save("claude", [window("five_hour", status="rejected", reset=150),
+        r.quota_state.save("claude", [window("five_hour", status="rejected", reset=90),
                                       window("seven_day", status="rejected", reset=900),
                                       window("billing", status="rejected")])
-        self.assertEqual(r.unverified("claude", 149), [])
         self.assertEqual(r.unverified("claude", 151), ["claude:five_hour"])
         for target in ("claude:seven_day", "claude:billing", "claude:nope", "claude", "codex:primary"):
             with self.subTest(target), self.assertRaises(ValueError):
@@ -168,15 +167,44 @@ class Quotas(unittest.TestCase):
         self.assertEqual(r.confirm("claude:five_hour", 151), [])
         self.assertEqual({w["window"] for w in r.quota_state.read("claude")}, {"seven_day", "billing"})
 
-    def test_reset_alone_does_not_rearm_and_confirmation_does(self):
-        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
-        self.assertEqual(self.claude(5000), ("quota", None))
+    def test_only_a_known_reset_that_followed_the_refusal_rearms_without_a_confirmation(self):
+        def refused(name="seven_day", **changes):
+            r.quota_state.save("claude", [window(name, **dict(dict(status="rejected", reset=200), **changes))])
+        refused()
+        self.assertEqual([self.claude(now) for now in (199, 229, 230)], [("quota", 230)] * 2 + [("ready", None)])
+        refused(seen=231)  # The call allowed by the reset was refused: there is no second one.
+        self.assertEqual([self.claude(now) for now in (232, 5000)], [("quota", None)] * 2)
         r.confirm("claude:seven_day", 5000)
         self.assertEqual(self.claude(5001), ("ready", None))
+        for name, changes in (("seven_day", dict(reset=None)), ("unrecognized", {}), ("restriction", {}), ("billing_overage", {})):
+            with self.subTest(name):
+                refused(name, **changes)
+                state, retry = self.claude(5000)
+                self.assertNotEqual(state, "ready")
+                self.assertIsNone(retry)
+            for target in r.unverified("claude", 5001):
+                r.confirm(target, 5001)
+            r.quota_state.save("claude", [window(name, seen=5001)])
         r.record("claude", "quota", now=5002)
         self.assertEqual(self.claude(5003), ("quota", None))
         self.assertEqual(r.confirm("claude:unscoped", 5004), [])
         self.assertEqual(self.claude(5005), ("ready", None))
+
+    def test_a_billing_refusal_is_not_lifted_by_the_reset_of_a_window(self):
+        for info in (dict(status="rejected", resetsAt=200), dict(status="allowed", utilization=1, resetsAt=200), None):
+            events = [dict(type="rate_limit_event", rate_limit_info=dict(info, rateLimitType="five_hour"))] if info else []
+            events.append(dict(type="result", subtype="error", is_error=True, result="Credit balance is too low"))
+            with self.subTest(info), patch.object(r.time, "time", return_value=100):
+                r.observe("claude", 1, "\n".join(map(json.dumps, events)))
+            self.assertEqual(self.claude(101)[0], "billing")
+            self.assertEqual(self.claude(5000), ("quota", None))
+            self.assertEqual(r.unverified("claude", 5000), ["claude:unscoped"])
+            r.confirm("claude:unscoped", 5000)
+
+    def test_a_window_saved_by_an_older_version_still_waits_for_the_operator(self):
+        r.quota_state.save("claude", [dict(window("five_hour", status="rejected", reset=200), source="claude_event")])
+        self.assertEqual(self.claude(5000), ("quota", None))
+        self.assertEqual(r.unverified("claude", 5000), ["claude:five_hour"])
 
     def test_newer_refusal_survives_a_stale_confirmation(self):
         r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
@@ -190,7 +218,7 @@ class Quotas(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 return cli.main(list(args)), out.getvalue(), err.getvalue()
-        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200, seen=201)])
         with patch.dict(os.environ, ORCHESTRATOR_CHILD="1"):
             code, _, err = run("--confirm-quota", "claude:seven_day")
             self.assertEqual((code, json.loads(err)["error"]), (3, "Blocked"))
@@ -211,11 +239,11 @@ class Quotas(unittest.TestCase):
         self.event(110, "allowed_warning", 0.97)
         self.assertEqual(self.claude(111), ("ready", None))
         self.event(120, "allowed", 1)
-        self.assertEqual(self.claude(121), ("quota", 600))
-        self.assertEqual(self.claude(599), ("quota", 600))
-        self.assertEqual(self.claude(601), ("quota", None))
+        self.assertEqual(self.claude(121), ("quota", 630))
+        self.assertEqual(self.claude(599), ("quota", 630))
+        self.assertEqual(self.claude(601), ("quota", 630))
         self.event(610, "allowed_warning", 1, 900)
-        self.assertEqual(self.claude(611), ("quota", 900))
+        self.assertEqual(self.claude(611), ("quota", 930))
         self.event(620, "allowed", 0.2, 900)
         self.assertEqual(self.claude(621), ("ready", None))
         self.event(630, "allowed", None, 900)

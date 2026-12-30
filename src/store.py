@@ -116,10 +116,11 @@ def used_slots(task_id):
 def _agent_budget(task_id, agents, *, reserve):
     with transaction() if reserve else contextlib.nullcontext() as database:
         calls, names = _slots(database, task_id) if reserve else used_slots(task_id)
-        if calls + len(agents) > settings.MAX_SESSION_AGENT_CALLS:
+        limit = settings.call_limit()
+        if calls + len(agents) > limit:
             raise ValueError("task {!r} has used {}/{} agent calls; this request needs {} more. No agents were started. "
                              "Raise max_task_calls to {} in {} to continue.".format(
-                task_id, calls, settings.MAX_SESSION_AGENT_CALLS, len(agents), calls + len(agents), settings.CONFIG_PATH))
+                task_id, calls, limit, len(agents), calls + len(agents), settings.CONFIG_PATH))
         combined = names + Counter(agents)
         if len(combined) > settings.MAX_SESSION_PEERS:
             raise ValueError("task {!r} already involves {} distinct peer agents; the limit is {}. No agents were started.".format(

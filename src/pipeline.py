@@ -8,9 +8,12 @@ import contextlib
 import contextvars
 import json
 import os
+from pathlib import Path
+import re
+import subprocess
 import threading
 
-from . import engine, process, settings, store, validation, workspace
+from . import engine, process, settings, store, tools, validation, workspace
 
 INLINE_PLAN = "Before editing, plan briefly against the criteria."
 
@@ -18,6 +21,24 @@ INLINE_PLAN = "Before editing, plan briefly against the criteria."
 def lot_id(task, index):
     """The state of a lot written ahead. Its calls are charged to the task."""
     return "%s#%d" % (task, index)
+
+
+def independent(root, current, following):
+    """Whether no file of the next lot names a module of the current one: it would be written against code that is about to change.
+
+    The policy states that the lots are independent. This finds an oversight in the files that exist. A namesake only makes
+    the lots follow each other, as they do without this route.
+    """
+    try:
+        texts = [Path(root, name).read_bytes() for name in following if Path(root, name).is_file()]
+        tracked = process.git(root, "--literal-pathspecs", "ls-files", "-z", "--", *current).split("\0")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return False
+    words = {word for name in [*current, *tracked] if name and not name.endswith("/") for word in (tools.module(name), Path(name).stem)}
+    if not words:
+        return True
+    used = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, sorted(words))))
+    return not any(used.search(text.decode("utf-16" if text.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8", "replace")) for text in texts)
 
 
 def ready(lot):

@@ -161,21 +161,22 @@ class RoutingTests(unittest.TestCase):
                 self.read.return_value = answer(**bucket)
                 self.assertEqual(r.check("codex", "gpt-6.2-sol")[0], expected)
 
-    def test_full_claude_window_needs_evidence_after_its_reset(self):
-        """A04: a reset date alone does not turn a full counter into a permission."""
+    def test_full_claude_window_permits_one_call_after_its_reset(self):
+        """No reading can confirm a Claude reset. A window seen full before its reset permits a call after it,
+        and one seen full after it still needs a check."""
         def full(seen, reset):
             info = dict(status="allowed", rateLimitType="five_hour", utilization=1, resetsAt=reset)
             r.quota_state.save("claude", r.quota_sources.claude_event(info, seen))
         full(100, 200)
         state = lambda now: r.judge_windows("claude", "sonnet", now, r.quota_state.read("claude"))[:2]
-        self.assertEqual([state(150), state(201)], [("quota", 200), ("quota", None)])
-        self.assertEqual([r.unverified("claude", now) for now in (150, 201)], [[], ["claude:five_hour"]])
-        with self.assertRaises(ValueError):
-            r.confirm("claude:five_hour", 150)
-        self.assertEqual(r.confirm("claude:five_hour", 201), [])
-        self.assertEqual(state(202)[0], "ready")
-        full(210, 300)
-        r.quota_state.save("claude", [window("five_hour", used=2, reset=600, seen=310)])
-        self.assertEqual(state(311)[0], "ready")
-        r.quota_state.save("claude", [window("five_hour", status="rejected", used=100, reset=600, seen=320)])
-        self.assertEqual(state(321)[0], "quota")
+        self.assertEqual([state(now) for now in (150, 201, 229, 230)], [("quota", 230)] * 3 + [("ready", None)])
+        self.assertEqual([r.unverified("claude", now) for now in (150, 201, 230)], [[], [], []])
+        full(231, 200)
+        self.assertEqual((state(5000), r.unverified("claude", 5000)), (("quota", None), ["claude:five_hour"]))
+        self.assertEqual(r.confirm("claude:five_hour", 5001), [])
+        self.assertEqual(state(5002)[0], "ready")
+        r.quota_state.save("claude", [window("five_hour", status="rejected", reset=5100, seen=5010)])
+        r.quota_state.save("claude", [window("five_hour", used=2, reset=9000, seen=5110)])
+        self.assertEqual(state(5111)[0], "ready")
+        r.quota_state.save("claude", [window("five_hour", status="rejected", used=100, reset=9000, seen=5120)])
+        self.assertEqual(state(5121)[0], "quota")

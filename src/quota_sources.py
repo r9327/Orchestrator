@@ -129,7 +129,7 @@ def codex_snapshot(payload, observed):
 
 
 def claude_event(info, observed):
-    source = "claude_event"
+    source = "claude_window"
     status = info.get("status")
     window = identifier(info.get("rateLimitType", info.get("rate_limit_type"))) or "restriction"
     if status not in STATUSES:

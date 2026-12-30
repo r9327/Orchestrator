@@ -60,7 +60,8 @@ class Diagnostics(unittest.TestCase):
 
     def test_low_limit_is_announced_before_the_first_call(self):
         self.policy["batches"] = ["one", "two"]
-        with patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)):
+        with patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)), \
+                patch.object(c.settings, "MAX_SESSION_AGENT_CALLS", 4):
             with self.assertRaisesRegex(c.Blocked, r'needs 6 agent calls, or 8 .*limit is 4.*"max_task_calls": 8'):
                 self.go()
         self.assertEqual(self.calls, [])

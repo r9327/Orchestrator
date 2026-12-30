@@ -33,10 +33,10 @@ MCP_STATE_LOCK = threading.RLock()
 LOCK_FILE = contextvars.ContextVar("lock_file", default=None)  # The open repository lock of this work, outside Windows.
 
 
-def redacted(text):
+def redacted(text, most=800):
     """A diagnostic without credentials."""
     text = re.sub(r"://[^/\s]+@", "://***@", text)
-    return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:800]
+    return re.sub(r"\b(?:sk-|gh[pousr]_|github_pat_|eyJ)[\w.-]{8,}|(?i:bearer\s+)\S+", "***", text)[:most]
 
 
 def hollow(text):

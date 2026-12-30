@@ -11,8 +11,6 @@ import time
 
 from . import capabilities, library_docs, metrics, process, routing, settings, workspace
 
-
-
 def inside(root, folder, name):
     """A regular file of the project, reached without any link. Anything else is not read."""
     path = Path(os.path.normpath(folder / name))
@@ -400,6 +398,9 @@ def graph_key(root, tree, checks, previous=None):
         return None
 
 
+# What makes a change unacceptable. The developer reads it before the work and the reviewer judges by it: one text for both.
+REFUSED = ("breaks an approved criterion, a project rule, a test, a caller of this repo or a public interface others can rely on, "
+           "in realistic use, or adds a concrete security, data loss or delivery risk")
 AUDIT_AREAS = ("objective", "compliance", "regressions", "dead_code", "duplication",
                "complexity", "performance")
 

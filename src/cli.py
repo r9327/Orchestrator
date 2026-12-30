@@ -150,7 +150,7 @@ def main(args=None):
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
                               cli={agent: installed(agent) for agent in routing.AGENTS}, ecc=ecc,
-                              authentication="NOT_RUN", budget=settings.MAX_SESSION_AGENT_CALLS,
+                              authentication="NOT_RUN", budget=settings.call_limit(),
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)

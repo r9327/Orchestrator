@@ -62,7 +62,7 @@ A choice is skipped only when its model is refused or out of quota. If no approv
 
 ### Minimal CLI profiles
 
-Delegated Codex and Claude calls do not load optional extensions. Repository rules and the tools that read, edit and test remain. Your personal settings are never changed. Codex receives `-c` settings that turn off plugins, apps, skills, hooks, memories and sub-agents. Claude receives `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands`, `--disallowedTools Agent` and settings that turn off every hook and `apiKeyHelper`: a program that the repository declares does not start with an agent. To load something again, set the complete `args` lists of that agent in `config.json`.
+Delegated Codex and Claude calls do not load optional extensions. Repository rules and the tools that read, edit and test remain. Your personal settings are never changed. Codex receives `-c` settings that turn off plugins, apps, skills, hooks, memories and sub-agents. Claude receives `--tools` with only the tools that read, edit, search and run commands, `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands`, `--disallowedTools Agent` and settings that turn off every hook and `apiKeyHelper`: a program that the repository declares does not start with an agent. The definitions of the other Claude tools were 59 % of what each step sends before any work: `python scripts/base_context.py` measures it without any AI. To load something again, a web tool for example, set the complete `args` lists of that agent in `config.json`.
 
 A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. For both, the same action that fails six times without any file change stops the call. A stop is named, keeps the session and the worktree, and never restarts a call by itself.
 
@@ -74,7 +74,7 @@ A Claude call is stopped when a model other than the approved one answers. Codex
 
 The bridge includes `native` and `economical` profiles when no configuration file exists. If the file exists, its `default_profile` must name one of the configured profiles. An omitted `profile` uses this default.
 
-Each `delegate_agent` and `consult_agents` call requires a `task_id` and a `session_id`. Reuse one `task_id` across all calls for the same task, and create a new `task_id` when moving to a new task in the same chat; reuse `session_id` for the chat. By default, the bridge atomically allows at most four launched agent calls and three distinct peer agents per `task_id` (configurable via top-level `max_task_calls`/`max_task_peers` or `max_session_calls`/`max_session_peers` integers in `config.json`). A consultation with two agents uses two call slots. `usage_report` accepts `task_id` to inspect usage and the remaining budget for that task. This is a hard limit per supplied identifier; it cannot authenticate that an identifier corresponds to a particular task.
+Each `delegate_agent` and `consult_agents` call requires a `task_id` and a `session_id`. Reuse one `task_id` across all calls for the same task, and create a new `task_id` when moving to a new task in the same chat; reuse `session_id` for the chat. By default, the bridge atomically allows at most four launched agent calls, or three per batch of the policy when that is more, and three distinct peer agents per `task_id` (configurable via top-level `max_task_calls`/`max_task_peers` or `max_session_calls`/`max_session_peers` integers in `config.json`). A limit that you set is never changed. A consultation with two agents uses two call slots. `usage_report` accepts `task_id` to inspect usage and the remaining budget for that task. This is a hard limit per supplied identifier; it cannot authenticate that an identifier corresponds to a particular task.
 
 ## MCP call timeout
 
@@ -190,11 +190,15 @@ refreshes are at least five minutes apart. An expired rejection with a known
 reset allows a recheck at intervals of at least 30 seconds. Claude window data
 comes from the structured stream of work already requested. Without a verified
 non-generating read, Claude has no automatic account snapshot after a reset.
-After a Claude refusal whose reset has passed or is unknown, open `/usage` in
+So when a five-hour or weekly Claude window was refused or full before its known reset, calls are
+allowed again 30 seconds after that reset, one for each task that runs. If it is refused again, the new reset is awaited,
+or the calls stay blocked when none is given: nothing is tried in a loop.
+A window saved by a version before this rule waits for the operator, like the cases below.
+After any other Claude refusal, without a known reset, received after it or about billing, open `/usage` in
 Claude Code. If the window is available again, run
 `--confirm-quota claude:WINDOW` with the name shown by `--status` or the
 blocking message. This lifts only that window. It refuses a reset still ahead
-and any billing signal, and it starts no provider.
+and a window that reports paid usage, and it starts no provider.
 
 Quota signals are decoded while the CLI runs, so a long answer cannot hide them.
 Within one stream the last explicit signal of a window applies. Between streams
@@ -230,7 +234,7 @@ while leaving the provider eligible. Routing preserves the previous worker
 when fresh margins differ by less than ten percentage points. The comparison
 uses the tightest applicable window, without adding quotas or estimating task
 consumption. A rejected applicable window remains blocking until newer
-evidence for the same scope or a verified account change. Signing in again
+evidence for the same scope, a verified account change, or the known reset of a Claude window as described above. Signing in again
 with the same account cannot clear an unknown quota rejection.
 
 The subscription state is local and can lag consumption from outside
@@ -376,19 +380,23 @@ written. The dry run shows it as `located`.
 The optional batches list contains ordered
 instructions for one objective. The default is one batch. A paired green batch
 needs two calls (development with a short plan, review), or three with a separate plan:
-see [Planning](#planning-and-acceptance-criteria). Configure max_session_calls
-for the whole task in advance. Correction and retry consume that same budget.
+see [Planning](#planning-and-acceptance-criteria). Without `max_task_calls`, the limit
+is three calls per batch, and at least four. Correction and retry consume that same budget.
 A fresh run, or its dry run, is refused when the limit is below the calls needed
 without any correction. The message gives that number, the number with one
 correction and the `max_task_calls` line to write in config.json.
 The planner checks capacity for the current plan, implementation and review,
 and the minimum for remaining batches before it calls a provider. The same check
 precedes each review, so a batch is not committed when the next ones cannot be
-finished. A call refused or never started uses no budget. The existing
+finished. A call that is never started uses no budget. The existing
 atomic call reservations enforce the configured limit at launch. Corrective
 iterations can require additional approved capacity.
 The controller stores compact plans, findings and phase transitions locally.
 Keep secrets out of objectives, commands, plans and diagnostics.
+
+After a refused review, the developer gets its findings and the reviewer gets the last three
+refusals, with the names of the files changed since the last one. The complete change and its evidence
+are given again, or named when they are too long, and judged again: an earlier review approves nothing.
 
 `batch_paths` gives each batch its own part of the paths, one list per batch. A batch
 of one to three files then needs no separate plan.
@@ -407,6 +415,10 @@ writes the next batch while the other provider reviews the current one. The call
 same, only the waiting is shorter. The paths must not overlap and commits must be
 allowed, otherwise the policy is refused. It is off by default: the gain is
 measured on simulated calls only. When in doubt about a dependency, leave it off.
+When an existing file of the next batch names a module of the current one, these two batches follow each other.
+
+Two small changes that share the same checks cost one development and one review when they are one batch:
+write both in it, with one criterion for each, on at most three files. They then share one commit, and one refusal holds both.
 
 The default outcome is STAGED. commit=true permits local commits and is required
 for multiple batches. The optional publish object requires url (exact origin
@@ -543,7 +555,8 @@ The original developer can stay unavailable during this review. A provider call
 that already started consumes its reserved slot.
 
 Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
-of automatic waiting across a run (0 by default, maximum 3600). A route must
+of automatic waiting across a run (0 by default, maximum 21600, which covers a window of five hours). A reset
+farther than what is left stops the run, as a weekly one mostly does. A route must
 have a verifiable retry time for its unavailable quota windows. The controller
 releases the repository lock before waiting and checks provider availability
 again after the deadline. If a Codex reset has passed but the last account
