@@ -269,7 +269,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 - Les mots reconnus sont français et anglais. Une négation collée au mot (« ne rien optimiser », « ne refactorise pas », « do not refactor ») n'active rien ; les autres ne sont pas comprises.
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - Demande en plusieurs lots sans `batch_paths` : le développeur ne reçoit aucune fiche, faute de savoir quels fichiers concernent chaque lot. Le relecteur choisit d'après le vrai diff.
-- Un fichier certain qui utilise SQLite suffit pour la fiche, même si la demande parle d'une autre base. Une liste des autres bases a été essayée puis retirée : elle oubliait toujours un nom (`MSSQL`).
+- La fiche `sqlite` demande un mot de base de données (demande ou lignes modifiées) et une preuve de SQLite. Un fichier certain qui l'utilise est cette preuve, même si la demande parle d'une autre base. Une liste des autres bases a été essayée puis retirée : elle oubliait toujours un nom (`MSSQL`).
 - « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
 - Quand tout un dossier est ouvert, le développeur n'a une fiche SQLite ou Qt que si la demande nomme la technologie. Le relecteur la reçoit d'après les fichiers modifiés.
 
@@ -296,6 +296,7 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `af64c5e` | Corrections, essai natif | FAIL 9,1 : 1 majeur, complexité 6/10 | 714 417 (649 663) | 6 467 |
 | `d291fab` | Corrections | FAIL 9,3 : 0 majeur, complexité 7/10 | 477 229 (421 511) | 4 856 |
 | `05f7d79` | Corrections | FAIL 9,0 : 2 majeurs, complexité 6/10 | 538 873 (463 193) | 5 799 |
+| `eaa7dc0` | Corrections | FAIL 9,0 : 2 majeurs, complexité 7/10 | 919 029 (835 897) | 7 468 |
 
 Suites des derniers audits :
 

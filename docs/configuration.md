@@ -530,8 +530,9 @@ a partial trial with real providers did not prove a gain. Set it for a trial on 
 
 Local rules choose the cards, without any call. The developer gets those that fit the request and its files. The reviewer
 gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. SQLite and Qt
-advice needs proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder
-or a file guessed from the request proves nothing. A file that uses SQLite is enough, even when the request is about another database. The choice is kept
+advice needs two things. The subject: a database word in the request or in the changed lines, a Qt word, or a Python or Qt file.
+The proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder or a file guessed
+from the request proves nothing. The file is a proof even when the request is about another database. The choice is kept
 for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes
 in all, sent whole. Work whose known files are all documentation (`docs/`, Markdown, text) gets none, and neither does the planner. With several
 `batches`, the developer gets cards only when `batch_paths` tells the files of each one. The words are French and English.

@@ -141,13 +141,20 @@ class Cards(unittest.TestCase):
 
     def test_one_rule_says_what_a_security_request_is(self):
         """The ECC checklist and the card of the reviewer never disagree on the request or on the names of the files."""
-        for request, path in (("Add CSRF protection to the form", "forms.py"), ("Rename a label", "src/auth_token.py"), ("Rename a label", "authors.py"),
-                              ("Ajoute un mot de passe", "a.py"), *((case["request"], case["files"][0]) for case in CORPUS if case["files"])):
-            if skills.DOCUMENT.search(path):
-                continue
-            with self.subTest(request, path=path), patch.object(search, "mentions", return_value=set()):
-                receipt, _ = skills.select(AUTO, "reviewer", request, [path], ".")
-                self.assertEqual("security" in names(receipt), "security" in capabilities.topics(request, [path]))
+        def card(request, files):
+            with patch.object(search, "mentions", return_value=set()):
+                return "security" in names(skills.select(AUTO, "reviewer", request, files, ".")[0])
+        for path in ("src/loginHandler.ts", "LoginForm.tsx", "login_view.py", "src/auth_token.py", "authService.ts", "authservice.py", "auth/x.py",
+                     "authorization.py", "OAuthClient.cs", "permissionSet.py", "securityconfig.py", "crypto_utils.py", "certificate/authority.py"):
+            with self.subTest(path):
+                self.assertTrue(card("Rename a label", [path]) and "security" in capabilities.topics("", [path]))
+        for path in ("authors.py", "author_list.ts", "src/blog.py", "tokenizer.py"):
+            with self.subTest(path):
+                self.assertFalse(card("Rename a label", [path]) or "security" in capabilities.topics("", [path]))
+        for request, files in (("Add CSRF protection to the form", ["forms.py"]), ("Ajoute un mot de passe", ["a.py"]), *((case["request"], case["files"]) for case in CORPUS)):
+            if not all(skills.DOCUMENT.search(name) for name in files):
+                with self.subTest(request, files=files):
+                    self.assertEqual(card(request, files), "security" in capabilities.topics(request, files))
 
     def test_wrong_settings_are_refused_before_the_work(self):
         for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"]), dict(skills="auto", ecc="auto")):
