@@ -96,7 +96,7 @@ Enchaîner L0 à L7 par lots cohérents ; indépendances possibles (recherche UI
 
 ## Résultats du développement
 
-Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d'IA sauf l'audit Codex. **La valeur native des fiches n'est pas mesurée (NOT_RUN) : tout reste désactivé par défaut.**
+Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d'IA sauf l'audit Codex et l'[essai natif](#essai-natif). **La valeur native des fiches n'est pas prouvée (PARTIAL : deux paires sur quatre) : tout reste désactivé par défaut.**
 
 ### État des lots
 
@@ -106,9 +106,9 @@ Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d
 | L1 | PARTIAL | Dépôts du tableau lus en local au commit indiqué, jamais exécutés ; fichiers et licences des fiches retenues ci-dessous. Awesome Copilot (506 skills) et Microsoft (216) : inventaire complet, contenu lu pour les seuls skills utiles à ce dépôt |
 | L2 | DONE | `src/skills.py` : un seul sélecteur, aucun appel ; prompts identiques à #20 quand l'option est coupée ; premières requêtes réelles des deux CLI capturées avec et sans fiches |
 | L3 | DONE | Empreinte, taille, lien et jonction, encodage, absence, session, correction, appels payés repris, mode obligatoire (`tests/test_skills.py`) |
-| L4 | DONE pour le développement, NOT_RUN pour la valeur native | Six fiches P0 et transverses |
-| L5 | DONE pour quatre fiches, le reste reporté | SQLite, Qt, Windows, interface web |
-| L6 | PARTIAL | Activation, coût local et prompts mesurés. Qualité, corrections et tokens réels : NOT_RUN, accord nécessaire |
+| L4 | DONE pour le développement, PARTIAL pour la valeur native (`limits` seule essayée) | Six fiches P0 et transverses |
+| L5 | DONE pour le développement de quatre fiches, valeur native NOT_RUN, le reste reporté | SQLite, Qt, Windows, interface web |
+| L6 | PARTIAL | Activation, coût local et prompts mesurés. Essai natif : deux paires sur quatre, budget dépassé de 19 % |
 | L7 | Voir « Certification » | Audit Codex et CI |
 
 ### Fonctionnement
@@ -125,7 +125,7 @@ Le format est celui du moteur (texte court et table dans le code), pas `SKILL.md
 
 ### Fiches retenues
 
-Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources sont des inspirations. Décision commune : **ADAPT**, à confirmer par un essai natif avant toute activation par défaut.
+Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources sont des inspirations. Décision commune : **ADAPT**, à confirmer par un essai natif plus large avant toute activation par défaut.
 
 | Fiche | Octets | Rôle | Déclencheur | Apport que le moteur n'a pas | Inspirations |
 |---|---|---|---|---|---|
@@ -227,21 +227,42 @@ Lot simulé avec une correction, trois passages chacun.
 - Première requête réelle de chaque CLI, reçue par un serveur local, sans IA, avec deux fiches : Claude 22 782 → 24 798 caractères, Codex 41 687 → 43 703, soit + 2 016 pour les deux. La fiche y est une seule fois ; outils et instructions fixes sont identiques. `settings.py` n'est pas modifié.
 - Une fiche fait 730 à 1 207 octets. À quatre caractères par token, estimation et non mesure, cela fait environ 180 à 300 tokens. Le moteur ne l'envoie qu'une fois par session ; le CLI la garde ensuite dans son contexte, comme le reste. Un appel de développement de #20 en compte 38 000 à 71 000.
 
-### Mesures natives
+### Essai natif
 
-| Mesure | #19 | #20 | #22 |
+Essai apparié du 30/12/2026, accord du mainteneur : même moteur (`6e35924`), seule la clé `skills` change (`off` ou `auto`), Claude développe, Codex relit, ordre alterné. Prévu : quatre tâches, 24 appels et un million de tokens au plus. **Résultat : deux paires complètes sur quatre. C'est trop peu pour conclure.**
+
+| Tâche | Fiche | Sans : appels, corrections, tokens, durée | Avec : appels, corrections, tokens, durée |
 |---|---|---|---|
-| Tokens Claude | 690 355 | 489 846 | NOT_RUN |
-| Tokens Codex | 586 655 | 668 133 | NOT_RUN |
-| Appels, corrections | 26, 3 | 26, 3 | NOT_RUN |
-| Acceptées au premier passage | 8 sur 10 | 8 sur 10 | NOT_RUN |
-| Défauts échappés, faux refus, quota, durée | cahier #20 | cahier #20 | NOT_RUN |
+| `journal` | `limits` | 4, 1, 159 130, 69 s | 2, 0, 80 264, 36 s |
+| `plages` | `limits` | 4, 1, 229 632, 97 s | 4, 1, 189 884, 84 s |
+| `partage_fichiers` | `security`, `limits` | 4, 1, 531 655, 288 s, **non terminée** | NOT_RUN |
+| `slug` | aucune | NOT_RUN | NOT_RUN |
 
-L'accord donné pour la campagne de #20 est consommé. **Essai proposé, avec un nouvel accord** : quatre tâches (deux avec `limits`, une avec `security`, une sans fiche), Claude développe et Codex relit, avec et sans `skills`, en ordre alterné. Environ 16 à 24 appels et un million de tokens au plus, arrêt au premier recul de qualité. Une fiche sans bénéfice est retirée.
+Sur les deux paires complètes :
+
+| Mesure | Sans | Avec |
+|---|---:|---:|
+| Tokens Claude | 202 491 | 160 186 |
+| Tokens Codex | 186 271 | 109 962 |
+| Tokens, total | 388 762 | 270 148 (- 31 %) |
+| Appels, corrections | 8, 2 | 6, 1 |
+| Acceptées au premier passage | 0 sur 2 | 1 sur 2 |
+| Tests cachés réussis | 2 sur 2 | 2 sur 2 |
+| Durée | 166 s | 120 s |
+
+- **`limits` : signal favorable, pas une preuve.** Sur `journal`, le refus sans fiche porte sur une limite (`n` nul) que la version avec fiche traite d'emblée. Une correction évitée explique l'essentiel de l'écart, et un tirage par tâche ne sépare pas la fiche du hasard. Sur `plages`, Codex relève les mêmes défauts dans les deux cas : la fiche n'a rien évité.
+- **Les neuf autres fiches n'ont reçu aucune mesure native.** Aucune fiche n'est partie vers le relecteur pendant l'essai.
+- **Budget dépassé.** 18 appels et 1 190 565 tokens, soit 19 % de plus que le million convenu. Le garde-fou de l'essai réservait 75 000 tokens par appel ; les deux relectures de `partage_fichiers` en ont pris 223 975 et 212 691. L'essai s'est arrêté là, sans autre appel.
+- **`partage_fichiers`, sans fiche** : deux refus de Codex, puis arrêt faute d'appels. La version refusée réussit pourtant tous les tests cachés. Le second refus porte sur des remplacements de dossiers pendant la lecture, que la demande ne citait pas. Exigence légitime ou relecture trop sévère : non tranché. Les fiches n'y sont pour rien.
+- Quota pendant l'essai : fenêtre Codex de cinq heures de 0 à 5 %, semaine de 21 à 22 % ; Claude cinq heures de 1 à 2 %, semaine stable à 64 %. Les valeurs sont arrondies.
+
+**Décision** : `skills` reste `off` par défaut, donc toutes les fiches sont désactivées. Les dix restent **ADAPT**. Aucune n'est validée, aucune n'a montré de recul. Un essai suivant demande un nouvel accord, un plafond contrôlé avec le coût réel des relectures et plusieurs répétitions par tâche.
+
+Référence historique, sur dix autres tâches, à ne pas comparer directement : #19, 690 355 tokens Claude et 586 655 Codex ; #20, 489 846 et 668 133 ; 26 appels, 3 corrections et 8 tâches sur 10 au premier passage pour les deux.
 
 ### Limites
 
-- Aucun gain de qualité, de temps ou de tokens n'est démontré.
+- Aucun gain de qualité, de temps ou de tokens n'est démontré : l'essai natif donne un signal sur une seule fiche.
 - Les mots reconnus sont français et anglais. Une négation collée au mot (« ne rien optimiser », « ne refactorise pas », « do not refactor ») n'active rien ; les autres ne sont pas comprises.
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - Demande en plusieurs lots sans `batch_paths` : le développeur ne reçoit aucune fiche, faute de savoir quels fichiers concernent chaque lot. Le relecteur choisit d'après le vrai diff.
@@ -269,7 +290,7 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `edec822` | Corrections | FAIL 9,3 : 1 majeur | 412 226 (347 671) | 4 519 |
 | `a3e514c` | Corrections | FAIL 9,4 : 1 majeur | 429 875 (363 378) | 4 998 |
 
-Le dernier défaut (SQLite reconnu dans tout un dossier) est corrigé ensuite, avec un test de l'exemple donné par Codex. **Cette correction d'une ligne n'a pas été relue par Codex** : aucun PASS n'est donc prononcé. Les critères de complexité 6, 9 et 10 y valaient 0 (7/10). Le 9 ne peut passer qu'avec un essai natif. Six audits, 3,3 millions de tokens d'entrée, dont 2,9 lus en cache.
+Le dernier défaut (SQLite reconnu dans tout un dossier) est corrigé ensuite, avec un test de l'exemple donné par Codex. **Cette correction d'une ligne n'a pas été relue par Codex** : aucun PASS n'est donc prononcé. Les critères de complexité 6, 9 et 10 y valaient 0 (7/10). Le 9 demande un bénéfice prouvé, que l'essai natif, mené ensuite, n'établit pas. Six audits, 3,3 millions de tokens d'entrée, dont 2,9 lus en cache.
 
 Le mode `required` a échoué à deux contre-audits de suite. Il a donc été simplifié, comme le demande AGENTS.md : une seule vérification, au moment du choix, au lieu d'un contrôle avant chaque appel. Même décision pour une demande en plusieurs lots qui partagent leurs chemins : aucune fiche pour le développeur, au lieu d'une déduction.
 
