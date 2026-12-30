@@ -337,13 +337,8 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if diff is not None and len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
     given = files if "diff" in change and whole else []  # A part of a changed file can hide a use of another change.
-    lines, skill_lines = tools.changed_lines(diff or ""), []
+    lines = tools.changed_lines(diff or "")
     changed, explained = tools.changed_definitions(diff or "", before, cwd, lines)
-    if policy.get("skills", "off") != "off":  # For the choice of a card alone: the evidence stays the same.
-        if diff is None:  # Without its context, the change can still fit.
-            with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
-                lines = tools.changed_lines(process.git(cwd, "diff", "--no-ext-diff", "-U0", base, tree))
-        skill_lines = [text for sides in lines.values() for side in sides for text in side.values()]
     shown, unread, incomplete = {}, [], False
     try:
         found, leads, incomplete = search.uses(cwd, changed, given)
@@ -359,7 +354,9 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     unread.sort(key=lambda name: name in files or name in shown or not search.sendable(name))
     if len(unread) > search.MAX_RELATED:
         unread[search.MAX_RELATED:] = ["and %d more" % (len(unread) - search.MAX_RELATED)]
-    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, skill_lines=skill_lines, **change)
+    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
+    if policy.get("skills", "off") != "off":  # For review_cards alone, never sent.
+        evidence["changed_lines"] = lines
     return {name: value for name, value in evidence.items() if value}
 
 
@@ -448,11 +445,15 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
     return evidence
 
 
-def review_cards(task, state, policy, objective, files, evidence, lines):
+def review_cards(task, state, policy, objective, files, evidence, changed):
     """The skill cards for the review of this tree. Chosen once: the question of a paid verdict must stay the same."""
     saved = state.get("review_cards") or {}
     if saved.get("tree") != state["tree"]:
-        lines = [*lines, *(line for found in (evidence.get("uses") or {}).values() for line in found)]
+        if not changed:  # Too long with its context: the changed lines alone can still fit.
+            with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
+                changed = tools.changed_lines(process.git(state["worktree"], "diff", "--no-ext-diff", "-U0", state["base"], state["tree"]))
+        lines = [text for sides in changed.values() for side in sides for text in side.values()]
+        lines.extend(line for found in (evidence.get("uses") or {}).values() for line in found)
         receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], lines, batch=state.get("index", 0))
         saved = dict(tree=state["tree"], receipt=receipt, text=text)
         store.progress(task, review_cards=saved)
@@ -485,8 +486,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             raise Blocked("Empty change")
         evidence = audit_evidence(state, policy, objective, reviewer, files, checkout.ignored)
         if policy.get("skills", "off") != "off":
-            lines = evidence.pop("skill_lines", [])
-            receipt, checklist = review_cards(task, state, policy, objective, files, evidence, lines)
+            changed = evidence.pop("changed_lines", {})
+            receipt, checklist = review_cards(task, state, policy, objective, files, evidence, changed)
         else:
             receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
         if checklist:

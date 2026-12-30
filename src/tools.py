@@ -21,6 +21,7 @@ MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, n
 # Files that import each other by name, by family.
 FAMILIES = ({".py"}, {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue"}, {".java", ".kt"}, {".rb"}, {".php"})
 IMPORTED_BY_NAME = set().union(*FAMILIES)
+MARKDOWN = (".md", ".mdx", ".markdown")
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
@@ -140,7 +141,7 @@ def changed_definitions(diff, before, after, lines=None):
             found.setdefault(paths[path][0], set()).add(UNNAMED)
     for path, items in known.items():
         name, touched = paths[path]
-        document = name.lower().endswith((".md", ".mdx", ".markdown"))
+        document = name.lower().endswith(MARKDOWN)
         names = found.setdefault(name, set())
         if name in moved:
             names.update(item[0] for item in items)

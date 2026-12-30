@@ -8,13 +8,13 @@ from pathlib import Path
 import re
 from typing import NamedTuple
 
-from . import capabilities, search
+from . import capabilities, search, tools
 
 MODES = ("off", "auto")
 MAX_CARDS = 2
 MAX_BYTES = 4000
 FOLDER = Path(__file__).with_name("skill_cards")
-DOCUMENT = re.compile(r"^docs?/|\.(?:md|rst|txt|adoc)$", re.I)
+DOCUMENT = re.compile(r"^docs?/|(?:%s)$" % "|".join(map(re.escape, (*tools.MARKDOWN, ".rst", ".txt", ".adoc"))), re.I)
 
 
 class Card(NamedTuple):

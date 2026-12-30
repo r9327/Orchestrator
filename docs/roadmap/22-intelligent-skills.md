@@ -304,6 +304,7 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `c6ffabe` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 509 839 (444 365) | 8 395 |
 | `8b32de1` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 505 855 (446 714) | 7 221 |
 | `063ff51` | Corrections | FAIL 9,1 : 2 majeurs, complexité 6/10 | 905 860 (837 333) | 10 120 |
+| `d92fa84` | Corrections, puis toute la PR | FAIL 9,2 : 2 majeurs, complexité 5/10 | 1 034 295 (950 728) | 7 944 |
 
 Les corrections de `05f7d79` à `8b32de1` se défaisaient l'une l'autre. Tous les exemples de sélection donnés par Codex sont maintenant dans une seule table de tests.
 
@@ -313,9 +314,10 @@ Suites des derniers audits :
 - **`required`** : supprimé. Il relisait les dix fiches à chaque choix, avait échoué à deux contre-audits, et rendre obligatoire un conseil sans bénéfice prouvé n'a pas d'usage.
 - **ECC** : la fiche de sécurité réutilise la règle d'ECC (`capabilities.topics`) et n'y ajoute que ses propres mots ; aucune liste n'est recopiée. `src/capabilities.py` est identique à #20. Élargir la règle d'ECC a été essayé puis retiré : cela changeait l'audit allégé même avec `skills` coupé. Les deux autres listes d'ECC (requêtes SQL en général, architecture) n'ont pas le même sujet que les fiches `sqlite` (une technologie) et `simplification` (un remaniement). `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
 - **Plusieurs lots avec les mêmes chemins** : aucune fiche pour le développeur, au lieu d'une déduction.
+- **Documentation** : une seule liste d'extensions Markdown, `tools.MARKDOWN`, pour l'analyse du diff et pour les fiches.
 - **Isolation des lots** : avec plusieurs lots, seul le texte du lot compte pour choisir ses fiches, chez le développeur comme chez le relecteur. L'objectif global reste dans leurs prompts.
 - **Négation** : un seul détecteur écarte le mot nié en entier, même composé (« do not re-encrypt »), pour les mots des fiches et pour le sujet d'ECC.
-- **Diff** : analysé une fois, pour la recherche des usages et pour les fiches. Les preuves envoyées au relecteur sont les mêmes avec ou sans fiches.
+- **Diff** : analysé une fois, pour la recherche des usages et pour les fiches. Une fois les fiches choisies pour une version du code, une reprise ne relit rien pour elles. Les preuves envoyées au relecteur sont les mêmes avec ou sans fiches.
 
 **Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.
 

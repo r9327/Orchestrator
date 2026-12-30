@@ -108,7 +108,7 @@ class Cards(unittest.TestCase):
         self.assertEqual(skills.targets(both, ["docs/", "scripts/"], ["docs/guide.md", "scripts/install.ps1"]), [])
         both["batch_paths"] = [["docs/"], ["scripts/"]]
         self.assertEqual(skills.targets(both, ["docs/"], ["docs/guide.md", "scripts/install.ps1"]), ["docs/"])
-        for files in (["guide.md"], ["docs/"], []):
+        for files in (["guide.md"], ["README.markdown"], ["guide.MDX"], ["notes.txt"], ["docs/"], []):
             self.assertEqual(skills.select(AUTO, "developer", both["batches"][0], files, ".")[0]["mode"], "NOT_APPLICABLE")
 
     def test_only_the_current_batch_drives_selection(self):
@@ -296,8 +296,7 @@ class Lot(Workflow):
         for evidence, diff in ((dict(files=["a.py"]), change % "subprocess.run(a)"), (dict(uses={"b.py": ["b.py:3: subprocess.run(x())"]}), change % 1)):
             with self.subTest(evidence):
                 store.progress("ticket", review_cards=None)
-                lines = [text for sides in tools.changed_lines(diff).values() for side in sides for text in side.values()]
-                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, lines)
+                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, tools.changed_lines(diff))
                 self.assertEqual(names(receipt), ["security"])
                 self.assertIn(skills._text("security"), text)
 
@@ -306,8 +305,7 @@ class Lot(Workflow):
         Path(repo, "cr\u00e9er.py").write_text("x = eval(a)\n", encoding="utf-8")
         Path(repo, "\u00e9t\u00e9.py").write_text("y = 2\n", encoding="utf-8")
         diff = process.git(repo, "diff")
-        lines = [text for sides in tools.changed_lines(diff).values() for side in sides for text in side.values()]
-        receipt, _ = c.review_cards("ticket", dict(tree="t", base="b", worktree=repo), AUTO, "Add a button", ["cr\u00e9er.py"], {}, lines)
+        receipt, _ = c.review_cards("ticket", dict(tree="t", base="b", worktree=repo), AUTO, "Add a button", ["cr\u00e9er.py"], {}, tools.changed_lines(diff))
         self.assertEqual(names(receipt), ["security"])
 
     def test_a_change_too_long_for_the_prompt_is_read_once_and_not_sent(self):
@@ -315,7 +313,7 @@ class Lot(Workflow):
             self.work(skills="auto")
         sent = json.loads(self.prompts()[1].split("\n", 1)[1])
         self.assertTrue(sent["files"])
-        self.assertFalse({"diff", "unsent", "skill_lines"} & set(sent))
+        self.assertFalse({"diff", "changed_lines"} & set(sent))
         self.assertEqual([call.args for call in git.call_args_list if "-U0" in call.args], [])
 
     def test_the_diff_is_analysed_once_and_the_cards_change_no_evidence(self):
@@ -329,14 +327,19 @@ class Lot(Workflow):
                 if answer is None:
                     raise process.TooLong("")
                 return answer
-            with self.subTest(full=bool(full), short=bool(short)), patch.object(process, "git", side_effect=diff), patch.object(
+            with self.subTest(full=bool(full), short=bool(short)), patch.object(process, "git", side_effect=diff) as run, patch.object(
                     tools, "changed_lines", wraps=tools.changed_lines) as parse:
                 store.progress("ticket", review_cards=None)
-                evidence = c.change_evidence(self.repo, self.base, self.base, ["a.py"], dict(self.policy, **AUTO), "codex")
-                self.assertEqual([call.args for call in parse.call_args_list if call.args[0]], [(text,)] if cards else [])
-                state = dict(tree=self.base, base=self.base, worktree=self.repo)
-                receipt, _ = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, evidence.pop("skill_lines", []))
-                self.assertEqual(names(receipt), cards)
+                for resumed in (False, True):  # Once chosen for this tree, nothing is read again for the cards.
+                    parse.reset_mock()
+                    evidence = c.change_evidence(self.repo, self.base, self.base, ["a.py"], dict(self.policy, **AUTO), "codex")
+                    changed = evidence.pop("changed_lines", {})
+                    state = dict(tree=self.base, base=self.base, worktree=self.repo, review_cards=store.progress("ticket").get("review_cards"))
+                    receipt, _ = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, changed)
+                    self.assertEqual(names(receipt), cards)
+                    self.assertEqual([call.args for call in parse.call_args_list if call.args[0]],
+                                     [(text,)] if full or short and not resumed else [])
+                    self.assertEqual(sum("-U0" in call.args for call in run.call_args_list), 0 if full else 1)
                 self.assertEqual(evidence, c.change_evidence(self.repo, self.base, self.base, ["a.py"], self.policy, "codex"))
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
