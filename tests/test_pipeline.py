@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, pipeline, process, routing, settings, store, tools, validation, workspace
+from src import controller as c, engine, pipeline, process, routing, settings, skills, store, tools, validation, workspace
 from tests.fixtures import seed_repository
 
 CHECK = ("import os, runpy; ns = [runpy.run_path(name) for name in ('x.py', 'y.py')]; "
@@ -290,6 +290,22 @@ class TwoLots(unittest.TestCase):
         with patch.object(store, "progress", side_effect=killed):
             self.delivered(self.go())
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+
+    def test_a_paid_lot_written_ahead_is_recovered_without_its_skill_card(self):
+        self.sync(skills="auto", batches=["change x", "change y after the login crash"])
+        original = store.progress
+
+        def killed(task, *args, **changes):
+            state = original(task, *args, **changes)
+            if task == "ticket#1" and changes.get("phase") == "checking":
+                self.enterContext(patch.object(skills, "FOLDER", Path(self.repo, "absent")))
+                raise SystemExit  # Paid and saved, but not yet marked as ready.
+            return state
+        with patch.object(store, "progress", side_effect=killed):
+            state = self.go()
+        self.delivered(state)
+        self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
+        self.assertEqual([card["name"] for card in state["skills"]["selected"]], ["security", "diagnosis"])
 
     def test_a_stop_while_the_quota_is_read_loses_no_answer(self):
         """The answer is paid once its process ends. Reading the quota then takes seconds."""

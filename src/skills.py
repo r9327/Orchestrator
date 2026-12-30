@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 from . import search
 
+MISSING = "Required skill card unavailable: "
 MODES = ("off", "auto", "required")
 MAX_CARDS = 2
 MAX_BYTES = 4000
@@ -31,8 +32,8 @@ class Card(NamedTuple):
 
 # Said with the cards, for either role. It is a part of them, so that a prompt without a card does not change.
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
-# Not "do not optimize". Other negations count as an activation: "without authentication" is a security matter.
-WORD = r"(?<!\w)(?<!do not )(?<!don't )(?<!ne pas )(?<!ne rien )(?:%s)(?!\w)"
+# Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
+WORD = r"(?<!\w)(?<!do not )(?<!don't )(?<!ne pas )(?<!ne rien )(?<!\bne )(?<!\bn')(?:%s)(?!\w)"
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
@@ -81,10 +82,14 @@ CARDS = {
 }
 
 
-def targets(paths, located):
-    """What the developer is expected to touch: the files that the request names, when a whole folder is open."""
+def targets(policy, paths, located):
+    """What the developer is expected to touch: the files that the request names, when a whole folder is open.
+
+    They are those of the whole request: with several batches, they do not say which one is about them.
+    """
     named = [path for path in paths if not path.endswith("/")]
-    return [*located, *named] if located and len(named) < len(paths) else paths
+    alone = len(policy.get("batches") or [""]) == 1
+    return [*located, *named] if located and alone and len(named) < len(paths) else paths
 
 
 def _text(name):
@@ -103,8 +108,19 @@ def _text(name):
     return raw.decode("utf-8")
 
 
+def require(policy):
+    """Stop before a new call when the policy requires the cards and one is not right, even if the other role needs it."""
+    if policy.get("skills") == "required":
+        try:
+            for name in CARDS:
+                _text(name)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(MISSING + str(exc)) from exc
+
+
 def _reason(card, objective, files, changed, root):
     """What makes this card useful here, or None."""
+    objective = objective.replace("\u2019", "'")
     asked = re.search(WORD % card.asks, objective, re.I)
     named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
     written = card.change and re.search(card.change, changed)
@@ -134,17 +150,15 @@ def select(policy, role, objective, files, root, lines=()):
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:
-        # Required: a card of the reviewer must not be found missing once the development is paid.
-        ready = {name: _text(name) for name in CARDS} if mode == "required" else {}
         for name in reasons:
-            text = None if len(texts) == MAX_CARDS else ready.get(name) or _text(name)
+            text = None if len(texts) == MAX_CARDS else _text(name)
             if text is None or sum(len(part.encode()) for part in [HEADER, *texts.values(), text]) > MAX_BYTES:
                 left.append(name)
             else:
                 texts[name] = text
     except (OSError, ValueError) as exc:
         if mode == "required":
-            raise RuntimeError("Required skill card unavailable: " + str(exc)) from exc
+            raise RuntimeError(MISSING + str(exc)) from exc
         return dict(mode="UNAVAILABLE", role=role, selected=[]), ""
     receipt = dict(mode="ADVISORY" if texts else "NOT_APPLICABLE", role=role, selected=[
         dict(name=name, version=CARDS[name].digest[:12], bytes=len(text.encode()), reason=reasons[name]) for name, text in texts.items()])

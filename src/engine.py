@@ -677,7 +677,7 @@ def skill_cards(request, lot):
     """The cards of this lot, as a part of its context. Chosen once: a session and a paid call go on with what they got."""
     text = lot.previous.get("skills_text")
     if text is None:
-        receipt, text = skills.select(lot.config, "developer", request.task, skills.targets(lot.config.get("paths") or [], lot.located), lot.worktree)
+        receipt, text = skills.select(lot.config, "developer", request.task, skills.targets(lot.config, lot.config.get("paths") or [], lot.located), lot.worktree)
         if receipt["mode"] == "DISABLED":
             return ""
         store.progress(request.task_id, skills=receipt, skills_text=text)
@@ -686,6 +686,7 @@ def skill_cards(request, lot):
 
 def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
+    skills.require(lot.config)
     previous, context_hash = lot.previous, workspace.fingerprint(SIMPLE + context)
     prompt = request.task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
                              "Summarize edits. ") + test_advice(request.agent, request.root, request.commands)

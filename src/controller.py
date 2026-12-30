@@ -502,6 +502,8 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         if state.get("answer") and not paid:
             store.progress(task, answer=None)
             raise AuditRefused("The saved answer is about another question")
+        if not paid:
+            skills.require(policy)
         # Also keeps this lot uncommitted when the following ones could not be finished.
         hold_budget(task, policy, [reviewer], paid=paid)
         message = issues = None

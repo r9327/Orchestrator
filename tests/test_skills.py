@@ -80,7 +80,7 @@ class Cards(unittest.TestCase):
                     self.assertEqual((receipt["mode"], receipt["selected"], text), ("UNAVAILABLE", [], ""))
                     # Required: the stop comes at the first use, even for a card of another request.
                     with self.assertRaisesRegex(RuntimeError, "Required skill card unavailable: security"):
-                        skills.select({"skills": "required"}, "developer", "rename a label", ["a.py"], ".")
+                        skills.require({"skills": "required"})
             with patch.object(skills, "ONLINE_ONLY", 0x20 | 0x80):  # Stands for a file that is only online: any file has one of these.
                 self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE" if os.name == "nt" else "ADVISORY")
             if os.name == "nt":  # A real junction to the right cards. It needs no privilege.
@@ -99,9 +99,19 @@ class Cards(unittest.TestCase):
         self.assertEqual(names(receipt), ["security", "diagnosis"])
 
     def test_the_expected_files_keep_those_that_the_policy_names(self):
-        self.assertEqual(skills.targets(["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
-        self.assertEqual(skills.targets(["a.py"], ["a.py"]), ["a.py"])
-        self.assertEqual(skills.targets(["src/"], []), ["src/"])
+        self.assertEqual(skills.targets({}, ["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
+        self.assertEqual(skills.targets({}, ["a.py"], ["a.py"]), ["a.py"])
+        self.assertEqual(skills.targets({}, ["src/"], []), ["src/"])
+        # The located files belong to the whole request: a batch about the guide is not one about the script.
+        self.assertEqual(skills.targets(dict(batches=["guide", "script"]), ["./"], ["guide.md", "setup.ps1"]), ["./"])
+
+    def test_a_direct_negation_asks_for_nothing(self):
+        for request in ("Ne refactorise pas", "N\u2019optimise rien", "Do not refactor", "Don\u2019t optimize", "Ne rien optimiser"):
+            with self.subTest(request):
+                self.assertEqual(names(skills.select(AUTO, "developer", request, ["a.py"], ".")[0]), [])
+        for request, card in (("Le bouton ne marche pas", "diagnosis"), ("Allow access without authentication", "security")):
+            with self.subTest(request):
+                self.assertEqual(names(skills.select(AUTO, "developer", request, ["a.py"], ".")[0]), [card])
 
     def test_the_stack_is_read_in_the_files_of_the_project(self):
         with tempfile.TemporaryDirectory() as home:
@@ -201,6 +211,19 @@ class Lot(Workflow):
         self.assertTrue(valid, text)
         self.assertEqual(self.calls, ["implement"])
         self.assertEqual(names(store.progress("ticket")["skills"]), ["security", "diagnosis"])
+
+    def test_a_required_card_that_vanishes_stops_the_correction(self):
+        execute = engine.execute.side_effect
+
+        def vanish(agent, prompt, mode, *args, **kwargs):
+            result = execute(agent, prompt, mode, *args, **kwargs)
+            if mode == "research":
+                self.enterContext(patch.object(skills, "FOLDER", Path(self.repo, "absent")))
+            return result
+        self.defects, self.answers = ["defect"], ["yes", "yes "]
+        with patch.object(engine, "execute", side_effect=vanish), self.assertRaisesRegex(RuntimeError, "Required skill card"):
+            self.work(skills="required")
+        self.assertEqual(self.calls, ["implement", "research"])
 
     def test_a_paid_verdict_is_used_without_its_card(self):
         execute = engine.execute.side_effect

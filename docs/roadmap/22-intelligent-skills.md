@@ -116,7 +116,7 @@ Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d
 Une clé de politique, `skills` : `off` (défaut), `auto` ou `required`. Au plus deux fiches entières et 4 000 octets par rôle et par lot.
 
 - **Développeur** : demande et fichiers visés. Le choix et son texte sont gardés pour tout le lot, même s'il est vide : une correction garde sa session, et un appel déjà payé est repris même si une fiche a changé ou disparu.
-- **Relecteur** : demande, fichiers réellement changés, lignes réellement modifiées et lignes d'appelants trouvées par le moteur. C'est là qu'un risque absent de la demande apparaît. Le choix est gardé pour cette version du code : un verdict payé reste utilisable.
+- **Relecteur** : demande, fichiers réellement changés, lignes réellement modifiées et lignes d'appelants que le moteur montre au relecteur (trois par fichier). C'est là qu'un risque absent de la demande apparaît. Le choix est gardé pour cette version du code : un verdict payé reste utilisable.
 - **Planificateur** : rien.
 - **Doute** : aucune fiche. Un lot de documentation n'en reçoit pas.
 
@@ -241,10 +241,10 @@ L'accord donné pour la campagne de #20 est consommé. **Essai proposé, avec un
 ### Limites
 
 - Aucun gain de qualité, de temps ou de tokens n'est démontré.
-- Les mots reconnus sont français et anglais. « Ne rien optimiser » et « do not refactor » n'activent rien ; les autres négations ne sont pas comprises.
-- Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni chez un appelant trouvé n'active rien.
+- Les mots reconnus sont français et anglais. Une négation collée au mot (« ne rien optimiser », « ne refactorise pas », « do not refactor ») n'active rien ; les autres ne sont pas comprises.
+- Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
-- Dans un lot dont tout un dossier est ouvert, le développeur n'a une fiche de technologie que si la demande la nomme ou désigne des fichiers. Le relecteur la reçoit d'après le diff.
+- Dans un lot dont tout un dossier est ouvert, ou une demande en plusieurs lots, le développeur n'a une fiche de technologie que si la demande la nomme ou désigne des fichiers. Le relecteur la reçoit d'après le diff.
 
 ### Certification
 
