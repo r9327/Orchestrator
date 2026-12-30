@@ -11,12 +11,14 @@ Mission donnée par le mainteneur le 29/12/2026. #18 a été une consolidation f
 | E3 | Cause des nombreux contre-audits de #17 et #18 trouvée et corrigée | Section « Surconsommation » |
 | E4 | Optimisation mesurée : temps, CPU, RAM, contexte, tokens, appels | Section « Mesures », avant et après |
 | E5 | Tests complets, y compris outils absents ou en échec, reprise, concurrence | Suite, essais en situation |
-| E6 | Comparatif à qualité, périmètre et modèles égaux : une IA, deux IA, avec et sans outils, anciennes versions | Campagne native autorisée |
+| E6 | Comparatif à qualité et périmètre égaux : une IA, deux IA à la main, Orchestrator | Campagne native autorisée |
 | E7 | Porte historique : 15 % de durée au plus par rapport à la paire directe, à rôles égaux | Campagne native autorisée |
 | E8 | Global d'au moins 9,5, complexité 10/10, aucun axe sous 9 | Grille finale, audit transversal Codex |
 | E9 | Règles permanentes de non-régression | AGENTS.md |
 
 La fusion exige E1 à E9, un PASS Codex final et une CI Windows verte sur le candidat exact. Un critère sans preuve reste NOT_RUN : il ne se compense pas.
+
+Décision du mainteneur du 30/12/2026 : les comparaisons avec les anciennes versions, et avec et sans outils, ne bloquent plus la fusion. Elles restent des mesures à faire, sans résultat à ce jour : aucun gain ne peut en être annoncé.
 
 ## Budget et autorisations
 
@@ -154,13 +156,30 @@ L'écart vient surtout de Gitleaks, dont le programme met 0,37 s à répondre m�
 
 L'essentiel du reste est Git : 36 commandes de 45 ms environ. Git coûte autant lancé seul : le moteur n'ajoute rien.
 
+## Campagne native du 30/12/2026
+
+Vraies IA, moteur de `dffb1b3`, lots de `essai_reel.py`, un seul passage. Tokens : entrée, cache compris, et sortie. Ils ne mesurent pas le quota.
+
+Une IA seule, lot 3, tests cachés réussis, sans relecture : Claude 15,8 s et 107 329 tokens, Codex 57,5 s et 129 407 tokens. Au même essai, un défaut volontaire a été trouvé par la relecture à effort bas, puis corrigé.
+
+À rôles, modèles et efforts égaux, Orchestrator d'abord, puis la paire à la main :
+
+| Lot | Orchestrator | Paire à la main |
+|---|---|---|
+| 1 | **Non livré**, 163,7 s, 6 appels, 317 949 tokens | Livré, 88,0 s, 4 appels, 163 280 tokens |
+| 2 | Livré, 38,8 s, 67 495 tokens | Livré, 54,4 s, 123 653 tokens |
+| 3 | Livré, 45,9 s, 81 123 tokens | Livré, 51,7 s, 113 429 tokens |
+
+- **E7** : 84,7 s contre 106,1 s sur les lots livrés, soit 20 % de moins. L'écart vient surtout de la durée variable des appels : hors IA, Orchestrator prend 1 à 3 s de plus par lot.
+- **Lot 1** : trois refus du relecteur, puis plafond d'appels atteint. La première version réussit pourtant les tests cachés. Le dernier refus porte sur un taux écrit `0E-1000000000`, valeur irréaliste que la consigne de relecture exclut déjà. Les deux premiers motifs n'ont pas été conservés. Codex juge le défaut majeur « non prouvé » et demande de rejouer ce lot en gardant les motifs : résultat dans la description de la PR.
+
 ## Lot séparé : performance (plan, rien n'est développé)
 
 Demandé par le mainteneur le 29/12/2026. Ce lot tire les conséquences des mesures ci-dessus. Les gains sont des **estimations**, à prouver avec de vraies IA avant toute annonce.
 
 ### Ce que disent les résultats
 
-Dernière campagne avec de vraies IA (#17, un passage, [détail](17-code-quality-foundations.md)) :
+Campagne de #17 avec de vraies IA (un passage, [détail](17-code-quality-foundations.md)) :
 
 | Lot | Paire à la main | Orchestrator | Remarque |
 |---|---|---|---|
@@ -260,7 +279,7 @@ Les défauts majeurs confirmés sont corrigés. Il manque un audit final, qui do
 | Audit intégral | DONE : tout le dépôt lu, par Claude et par Codex |
 | Outils en situation, charge et pannes | DONE |
 | Corrections et simplifications | DONE |
-| Campagne native E6, E7 | NOT_RUN, accord de facturation du mainteneur nécessaire |
+| Campagne native E6, E7 | PARTIAL : trois lots faits, lot 1 à rejouer |
 | Audit transversal Codex | PARTIAL : corrections faites, PASS final attendu |
 | Suite complète | DONE : le résultat de chaque commit audité est dans la description de la PR |
 | Lot performance P1 à P7 | NOT_DONE : plan écrit, développement en attente du mainteneur |
