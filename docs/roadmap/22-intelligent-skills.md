@@ -267,6 +267,9 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `9c565e3` | Corrections | FAIL 9,1 : 2 majeurs | 704 465 (629 838) | 6 756 |
 | `4efbdd7` | Corrections | FAIL 9,2 : 1 majeur | 334 997 (274 537) | 4 607 |
 | `edec822` | Corrections | FAIL 9,3 : 1 majeur | 412 226 (347 671) | 4 519 |
+| `a3e514c` | Corrections | FAIL 9,4 : 1 majeur | 429 875 (363 378) | 4 998 |
+
+Le dernier défaut (SQLite reconnu dans tout un dossier) est corrigé ensuite, avec un test de l'exemple donné par Codex. **Cette correction d'une ligne n'a pas été relue par Codex** : aucun PASS n'est donc prononcé. Les critères de complexité 6, 9 et 10 y valaient 0 (7/10). Le 9 ne peut passer qu'avec un essai natif. Six audits, 3,3 millions de tokens d'entrée, dont 2,9 lus en cache.
 
 Le mode `required` a échoué à deux contre-audits de suite. Il a donc été simplifié, comme le demande AGENTS.md : une seule vérification, au moment du choix, au lieu d'un contrôle avant chaque appel. Même décision pour une demande en plusieurs lots qui partagent leurs chemins : aucune fiche pour le développeur, au lieu d'une déduction.
 

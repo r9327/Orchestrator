@@ -123,7 +123,8 @@ class Cards(unittest.TestCase):
             repo = seed_repository(Path(home, "p"), "main", {
                 "view.py": "from PySide6.QtWidgets import QWidget\n", "store.py": "import sqlite3\n", "pg.py": "import psycopg\n"})
             for request, file, cards in (("Rename the title", "view.py", ["qt"]), ("Rename the title", "store.py", []),
-                                         ("Add a column", "store.py", ["sqlite"]), ("Add a column", "pg.py", [])):
+                                         ("Add a column", "store.py", ["sqlite"]), ("Add a column", "pg.py", []),
+                                         ("Fix postgres migration rollback", "./", [])):
                 with self.subTest(request, file=file):
                     self.assertEqual(names(skills.select(AUTO, "developer", request, [file], repo)[0]), cards)
 

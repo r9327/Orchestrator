@@ -118,7 +118,8 @@ def _reason(card, objective, files, changed, root):
         return None
     if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
         try:
-            if not search.mentions(root, set(card.stack), *files):
+            known = [name for name in files if not name.endswith("/")]  # A whole folder can hold several technologies.
+            if not known or not search.mentions(root, set(card.stack), *known):
                 return None
         except search.Incomplete:
             return None
