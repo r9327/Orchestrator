@@ -337,13 +337,13 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if diff is not None and len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
     given = files if "diff" in change and whole else []  # A part of a changed file can hide a use of another change.
-    analysis_diff = diff
-    if analysis_diff is None and policy.get("skills", "off") != "off":
-        with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
-            analysis_diff = process.git(cwd, "diff", "--no-ext-diff", "-U0", base, tree)
-    parsed = tools.changed_lines(analysis_diff or "")
-    skill_lines = [text for sides in parsed.values() for side in sides for text in side.values()] if policy.get("skills", "off") != "off" else []
-    changed, explained = tools.changed_definitions(analysis_diff or "", before, cwd, parsed)
+    lines, skill_lines = tools.changed_lines(diff or ""), []
+    changed, explained = tools.changed_definitions(diff or "", before, cwd, lines)
+    if policy.get("skills", "off") != "off":  # For the choice of a card alone: the evidence stays the same.
+        if diff is None:  # Without its context, the change can still fit.
+            with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
+                lines = tools.changed_lines(process.git(cwd, "diff", "--no-ext-diff", "-U0", base, tree))
+        skill_lines = [text for sides in lines.values() for side in sides for text in side.values()]
     shown, unread, incomplete = {}, [], False
     try:
         found, leads, incomplete = search.uses(cwd, changed, given)

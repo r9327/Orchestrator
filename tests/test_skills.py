@@ -318,27 +318,26 @@ class Lot(Workflow):
         self.assertFalse({"diff", "unsent", "skill_lines"} & set(sent))
         self.assertEqual([call.args for call in git.call_args_list if "-U0" in call.args], [])
 
-    def test_a_change_too_long_with_its_context_is_read_without_it(self):
-        state = dict(tree=self.base, base=self.base, worktree=self.repo)
-        git = process.git
-        for fallback in (True, False):
+    def test_the_diff_is_analysed_once_and_the_cards_change_no_evidence(self):
+        """When the change is too long with its context, its lines alone are read, for the cards only."""
+        text, git = "--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = eval(a)\n", process.git
+        for full, short, cards in ((text, None, ["security"]), (None, text, ["security"]), (None, None, [])):
             def diff(*args, **kwargs):
-                if "-M" in args:
+                if "-M" not in args and "-U0" not in args:
+                    return git(*args, **kwargs)
+                answer = full if "-M" in args else short
+                if answer is None:
                     raise process.TooLong("")
-                if "-U0" in args:
-                    if not fallback:
-                        raise process.TooLong("")
-                    return "--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = eval(a)\n"
-                return git(*args, **kwargs)
-            with self.subTest(fallback=fallback), patch.object(process, "git", side_effect=diff), patch.object(
+                return answer
+            with self.subTest(full=bool(full), short=bool(short)), patch.object(process, "git", side_effect=diff), patch.object(
                     tools, "changed_lines", wraps=tools.changed_lines) as parse:
                 store.progress("ticket", review_cards=None)
                 evidence = c.change_evidence(self.repo, self.base, self.base, ["a.py"], dict(self.policy, **AUTO), "codex")
-                lines = evidence.pop("skill_lines", [])
-                receipt, _ = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, lines)
-                self.assertEqual(names(receipt), ["security"] if fallback else [])
-                self.assertEqual(parse.call_count, 1)
-                self.assertNotIn("diff", evidence)
+                self.assertEqual([call.args for call in parse.call_args_list if call.args[0]], [(text,)] if cards else [])
+                state = dict(tree=self.base, base=self.base, worktree=self.repo)
+                receipt, _ = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, evidence.pop("skill_lines", []))
+                self.assertEqual(names(receipt), cards)
+                self.assertEqual(evidence, c.change_evidence(self.repo, self.base, self.base, ["a.py"], self.policy, "codex"))
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
         self.defects = ["defect"]

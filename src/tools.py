@@ -120,6 +120,7 @@ def changed_definitions(diff, before, after, lines=None):
 
     before and after are folders with both versions. A file is not explained when it also changed outside its
     definitions, or when no tool understands one side of it. A document is, without any name: nothing uses its titles.
+    lines are the changed_lines of this diff, when the caller has them.
     """
     lines, found, moved = changed_lines(diff) if lines is None else lines, {}, set()
     for old, new in RENAME.findall(diff):  # Its users name its module, then all that it defines.

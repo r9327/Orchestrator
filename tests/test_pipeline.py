@@ -291,8 +291,8 @@ class TwoLots(unittest.TestCase):
             self.delivered(self.go())
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
 
-    def test_each_pipeline_lot_gets_only_its_own_skill_cards(self):
-        self.sync(skills="auto", batches=["change x after the login crash", "change y to speed up"])
+    def test_each_lot_gets_only_its_own_skill_cards(self, pipeline=True):
+        self.sync(skills="auto", pipeline=pipeline, batches=["change x after the login crash", "change y to speed up"])
         seen = {}
         select = skills.select
 
@@ -307,6 +307,9 @@ class TwoLots(unittest.TestCase):
         self.delivered(state)
         self.assertEqual(seen, {("developer", 0): ["security", "diagnosis"], ("reviewer", 0): ["security"],
                                 ("developer", 1): ["performance"], ("reviewer", 1): []})
+
+    def test_each_lot_gets_only_its_own_skill_cards_one_after_the_other(self):
+        self.test_each_lot_gets_only_its_own_skill_cards(pipeline=False)
 
     def test_a_paid_lot_written_ahead_is_recovered_without_its_skill_card(self):
         self.sync(skills="auto", batches=["change x", "change y after the login crash"])

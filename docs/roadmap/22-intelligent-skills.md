@@ -115,8 +115,8 @@ Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d
 
 Une clé de politique, `skills` : `off` (défaut) ou `auto`. Au plus deux fiches entières et 4 000 octets par rôle et par lot.
 
-- **Développeur** : demande et fichiers visés. Le choix et son texte sont gardés pour tout le lot, même s'il est vide : une correction garde sa session, et un appel déjà payé est repris même si une fiche a changé ou disparu.
-- **Relecteur** : demande, fichiers réellement changés, lignes réellement modifiées et lignes d'appelants que le moteur montre au relecteur (trois par fichier). C'est là qu'un risque absent de la demande apparaît. Le choix est gardé pour cette version du code : un verdict payé reste utilisable.
+- **Développeur** : demande (celle du lot, s'il y en a plusieurs) et fichiers visés. Le choix et son texte sont gardés pour tout le lot, même s'il est vide : une correction garde sa session, et un appel déjà payé est repris même si une fiche a changé ou disparu.
+- **Relecteur** : même demande, fichiers réellement changés, lignes réellement modifiées et lignes d'appelants que le moteur montre au relecteur (trois par fichier). C'est là qu'un risque absent de la demande apparaît. Le choix est gardé pour cette version du code : un verdict payé reste utilisable.
 - **Planificateur** : rien.
 - **Doute** : aucune fiche. Un lot dont les fichiers connus sont tous de la documentation n'en reçoit pas.
 
@@ -268,7 +268,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 ### Limites
 
 - Aucun gain de qualité, de temps ou de tokens n'est démontré : l'essai natif donne un signal sur une seule fiche.
-- Les mots reconnus sont français et anglais. Une négation collée au mot (« ne rien optimiser », « ne refactorise pas », « do not refactor ») n'active rien ; les autres ne sont pas comprises.
+- Les mots reconnus sont français et anglais. Une négation juste avant le mot, simple ou composé (« ne rien optimiser », « ne refactorise pas », « do not re-encrypt »), n'active rien ; les autres ne sont pas comprises.
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - Demande en plusieurs lots sans `batch_paths` : le développeur ne reçoit aucune fiche, faute de savoir quels fichiers concernent chaque lot. Le relecteur choisit d'après le vrai diff.
 - La fiche `sqlite` demande un mot de base de données (demande), un appel ou une instruction SQL courante en majuscules (lignes modifiées), et une preuve de SQLite. Un fichier certain qui l'utilise est cette preuve, même si la demande parle d'une autre base. Une liste des autres bases a été essayée puis retirée : elle oubliait toujours un nom (`MSSQL`).
@@ -279,7 +279,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 
 | Contrôle | État |
 |---|---|
-| Suite complète locale | DONE : 792 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
+| Suite complète locale | DONE : 796 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
 | `compileall`, `git diff --check` | DONE |
 | `test-launcher.ps1` | NOT_RUN en local, `pwsh` n'est pas installé ; fait par la CI Windows |
 | Audit Codex | Tableau ci-dessous |
@@ -303,6 +303,7 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `a5fa6ce` | Corrections | FAIL 9,1 : 2 majeurs, complexité 7/10 | 719 328 (646 885) | 8 864 |
 | `c6ffabe` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 509 839 (444 365) | 8 395 |
 | `8b32de1` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 505 855 (446 714) | 7 221 |
+| `063ff51` | Corrections | FAIL 9,1 : 2 majeurs, complexité 6/10 | 905 860 (837 333) | 10 120 |
 
 Les corrections de `05f7d79` à `8b32de1` se défaisaient l'une l'autre. Tous les exemples de sélection donnés par Codex sont maintenant dans une seule table de tests.
 
@@ -312,14 +313,11 @@ Suites des derniers audits :
 - **`required`** : supprimé. Il relisait les dix fiches à chaque choix, avait échoué à deux contre-audits, et rendre obligatoire un conseil sans bénéfice prouvé n'a pas d'usage.
 - **ECC** : la fiche de sécurité réutilise la règle d'ECC (`capabilities.topics`) et n'y ajoute que ses propres mots ; aucune liste n'est recopiée. `src/capabilities.py` est identique à #20. Élargir la règle d'ECC a été essayé puis retiré : cela changeait l'audit allégé même avec `skills` coupé. Les deux autres listes d'ECC (requêtes SQL en général, architecture) n'ont pas le même sujet que les fiches `sqlite` (une technologie) et `simplification` (un remaniement). `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
 - **Plusieurs lots avec les mêmes chemins** : aucune fiche pour le développeur, au lieu d'une déduction.
+- **Isolation des lots** : avec plusieurs lots, seul le texte du lot compte pour choisir ses fiches, chez le développeur comme chez le relecteur. L'objectif global reste dans leurs prompts.
+- **Négation** : un seul détecteur écarte le mot nié en entier, même composé (« do not re-encrypt »), pour les mots des fiches et pour le sujet d'ECC.
+- **Diff** : analysé une fois, pour la recherche des usages et pour les fiches. Les preuves envoyées au relecteur sont les mêmes avec ou sans fiches.
 
 **Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.
-
-## Correctif du dernier contre-audit (candidat isolé, non certifié)
-
-Base locale `063ff51`. Le dernier FAIL rapporté (9,1/10, complexité 6/10, deux majeurs) reste le verdict valide jusqu'à un nouvel audit du code exact. Correction groupée : le sélecteur reçoit l'index du lot déjà connu par le moteur, le dry-run et le pipeline ; pour plusieurs lots, seule la description autorisée du lot influence la sélection textuelle. Le prompt de développement/revue conserve l'objectif global et les critères. Les mots immédiatement niés, y compris les composés avec tirets, sont exclus par le même détecteur pour les fiches et le sujet ECC (aucune prétention de compréhension sémantique complète). Les lignes du diff sont extraites une fois et partagées entre la recherche d'usages et les fiches ; elles ne sont pas ajoutées au prompt. Le repli sans contexte reste borné. Ni le mode off, ni le budget, ni le contenu des fiches, ni ECC ne changent.
-
-Corpus déjà étiqueté : 18/24 fiches pertinentes sur 32 demandes inédites dans le corpus historique (rappel 75 %, 19 activations, précision 18/19). Seuils inchangés ; ce corpus a déjà été observé et ne prouve pas une généralisation. Les tests ajoutés reproduisent contamination entre lots, mots composés niés (et mentions positives ultérieures) et partage de la preuve du diff. Tests ciblés Windows : 207/207 (test_skills, test_pipeline, test_tools, test_controller, test_sobriety), zéro échec, zéro ignoré, 94 s. Aucun appel de fournisseur, aucune CI ni fusion ; coût économique toujours non prouvé. Suite globale et audit indépendant du candidat exact restent à faire avant fusion.
 
 ## Suivi et hors périmètre
 

@@ -536,8 +536,9 @@ The proof of the technology: the request names it, or a file named in `paths` or
 from the request proves nothing. The file is a proof even when the request is about another database. The choice is kept
 for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes
 in all, sent whole. Work whose known files are all documentation (`docs/`, Markdown, text) gets none, and neither does the planner. With several
-`batches`, the developer gets cards only when `batch_paths` tells the files of each one. The words are French and English.
-Only a direct negation such as "do not optimize" is understood.
+`batches`, the developer gets cards only when `batch_paths` tells the files of each one, and only the text of the batch
+chooses its cards, for both roles. The words are French and English.
+Only a negation right before the word, such as "do not optimize" or "do not re-encrypt", is understood.
 
 A card is text checked against a SHA-256 in the code. It opens no tool and no permission, and the request and the project
 rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on.
