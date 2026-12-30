@@ -2,11 +2,11 @@
 
 [AGENTS.md](../AGENTS.md) est l'unique fichier de consignes partagé par les agents. Cet index et les guides sont des références à consulter selon la tâche ; seul le cahier de la PR traitée est nécessaire pour connaître ses critères. Les archives conservent les preuves historiques.
 
-## Chantier actif : #20 — économie de tokens et autonomie
+## Chantier actif : PR #19 — audit intégral et certification
 
-[Le cahier #20](roadmap/20-token-economy-autonomy.md) fixe le périmètre et les critères ; son développement n'a pas commencé. [#17](roadmap/17-code-quality-foundations.md) (fondations), [#18](roadmap/18-local-tools-context.md) (outils locaux et bilan) et [#19](roadmap/19-full-audit-certification.md) (audit intégral) sont fusionnées.
+[Le cahier #19](roadmap/19-full-audit-certification.md) audite tout le dépôt, retire la complexité inutile et porte la certification V1. Il réutilise les preuves de [#17](roadmap/17-code-quality-foundations.md) (fondations) et de [#18](roadmap/18-local-tools-context.md) (outils locaux et bilan), toutes deux fusionnées comme consolidations fonctionnelles.
 
-**V1 non certifiée** : aucune fusion ni simulation ne vaut certification. La campagne native est faite, avec ses limites : voir #19. Il manque le PASS final de l'audit Codex, puis la certification. Windows est l'unique plateforme de livraison et de certification ; les preuves Linux historiques ne comptent plus.
+**V1 non certifiée** : aucune fusion ni simulation ne vaut certification. La campagne native est faite, avec ses limites : voir #19. Il manque la certification finale. Windows est l'unique plateforme de livraison et de certification ; les preuves Linux historiques ne comptent plus.
 
 ## Roadmap des versions
 
@@ -16,7 +16,6 @@
 | V1.1 — Outils (#18) | Fait : ast-grep, Gitleaks et Context7 dans le moteur ; les autres outils utiles par les contrôles approuvés du projet. | Gain de contexte mesuré ; gain natif non prouvé. |
 | V1.1.1 — Statistiques (#18) | Fait : temps, tokens, cache, quotas, CPU et mémoire par appel, contre-audits, recommandations calculées sans IA. | Valeurs inconnues affichées comme telles. |
 | V1 — Certification (#19) | Audit intégral, simplification, campagne native. | Portes V1 prouvées, audit Codex, CI Windows. |
-| V1.1.2 — Économie de tokens et autonomie (#20) | Moins de corrections et de contexte relu, reprise automatique après la remise à zéro d'un quota, budget d'appels adapté au nombre de lots, séries de tâches indépendantes plus simples à lancer. | Gain mesuré sur une vraie série de tâches à qualité au moins égale ; aucun contrôle retiré, aucune dépense hors abonnement. |
 | V1.2 — Skills | Sélection, adaptation et chargement à la demande des skills complémentaires, communs aux agents quand possible. | Comparaison avec V1.1, coût du contexte et qualité mesurés ; aucun chargement global inutile. |
 | V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. Évaluer Mindcorpus pour la mémoire intersession et Obsidian comme consultation facultative du Markdown existant ; aucune seconde source de vérité ni collecte généralisée. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
 | V1.4 — Multi-IA | Étendre les fournisseurs natifs au-delà de Claude/Codex : évaluer Gemini, Qwen et autres ; premier adaptateur de modèles locaux (Ollama ou équivalent), choix manuel ou automatique selon tâche, qualité, disponibilité et budget. Réutiliser les interfaces existantes ; ne pas créer un second moteur. | Prouver l'interchangeabilité et les capacités réelles des fournisseurs ; rôles, reprise, quotas et revue indépendante restent cohérents. Mode de base intact ; aucune API payante activée par défaut. |
@@ -27,7 +26,7 @@
 | V1.9 — Maintenance et veille | Surveiller la santé des projets, les nouveaux outils GitHub, modèles et fonctionnalités ; proposer des corrections et des PR testées, y compris pour Orchestrator. | Prioriser les problèmes réels, comparer avant intégration ; pas de modification automatique de la version stable ni d'installation non autorisée. |
 | V2.0 — Assistant technique | Interface de pilotage unifiée sur PC et iPhone, branchée sur le serveur local de V1.7, et interaction naturelle (voix facultative) avec les mécanismes déjà prouvés. | Un seul moteur, état et contrôles partagés ; interface utile, pas de couche redondante. |
 
-V1.1.2 à V2.0 sont planifiées, non implémentées. Les extensions sont livrées progressivement avant l'assistant technique V2 ; aucune exigence obligatoire de V1 n'est supprimée ni déclarée satisfaite sans preuve. Les cahiers historiques restent des preuves. Chaque version ultérieure traite son propre besoin, sur la version précédente stabilisée ; préciser les lots et critères détaillés au moment de préparer son développement, sans gonfler le périmètre de la V1 actuelle.
+V1.2 à V2.0 sont planifiées, non implémentées. Les extensions sont livrées progressivement avant l'assistant technique V2 ; aucune exigence obligatoire de V1 n'est supprimée ni déclarée satisfaite sans preuve. Les cahiers historiques restent des preuves. Chaque version ultérieure traite son propre besoin, sur la version précédente stabilisée ; préciser les lots et critères détaillés au moment de préparer son développement, sans gonfler le périmètre de la V1 actuelle.
 
 Principes communs aux extensions : moteur de base utilisable sans elles, disponibilité permanente après configuration, exécution adaptée au workflow et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
 
