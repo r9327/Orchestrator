@@ -62,6 +62,7 @@ Base : `cc5d717`, moteur de #19. Mesures du 30/12/2026 sur Windows, Claude Code 
 - **Fichiers sources fournis d'avance à Claude** : son outil d'édition exige de lire le fichier lui-même, il serait donc payé deux fois.
 - **Reprise de la session du relecteur** : elle renverrait l'ancien contexte et réduirait l'indépendance.
 - **Réservation du premier essai après un reset** : deux tâches lancées ensemble peuvent faire un essai chacune. Un refus ne coûte rien et bloque la suite ; un verrou commun aux dépôts serait plus lourd que le risque.
+- **Reprise d'une tâche commencée avec #19, arrêtée entre un refus et une correction vide** : une relecture de trop est possible, une seule fois après la mise à jour. Aucun code de migration pour ce cas.
 - **Nouvelle relecture quand seul l'environnement des tests change** : règle de #19 conservée. Les contrôles sont relancés ; l'approbation tient seulement si l'arbre et tous les résultats sont ceux que le relecteur a jugés.
 
 ### Mesures sans IA, #19 puis #20
