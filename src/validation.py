@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from . import capabilities, library_docs, metrics, process, routing, settings, workspace
+from . import capabilities, library_docs, metrics, process, routing, settings, skills, workspace
 
 def inside(root, folder, name):
     """A regular file of the project, reached without any link. Anything else is not read."""
@@ -245,6 +245,10 @@ def freeze(policy):
     for key in ("complex", "critical", "escalate", "light_audit", "pipeline"):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
+    if data.get("skills", "off") not in skills.MODES:
+        raise ValueError("skills must be one of " + ", ".join(skills.MODES))
+    if data.get("skills", "off") != "off" and data.get("ecc", "off") != "off":
+        raise ValueError("skills and ecc give advice to the same reviewer: choose one")
     check_lots(data)
     batches = data.get("batches")
     library_docs.check(data.get("docs", []), len(batches) if isinstance(batches, list) else 1)

@@ -2,7 +2,7 @@
 
 ## Mission et statut
 
-PR de préparation, aucun développement effectué. Succède à #20 fusionnée. L'objectif est d'améliorer la justesse du code, de la relecture et de la maintenance, et le nombre de tâches acceptées par quota, pas de disposer du plus grand catalogue. Orchestrator reste générique (Atlas et autres dépôts), local-first et Windows-only pour sa certification. Claude étudie les sources et développe ; Codex vérifie indépendamment les choix, les preuves et le candidat en lecture seule. Pas de deuxième étude intégrale de chaque dépôt, ni de sous-agent par skill.
+Développé, désactivé par défaut : la valeur avec de vraies IA n'est pas mesurée. Voir [les résultats](#résultats-du-développement). Le reste du cahier est la demande d'origine. Succède à #20 fusionnée. L'objectif est d'améliorer la justesse du code, de la relecture et de la maintenance, et le nombre de tâches acceptées par quota, pas de disposer du plus grand catalogue. Orchestrator reste générique (Atlas et autres dépôts), local-first et Windows-only pour sa certification. Claude étudie les sources et développe ; Codex vérifie indépendamment les choix, les preuves et le candidat en lecture seule. Pas de deuxième étude intégrale de chaque dépôt, ni de sous-agent par skill.
 
 Sources internes : [AGENTS.md](../../AGENTS.md), [architecture](../architecture.md), [configuration](../configuration.md#minimal-cli-profiles), [#18](18-local-tools-context.md), [#19](19-full-audit-certification.md), [#20](20-token-efficiency-autonomy.md). #20 : -9 % de tokens totaux, -29 % Claude, +14 % Codex sur dix tâches, 8/10 premiers PASS, surcoût temporel global +71 % (appel aberrant, +3 % sans lui). Ne pas assimiler cache, caractères et quota. Protéger la réduction du contexte fixe de Claude (55 670 à 22 782 caractères), les profils minimaux de chaque CLI, la revue indépendante et les reprises. Le rapport #20 constitue la baseline ; pas de répétition coûteuse sans hypothèse et accord.
 
@@ -94,6 +94,152 @@ Enchaîner L0 à L7 par lots cohérents ; indépendances possibles (recherche UI
 - **Bilan** : tokens développeur/relecteur par fournisseur et phase (entrée hors cache, cache lu/écrit, sortie), appels, correction, acceptation premier passage, défauts échappés/faux refus, temps brut avec les outliers et sensibilité séparée, CPU/RAM, intervention humaine, coût de préparation des skills et audits, surcharge contexte, taux d'activation, taille du code/dépendances ; mesures inconnues explicitement. Ne pas déduire le quota des tokens. Chaque résultat associe preuve, SHA, scénario et limites.
 - **Portes de livraison** : exigences AGENTS.md, 9,5/10 minimum, maîtrise complexité 10/10 avec les 10 preuves, aucun axe sous 9 et aucun défaut majeur/critique ouvert ; même indépendance que #20, même politique de facturation et quotas, sécurité et reprise, CI Windows verte au SHA final. Pas de deuxième boucle d'audit, pas de validation auto-proclamée, pas de relectures pour 0,1 point. Si un mécanisme échoue deux fois de suite, le simplifier. Si la campagne native n'est pas autorisée, livrer uniquement une préparation/consolidation clairement non certifiée avec accord explicite ; ne pas prétendre prouver la valeur du pack actif.
 
+## Résultats du développement
+
+Mesures du 30/12/2026 sur Windows, base `a41eb6d` (#20 fusionnée), sans appel d'IA sauf l'audit Codex. **La valeur native des fiches n'est pas mesurée (NOT_RUN) : tout reste désactivé par défaut.**
+
+### État des lots
+
+| Lot | État | Preuve |
+|---|---|---|
+| L0 | DONE | Mécanismes lus ; journaux natifs de #20 relus sans nouvel appel ; ECC inventorié |
+| L1 | DONE pour les sources du tableau ; PARTIAL pour les catalogues géants | Dépôts lus en local au commit indiqué, jamais exécutés. Awesome Copilot (506 skills) et Microsoft (216) : inventaire complet, contenu lu pour les seuls skills utiles à ce dépôt |
+| L2 | DONE | `src/skills.py` : un seul sélecteur, aucun appel ; prompts identiques à #20 quand l'option est coupée |
+| L3 | DONE | Empreinte, taille, lien et jonction, encodage, absence, session, correction, version changée, mode obligatoire (`tests/test_skills.py`) |
+| L4 | DONE pour le développement, NOT_RUN pour la valeur native | Six fiches P0 et transverses |
+| L5 | DONE pour quatre fiches, le reste reporté | SQLite, Qt, Windows, interface web |
+| L6 | PARTIAL | Activation, coût local et prompts mesurés. Qualité, corrections et tokens réels : NOT_RUN, accord nécessaire |
+| L7 | Voir « Certification » | Audit Codex et CI |
+
+### Fonctionnement
+
+Une clé de politique, `skills` : `off` (défaut), `auto` ou `required`. Au plus deux fiches entières et 4 000 octets par rôle et par lot.
+
+- **Développeur** : demande et fichiers visés. Le choix est gardé pour tout le lot, donc une correction ne perd pas sa session.
+- **Relecteur** : demande, fichiers réellement changés et lignes réellement modifiées. C'est là qu'un risque absent de la demande apparaît.
+- **Planificateur** : rien.
+- **Doute** : aucune fiche. Un lot de documentation n'en reçoit pas.
+
+Le format est celui du moteur (texte court et table dans le code), pas `SKILL.md` : la découverte des CLI reste coupée, et aucune métadonnée n'est à lire ni à croire. `skills` et `ecc` s'excluent : deux conseils pour la même revue feraient doublon. Les fiches ECC ne changent pas avant V1.3.
+
+### Fiches retenues
+
+Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources sont des inspirations. Décision commune : **ADAPT**, à confirmer par un essai natif avant toute activation par défaut.
+
+| Fiche | Octets | Rôle | Déclencheur | Apport que le moteur n'a pas | Inspirations |
+|---|---|---|---|---|---|
+| `security` | 1 006 | les deux | authentification, droits, secrets, envoi de fichiers ; `subprocess`, `eval`, `extractall`… dans le diff | Suivre la valeur de l'entrée à l'effet, contrôle retiré, droit sur l'objet | Trail of Bits (differential-review), OWASP, Sentry |
+| `diagnosis` | 828 | développeur | bug, crash, régression | Rouge sur le bon symptôme, une cause qui explique tout, retirer une correction ratée | Superpowers, Pocock, Trail of Bits (variant-analysis) |
+| `simplification` | 855 | les deux | refactor, code mort | Consommateurs indirects, test de suppression, comportement gardé | Pocock, Osmani, code-simplifier |
+| `performance` | 703 | développeur | lenteur, mémoire | Mesurer avant et après, retirer un gain nul | Osmani |
+| `sqlite` | 874 | les deux | vocabulaire de base de données **et** SQLite dans les fichiers | Transactions, migrations, WAL | Aucun skill amont utile ; documentation Python et SQLite |
+| `qt` | 1 077 | les deux | fichier qui utilise PySide ou PyQt | Thread graphique, durée de vie des objets, fermeture | UI/UX Pro Max (données PySide6), documentation Qt |
+| `windows` | 813 | les deux | `.ps1`, `.bat`, PowerShell | Codes de sortie, encodage, jonctions, arbre de processus | Documentation PowerShell ; Awesome Copilot (style seulement) |
+| `web_ui` | 849 | les deux | `.tsx`, `.vue`, `.html`, `.css`… | États de l'écran, clavier, contraste, réponses en retard | Impeccable, Frontend Design, Vercel, WCAG |
+| `failures` | 835 | les deux | reprise, délai, repli ; `except` ou `catch` dans le diff | Erreurs avalées, faux succès, état après un échec au milieu | silent-failure-hunter, Sentry |
+| `limits` | 838 | développeur | limites, arrondis, erreurs promises | Valeurs autour de chaque limite, arguments vérifiés avant l'entrée | pr-test-analyzer, Trail of Bits (property-based-testing), refus natifs de #20 |
+
+`limits` vient d'un fait : les trois refus relevés dans les journaux de #20 (`taille`, `journal` deux fois) portent sur une limite ou un argument vérifié trop tard. Ce lien justifie l'essai, il ne prouve pas de gain.
+
+### Décisions par source
+
+| Source, commit, licence | Décision | Raison |
+|---|---|---|
+| obra/superpowers `522986d`, MIT | ADAPT : diagnostic, tests. DROP : le reste | Plans, sous-agents, worktrees, revues et vérification finale doublent le moteur. « Supprimer le code écrit avant le test » détruirait du travail |
+| anthropics/claude-plugins-official `c9308d8`, Apache-2.0 | ADAPT : silent-failure-hunter, pr-test-analyzer, code-simplifier, frontend-design. DROP : agents, comment-analyzer, type-design-analyzer | Chaque agent serait un appel de plus ; direction artistique non demandée |
+| trailofbits/skills `c8b8821`, CC-BY-SA-4.0 | ADAPT : les idées de trois skills, aucun texte. DROP : audits complets, outils | Licence à partage identique ; portée trop large |
+| addyosmani/agent-skills `abeb209`, MIT | ADAPT : performance, simplification. DROP : cycle complet, context-engineering | Second flux de travail |
+| mattpocock/skills `558baad`, MIT | ADAPT : diagnostic, interfaces. DROP : questionnaires, tickets | Interventions humaines inutiles |
+| anthropics/skills `719bc4d`, licence par skill | ADAPT : méthode de skill-creator (cas positifs et négatifs), appliquée au corpus de tests. DROP : scripts, documents bureautiques | Ses évaluations appellent des IA |
+| openai/skills `49f948f`, licence par skill | DROP | Mêmes idées de sécurité ailleurs ; Playwright, capture et déploiement demandent des outils et des droits |
+| owasp/secure-agent-playbook `65d4efd`, CC-BY-4.0 | ADAPT : preuve et scénario exigés | Scan global écarté |
+| getsentry/skills `6bc9c0e`, Apache-2.0 ; getsentry/sentry `ed20b3d`, licence non vérifiée | ADAPT : idées d'erreurs courantes. DROP : service, outils de PR | Règles internes à Sentry |
+| pbakaus/impeccable `98b3a9d`, Apache-2.0 | ADAPT : états, contraste, système existant. DROP : scripts | Lance ses propres programmes |
+| nextlevelbuilder/ui-ux-pro-max-skill `c5bf3c9`, MIT | ADAPT : données PySide6. DROP : jeux de données, scripts | Volume, bibliothèque de composants imposée |
+| vercel-labs/agent-skills `18e8440`, licence dans certains skills | ADAPT : effets, réponses tardives. DEFER : le reste | React seulement ; Next.js non imposé |
+| github/awesome-copilot `ea86873`, MIT | DROP | PowerShell limité au style, rien d'utile sur SQLite |
+| microsoft/skills `a50fc3f`, MIT ; microsoft/debugpy `b09d0bd`, licence non vérifiée | DROP | Azure ; règles pytest propres à debugpy |
+| supabase/agent-skills `c9be0e9`, MIT | DEFER | Postgres seulement, à reprendre pour un projet Postgres |
+| expo/skills `759923e`, MIT | DEFER | Mobile, V2 |
+| NVIDIA/SkillSpector `ce87116`, cisco-ai-defense/skill-scanner `8ca4e5a`, Apache-2.0 | DEFER | Rien d'externe n'est chargé ; une partie de l'analyse passe par une IA. Utiles si des skills tiers sont un jour admis |
+| Spécification Agent Skills | DROP comme format | Voir « Fonctionnement » |
+| SkillsBench 1.1 | Référence | Fiches courtes et ciblées préférées aux gros paquets ; aucun gain extrapolé |
+
+Familles du cahier sans fiche :
+
+| Famille | Décision | Raison |
+|---|---|---|
+| Tests / TDD | Fusionnée dans `diagnosis`, `limits`, `security`, `failures` | Une fiche générale répéterait la consigne commune |
+| Création de skills | DROP au runtime | Méthode du développeur du dépôt : corpus étiqueté et essai apparié |
+| Vérification visuelle, E2E | DEFER | Un contrôle approuvé du projet le fait mieux qu'un conseil |
+| API et contrats | DEFER | `validation.REFUSED` couvre déjà l'interface publique et ses appelants |
+| Git, CI, documentation | DROP | Le moteur livre, l'agent n'a pas ce droit |
+| React avancé, mobile | DEFER | Pas de projet concerné |
+
+### Activation
+
+Corpus étiqueté à la main, avant l'exécution des règles : `tests/skill_cases.json`. Il contient les dix tâches de la campagne #20. Les écarts connus y restent visibles (`got`).
+
+| Jeu | Demandes | Précision | Rappel | Sans fiche attendue, sans fiche donnée |
+|---|---|---|---|---|
+| Conception, premier passage | 68 | 95 % | 77 % | 23 sur 25 |
+| Conception, après réglage | 68 | 98 % | 83 % | 24 sur 25 |
+| Demandes neuves, sans réglage ensuite (`unseen`) | 32 | 95 % | 75 % | 8 sur 9 |
+
+Le troisième jeu est le plus honnête. Le même auteur a écrit règles et étiquettes : c'est une limite. Les oublis sont surtout des bugs décrits sans mot de bug (« le total affiché est faux »). Un oubli laisse le comportement de #20.
+
+Sur les dix tâches de #20, une seule fiche s'active, `limits`, sept fois sur dix.
+
+### Coût comparé à #20
+
+Lot simulé avec une correction, trois passages chacun.
+
+| Mesure | #20 | `skills` coupé | `skills` actif |
+|---|---|---|---|
+| Texte envoyé, demande ordinaire | référence | identique | identique |
+| Développement, demande sensible (caractères) | 874 | 874 | 2 786 (deux fiches) |
+| Relecture, demande sensible (caractères) | 2 204 | 2 204 | 3 309 (une fiche) |
+| Appels, corrections simulées | 3, 1 | 3, 1 | 3, 1 |
+| Appels pour choisir une fiche | - | 0 | 0 |
+| Durée, demande sensible (ms, médiane) | 3 877 | 3 877 | 3 878 |
+| Processeur du moteur (ms, médiane) | 344 | 438 | 438 |
+| Mémoire maximale (Mio, médiane) | 34 | 34 | 34 |
+| Temps d'un choix | - | 0 | 41 à 81 ms, selon les recherches Git |
+
+- « Identique » : comparaison mot à mot, sauf le nom aléatoire du worktree et des dossiers temporaires.
+- L'écart de processeur entre #20 et l'option coupée est du bruit possible : trois passages, et 406 contre 359 ms dans l'autre sens sur la demande ordinaire.
+- Le contexte fixe et les profils des CLI ne changent pas : `settings.py` n'est pas modifié.
+- Une fiche fait 703 à 1 077 octets. À quatre caractères par token, estimation et non mesure, cela fait environ 180 à 270 tokens, relus en cache à chaque étape. Un appel de développement de #20 en compte 38 000 à 71 000.
+
+### Mesures natives
+
+| Mesure | #19 | #20 | #22 |
+|---|---|---|---|
+| Tokens Claude | 690 355 | 489 846 | NOT_RUN |
+| Tokens Codex | 586 655 | 668 133 | NOT_RUN |
+| Appels, corrections | 26, 3 | 26, 3 | NOT_RUN |
+| Acceptées au premier passage | 8 sur 10 | 8 sur 10 | NOT_RUN |
+| Défauts échappés, faux refus, quota, durée | cahier #20 | cahier #20 | NOT_RUN |
+
+L'accord donné pour la campagne de #20 est consommé. **Essai proposé, avec un nouvel accord** : quatre tâches (deux avec `limits`, une avec `security`, une sans fiche), Claude développe et Codex relit, avec et sans `skills`, en ordre alterné. Environ 16 à 24 appels et un million de tokens au plus, arrêt au premier recul de qualité. Une fiche sans bénéfice est retirée.
+
+### Limites
+
+- Aucun gain de qualité, de temps ou de tokens n'est démontré.
+- Les mots reconnus sont français et anglais. « Ne rien optimiser » active `performance` : une négation n'est pas comprise.
+- « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
+- Dans un lot dont tout un dossier est ouvert, le développeur n'a une fiche de technologie que si la demande la nomme ou désigne des fichiers. Le relecteur la reçoit d'après le diff.
+
+### Certification
+
+| Contrôle | État |
+|---|---|
+| Suite complète locale | DONE : 780 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
+| `compileall`, `git diff --check` | DONE |
+| `test-launcher.ps1` | NOT_RUN en local, `pwsh` n'est pas installé ; fait par la CI Windows |
+| Audit Codex | @AUDIT |
+| CI Windows | Résultat dans la description de la PR |
+
 ## Suivi et hors périmètre
 
-L0 à L7 : NON_DONE. Recherche préliminaire réalisée pour la préparation seulement ; licences précises, SHA, mesures, fiches intégrées et audit de développement NOT_RUN. Le tableau L1 doit devenir la source de vérité des décisions, sans dupliquer les mêmes listes dans README ou AGENTS. Aucune modification du moteur, aucune installation, aucun essai natif ni fusion sur cette préparation. Le serveur local V1.7 et interface PC/iPhone V2.0 restent dans le chantier documentaire #21 ; ne pas les développer, ni les écraser lors du rebase.
+L'état des lots et les décisions par source sont dans [les résultats](#résultats-du-développement), seule source de vérité. Le serveur local V1.7 et interface PC/iPhone V2.0 restent dans le chantier documentaire #21 ; ne pas les développer, ni les écraser lors du rebase.

@@ -55,7 +55,7 @@ def summary(task):
     data = store.progress(task)
     if not data:
         return {}
-    fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning",
+    fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "skills", "planning",
               "call_details", "docs", "provider_wait", "provider_issue", "quota_wait_seconds")
     report = {key: data[key] for key in fields if key in data}
     if data.get("history"):  # An old copy used by a delivered batch stays visible.
@@ -103,7 +103,7 @@ def main(args=None):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
-    from . import (capabilities, controller, metrics, routing, search, settings, store, tools, validation, workspace)
+    from . import (capabilities, controller, metrics, routing, search, settings, skills, store, tools, validation, workspace)
     metrics.start()
     started = False
     task = opts.status or opts.resume or uuid.uuid4().hex
@@ -146,10 +146,13 @@ def main(args=None):
         if opts.resume and not saved:
             raise controller.Blocked("Unknown task")
         located = saved.get("located") or [] if saved else search.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
+        cards = [skills.select(policy, "developer", controller.lot_request(opts.prompt or "", batch),
+                               skills.targets(controller.lot_paths(policy, index), located), root)[0]
+                 for index, batch in enumerate(policy.get("batches") or [""])] if opts.dry_run else "NOT_RUN"
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
-                              cli={agent: installed(agent) for agent in routing.AGENTS}, ecc=ecc,
+                              cli={agent: installed(agent) for agent in routing.AGENTS}, ecc=ecc, skills=cards,
                               authentication="NOT_RUN", budget=settings.call_limit(),
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,

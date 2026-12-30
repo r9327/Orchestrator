@@ -522,6 +522,25 @@ audit and deterministic validation are always required. Do not enable
 unrelated automatic services in native profiles. The launcher cannot constrain
 arbitrary third-party code.
 
+## Skill cards
+
+`"skills": "auto"` sends short advice cards of this repository (`src/skill_cards/`) with the work that they fit: security,
+diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidden failures, limits. It is `off` by default:
+no gain has been measured yet with real providers. Set it for a trial on one task.
+
+Local rules choose the cards, without any call. The developer gets those that fit the request and its files. The reviewer
+gets those that fit the request, the changed files and the changed lines. Each of them gets at most two cards, 4,000 bytes
+in all, sent whole. Documentation work gets none, and neither does the planner. The words are French and English. A
+negation is not understood.
+
+A card is text checked against a SHA-256 in the code. It opens no tool and no permission, and the request and the project
+rules come first. A changed, linked or missing card is not sent, and the work goes on. With `"required"`, the task
+stops before any call instead. `skills` cannot be used together with `ecc`.
+
+A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
+keeps the same receipt for the developer in `skills`, and for the reviewer in `ecc_review`, whose `role` is then
+`reviewer`. The sources and the decision for each card are in the [roadmap](roadmap/22-intelligent-skills.md#fiches-retenues).
+
 ## Planning and acceptance criteria
 
 An optional trusted policy field fixes the task's acceptance contract before
