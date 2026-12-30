@@ -80,7 +80,7 @@ Le moteur cherche dans ce dossier, puis dans le PATH. L'objet `tools` de `config
 | [Gitleaks](https://github.com/gitleaks/gitleaks) | Un secret dans les lignes ajoutées arrête le lot avant la relecture et le commit | Seuls les noms de fichiers sont contrôlés |
 | [Context7](https://context7.com) | Documentation publique d'une bibliothèque nommée par la politique | Rien n'est envoyé ni reçu |
 
-ast-grep ne reçoit que des chemins de fichiers, travaille hors du dépôt, ne réécrit rien et dispose de 20 secondes. En cas d'échec, le moteur reprend sa propre recherche et le bilan compte `ast-grep failed`, ou `ast-grep skipped` au-delà de 80 fichiers. Les lignes viennent d'une recherche de texte : un usage indirect n'y figure pas.
+ast-grep ne reçoit que des chemins de fichiers, travaille hors du dépôt, ne réécrit rien et dispose de 20 secondes. En cas d'échec, le moteur reprend sa propre recherche et le bilan compte `ast-grep failed`, ou `ast-grep skipped` au-delà de 80 fichiers. Les lignes viennent d'une recherche de texte : un usage indirect n'y figure pas. Si une définition est importée ou exportée sous un autre nom, le moteur ne la suit pas : il demande au relecteur de chercher lui-même.
 
 ### Documentation de bibliothèques
 
@@ -189,14 +189,14 @@ Un texte UTF-16 avec sa marque de début, comme l'écrit Windows PowerShell, est
 
 `python scripts/essai_reel.py preparer` crée des dépôts jetables hors de cette copie,
 puis `verifier` contrôle les CLI et les profils sans appel génératif.
-`lancer --lot 1` exécute le premier lot depuis un terminal, après confirmation des
-réglages de facturation. `lancer --lot tous --mode deux` compare avec Claude Code seul.
+`lancer --lot 1` exécute le premier lot. Aucune question n'est posée : vérifier avant, dans
+les deux comptes, les réglages de facturation décrits en haut de cette page. `lancer --lot tous --mode deux` compare avec Claude Code seul.
 `lancer --lot 3 --coupure` coupe l'Orchestrator pendant la relecture, puis reprend le même lot.
-`defaut` fait relire une erreur volontaire par la vraie IA de relecture, avec la même confirmation.
+`defaut` fait relire une erreur volontaire par la vraie IA de relecture.
 Les reçus et réglages de l'essai restent séparés de l'installation normale. Les tests
 cachés jugent les deux résultats de la même façon. `bilan` affiche le tableau.
 
-`comparer` enchaîne tout l'essai dans un dossier neuf, après une seule confirmation : défaut
+`comparer` enchaîne tout l'essai dans un dossier neuf, sans rien demander : défaut
 volontaire relu à effort bas, puis Claude seul, Codex seul, Claude et Codex sans Orchestrator,
 et Orchestrator sur le même lot. Au plus 14 appels par lancement. L'effort bas ne sert à la
 comparaison que s'il a trouvé le défaut. `bilan.md` donne les coûts par phase, les opérations

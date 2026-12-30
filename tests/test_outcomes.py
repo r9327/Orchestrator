@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, process, quota_state, settings, store, tools, validation, workspace
+from src import controller as c, engine, process, quota_state, search, settings, store, tools, validation, workspace
 import test_audit_cost
 
 REAL_EXECUTE = engine.execute
@@ -337,8 +337,8 @@ class Workflow(test_audit_cost.Audit):
 
     def test_a_graph_of_another_form_leaves_the_text_search(self):
         for graph in (b'{"nodes":[1]}', b'[]', b'{"nodes":[{"id":1}],"links":[2]}'):
-            self.assertEqual(validation.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
-        self.assertEqual(validation.related(self.repo, ["answer"], [], graph=None)[1], False)
+            self.assertEqual(search.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
+        self.assertEqual(search.related(self.repo, ["answer"], [], graph=None)[1], False)
 
     def test_a_finished_call_that_was_paid_gives_no_answer(self):
         """The provider can end with a success just before it is stopped."""
@@ -494,7 +494,7 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual([call.args[2] for call in engine.execute.call_args_list].count("implement"), 3)
 
     def test_the_reviewer_learns_that_a_search_was_incomplete(self):
-        with patch.object(validation, "uses", side_effect=validation.Incomplete):
+        with patch.object(search, "uses", side_effect=search.Incomplete):
             self.go()
         [(_, _, evidence)] = self.reviews()
         self.assertTrue(evidence["incomplete_search"])

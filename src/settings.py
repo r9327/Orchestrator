@@ -173,14 +173,19 @@ def agent_spec(name, override, spec):
     return spec
 
 
-def load_config(path=CONFIG_PATH):
-    """Read the settings of the user. None is needed for an ordinary run."""
-    user = {}
-    if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as source:
-            user = json.load(source)
-        if not isinstance(user, dict):
-            raise ValueError("{} must contain a JSON object".format(path))
+def user_file(path):
+    """The settings of the user. None is needed for an ordinary run."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as source:
+        user = json.load(source)
+    if not isinstance(user, dict):
+        raise ValueError("{} must contain a JSON object".format(path))
+    return user
+
+
+def load_config(user):
+    """The agents, the profiles and the limits of these user settings, checked."""
     for key in ("agents", "profiles"):
         if not isinstance(user.get(key, {}), dict):
             raise ValueError("config {!r} must be an object".format(key))
@@ -238,19 +243,16 @@ def check_phases(name, phases, agents):
                 raise ValueError("agent {!r} needs model_args and effort_args for phase {!r}".format(agent, phase))
 
 
-def load_tools(path=CONFIG_PATH):
+def load_tools(user):
     """Optional local tools of the user: false turns one off, a text gives its path. The others come from the PATH."""
-    if not os.path.isfile(path):
-        return {}
-    with open(path, "r", encoding="utf-8") as source:
-        tools = json.load(source).get("tools", {})
+    tools = user.get("tools", {})
     if not isinstance(tools, dict) or not all(isinstance(value, (bool, str)) and value != "" for value in tools.values()):
         raise ValueError("config 'tools' must map tool names to true, false or a path")
     return tools
 
 
-AGENTS, PROFILES, DEFAULT_PROFILE, MAX_SESSION_AGENT_CALLS, MAX_SESSION_PEERS = load_config()
-TOOLS = load_tools()
+AGENTS, PROFILES, DEFAULT_PROFILE, MAX_SESSION_AGENT_CALLS, MAX_SESSION_PEERS = load_config(USER := user_file(CONFIG_PATH))
+TOOLS = load_tools(USER)
 
 # The host that loaded this MCP server is the orchestrator. Excluding it avoids
 # recursive calls while leaving every other installed CLI available.

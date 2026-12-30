@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from src import (
-    agent_orchestrator as bridge, capabilities, cli, controller as c, engine, process, routing, settings, store, validation, workspace)
+    agent_orchestrator as bridge, capabilities, cli, controller as c, engine, process, routing, search, settings, store, validation, workspace)
 import test_controller
 
 REAL_EXECUTE = engine.execute
@@ -549,7 +549,8 @@ class Scope(Repository):
         self.assertIn(err["task"], err["resume"])
         self.assertIn("it''s a profile.json", err["resume"])
         self.assertNotIn("src/a.py", err["resume"])
-        self.assertEqual(self.cli("Fix src/a.py", "--repo", self.repo, "--resume", err["task"])[0], 0)
+        with patch.object(search, "locate", side_effect=AssertionError("the saved answer is the one that counts")):
+            self.assertEqual(self.cli("Fix src/a.py", "--repo", self.repo, "--resume", err["task"])[0], 0)
         self.assertEqual(len(self.asked), 1)
 
 

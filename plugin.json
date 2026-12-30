@@ -6,7 +6,7 @@
   "author": {
     "name": "Alexander Blinov"
   },
-  "repository": "https://github.com/aa-blinov/agent-orchestrator",
+  "repository": "https://github.com/r9327/Orchestrator",
   "license": "MIT",
   "extensions": {
     "com.openai": {

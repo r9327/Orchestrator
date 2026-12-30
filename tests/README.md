@@ -14,5 +14,7 @@ The tests use temporary Git repositories, a real SQLite database and simulated p
 | test_publication | The pull request, the only push and the wait for CI |
 | test_boundaries, test_stops | Untrusted values, damaged state, named stops |
 | test_quota_*, test_routing, test_signals17 | Subscription windows and roles |
+| test_outcomes | What the checks prove, and a secret found before the review |
+| test_tools, test_library_docs | Optional tools, the search of the uses, public documentation |
 | test_context14, test_sobriety, test_audit_cost | What each agent receives |
 | test_agent_orchestrator | MCP tools and protocol |

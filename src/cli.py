@@ -103,7 +103,7 @@ def main(args=None):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
-    from . import (capabilities, controller, metrics, routing, settings, store, tools, validation, workspace)
+    from . import (capabilities, controller, metrics, routing, search, settings, store, tools, validation, workspace)
     metrics.start()
     started = False
     task = opts.status or opts.resume or uuid.uuid4().hex
@@ -142,7 +142,10 @@ def main(args=None):
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
         if lacking:  # One provider develops and the other reviews: both are needed.
             raise controller.Blocked(controller.capability_reason(lacking))
-        located = validation.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
+        saved = store.progress(task) if opts.resume else None
+        if opts.resume and not saved:
+            raise controller.Blocked("Unknown task")
+        located = saved.get("located") or [] if saved else search.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
@@ -154,8 +157,6 @@ def main(args=None):
         if opts.dry_run:
             controller.check_budget(task, policy, located)
             return 3 if dirty else 0
-        if opts.resume and not summary(task):
-            raise controller.Blocked("Unknown task")
         if not opts.prompt:
             parser.error("Supply the original --prompt, also on resume")
         started = True

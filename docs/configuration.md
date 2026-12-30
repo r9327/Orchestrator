@@ -410,10 +410,11 @@ measured on simulated calls only. When in doubt about a dependency, leave it off
 
 The default outcome is STAGED. commit=true permits local commits and is required
 for multiple batches. The optional publish object requires url (exact origin
-push URL), checks (required names) and base_sha (pinned PR base). For stacked
-local batches also pin head_sha to the initial remote working branch. Only an
+push URL), checks (required names) and base_sha (pinned PR base). Several
+batches make one push, of the last commit. Pin head_sha only when the remote working
+branch starts from another commit than the first batch. Only an
 existing working branch and same-repository PR are supported. Push is normal
-fast-forward only. No target PR is automatically merged. GitHub CLI access
+fast-forward only, and refused if the branch moved since it was checked. No target PR is automatically merged. GitHub CLI access
 is required for CI monitoring. Only a matching SHA, base and successful checks
 count. Set `ci_wait_seconds` to an integer from 0 to 3600 to configure the
 polling window (default 165 seconds; 0 reads the latest result and returns).

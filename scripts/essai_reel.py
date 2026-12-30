@@ -1,7 +1,7 @@
 """Essai réel sur dépôts jetables : une IA seule, deux IA sans Orchestrator, Orchestrator.
 
 Commandes : preparer, verifier, lancer, defaut, comparer, quota, bilan. Seules lancer, defaut et comparer
-appellent une IA, et uniquement depuis un terminal, après confirmation des réglages de facturation.
+appellent une IA, sans rien demander : vérifier une fois les réglages de facturation des deux comptes.
 """
 import argparse
 import ast
@@ -86,7 +86,6 @@ LOTS = {
                "    raise AssertionError('accepté : ' + repr(texte))\n"),
 }
 
-CONFIRMED = []
 
 # Passes the visible tests of lot 2, but writes the word None in a cell that the objective wants empty.
 CORRECTED = '''import csv
@@ -259,22 +258,15 @@ def advice_for(state):
             "auth": " (se reconnecter avec l'abonnement)"}.get(state, "")
 
 
-def confirm_billing():
-    """Ask once for each run of this program."""
-    if CONFIRMED:
-        return True
-    if not sys.stdin.isatty() or os.environ.get("CLAUDECODE") or os.environ.get("ORCHESTRATOR_CHILD"):
-        print("A lancer toi-même dans un terminal PowerShell normal, pas depuis une IA.")
+def allow_calls():
+    """Nobody is asked: the maintainer checks the accounts once. An agent of Orchestrator cannot start a trial."""
+    if os.environ.get("ORCHESTRATOR_CHILD"):
+        print("Un agent lancé par Orchestrator ne peut pas lancer un essai.")
         return False
-    print("Avant de lancer, vérifie dans tes deux comptes :\n"
-          "  - Claude : utilisation supplémentaire désactivée\n"
-          "  - Codex  : recharge automatique désactivée et aucun crédit utilisable")
-    if input("Tape OUI si les deux sont vérifiés : ").strip() != "OUI":
-        print("Rien lancé.")
-        return False
+    print("Rappel, aucune dépense hors abonnement : utilisation supplémentaire de Claude et recharge automatique "
+          "de Codex désactivées, aucun crédit Codex utilisable.")
     for agent in ("CLAUDE", "CODEX"):
         os.environ["ORCHESTRATOR_" + agent + "_EXTRA_USAGE_DISABLED"] = "1"
-    CONFIRMED.append(True)
     return True
 
 
@@ -475,7 +467,7 @@ def judge(home, lot, mode):
 
 
 def launch(home, lots, modes, cut=False, light=False):
-    if not confirm_billing():
+    if not allow_calls():
         return 3
     isolate(home)
     failed = False
@@ -534,7 +526,7 @@ def compare(home, lot):
     The light review serves both reviewed strategies only if it found the defect.
     """
     prepare(home, None, COMPARED_CALLS)
-    if verify(home) or not confirm_billing():
+    if verify(home) or not allow_calls():
         return 3
     path = paths(home, "2", "defaut")[2]
 
@@ -549,7 +541,7 @@ def compare(home, lot):
 
 def defect(home, light=False):
     """Real review of a planted defect. This program writes the code, so only the reviewer calls an AI."""
-    if not confirm_billing():
+    if not allow_calls():
         return 3
     isolate(home)
     from unittest.mock import patch

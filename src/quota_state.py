@@ -2,7 +2,6 @@
 import contextlib
 import hashlib
 import os
-import sqlite3
 import time
 
 from . import settings, store
@@ -128,20 +127,15 @@ def save(agent, observations, account=None, snapshot_started=None, verified_grou
 
 def read(agent=None):
     """Return only the windows for each provider's currently observed account."""
-    if not os.path.isfile(store.USAGE_DB):
-        return []
     providers = {storage_scope(name): name for name in (settings.FOLDERS if agent is None else (agent,))}
     placeholders = ",".join("?" for _ in providers)
-    with store.open_db() as db:
-        db.row_factory = sqlite3.Row
-        if not store.has_table(db, "quota_windows"):
-            return []
-        rows = db.execute(f"""SELECT w.agent, w.quota_group AS "group", w.window,
-            NULLIF(w.model, '') AS model, w.minutes, w.status, w.used, w.reset, w.observed, w.source
-            FROM quota_windows AS w LEFT JOIN quota_account AS a ON a.agent=w.agent
-            WHERE w.account=COALESCE(a.account, '') AND w.agent IN ({placeholders})
-            ORDER BY w.agent, w.quota_group, w.window, w.model""", tuple(providers))
-        return [dict(row, agent=providers[row["agent"]]) for row in rows]
+    rows = store.select("quota_windows", f"""SELECT w.agent, w.quota_group, w.window,
+        NULLIF(w.model, ''), w.minutes, w.status, w.used, w.reset, w.observed, w.source
+        FROM quota_windows AS w LEFT JOIN quota_account AS a ON a.agent=w.agent
+        WHERE w.account=COALESCE(a.account, '') AND w.agent IN ({placeholders})
+        ORDER BY w.agent, w.quota_group, w.window, w.model""", tuple(providers))
+    names = ("agent", "group", "window", "model", "minutes", "status", "used", "reset", "observed", "source")
+    return [dict(zip(names, (providers[row[0]], *row[1:]))) for row in rows]
 
 
 def forget(agent, rows):
@@ -159,12 +153,7 @@ def forget(agent, rows):
 
 def claimed(agent):
     """Return the time of the last reserved refresh."""
-    if not os.path.isfile(store.USAGE_DB):
-        return None
-    with store.open_db() as db:
-        row = store.has_table(db, "quota_account") and db.execute(
-            "SELECT claimed FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone()
-        return row[0] if row else None
+    return next((row[0] for row in store.select("quota_account", "SELECT claimed FROM quota_account WHERE agent=?", (storage_scope(agent),))), None)
 
 
 def unbind(agent):
@@ -179,12 +168,7 @@ def unbind(agent):
 
 def account(agent):
     """The connected account, as a fingerprint. Empty when nothing named it."""
-    if not os.path.isfile(store.USAGE_DB):
-        return ""
-    with store.open_db() as db:
-        row = store.has_table(db, "quota_account") and db.execute(
-            "SELECT account FROM quota_account WHERE agent=?", (storage_scope(agent),)).fetchone()
-        return row[0] if row else ""
+    return next((row[0] for row in store.select("quota_account", "SELECT account FROM quota_account WHERE agent=?", (storage_scope(agent),))), "")
 
 
 def health_scope(agent):
@@ -195,12 +179,7 @@ def health_scope(agent):
 
 def health(agent):
     """Every technical refusal still recorded for this provider, as (reason, time)."""
-    if not os.path.isfile(store.USAGE_DB):
-        return []
-    scope = health_scope(agent)
-    with store.open_db() as db:
-        return db.execute("SELECT reason, observed FROM provider_health WHERE agent=?", (scope,)).fetchall() if (
-            store.has_table(db, "provider_health")) else []
+    return store.select("provider_health", "SELECT reason, observed FROM provider_health WHERE agent=?", (health_scope(agent),))
 
 
 def save_health(agent, reason, now, claim=None):

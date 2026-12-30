@@ -101,7 +101,7 @@ class CommandTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, profiles, default = settings.load_config(path)[:3]
+            agents, profiles, default = settings.load_config(settings.user_file(path))[:3]
         self.assertEqual(default, "native")
         self.assertEqual(agents["my-agent"]["preferred_models"]["research"], "model-x")
         self.assertIn("native", profiles)
@@ -202,7 +202,7 @@ class UsageTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump(config, output)
-            agents, _, _ = settings.load_config(path)[:3]
+            agents, _, _ = settings.load_config(settings.user_file(path))[:3]
         with mock.patch.object(settings, "AGENTS", agents):
             answer, usage = decoded("my-claude", '{"result":"OK","usage":{"input_tokens":5,"output_tokens":2}}')
         self.assertEqual(answer, "OK")
@@ -338,13 +338,13 @@ class BudgetTests(unittest.TestCase):
             path = os.path.join(directory, "config.json")
             with open(path, "w", encoding="utf-8") as output:
                 json.dump({"max_session_calls": 8, "max_session_peers": 4}, output)
-            _, _, _, max_calls, max_peers = settings.load_config(path)
+            _, _, _, max_calls, max_peers = settings.load_config(settings.user_file(path))
             self.assertEqual((max_calls, max_peers), (8, 4))
 
             with open(path, "w", encoding="utf-8") as output:
                 json.dump({"max_session_calls": 0}, output)
             with self.assertRaisesRegex(ValueError, "positive integer"):
-                settings.load_config(path)
+                settings.load_config(settings.user_file(path))
 
 
 class ProtocolTests(unittest.TestCase):
@@ -456,17 +456,6 @@ class ProcessCancellationTests(unittest.TestCase):
             self.assertEqual(result_box[0][0], 130)
             with process.MCP_STATE_LOCK:
                 process.MCP_REQUESTS.pop(request_id, None)
-
-
-    def test_bounded_stream_keeps_tail_within_limit(self):
-        stream = io.BytesIO(b"A" * 200 + b"TAIL")
-        collect, read_text = process.read_bounded_stream(stream, max_bytes=32)
-        collect()
-        text = read_text()
-        self.assertTrue(text.startswith("...[earlier output truncated]\n"))
-        self.assertTrue(text.endswith("TAIL"))
-        body = text.split("\n", 1)[1]
-        self.assertEqual(len(body.encode("utf-8")), 32)
 
     def test_bounded_stream_marks_truncation_across_multiple_and_exact_chunks(self):
         class ChunkStream:
@@ -604,8 +593,14 @@ class ImplementAcceptanceTests(unittest.TestCase):
                 records = json.loads(row["acceptance_json"])
                 self.assertEqual(records[0]["exit_code"], 0)
                 self.assertEqual(records[0]["argv"], check)
-                recorded = bridge.record_outcome(
-                    {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"})
+                accepted = {"task_id": "task-acc", "verdict": "accepted", "session_id": "chat-acc"}
+                validated = store.progress("task-acc")["diff_hash"]
+                store.progress("task-acc", diff_hash="another work")
+                with self.assertRaisesRegex(ValueError, "Stale validation receipt"):
+                    bridge.record_outcome(accepted)
+                self.assertNotIn("verdict accepted", bridge.usage_report({"task_id": "task-acc"}))
+                store.progress("task-acc", diff_hash=validated)
+                recorded = bridge.record_outcome(accepted)
                 self.assertIn("accepted", recorded)
                 original = workspace.integrate_tree
                 def crash(*args, **kwargs):

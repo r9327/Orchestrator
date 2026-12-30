@@ -9,8 +9,9 @@
 ## Reporting a vulnerability
 
 Report it privately through GitHub's
-[private vulnerability reporting](https://github.com/aa-blinov/agent-orchestrator/security/advisories/new),
-or to the address in the repository owner's profile.
+[private vulnerability reporting](https://github.com/r9327/Orchestrator/security/advisories/new),
+or to the address in the repository owner's profile. If neither is available, open an
+issue that only asks for a private contact, without any detail.
 
 Please include:
 

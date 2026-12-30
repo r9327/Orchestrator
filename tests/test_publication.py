@@ -91,6 +91,16 @@ class Push(unittest.TestCase):
         self.assertEqual(c.remote_head(self.repo, "work/demo"), self.sha)
         self.assertEqual(c.await_ci(self.repo, "ticket", self.policy, self.sha, 7)["ci"], "PASS")
 
+    def test_a_stop_just_after_the_push_never_pushes_twice(self):
+        with patch.object(c.store, "progress", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.push()
+        self.assertEqual((c.remote_head(self.repo, "work/demo"), store.progress("ticket")["delivery"]), (self.sha, "COMMITTED"))
+        with patch.object(process, "git", wraps=process.git) as git:
+            self.assertEqual(self.push(), 7)
+        self.assertNotIn("push", [call.args[1] for call in git.call_args_list])
+        self.assertEqual(store.progress("ticket")["delivery"], "PUSHED")
+        self.assertEqual(c.await_ci(self.repo, "ticket", self.policy, self.sha, 7)["ci"], "PASS")
+
     def test_nothing_is_pushed_when_the_remote_is_not_the_approved_one(self):
         def refused(reason, **changes):
             with self.subTest(reason), self.assertRaisesRegex(c.Blocked, reason):
@@ -110,9 +120,34 @@ class Push(unittest.TestCase):
         expected = self.commit("someone else")
         self.git("push", "-q", "origin", "HEAD")
         refused("existing unchanged PR branch")
-        with patch.dict(self.policy["publish"], head_sha=expected), self.assertRaisesRegex(RuntimeError, "push failed"):
-            self.push()  # Approved as a start, but never overwritten: the push is not forced.
-        self.assertEqual(c.remote_head(self.repo, "work/demo"), expected)
+        with patch.dict(self.policy["publish"], head_sha=expected):
+            refused("commits that are not in this work")  # Approved as a start, but never overwritten.
+
+    def test_two_lots_start_from_one_remote_commit_only(self):
+        """The lots are pushed together: a branch found between them was moved by someone."""
+        first, last = self.sha, self.commit("second lot")
+        lots = dict(history=[dict(sha=first)], base=first, sha=last)  # What an older version also keeps of a lot.
+        self.git("push", "-q", "origin", first + ":refs/heads/work/demo")
+        with self.assertRaisesRegex(c.Blocked, "existing unchanged PR branch"):
+            self.push(**lots)
+        with patch.dict(self.policy["publish"], head_sha=first):
+            self.git("push", "-q", "--force", "origin", self.base + ":refs/heads/work/demo")
+            with self.assertRaisesRegex(c.Blocked, "existing unchanged PR branch"):
+                self.push(**lots)  # The approved start comes before the one that the lots tell.
+        self.assertEqual(c.remote_head(self.repo, "work/demo"), self.base)
+        self.assertEqual((self.push(**lots), self.push(**lots)), (7, 7))  # The second one finds its own push.
+        self.assertEqual(c.remote_head(self.repo, "work/demo"), last)
+
+    def test_a_branch_that_moves_between_the_check_and_the_push_is_refused(self):
+        first, last = self.sha, self.commit("second lot")
+
+        def moved(*args):
+            answer = self.pull_request(*args)
+            self.git("push", "-q", "origin", first + ":refs/heads/work/demo")  # From another terminal.
+            return answer
+        with patch.object(c, "pull_request", side_effect=moved), self.assertRaisesRegex(RuntimeError, "push failed"):
+            self.push(history=[dict(sha=first)], base=first, sha=last)
+        self.assertEqual((c.remote_head(self.repo, "work/demo"), store.progress("ticket")["delivery"]), (first, "COMMITTED"))
 
     def test_a_green_answer_counts_only_if_nothing_moved_during_the_wait(self):
         self.push()

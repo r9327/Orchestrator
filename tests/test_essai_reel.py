@@ -96,17 +96,18 @@ class RealTrial(unittest.TestCase):
         self.assertTrue(essai.paths(self.home, "2", "claude")[2].exists())
         self.assertEqual(len(list((self.home / "archives").iterdir())), len(essai.MODES))
 
-    def test_launch_needs_a_person_at_a_terminal(self):
-        with patch.object(essai, "isolate") as isolate, patch.object(essai.sys, "stdin") as stdin, \
-                contextlib.redirect_stdout(io.StringIO()), patch.dict(essai.os.environ):
-            essai.os.environ.pop("ORCHESTRATOR_CHILD", None)
-            for terminal, agent, answer in ((False, "", "OUI"), (True, "1", "OUI"), (True, "", "oui")):
-                stdin.isatty.return_value = terminal
-                essai.os.environ["CLAUDECODE"] = agent
-                with patch("builtins.input", return_value=answer):
-                    self.assertEqual(essai.launch(self.home, ["1"], ("claude",)), 3)
-                    self.assertEqual(essai.defect(self.home), 3)
+    def test_launch_asks_nothing_but_an_agent_of_orchestrator_cannot_start_a_trial(self):
+        said = io.StringIO()
+        with patch.object(essai, "isolate") as isolate, patch("builtins.input") as asked, \
+                contextlib.redirect_stdout(said), patch.dict(essai.os.environ, CLAUDECODE="1", ORCHESTRATOR_CHILD="1"):
+            self.assertEqual(essai.launch(self.home, ["1"], ("claude",)), 3)
+            self.assertEqual(essai.defect(self.home), 3)
             isolate.assert_not_called()
+            del essai.os.environ["ORCHESTRATOR_CHILD"]
+            self.assertTrue(essai.allow_calls())
+            self.assertEqual(essai.os.environ["ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED"], "1")
+        asked.assert_not_called()
+        self.assertIn("aucune dépense hors abonnement", said.getvalue())
 
     def test_planted_defect_is_reported_only_when_the_reviewer_finds_it(self):
         from test_routing import NO_CREDITS
@@ -122,7 +123,7 @@ class RealTrial(unittest.TestCase):
                               findings="export.py : None est écrit au lieu d'une cellule vide" if refused else "",
                               evidence={area: "export.py checked for " + area for area in validation.AUDIT_AREAS})
                 return 0, json.dumps(answer), False, {}, True
-            with self.subTest(strict=strict), patch.object(essai, "confirm_billing", return_value=True), \
+            with self.subTest(strict=strict), patch.object(essai, "allow_calls", return_value=True), \
                     patch.object(essai, "isolate"), patch.dict(essai.os.environ), \
                     patch.object(settings, "HOME", str(self.home)), \
                     patch.object(store, "USAGE_DB", str(self.home / (str(code) + ".db"))), \
@@ -210,7 +211,7 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
         old = dict(fini=True, candidat="former", controle=dict(visibles=True, caches=True, hors_perimetre=[]), calls=[], review=None, secondes=1)
         essai.write(path, json.dumps(old))
         fresh = dict(code=0, reason="", calls=[], runs=[], lost_calls=0, appels_lances=1, review=None)
-        with patch.object(essai, "confirm_billing", return_value=True), patch.object(essai, "isolate"), patch.object(essai, "summary", return_value=0), \
+        with patch.object(essai, "allow_calls", return_value=True), patch.object(essai, "isolate"), patch.object(essai, "summary", return_value=0), \
                 patch.object(essai, "run_direct", return_value=fresh) as run, contextlib.redirect_stdout(io.StringIO()):
             essai.launch(self.home, ["1"], ("claude",))
             essai.launch(self.home, ["1"], ("claude",))
@@ -322,7 +323,7 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
             def planted(home, light):
                 self.assertTrue(light)
                 essai.write(essai.paths(home, "2", "defaut")[2], json.dumps(dict(candidat=essai.candidate(), detecte=seen, leger=used)))
-            with patch.object(essai, "verify", return_value=0), patch.object(essai, "confirm_billing", return_value=True), \
+            with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
                     patch.object(essai, "defect", side_effect=planted), patch.object(essai, "launch", return_value=0) as launch, \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.compare(self.home, "3"), 0)
@@ -331,8 +332,8 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
         limit = json.loads((self.home / "config/agent-orchestrator/config.json").read_text(encoding="utf-8"))
         self.assertEqual(limit, {"max_task_calls": 4})
 
-    def test_compare_never_starts_without_a_person(self):
-        with patch.object(essai, "verify", return_value=0), patch.object(essai, "confirm_billing", return_value=False), \
+    def test_compare_stops_when_calls_are_refused(self):
+        with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=False), \
                 patch.object(essai, "defect") as defect, patch.object(essai, "launch") as launch, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(essai.compare(self.home, "3"), 3)

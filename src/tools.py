@@ -2,7 +2,6 @@
 
 The engine runs them, so no agent installs or loads one. Their output is data: it gives no right and approves nothing.
 """
-import ast
 import contextlib
 import hashlib
 import json
@@ -13,7 +12,6 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
-import warnings
 
 from . import metrics, process, settings
 
@@ -28,14 +26,8 @@ RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
 IMPLICIT = re.compile(r"\.py __(?:init|new)__|\.php __construct|\.rb initialize|\.\w+ constructor")
 UNNAMED = "*"
-# Each comment has one way to match: with two, a line of slashes would take minutes.
-BLANK = r"\s|//[^\n]*(?:\n|$)|/\*(?:(?!\*/)[\s\S])*\*/"
-SPACE = "(?:" + BLANK + ")+"
 # What a JavaScript module gives without a name: its users choose one, so that no search of a word finds them.
-DEFAULT = re.compile(r"\b(?:export" + SPACE + r"default(?![\w$])|(?:export|module\.exports)\s*=(?!\s*\{))(.*)|(?:(?<![\w$])([\w$]+)[ \t]+)?\bas" + SPACE + r"default(?![\w$])")
-NAMED = re.compile(r"\s*(?:(?:async\s+)?function\s*\*?\s*([\w$]+)|(?:abstract\s+)?class\s+([\w$]+)|([\w$]+)\s*;)")
-RENAMED = re.compile(r"(?:type" + SPACE + r"(?!as(?![\w$])))?([\w$]+)(?![\w$])[\s\S]*?\bas\b[\s\S]*?([\w$]+)$")
-LISTS = "import_statement, export_statement:has(export_clause), import_specifier, export_specifier, import_statement > string, export_statement > string, import_clause > identifier, namespace_import > identifier"
+DEFAULT = re.compile(r"\bexport\s+default\b|\bas\s+default\b|\b(?:export|module\.exports)\s*=(?!\s*\{)")
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -91,72 +83,6 @@ def definitions(paths):
     return found
 
 
-def renamings(root, names):
-    """{file: {(name, other name, module it comes from or "")}} of the imports and exports of these Python and JavaScript files.
-
-    A file that is not understood is absent."""
-    paths = {os.path.abspath(os.path.join(root, name)): name for name in names if not name.endswith((".py", ".vue"))}
-    found = {}
-    for name in (name for name in names if name.endswith(".py")):
-        try:
-            with warnings.catch_warnings(action="ignore"):
-                nodes = ast.walk(ast.parse(Path(root, name).read_bytes()))
-        except (OSError, ValueError, SyntaxError, RecursionError, MemoryError):
-            continue
-        found[name] = {(one.name, one.asname, "./" * bool(node.level) + "../" * (node.level - 1) + (node.module or "__init__").replace(".", "/"))
-                       for node in nodes if isinstance(node, ast.ImportFrom) for one in node.names if one.asname}
-    output = run("ast-grep", ["run", "--kind", LISTS, "--json=compact", *paths]) if 0 < len(paths) <= MAX_PARSED else None
-    if output is None:
-        return found
-    try:
-        entries = [(entry["file"], entry["range"]["byteOffset"], entry["text"]) for entry in json.loads(output)]
-        declarations, end = [], (None, 0)
-        for file, place, text in sorted(entries, key=lambda entry: (entry[0], entry[1]["start"], -entry[1]["end"])):
-            if file != end[0] or place["start"] >= end[1]:
-                end = file, place["end"]
-                declarations.append([paths[os.path.normpath(file)], [], "", text.startswith("import")])
-            elif text[0] in "'\"":
-                declarations[-1][2] = text[1:-1]
-            else:
-                match = RENAMED.match(text)
-                declarations[-1][1].append(match.groups() if match else (text.split()[-1],) * 2)
-        read = {name: set() for name in paths.values()}
-        given = {(name, here): source for name, pairs, source, imported in declarations if imported for _, here in pairs}
-        for name, pairs, source, _ in declarations:  # A name can be imported by a declaration and given by another.
-            read[name].update((one, other, source or given.get((name, one), "")) for one, other in pairs if one != other)
-    except (ValueError, KeyError, TypeError):
-        with metrics.span("ast-grep failed"):
-            return found
-    return {**found, **read}
-
-
-def bare(path, entry):
-    """A path without its extension, nor the name of the file that stands for its folder."""
-    path = path[:-len(Path(path).suffix)] if Path(path).suffix in IMPORTED_BY_NAME else path
-    return re.sub(r"(^|/)%s$" % entry, "", path.rstrip("/"))
-
-
-def named_by(path):
-    """The word by which a path in quotes names a JavaScript module."""
-    word = bare(re.split("[?#]", path)[0], "index").rpartition("/")[2]
-    return word if word.strip(".") else "index"
-
-
-def same_module(origin, name, source):
-    """Whether the module that a declaration of this file names is this changed file: by its place when it is relative, else by its last word."""
-    entry = "__init__" if origin.endswith(".py") else "index"
-    if not source.startswith("."):
-        return bare(source, entry).rpartition("/")[2] == bare(origin, entry).rpartition("/")[2]
-    stem, kind = os.path.splitext(origin)
-    folder, _, last = stem.rpartition("/")
-    source = re.split("[?#]", source)[0]  # A bundler reads what follows, not the disk.
-    names = set() if source.endswith("/") else {origin, stem}  # Only a folder is written with a slash.
-    names |= {folder or "."} if last == entry else set()
-    if "ts" in kind and not source.endswith("/"):  # TypeScript imports the file that it will give.
-        names |= {stem + kind.replace("ts", "js"), stem + kind.replace("ts", "js").rstrip("x")}
-    return os.path.normpath(os.path.join(os.path.dirname(name), source)).replace("\\", "/") in names
-
-
 def module(name):
     """The word that imports a file: its name, or its folder for the file that stands for it."""
     path = Path(name)
@@ -189,37 +115,6 @@ def changed_lines(diff):
     return found
 
 
-def gives(text, names):
-    """Whether a JavaScript module may give one of these definitions without its name. In doubt, as without a semicolon or beside a comment, it does."""
-    for match in DEFAULT.finditer(text):
-        named = match if match[2] else NAMED.match(match[1] or "")
-        if not named or named[named.lastindex] in names:
-            return True
-    return False
-
-
-def text_of(path):
-    """None when another program holds the file since the tool read it."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as source:
-            return source.read()
-    except OSError:
-        return None
-
-
-def separators(path, items):
-    """The blank lines that only stand between two definitions, or at an end of the file: elsewhere, one can be a part of a value."""
-    texts = (text_of(path) or "").split("\n")
-    starts, ends = {item[1] for item in items} | {len(texts) + 1}, {item[2] for item in items} | {0}
-    found, before = set(), 0
-    for number in range(1, len(texts) + 2):
-        if number > len(texts) or texts[number - 1].strip():
-            if before in ends and number in starts:
-                found.update(range(before + 1, number))
-            before = number
-    return found
-
-
 def changed_definitions(diff, before, after):
     """{file: names} that the change adds, edits or removes, and the files that these names explain whole.
 
@@ -245,18 +140,21 @@ def changed_definitions(diff, before, after):
     for path, items in known.items():
         name, touched = paths[path]
         document = name.lower().endswith((".md", ".mdx", ".markdown"))
-        names, gaps = found.setdefault(name, set()), None
+        names = found.setdefault(name, set())
         if name in moved:
             names.update(item[0] for item in items)
         for line, text in touched.items():
             around = sorted((item for item in items if item[1] <= line <= item[2]), key=lambda item: item[2] - item[1])
             if around:  # The innermost one: a changed method does not name its class, unless its users only write this one.
                 names.update(item[0] for item in around[:1 + bool(IMPLICIT.fullmatch(Path(name).suffix + " " + around[0][0]))])
-            elif not document and line:
-                loose |= {name} if text.strip() or line not in (gaps := separators(path, items) if gaps is None else gaps) else set()
+            elif text.strip() and not document:  # A blank line comes with almost every new definition.
+                loose.add(name)
         if names and Path(name).suffix in FAMILIES[1]:
-            text = text_of(path)
-            if text is None or gives(text, names):
+            try:
+                unnamed = DEFAULT.search(Path(path).read_text(encoding="utf-8", errors="replace"))
+            except OSError:  # Another program holds it since the tool read it.
+                unnamed = True
+            if unnamed:
                 loose.add(name)
                 names.add(UNNAMED)
     return found, found.keys() - loose
