@@ -783,6 +783,10 @@ class AuditContext(test_lot2.Repository):
         self.assertIn("FAIL only when the change breaks an approved criterion, a project rule, a test, a caller of this "
                       "repo or a public interface others can rely on", prompt)
         self.assertIn("a concrete security, data loss or delivery risk", prompt)
+        # Real reviews refused a sound rounding for decimal settings of the caller that the request never mentioned.
+        self.assertIn("Each finding names which one and shows a supported use that breaks it", prompt)
+        self.assertIn("unusual settings of the caller or of a library", prompt)
+        self.assertIn("values built to reach a technical limit", prompt)
         self.assertIn("are not findings: state them in evidence", prompt)
 
     def test_long_change_is_left_to_the_reviewer(self):

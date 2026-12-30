@@ -382,8 +382,9 @@ def audit_prompt(evidence):
             + ("failed_output is what the optional checks that did not pass said: name each of these checks in evidence and say there whether what it found comes from the change. " if "failed_output" in evidence else "")
             + "FAIL only when the change breaks an approved criterion, a project rule, a test, a caller of this "
             "repo or a public interface others can rely on, in realistic use, or adds a concrete security, data loss "
-            "or delivery risk. Report every such defect at once. Hardening that nobody asked for and limits reached "
-            "only by unrealistic values are not findings: state them in evidence. "
+            "or delivery risk. Each finding names which one and shows a supported use that breaks it. "
+            "Report every such defect at once. Hardening that nobody asked for, unusual settings of the caller or of a "
+            "library, and values built to reach a technical limit (size, precision) are not findings: state them in evidence. "
             "Judge with the version that ran each test: a defect seen only on another version is not a "
             "finding unless the repo declares support for it. "
             "End with one JSON object and nothing after it. findings is a string: empty on PASS, actionable "
