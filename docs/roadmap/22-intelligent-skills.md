@@ -279,7 +279,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 
 | Contrôle | État |
 |---|---|
-| Suite complète locale | DONE : 796 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
+| Suite complète locale | DONE : 797 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
 | `compileall`, `git diff --check` | DONE |
 | `test-launcher.ps1` | NOT_RUN en local, `pwsh` n'est pas installé ; fait par la CI Windows |
 | Audit Codex | Tableau ci-dessous |
@@ -305,19 +305,20 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `8b32de1` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 505 855 (446 714) | 7 221 |
 | `063ff51` | Corrections | FAIL 9,1 : 2 majeurs, complexité 6/10 | 905 860 (837 333) | 10 120 |
 | `d92fa84` | Corrections, puis toute la PR | FAIL 9,2 : 2 majeurs, complexité 5/10 | 1 034 295 (950 728) | 7 944 |
+| `2330921` | Corrections, puis toute la PR | FAIL 9,3 : 1 majeur, complexité 6/10 | 648 699 (560 873) | 5 680 |
 
-Les corrections de `05f7d79` à `8b32de1` se défaisaient l'une l'autre. Tous les exemples de sélection donnés par Codex sont maintenant dans une seule table de tests.
+Les corrections de `05f7d79` à `8b32de1` se défaisaient l'une l'autre. Tous les exemples de sélection donnés par Codex sont maintenant dans une seule table de tests. Après `2330921`, les mécanismes en cause (négation, lien avec ECC, diff) ont été simplifiés au lieu d'être corrigés cas par cas : sur 118 563 demandes tirées au hasard, le choix des fiches est identique avant et après ; sur 86 763 noms de fichiers, aucune fiche de sécurité n'est perdue.
 
 Suites des derniers audits :
 
 - **SQLite** : voir « Régression corrigée » ci-dessus.
 - **`required`** : supprimé. Il relisait les dix fiches à chaque choix, avait échoué à deux contre-audits, et rendre obligatoire un conseil sans bénéfice prouvé n'a pas d'usage.
-- **ECC** : la fiche de sécurité réutilise la règle d'ECC (`capabilities.topics`) et n'y ajoute que ses propres mots ; aucune liste n'est recopiée. `src/capabilities.py` est identique à #20. Élargir la règle d'ECC a été essayé puis retiré : cela changeait l'audit allégé même avec `skills` coupé. Les deux autres listes d'ECC (requêtes SQL en général, architecture) n'ont pas le même sujet que les fiches `sqlite` (une technologie) et `simplification` (un remaniement). `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
+- **ECC** : les mots de sécurité d'ECC ne sont écrits que dans `src/capabilities.py`, identique à #20. La fiche de sécurité lit cette liste et ajoute ses propres mots. Pour le reste c'est une fiche comme les autres : une seule recherche, une seule règle de négation. Les noms de fichiers ont une règle de plus, plus large (un nom qui commence par `auth` ou `login`). Élargir la règle d'ECC a été essayé puis retiré : cela changeait l'audit allégé même avec `skills` coupé. Les deux autres listes d'ECC (requêtes SQL en général, architecture) n'ont pas le même sujet que les fiches `sqlite` (une technologie) et `simplification` (un remaniement). `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
 - **Plusieurs lots avec les mêmes chemins** : aucune fiche pour le développeur, au lieu d'une déduction.
 - **Documentation** : une seule liste d'extensions Markdown, `tools.MARKDOWN`, pour l'analyse du diff et pour les fiches.
 - **Isolation des lots** : avec plusieurs lots, seul le texte du lot compte pour choisir ses fiches, chez le développeur comme chez le relecteur. L'objectif global reste dans leurs prompts.
-- **Négation** : un seul détecteur écarte le mot nié en entier, même composé (« do not re-encrypt »), pour les mots des fiches et pour le sujet d'ECC.
-- **Diff** : analysé une fois, pour la recherche des usages et pour les fiches. Une fois les fiches choisies pour une version du code, une reprise ne relit rien pour elles. Les preuves envoyées au relecteur sont les mêmes avec ou sans fiches.
+- **Négation** : une seule expression cherche les mots d'une fiche et saute en entier le mot nié, même composé (« do not re-encrypt »).
+- **Diff** : lu et analysé une fois, pour la recherche des usages et pour les fiches. Un changement sans ligne (image, renommage, fichier vide) est un résultat complet. Seul un diff indisponible, trop long avec son contexte, est redemandé sans contexte. Une fois les fiches choisies pour une version du code, une reprise ne relit rien pour elles. Les preuves envoyées au relecteur sont les mêmes avec ou sans fiches.
 
 **Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.
 

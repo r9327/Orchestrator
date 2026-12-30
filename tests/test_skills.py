@@ -176,7 +176,7 @@ class Cards(unittest.TestCase):
                 self.assertEqual(names(skills.select(AUTO, "developer", request, [path], ".")[0]), expected)
 
     def test_the_security_card_follows_ecc_and_ecc_does_not_move(self):
-        for word in capabilities._CHECKS["security"][0].split("|"):
+        for word in skills.ECC.split("|"):
             with self.subTest(word):
                 self.assertIn("security", names(skills.select(AUTO, "reviewer", "Change the " + word, ["a.py"], ".")[0]))
         self.assertEqual(capabilities.topics("Add CSRF protection to the form", ["forms.py", "src/loginHandler.ts"]), [])
@@ -333,7 +333,7 @@ class Lot(Workflow):
                 for resumed in (False, True):  # Once chosen for this tree, nothing is read again for the cards.
                     parse.reset_mock()
                     evidence = c.change_evidence(self.repo, self.base, self.base, ["a.py"], dict(self.policy, **AUTO), "codex")
-                    changed = evidence.pop("changed_lines", {})
+                    changed = evidence.pop("changed_lines")
                     state = dict(tree=self.base, base=self.base, worktree=self.repo, review_cards=store.progress("ticket").get("review_cards"))
                     receipt, _ = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, changed)
                     self.assertEqual(names(receipt), cards)
@@ -341,6 +341,27 @@ class Lot(Workflow):
                                      [(text,)] if full or short and not resumed else [])
                     self.assertEqual(sum("-U0" in call.args for call in run.call_args_list), 0 if full else 1)
                 self.assertEqual(evidence, c.change_evidence(self.repo, self.base, self.base, ["a.py"], self.policy, "codex"))
+
+    def test_a_change_without_any_line_is_not_an_unknown_one(self):
+        """An image, a rename or an empty file has no changed line: Git already said all, and it is not asked again."""
+        repo = seed_repository(Path(self.repo, "lines"), "main", {"old.py": "x = 1\n"})
+        Path(repo, "icon.png").write_bytes(b"\x89PNG\x00\x01")
+        process.git(repo, "add", "-A")
+        base = process.git(repo, "write-tree").strip()
+        for change in (lambda: Path(repo, "icon.png").write_bytes(b"\x89PNG\x00\x02"), lambda: Path(repo, "old.py").rename(Path(repo, "new.py")),
+                       lambda: Path(repo, "empty.py").touch()):
+            change()
+            process.git(repo, "add", "-A")
+            tree = process.git(repo, "write-tree").strip()
+            files = process.git(repo, "diff", "--name-only", base, tree).split()
+            with self.subTest(files), patch.object(process, "git", side_effect=process.git) as run:
+                store.progress("ticket", review_cards=None)
+                evidence = c.change_evidence(repo, base, tree, files, dict(self.policy, **AUTO), "codex")
+                changed = evidence.pop("changed_lines")
+                self.assertIsNotNone(changed)
+                c.review_cards("ticket", dict(tree=tree, base=base, worktree=repo), AUTO, "Rename a label", files, evidence, changed)
+                self.assertEqual([call.args for call in run.call_args_list if "-U0" in call.args], [])
+            base = tree
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
         self.defects = ["defect"]
@@ -362,7 +383,7 @@ class Lot(Workflow):
         self.assertEqual(code, 0)
         [receipt] = json.loads(out.getvalue().splitlines()[0])["skills"]
         self.assertEqual([(card["name"], card["reason"]) for card in receipt["selected"]],
-                         [("security", "topic: security"), ("diagnosis", "request: crash")])
+                         [("security", "request: login"), ("diagnosis", "request: crash")])
         self.assertTrue(all(card["bytes"] and card["version"] for card in receipt["selected"]))
         self.assertEqual(self.calls, [])
 

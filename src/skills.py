@@ -20,36 +20,34 @@ DOCUMENT = re.compile(r"^docs?/|(?:%s)$" % "|".join(map(re.escape, (*tools.MARKD
 class Card(NamedTuple):
     """When one card applies: its words are asked, or its files are named, or its code is in the changed lines.
 
-    With stack, one of these words must also be in the request, or in the files that are certain. With topic, the words are
-    added to those of this ECC subject, which stay in capabilities."""
+    With stack, one of these words must also be in the request, or in the files that are certain."""
     digest: str
     roles: tuple
     asks: str
     files: str = ""
     change: str = ""
     stack: tuple = ()
-    topic: str = ""
 
 
 # Said with the cards, for either role. It is a part of them, so that a prompt without a card does not change.
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
 # Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
-NOT = (r"\bdo not ", r"\bdon't ", r"\bne pas ", r"\bne rien ", r"\bne ", r"\bn'")
-WORD = r"(?<!\w)(?:%s)(?!\w)"
-NEGATED = re.compile(r"(?:%s)(\w+(?:[-\u2010-\u2015]\w+)*)" % "|".join(NOT), re.I)
+NEGATED = r"(?:\bdo not |\bdon't |\bne (?:pas |rien )?|\bn')\w+(?:[-\u2010-\u2015]\w+)*"
+ECC = capabilities._CHECKS["security"][0]  # What ECC calls security is written there alone. The card adds its own words.
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
 CARDS = {
     "security": Card(
         "6739c87792dca268f5e592edf8249c16b5100144bdc9354c810197e6f31574dc", BOTH,
-        r"authenti\w*|authoriz\w*|autorisations?|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
+        r"(?:\w*_)?(?:" + ECC + r")(?:_\w*)?"
+        r"|authenticat(?:e\w*|ing|or\w*|ions)|authentifi(?:[eé]\w*|cations)|authoriz(?:e\w*|ing|ations)|autorisations?"
+        r"|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
         r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
         r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",
-        r"(?<![a-z])(?:auth(?!or(?:s|ed|ing)?(?!(?-i:[a-z])))|login|security|permission|crypto)",
+        r"(?<![a-z])(?:(?:" + ECC + r")(?![a-z])|auth(?!or(?:s|ed|ing)?(?!(?-i:[a-z])))|login|security|permission|crypto)",
         r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
-        r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b",
-        topic="security"),
+        r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b"),
     "diagnosis": Card(
         "e94ba4b0d472e0f2e5d6ba0ca11ee835b43a47098868bc504961bd8228e6764e", DEVELOPER,
         r"bugs?|crash\w*|plant(?:e|ent|ages?)|r[eé]gressions?|traceback|stack trace|flaky|intermittent\w*|root cause|cause racine"
@@ -113,29 +111,27 @@ def _text(name):
     return raw.decode("utf-8")
 
 
-def _asked(pattern, objective, negated):
-    """An immediately negated word (including a compound) is not a request. A later positive mention still counts."""
-    return next((match for match in re.finditer(WORD % pattern, objective, re.I)
-                 if not any(start <= match.start() < end for start, end in negated)), None)
+def _asked(words, objective):
+    """The first of these words in the request. A word right after a negation is skipped whole, even a compound: a later one still counts."""
+    return next((match for match in re.finditer(r"(?<!\w)(%s)(?!\w)|%s" % (words, NEGATED), objective, re.I) if match[1]), None)
 
 
-def _reason(card, objective, negated, files, certain, changed, root):
+def _reason(card, objective, files, certain, changed, root):
     """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
-    asked = _asked(card.asks, objective, negated)
+    asked = _asked(card.asks, objective)
     # userLogin is about a login, and so is logIn.
     named = card.files and next((name for name in files if re.search(card.files, name + " " + re.sub("(?<=[a-z0-9])(?=[A-Z])", " ", name), re.I)), None)
     written = card.change and re.search(card.change, changed)
-    topic = card.topic and card.topic in capabilities.topics(NEGATED.sub(" ", objective), files)
-    if not (asked or named or written or topic):
+    if not (asked or named or written):
         return None
-    if card.stack and not _asked("|".join(card.stack), objective, negated):
+    if card.stack and not _asked("|".join(card.stack), objective):
         certain = [name for name in certain if not name.endswith("/")]  # A whole folder can hold several technologies.
         try:
             if not certain or not search.mentions(root, set(card.stack), *certain):
                 return None
         except search.Incomplete:
             return None
-    return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0] if written else "topic: " + card.topic
+    return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0]
 
 
 def select(policy, role, objective, files, root, lines=(), located=(), batch=0):
@@ -152,11 +148,10 @@ def select(policy, role, objective, files, root, lines=(), located=(), batch=0):
     if len(batches) > 1:
         objective = batches[batch]  # The global objective is still in the agent prompt, not in this lot's selector.
     objective = objective.replace("\u2019", "'")
-    negated = [match.span(1) for match in NEGATED.finditer(objective)]
     reasons, expected = {}, targets(policy, files, located) if role == "developer" else files
     if not all(DOCUMENT.search(name) for name in expected):  # Nothing known is nothing to advise.
         changed = "\n".join(lines)
-        found = {name: _reason(card, objective, negated, expected, files, changed, root) for name, card in CARDS.items() if role in card.roles}
+        found = {name: _reason(card, objective, expected, files, changed, root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:

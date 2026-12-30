@@ -355,9 +355,10 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     if len(unread) > search.MAX_RELATED:
         unread[search.MAX_RELATED:] = ["and %d more" % (len(unread) - search.MAX_RELATED)]
     evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
-    if policy.get("skills", "off") != "off":  # For review_cards alone, never sent.
-        evidence["changed_lines"] = lines
-    return {name: value for name, value in evidence.items() if value}
+    evidence = {name: value for name, value in evidence.items() if value}
+    if policy.get("skills", "off") != "off":  # For review_cards alone, never sent. None is an unknown change, not one without any line.
+        evidence["changed_lines"] = None if diff is None else lines
+    return evidence
 
 
 def audit_prompt(evidence):
@@ -449,10 +450,10 @@ def review_cards(task, state, policy, objective, files, evidence, changed):
     """The skill cards for the review of this tree. Chosen once: the question of a paid verdict must stay the same."""
     saved = state.get("review_cards") or {}
     if saved.get("tree") != state["tree"]:
-        if not changed:  # Too long with its context: the changed lines alone can still fit.
+        if changed is None:  # Too long with its context: the changed lines alone can still fit.
             with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
                 changed = tools.changed_lines(process.git(state["worktree"], "diff", "--no-ext-diff", "-U0", state["base"], state["tree"]))
-        lines = [text for sides in changed.values() for side in sides for text in side.values()]
+        lines = [text for sides in (changed or {}).values() for side in sides for text in side.values()]
         lines.extend(line for found in (evidence.get("uses") or {}).values() for line in found)
         receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], lines, batch=state.get("index", 0))
         saved = dict(tree=state["tree"], receipt=receipt, text=text)
@@ -486,7 +487,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             raise Blocked("Empty change")
         evidence = audit_evidence(state, policy, objective, reviewer, files, checkout.ignored)
         if policy.get("skills", "off") != "off":
-            changed = evidence.pop("changed_lines", {})
+            changed = evidence.pop("changed_lines")
             receipt, checklist = review_cards(task, state, policy, objective, files, evidence, changed)
         else:
             receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])

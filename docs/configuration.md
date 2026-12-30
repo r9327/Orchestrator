@@ -544,7 +544,7 @@ A card is text checked against a SHA-256 in the code. It opens no tool and no pe
 rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on.
 
 `ecc` and `skills` are two sources of advice for one reviewer, so a policy sets one of them at most. The security card
-uses the security words of `ecc` and adds its own: it can speak where `ecc` says nothing. `ecc` itself does not change.
+reads the security words of `ecc` and adds its own: it can speak where `ecc` says nothing. `ecc` itself does not change.
 
 A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
 keeps the same receipt for the developer in `skills`, and for the reviewer in `ecc_review`, whose `role` is then
