@@ -126,11 +126,12 @@ class Cards(unittest.TestCase):
                 "view.py": "from PySide6.QtWidgets import QWidget\n", store_file: "import sqlite3\n", "pg.py": "import psycopg\n"})
             for request, file, cards in (("Rename the title", "view.py", ["qt"]), ("Rename the title", store_file, []),
                                          ("Add a column", store_file, ["sqlite"]), ("Add a column", "pg.py", []),
-                                         ("Fix postgres migration rollback", store_file, []),
                                          ("Move the tables from Postgres to SQLite", "pg.py", ["sqlite"])):
                 for role in ("developer", "reviewer"):
                     with self.subTest(request, file=file, role=role):
                         self.assertEqual(names(skills.select(AUTO, role, request, [file], repo)[0]), cards)
+            # A folder open beside a named file takes nothing from it.
+            self.assertEqual(names(skills.select(AUTO, "developer", "Add a column", [store_file, "tests/"], repo)[0]), ["sqlite"])
             # A file found by its name is a guess: it proves no technology.
             for request, cards in (("Fix the migration rollback", []), ("Fix postgres migration rollback", []), ("Fix the SQLite migration rollback", ["sqlite"])):
                 located = search.locate(repo, ["src/"], request)
@@ -139,10 +140,14 @@ class Cards(unittest.TestCase):
                     self.assertEqual(names(skills.select(AUTO, "developer", request, ["src/"], repo, located=located)[0]), cards)
 
     def test_one_rule_says_what_a_security_request_is(self):
-        for word in capabilities.SECURITY.split("|"):
-            with self.subTest(word):
-                self.assertEqual(capabilities.topics(word, []), ["security"])
-                self.assertIn("security", names(skills.select(AUTO, "reviewer", "Change the " + word, ["a.py"], ".")[0]))
+        """The ECC checklist and the card of the reviewer never disagree on the request or on the names of the files."""
+        for request, path in (("Add CSRF protection to the form", "forms.py"), ("Rename a label", "src/auth_token.py"), ("Rename a label", "authors.py"),
+                              ("Ajoute un mot de passe", "a.py"), *((case["request"], case["files"][0]) for case in CORPUS if case["files"])):
+            if skills.DOCUMENT.search(path):
+                continue
+            with self.subTest(request, path=path), patch.object(search, "mentions", return_value=set()):
+                receipt, _ = skills.select(AUTO, "reviewer", request, [path], ".")
+                self.assertEqual("security" in names(receipt), "security" in capabilities.topics(request, [path]))
 
     def test_wrong_settings_are_refused_before_the_work(self):
         for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"]), dict(skills="auto", ecc="auto")):

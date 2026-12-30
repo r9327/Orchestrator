@@ -117,12 +117,13 @@ def manifest(root, agents, policy):
     return found
 
 
-# The words of a security request: one rule for the ECC checklists and for the skill cards.
-SECURITY = "auth|authentication|authorization|login|password|token|security|sécurité|credentials|oauth|jwt|authentification"
 # Standalone MIT checklists from affaan-m/ECC 88e768f5966094ce7ee163d205ce61c0a566ae31.
 # They are review data only. Do not load agent instructions or executable hooks.
 _CHECKS = {
-    "security": (SECURITY, "dc3e7839b92ff62aa0b27a7fba78773ff99d43f9870b21e7cda554481dcfd48d"),
+    "security": (r"auth|authenti\w*|authoriz\w*|autorisations?|login|passwords?|mots? de passe|credentials?|oauth\w*|jwt|token|csrf|xss|secrets?"
+                 r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*|crypto\w*"
+                 r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|security|sécurité|path traversal",
+                 "dc3e7839b92ff62aa0b27a7fba78773ff99d43f9870b21e7cda554481dcfd48d"),
     "queries": ("sql|query|queries|pagination|requête|requêtes|postgres|sqlite|mysql",
                    "bf9c9e39dfb306f3663e974b43e01751aae9124b8cd347bac744801bacdb3bef"),
     "architecture": ("architecture|coupling|couplage|refactor|refactoring|modularity|modularité",
@@ -130,10 +131,14 @@ _CHECKS = {
 }
 
 
+def mentioned(topic, text):
+    """The first word of this subject in a text, or None. One rule for the light audit, the ECC checklists and the skill cards."""
+    return re.search(r"(?<![^\W_])(?:%s)(?![^\W_])" % _CHECKS[topic][0], text, re.I)
+
+
 def topics(objective, paths):
     """Sensitive subjects named by the request or its paths. A lexical hint, not a complete risk assessment."""
-    terms = set(re.findall(r"[^\W_]+", (objective + " " + " ".join(paths)).casefold()))
-    return [name for name, (keywords, _) in _CHECKS.items() if terms.intersection(keywords.split("|"))]
+    return [name for name in _CHECKS if mentioned(name, " ".join([objective, *paths]))]
 
 
 def review_checks(policy, objective, agents):

@@ -20,15 +20,15 @@ DOCUMENT = re.compile(r"^docs?/|\.(?:md|rst|txt|adoc)$", re.I)
 class Card(NamedTuple):
     """When one card applies: its words are asked, or its files are named, or its code is in the changed lines.
 
-    With stack, one of these words must also be in the request, or in the files that are certain. When the request names
-    another technology of the same kind instead, the files prove nothing."""
+    With stack, one of these words must also be in the request, or in the files that are certain. With topic, the words are
+    those of capabilities, for the request and for the names of the files."""
     digest: str
     roles: tuple
-    asks: str
+    asks: str = ""
     files: str = ""
     change: str = ""
     stack: tuple = ()
-    other: str = ""
+    topic: str = ""
 
 
 # Said with the cards, for either role. It is a part of them, so that a prompt without a card does not change.
@@ -41,12 +41,9 @@ BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 CARDS = {
     "security": Card(
         "6739c87792dca268f5e592edf8249c16b5100144bdc9354c810197e6f31574dc", BOTH,
-        capabilities.SECURITY + r"|authenti\w*|authoriz\w*|autorisations?|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
-        r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
-        r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",
-        r"(?:^|/)(?:auth|login|security|permission|crypto)\w*(?:[./]|$)",
-        r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
-        r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b"),
+        change=r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
+        r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b",
+        topic="security"),
     "diagnosis": Card(
         "e94ba4b0d472e0f2e5d6ba0ca11ee835b43a47098868bc504961bd8228e6764e", DEVELOPER,
         r"bugs?|crash\w*|plant(?:e|ent|ages?)|r[eé]gressions?|traceback|stack trace|flaky|intermittent\w*|root cause|cause racine"
@@ -64,7 +61,7 @@ CARDS = {
         "2c499060a1c6b695d38709ba421beeb86d3b72200807ca1c6ba3faf210db6291", BOTH,
         r"sqlite3?|sql|databases?|bases? de données|transactions?|migrations?|tables?|requêtes?|quer(?:y|ies)|colonnes?|columns?",
         change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\bBEGIN\b|\bPRAGMA\b|\b(?:CREATE|ALTER) TABLE\b",
-        stack=("sqlite3", "sqlite", "aiosqlite"), other=r"postgres\w*|mysql|mariadb|oracle|sql server|mongo\w*|redis|duckdb"),
+        stack=("sqlite3", "sqlite", "aiosqlite")),
     "qt": Card(
         "3f9bb42af22ca408bdf7bd893177ce73858d1f0a96e4d48bedf5e2c003f76cee", BOTH, r"qt\d?|pyside\d?|pyqt\d?|qml|qthread|qwidget", r"\.(?:pyw?|qml|ui|qss)$",
         stack=("PySide6", "PySide2", "PyQt6", "PyQt5", "PySide", "PyQt", "Qt", "QML")),
@@ -113,17 +110,16 @@ def _text(name):
 def _reason(card, objective, files, certain, changed, root):
     """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
     objective = objective.replace("\u2019", "'")
-    asked = re.search(WORD % card.asks, objective, re.I)
-    named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
+    asked = capabilities.mentioned(card.topic, objective) if card.topic else re.search(WORD % card.asks, objective, re.I)
+    named = next((name for name in files if (capabilities.mentioned(card.topic, name) if card.topic
+                                             else card.files and re.search(card.files, name, re.I))), None)
     written = card.change and re.search(card.change, changed)
     if not (asked or named or written):
         return None
     if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
-        # A whole folder can hold several technologies, and so can a file: the request may name the other one.
-        if any(name.endswith("/") for name in certain) or card.other and re.search(WORD % card.other, objective, re.I):
-            return None
+        certain = [name for name in certain if not name.endswith("/")]  # A whole folder can hold several technologies.
         try:
-            if not search.mentions(root, set(card.stack), *certain):
+            if not certain or not search.mentions(root, set(card.stack), *certain):
                 return None
         except search.Incomplete:
             return None

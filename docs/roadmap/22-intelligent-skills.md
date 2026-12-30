@@ -205,7 +205,7 @@ Corpus étiqueté à la main, avant l'exécution des règles : `tests/skill_case
 
 Les demandes neuves sont le jeu le plus honnête. Le même auteur a écrit règles et étiquettes : c'est une limite. Les oublis sont surtout des bugs décrits sans mot de bug (« le total affiché est faux »). Un oubli laisse le comportement de #20.
 
-**Régression corrigée.** Dans `d291fab`, le rappel des demandes neuves était tombé de 75 à 62 % et le seuil du test avait été baissé à 65 %. Cause : deux sortes de fichiers étaient confondues. Ceux que la politique nomme sont certains ; ceux que le moteur retrouve d'après un mot de la demande sont supposés. Pour arrêter une fausse fiche SQLite, la technologie n'était plus lue dans aucun des deux. Elle est de nouveau lue dans les fichiers certains, jamais dans un dossier entier ni dans un fichier supposé, et une demande qui nomme une autre base de données ne reçoit pas la fiche SQLite. Le seuil de rappel revient à 75 % et s'applique maintenant à chaque jeu séparément ; celui de précision reste à 95 % sur l'ensemble.
+**Régression corrigée.** Dans `d291fab`, le rappel des demandes neuves était tombé de 75 à 62 % et le seuil du test avait été baissé à 65 %. Cause : deux sortes de fichiers étaient confondues. Ceux que la politique nomme sont certains ; ceux que le moteur retrouve d'après un mot de la demande sont supposés. Pour arrêter une fausse fiche SQLite, la technologie n'était plus lue dans aucun des deux. Elle est de nouveau lue dans les fichiers certains, jamais dans un dossier entier ni dans un fichier supposé. Le seuil de rappel revient à 75 % et s'applique maintenant à chaque jeu séparément ; celui de précision reste à 95 % sur l'ensemble.
 
 Sur les dix tâches de #20, une seule fiche s'active, `limits`, sept fois sur dix.
 
@@ -269,6 +269,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 - Les mots reconnus sont français et anglais. Une négation collée au mot (« ne rien optimiser », « ne refactorise pas », « do not refactor ») n'active rien ; les autres ne sont pas comprises.
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - Demande en plusieurs lots sans `batch_paths` : le développeur ne reçoit aucune fiche, faute de savoir quels fichiers concernent chaque lot. Le relecteur choisit d'après le vrai diff.
+- Un fichier certain qui utilise SQLite suffit pour la fiche, même si la demande parle d'une autre base. Une liste des autres bases a été essayée puis retirée : elle oubliait toujours un nom (`MSSQL`).
 - « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
 - Quand tout un dossier est ouvert, le développeur n'a une fiche SQLite ou Qt que si la demande nomme la technologie. Le relecteur la reçoit d'après les fichiers modifiés.
 
@@ -294,12 +295,13 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `a3e514c` | Corrections | FAIL 9,4 : 1 majeur | 429 875 (363 378) | 4 998 |
 | `af64c5e` | Corrections, essai natif | FAIL 9,1 : 1 majeur, complexité 6/10 | 714 417 (649 663) | 6 467 |
 | `d291fab` | Corrections | FAIL 9,3 : 0 majeur, complexité 7/10 | 477 229 (421 511) | 4 856 |
+| `05f7d79` | Corrections | FAIL 9,0 : 2 majeurs, complexité 6/10 | 538 873 (463 193) | 5 799 |
 
-Suites des deux derniers audits :
+Suites des derniers audits :
 
 - **SQLite** : voir « Régression corrigée » ci-dessus.
 - **`required`** : supprimé. Il relisait les dix fiches à chaque choix, avait échoué à deux contre-audits, et rendre obligatoire un conseil sans bénéfice prouvé n'a pas d'usage.
-- **ECC** : les mots d'une demande de sécurité sont définis une seule fois, dans `src/capabilities.py`, et servent aux deux. `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
+- **ECC** : une seule règle, dans `src/capabilities.py`, dit si une demande ou un nom de fichier touche à la sécurité. Elle sert à l'audit allégé, à ECC et aux fiches. Les deux premiers, facultatifs, reconnaissent donc aussi CSRF, permissions, envoi de fichiers… Les deux autres listes d'ECC (requêtes SQL en général, architecture) n'ont pas le même sujet que les fiches `sqlite` (une technologie) et `simplification` (un remaniement). `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
 - **Plusieurs lots avec les mêmes chemins** : aucune fiche pour le développeur, au lieu d'une déduction.
 
 **Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.
