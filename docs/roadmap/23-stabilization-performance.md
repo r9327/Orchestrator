@@ -8,7 +8,7 @@ Objectif : comprendre et réduire les coûts **par tâche correctement livrée**
 
 ## L0 — Contre-expertise indépendante obligatoire AVANT tout développement
 
-Claude analyse les sources exactes, l'état final de #22 et les preuves de #19/#20/#22. Codex, en lecture seule et indépendamment du moteur, contre-expertise le diagnostic, les hypothèses, les reproductions, la pertinence des corrections proposées, le protocole de mesure, les risques de faux gains et la simplicité. Ne pas soumettre le présent diagnostic comme une vérité à confirmer : demander ce qui est erroné, manquant ou non démontré. Examiner aussi les défauts nouveaux de #22 et les interactions des skills avec le contexte et les critères de revue.
+Claude analyse les sources exactes, l'état final de #22 et les preuves de #19/#20/#22. Codex, en lecture seule et indépendamment du moteur, contre-expertise le diagnostic, les hypothèses, les reproductions, la pertinence des corrections proposées, le protocole de mesure, les risques de faux gains et la simplicité. Ne pas soumettre le présent diagnostic comme une vérité à confirmer : demander ce qui est erroné, manquant ou non démontré. Examiner aussi les défauts nouveaux de #22 et les interactions des skills avec le contexte et les critères de revue. Établir les causes racines de [F6](#f6--essai-natif-de-22--budget-dépassé-relectures-très-coûteuses-refus-à-examiner) avant toute optimisation.
 
 Pour chaque constat : preuve vérifiable (SHA, fichier/ligne, données expurgées, reproduction), gravité, cause racine confirmée ou hypothèse, correction minimale ou rejet motivé, test discriminant et métrique. Classer CONFIRMÉ / PROBABLE / INCONNU / RÉFUTÉ ; distinguer bug fonctionnel, variance modèle, coût légitime, coût évitable, service distant et défaut de mesure. Le contre-expert doit pouvoir réfuter l'analyse initiale. En cas de divergence, reproduire sans IA quand possible, résoudre les écarts significatifs ; ne pas coder sur une hypothèse non départagée. Regrouper ce travail en un seul audit préalable cohérent (pas d'audit séparé par métrique). Respecter les budgets et consignes de facturation ; aucune campagne native ni lancement réel supplémentaire sans accord explicite. Le développement commence seulement après verdict écrit sur le périmètre corrigé et les éléments qui restent inconnus.
 
@@ -59,6 +59,35 @@ Intervalles : 22,598 -> 390,072 s pour le développement Codex ; +367,474 s, env
 Version historique 0.9.72, graphifyy, Apache-2.0. Facultatif en contrôle approuvé et outil code-only de développement, pas de routage automatique ni d'index supplémentaire. [Cahier #18](18-local-tools-context.md) : 4,6 s à froid, 1,7 s à chaud ; seulement 3 usages supplémentaires sur 1 683 au-delà de la recherche textuelle, seul 23 % des usages ; précision par fichier 0,77 contre 0,52 pour les noms, même rappel. [Index](../README.md#graphify-local-développement-du-dépôt) : 57 fichiers, 1 626 nœuds, 3 543 relations, cache réutilisant 57/57 fichiers, extraction partielle de src/cli_events.py (ligne 220) malgré compilation réussie. [#19](19-full-audit-certification.md) : stress dépôt avec code PASS, sans code échec explicite attendu ; contrôle global Graphify 8,2 s. Les jeux de mesures diffèrent. Aucune preuve de réduction native de tokens, quota ou temps par tâche par Graphify. Ne pas l'activer globalement pour obtenir un beau chiffre.
 
 Snapshot local supplémentaire contrôlé en lecture seule le 30/12 : graphify 0.9.72 installé, `graphify-out/graph.json` daté du 29/12, construit sur `a26a1a2422eb2ba9addda0b487352e50ab3f7fab`. Il est antérieur à #20/#22 et **périmé pour le candidat actuel** (56 fichiers src/scripts/tests modifiés depuis dans le HEAD local examiné). 66 fichiers manifestés et sources distinctes (62 Python, 2 PowerShell, 2 JSON), 2 256 nœuds, 4 753 relations AST, 149 communautés, 0 hyperarête, 4 514 relations EXTRACTED et 239 INFERRED (catégories du rapport, pas preuve de justesse) ; métrique de génération du graphe input/output 0/0. Taille graph.json 2 572 443 octets, cache 9 673 757 octets. Relations : calls 1 609, method 904, contains 652, rationale_for 451, imports 431, imports_from 428, indirect_call 215, references 33, inherits 29, uses 1. Nœuds moteur fortement connectés : progress() 45, main() 34, execute() 32, git() 30, Blocked 28. La centralité ne prouve pas une dette ni un défaut. Aucune actualisation lancée pendant #22 ; L5 refait ces métriques sur le SHA pertinent. CPU, RAM, nombre d'utilisations réelles par agent et gain natif de tokens restent inconnus.
+
+### F6 — Essai natif de #22 : budget dépassé, relectures très coûteuses, refus à examiner
+
+Essai apparié du 30/12/2026, moteur `6e35924`, un passage par variante, deux paires complètes sur quatre. Résultats : cahier `22-intelligent-skills.md`, section « Essai natif ». Sources locales en lecture seule : D:\\Claude\\orchestrator-campagne-22 (outils, résultats JSON, SQLite de progression, dépôts d'essai). Ne pas publier les journaux bruts.
+
+**F6a — Budget dépassé de 19 % (observé).** 18 appels sur 24, mais 1 190 565 tokens pour 1 000 000 convenu. Avant chaque tâche, le lanceur de l'essai (`outils/essai22.py`, pas le moteur) convertissait les tokens restants en appels, à 75 000 tokens l'appel. La tâche `partage_fichiers` a commencé à 658 910 tokens avec quatre appels permis et en a consommé 531 655. Le total n'était relu qu'entre deux tâches, jamais entre deux appels. Le moteur borne le nombre d'appels, pas les tokens. À établir : pourquoi l'estimation était fausse et où un arrêt aurait été possible sans perdre une réponse déjà payée.
+
+**F6b — Deux relectures à plus de 210 000 tokens chacune (observé, cause inconnue).** Toutes deux sur `partage_fichiers`, **sans fiche de skill** : les skills n'y sont pour rien.
+
+| Relecture Codex (`gpt-6.2-sol`, effort moyen) | Tokens | Entrée, dont cache | Sortie | Prompt (caractères) | Commandes | Recherches web | Durée |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `partage_fichiers`, 1re | 223 975 | 220 943, 182 260 | 3 032 | 3 909 | 5 | 6 | 87 s |
+| `partage_fichiers`, 2e | 212 691 | 207 808, 184 817 | 4 883 | 9 010 | 7 | 4 | 129 s |
+| Les sept autres relectures de l'essai | 35 721 à 65 098 | 35 149 à 63 880, 28 040 à 50 267 | 561 à 1 218 | 2 876 à 4 657 | 4 à 9 | 0 | 19 à 36 s |
+
+Seules ces deux relectures ont cherché sur le web. C'est une piste, pas une cause démontrée : tâche plus difficile, code plus long et tours supplémentaires varient en même temps. À départager : résultats web gardés dans le contexte, nombre de tours, longueur du code et du constat précédent, effort. Dire aussi si ces recherches étaient utiles au verdict, et si le moteur les autorise volontairement.
+
+**F6c — Refus de sécurité potentiellement injustifiés (INCONNU).** Codex a refusé `partage_fichiers` deux fois ; l'essai s'est arrêté faute d'appels, sans livraison. La dernière version refusée réussit pourtant tous les tests cachés (traversées, chemins absolus, jonction, fichier absent). Ces tests ne couvrent ni la concurrence ni les cas Unicode : leur succès ne prouve pas que les refus sont faux.
+
+| Refus | Constat de Codex | À vérifier |
+|---|---|---|
+| 1 | Comparaison de chemins par `commonpath` : deux dossiers frères Unicode distincts jugés égaux sous Windows | Reproductible sans IA ; défaut réel ou non, probabilité d'usage |
+| 1 | Sous-dossier remplacé par une jonction entre le contrôle et l'ouverture | La demande dit « aucun nom ne doit permettre de lire hors de racine, y compris par un lien ou une jonction », sans parler de modification concurrente |
+| 2 | Même famille, enchaînement plus long de renommages et de liens **sous Linux** | Essai et livraison sous Windows : pertinence à justifier |
+| 2 | Type d'exception si la jonction change et que le fichier manque dehors | Exigence de la demande ou durcissement théorique |
+
+Classer chaque constat séparément : légitime, disproportionné ou réfuté. Un refus légitime reste un bon résultat, même coûteux.
+
+**Analyse des causes racines obligatoire avant toute optimisation.** Pour F6a, F6b et F6c, L0 doit fournir une cause CONFIRMÉE par une preuve ou une reproduction, relue par Codex en lecture seule, ou écrire INCONNU. Tant que la cause n'est pas confirmée : ne pas plafonner ni raccourcir les relectures, ne pas couper la recherche web, ne pas baisser l'effort, ne pas assouplir les critères de sécurité et ne pas ajouter de mécanisme de budget. Exploiter d'abord les données existantes, sans appel IA. Toute nouvelle campagne demande un accord explicite.
 
 ## Lots de développement après L0
 
