@@ -84,11 +84,12 @@ CARDS = {
 def targets(policy, paths, located):
     """What the developer is expected to touch: the files that the request names, when a whole folder is open.
 
-    They are those of the whole request: with several batches, only the paths of this one are certain.
+    Batches that share their paths say nothing of the files of each one: no guess is made, and the reviewer sees the real ones.
     """
+    if len(policy.get("batches") or [""]) > 1:
+        return paths if policy.get("batch_paths") else []
     named = [path for path in paths if not path.endswith("/")]
-    known = located and len(policy.get("batches") or [""]) == 1 and len(named) < len(paths)
-    return [*located, *named] if known else paths
+    return [*located, *named] if located and len(named) < len(paths) else paths
 
 
 def _text(name):
@@ -117,7 +118,7 @@ def _reason(card, objective, files, changed, root):
         return None
     if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
         try:
-            if not files or not search.mentions(root, set(card.stack), *files):
+            if not search.mentions(root, set(card.stack), *files):
                 return None
         except search.Incomplete:
             return None
@@ -134,7 +135,7 @@ def select(policy, role, objective, files, root, lines=()):
     if mode == "off":
         return dict(mode="DISABLED"), ""
     reasons = {}
-    if not files or not all(DOCUMENT.search(name) for name in files):
+    if not all(DOCUMENT.search(name) for name in files):  # Nothing known is nothing to advise.
         found = {name: _reason(card, objective, files, "\n".join(lines), root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []

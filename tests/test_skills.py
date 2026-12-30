@@ -104,8 +104,10 @@ class Cards(unittest.TestCase):
         self.assertEqual(skills.targets({}, ["src/"], []), ["src/"])
         # The located files belong to the whole request: a batch about the guide is not one about the script.
         both = dict(batches=["Document how install.ps1 resets the password in guide.md", "Change install.ps1"])
+        self.assertEqual(skills.targets(both, ["docs/", "scripts/"], ["docs/guide.md", "scripts/install.ps1"]), [])
+        both["batch_paths"] = [["docs/"], ["scripts/"]]
         self.assertEqual(skills.targets(both, ["docs/"], ["docs/guide.md", "scripts/install.ps1"]), ["docs/"])
-        for files in (["guide.md"], ["docs/"]):
+        for files in (["guide.md"], ["docs/"], []):
             self.assertEqual(skills.select(AUTO, "developer", both["batches"][0], files, ".")[0]["mode"], "NOT_APPLICABLE")
 
     def test_a_direct_negation_asks_for_nothing(self):
