@@ -393,7 +393,7 @@ def developers(infos):
             row["first"] += accepted and not any(label(call) == "Correction" for call in own)
             row["calls"] += own
     for row in rows.values():
-        measured = [dict(tokens(call), tokens=whole(call) if tokens(call)["cache_read"] is not None else call.get("total_tokens"), seconds=call.get("duration_seconds")) for call in row["calls"]]
+        measured = [dict(tokens(call), tokens=whole(call) if call["agent"] == "codex" or tokens(call)["cache_read"] is not None else call.get("total_tokens"), seconds=call.get("duration_seconds")) for call in row["calls"]]
         for key in COSTS:  # Codex has no counter of cache writes: those of Claude are then all of them.
             values = [found[key] for found, call in zip(measured, row["calls"]) if key != "cache_write" or call["agent"] == "claude"]
             row[key] = None if None in values or not row["accepted"] else sum(values) / row["accepted"]
@@ -412,8 +412,8 @@ def overview(infos):
            "%.1f" % (len(row["calls"]) / row["accepted"]) if row["accepted"] else "UNKNOWN",
            *("UNKNOWN" if row[name] is None else "%.0f" % row[name] for name in COSTS))
           for key, row in sorted(rows.items()))),
-        "%d tâche(s) comptées, %d écartées car mesurées en partie ou par une version antérieure. Valeurs par lot accepté, c'est-à-dire relu et livré "
-        "au moins localement : tous les appels comptent, avec les relectures, les refus et les lots non acceptés. Un défaut vu après la livraison "
+        "%d tâche(s) comptées, %d écartées car mesurées en partie ou par une version antérieure. Valeurs par lot accepté, c'est-à-dire relu, livré, "
+        "et avec une CI verte s'il est publié : tous les appels d'un lot développé comptent, avec les relectures, les refus et les lots non acceptés. Un défaut vu après la livraison "
         "n'est pas connu ici. Pour choisir un rôle, comparer au moins %d lots acceptés par IA, sur des tâches de même nature." % (
             len(whole_ones), len(infos) - len(whole_ones), ENOUGH), *(["\n".join(["Constats des relectures refusées, à chercher en double (texte du relecteur, à relire avant de le partager) :", *("- " + text for text in found)])] if found else [])])
 

@@ -193,11 +193,11 @@ non-generating read, Claude has no automatic account snapshot after a reset.
 So when a five-hour or weekly Claude window was refused or full before its known reset, calls are
 allowed again 30 seconds after that reset, one for each task that runs. If it is refused again, the new reset is awaited,
 or the calls stay blocked when none is given: nothing is tried in a loop.
-After any other Claude refusal, without a known reset or received after it, open `/usage` in
+After any other Claude refusal, without a known reset, received after it or about billing, open `/usage` in
 Claude Code. If the window is available again, run
 `--confirm-quota claude:WINDOW` with the name shown by `--status` or the
 blocking message. This lifts only that window. It refuses a reset still ahead
-and any billing signal, and it starts no provider.
+and a window that reports paid usage, and it starts no provider.
 
 Quota signals are decoded while the CLI runs, so a long answer cannot hide them.
 Within one stream the last explicit signal of a window applies. Between streams

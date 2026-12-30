@@ -191,11 +191,15 @@ class Quotas(unittest.TestCase):
         self.assertEqual(self.claude(5005), ("ready", None))
 
     def test_a_billing_refusal_is_not_lifted_by_the_reset_of_a_window(self):
-        event = dict(type="rate_limit_event", rate_limit_info=dict(status="rejected", rateLimitType="five_hour", resetsAt=200))
-        with patch.object(r.time, "time", return_value=100), patch.object(r, "classify", return_value="billing"):
-            r.observe("claude", 1, json.dumps(event))
-        self.assertEqual(self.claude(5000), ("quota", None))
-        self.assertEqual(r.unverified("claude", 5000), ["claude:unscoped"])
+        for info in (dict(status="rejected", resetsAt=200), dict(status="allowed", utilization=1, resetsAt=200), None):
+            events = [dict(type="rate_limit_event", rate_limit_info=dict(info, rateLimitType="five_hour"))] if info else []
+            events.append(dict(type="result", subtype="error", is_error=True, result="Credit balance is too low"))
+            with self.subTest(info), patch.object(r.time, "time", return_value=100):
+                r.observe("claude", 1, "\n".join(map(json.dumps, events)))
+            self.assertEqual(self.claude(101)[0], "billing")
+            self.assertEqual(self.claude(5000), ("quota", None))
+            self.assertEqual(r.unverified("claude", 5000), ["claude:unscoped"])
+            r.confirm("claude:unscoped", 5000)
 
     def test_newer_refusal_survives_a_stale_confirmation(self):
         r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])

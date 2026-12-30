@@ -183,10 +183,10 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
     if reason == "quota" and not any(w["status"] == "rejected" for w in windows):
         # Codex gives no date in text, but its account reading can lift this window.
         windows.append(_rejection(now, window="restriction" if agent == "codex" else "unscoped"))
-    if agent == "claude" and reason == "billing" and any(w["status"] == "rejected" for w in windows):
-        windows.append(_rejection(now))  # The reset of a window says nothing about a billing refusal: the operator checks it.
-    if windows:
-        quota_state.save(agent, windows, snapshot_started=started)
+    # Nothing dates the end of a billing refusal of Claude, and nothing reads it: the operator checks it.
+    unpaid = [_rejection(now)] if agent == "claude" and reason == "billing" else []
+    if windows or unpaid:
+        quota_state.save(agent, windows + unpaid, snapshot_started=started)
     if reason in TECHNICAL and not (reason in ("cli", "unrecognized_limit")
                                     and any(w["status"] == "rejected" for w in windows)):
         record(agent, reason, now=now)

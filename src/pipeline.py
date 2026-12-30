@@ -33,8 +33,8 @@ def independent(root, current, following):
     if not words:
         return True
     used = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, sorted(words))))
-    files = [Path(root, name) for name in following]  # Without its zeros, the UTF-16 of Windows reads like the rest.
-    return not any(used.search(file.read_bytes().replace(b"\0", b"").decode(errors="replace")) for file in files if file.is_file())
+    texts = [Path(root, name).read_bytes() for name in following if Path(root, name).is_file()]
+    return not any(used.search(text.decode("utf-16" if text.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8", "replace")) for text in texts)
 
 
 def ready(lot):
