@@ -89,6 +89,14 @@ Classer chaque constat séparément : légitime, disproportionné ou réfuté. U
 
 **Analyse des causes racines obligatoire avant toute optimisation.** Pour F6a, F6b et F6c, L0 doit fournir une cause CONFIRMÉE par une preuve ou une reproduction, relue par Codex en lecture seule, ou écrire INCONNU. Tant que la cause n'est pas confirmée : ne pas plafonner ni raccourcir les relectures, ne pas couper la recherche web, ne pas baisser l'effort, ne pas assouplir les critères de sécurité et ne pas ajouter de mécanisme de budget. Exploiter d'abord les données existantes, sans appel IA. Toute nouvelle campagne demande un accord explicite.
 
+### F7 — Bénéfice économique des dix skills : certification reportée de #22 (NOT_RUN)
+
+Exception acceptée par le mainteneur dans #22, la seule : le critère de complexité 9 (« Coût justifié ») y reste sans preuve. Les dix fiches sont livrées expérimentales et désactivées (`skills` = `off`).
+
+- Acquis de l'essai F6, à ne pas extrapoler : deux paires, `limits` seule, un passage par variante. 388 762 tokens sans fiche, 270 148 avec ; une correction évitée sur une tâche, rien sur l'autre. Les neuf autres fiches n'ont aucune mesure native.
+- À décider dans #23, fiche par fiche : garder et activer, adapter, ou supprimer. Une fiche sans bénéfice démontré à qualité égale n'est pas activée, et sa suppression est proposée.
+- Préalables : causes racines de F6 établies, protocole avec répétitions, plafond de tokens contrôlé pendant l'essai, accord explicite du mainteneur. Aucune campagne avant.
+
 ## Lots de développement après L0
 
 | Lot | Périmètre et critères |
