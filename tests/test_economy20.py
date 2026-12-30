@@ -43,8 +43,7 @@ class TargetedReview(Lot):
         first, second = self.given()
         self.assertNotIn("previous_reviews", first)
         self.assertEqual(second["previous_reviews"], ["answer:1 has no margin"])
-        self.assertIn("-yes", second["changed_since"])
-        self.assertIn("+ yes", second["changed_since"])
+        self.assertEqual(second["changed_since"], ["answer"])  # Names only: a restored file can hold a secret that no check saw.
         self.assertIn("+ yes", second["diff"])
         self.assertNotIn("-yes", second["diff"])  # The complete change is compared with the base, not with the refused version.
         self.assertIn("answer:1 has no margin", self.sent("implement")[1])
@@ -118,7 +117,7 @@ class TargetedReview(Lot):
         tree = process.git(self.repo, "rev-parse", "HEAD^{tree}").strip()
         state = dict(worktree=self.repo, tree=tree, reviews=[dict(tree="0" * 40, findings="old")])
         self.assertEqual(c.earlier_reviews(state), dict(previous_reviews=["old"], changed_since="unknown"))
-        Path(self.repo, "answer").write_text("x\n" * c.MAX_SINCE)
+        Path(self.repo, "answer").write_text("x")
         process.git(self.repo, "add", "answer")
         state.update(tree=process.git(self.repo, "write-tree").strip(), reviews=[dict(tree=tree, findings="old")])
         self.assertEqual(c.earlier_reviews(state)["changed_since"], ["answer"])

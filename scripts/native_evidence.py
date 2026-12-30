@@ -361,12 +361,12 @@ def compare(info, other):
 
 
 def tasks():
-    """The names of the saved tasks."""
+    """The names of the saved tasks of the controller. It has no verdict for those of the MCP server."""
     path = Path(store.USAGE_DB).resolve()
     if not path.is_file():
         return []
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        return [name for name, in db.execute("SELECT task_id FROM progress ORDER BY task_id")] if db.execute(
+        return [name for name, state in db.execute("SELECT task_id, state FROM progress ORDER BY task_id") if json.loads(state).get("workflow")] if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone() else []
 
 

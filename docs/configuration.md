@@ -193,6 +193,7 @@ non-generating read, Claude has no automatic account snapshot after a reset.
 So when a five-hour or weekly Claude window was refused or full before its known reset, calls are
 allowed again 30 seconds after that reset, one for each task that runs. If it is refused again, the new reset is awaited,
 or the calls stay blocked when none is given: nothing is tried in a loop.
+A window saved by a version before this rule waits for the operator, like the cases below.
 After any other Claude refusal, without a known reset, received after it or about billing, open `/usage` in
 Claude Code. If the window is available again, run
 `--confirm-quota claude:WINDOW` with the name shown by `--status` or the
@@ -394,7 +395,7 @@ The controller stores compact plans, findings and phase transitions locally.
 Keep secrets out of objectives, commands, plans and diagnostics.
 
 After a refused review, the developer gets its findings and the reviewer gets the last three
-refusals, with what changed since the last one. The complete change and its evidence
+refusals, with the names of the files changed since the last one. The complete change and its evidence
 are given again, or named when they are too long, and judged again: an earlier review approves nothing.
 
 `batch_paths` gives each batch its own part of the paths, one list per batch. A batch
