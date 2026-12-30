@@ -141,22 +141,20 @@ class Cards(unittest.TestCase):
                 with self.subTest(request):
                     self.assertEqual(names(skills.select(AUTO, "developer", request, ["src/"], repo, located=located)[0]), cards)
 
-    def test_one_rule_says_what_a_security_request_is(self):
-        """The ECC checklist and the card of the reviewer never disagree on the request or on the names of the files."""
+    def test_the_security_card_adds_to_the_subject_of_ecc_and_changes_nothing_there(self):
+        """What ECC calls security is security for the card. The card knows more: ECC and the light audit do not move."""
         def card(request, files):
             with patch.object(search, "mentions", return_value=set()):
                 return "security" in names(skills.select(AUTO, "reviewer", request, files, ".")[0])
-        for path in ("src/loginHandler.ts", "src/logIn.ts", "LogInForm.tsx", "userLogin.ts", "LoginForm.tsx", "login_view.py", "src/auth_token.py", "authService.ts", "authservice.py", "auth/x.py",
-                     "authorization.py", "OAuthClient.cs", "permissionSet.py", "securityconfig.py", "crypto_utils.py", "certificate/authority.py"):
-            with self.subTest(path):
-                self.assertTrue(card("Rename a label", [path]) and "security" in capabilities.topics("", [path]))
-        for path in ("authors.py", "author_list.ts", "src/blog.py", "tokenizer.py"):
-            with self.subTest(path):
-                self.assertFalse(card("Rename a label", [path]) or "security" in capabilities.topics("", [path]))
-        for request, files in (("Add CSRF protection to the form", ["forms.py"]), ("Ajoute un mot de passe", ["a.py"]), *((case["request"], case["files"]) for case in CORPUS)):
-            if not all(skills.DOCUMENT.search(name) for name in files):
-                with self.subTest(request, files=files):
-                    self.assertEqual(card(request, files), "security" in capabilities.topics(request, files))
+        for request, path in (("Read the auth_token", "a.py"), ("Rename a label", "src/user_login.py"), ("Rename a label", "src/logIn.ts"),
+                              *((case["request"], case["files"][0]) for case in CORPUS if case["files"])):
+            if "security" in capabilities.topics(request, [path]) and not skills.DOCUMENT.search(path):
+                with self.subTest(request, path=path):
+                    self.assertTrue(card(request, [path]))
+        for request, path in (("Rename a label", "src/loginHandler.ts"), ("Rename a label", "LogInForm.tsx"), ("Add CSRF protection to the form", "forms.py")):
+            with self.subTest(request, path=path):
+                self.assertTrue(card(request, [path]))
+                self.assertEqual(capabilities.topics(request, [path]), [])
 
     def test_wrong_settings_are_refused_before_the_work(self):
         for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"]), dict(skills="auto", ecc="auto")):
@@ -277,11 +275,19 @@ class Lot(Workflow):
                 self.assertIn(skills._text("security"), text)
 
     def test_a_change_too_long_for_the_prompt_is_read_once_and_not_sent(self):
-        with patch.object(c, "MAX_AUDIT_DIFF", 10):
+        with patch.object(c, "MAX_AUDIT_DIFF", 10), patch.object(process, "git", side_effect=process.git) as git:
             self.work(skills="auto")
         sent = json.loads(self.prompts()[1].split("\n", 1)[1])
         self.assertTrue(sent["files"])
         self.assertFalse({"diff", "unsent"} & set(sent))
+        self.assertEqual([call.args for call in git.call_args_list if "-U0" in call.args], [])
+
+    def test_a_change_too_long_with_its_context_is_read_without_it(self):
+        state = dict(tree="t", base="b", worktree=self.repo)
+        for answer, cards in ((dict(return_value="+x = eval(a)"), ["security"]), (dict(side_effect=process.TooLong("")), [])):
+            with self.subTest(cards), patch.object(process, "git", **answer):
+                store.progress("ticket", review_cards=None)
+                self.assertEqual(names(c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], {}, "")[0]), cards)
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
         self.defects = ["defect"]
@@ -303,7 +309,7 @@ class Lot(Workflow):
         self.assertEqual(code, 0)
         [receipt] = json.loads(out.getvalue().splitlines()[0])["skills"]
         self.assertEqual([(card["name"], card["reason"]) for card in receipt["selected"]],
-                         [("security", "request: login"), ("diagnosis", "request: crash")])
+                         [("security", "topic: security"), ("diagnosis", "request: crash")])
         self.assertTrue(all(card["bytes"] and card["version"] for card in receipt["selected"]))
         self.assertEqual(self.calls, [])
 

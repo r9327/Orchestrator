@@ -126,7 +126,7 @@ Le format est celui du moteur (texte court et table dans le code), pas `SKILL.md
 
 Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources sont des inspirations. Décision commune : **ADAPT**, à confirmer par un essai natif plus large avant toute activation par défaut.
 
-Les déclencheurs sont résumés ici ; les listes exactes sont dans `CARDS` (`src/skills.py`) et, pour la sécurité, dans `src/capabilities.py`.
+Les déclencheurs sont résumés ici ; les listes exactes sont dans `CARDS` (`src/skills.py`) et, pour les mots de sécurité communs avec ECC, dans `src/capabilities.py`.
 
 | Fiche | Octets | Rôle | Déclencheur | Apport que le moteur n'a pas | Inspirations |
 |---|---|---|---|---|---|
@@ -279,7 +279,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 
 | Contrôle | État |
 |---|---|
-| Suite complète locale | DONE : 788 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
+| Suite complète locale | DONE : 790 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
 | `compileall`, `git diff --check` | DONE |
 | `test-launcher.ps1` | NOT_RUN en local, `pwsh` n'est pas installé ; fait par la CI Windows |
 | Audit Codex | Tableau ci-dessous |
@@ -301,12 +301,13 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `eaa7dc0` | Corrections | FAIL 9,0 : 2 majeurs, complexité 7/10 | 919 029 (835 897) | 7 468 |
 | `ab2e8f6` | Corrections | FAIL 9,0 : 2 majeurs, complexité 7/10 | 445 128 (379 124) | 6 179 |
 | `a5fa6ce` | Corrections | FAIL 9,1 : 2 majeurs, complexité 7/10 | 719 328 (646 885) | 8 864 |
+| `c6ffabe` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 509 839 (444 365) | 8 395 |
 
 Suites des derniers audits :
 
 - **SQLite** : voir « Régression corrigée » ci-dessus.
 - **`required`** : supprimé. Il relisait les dix fiches à chaque choix, avait échoué à deux contre-audits, et rendre obligatoire un conseil sans bénéfice prouvé n'a pas d'usage.
-- **ECC** : une seule règle, dans `src/capabilities.py`, dit si une demande ou un nom de fichier touche à la sécurité. Elle sert à l'audit allégé, à ECC et aux fiches. Les deux premiers, facultatifs, reconnaissent donc aussi CSRF, permissions, envoi de fichiers… Les deux autres listes d'ECC (requêtes SQL en général, architecture) n'ont pas le même sujet que les fiches `sqlite` (une technologie) et `simplification` (un remaniement). `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
+- **ECC** : la fiche de sécurité réutilise la règle d'ECC (`capabilities.topics`) et n'y ajoute que ses propres mots ; aucune liste n'est recopiée. `src/capabilities.py` est identique à #20. Élargir la règle d'ECC a été essayé puis retiré : cela changeait l'audit allégé même avec `skills` coupé. Les deux autres listes d'ECC (requêtes SQL en général, architecture) n'ont pas le même sujet que les fiches `sqlite` (une technologie) et `simplification` (un remaniement). `ecc` et `skills` restent deux sources exclusives. ECC ne change pas ; l'avenir de ses listes appartient à V1.3.
 - **Plusieurs lots avec les mêmes chemins** : aucune fiche pour le développeur, au lieu d'une déduction.
 
 **Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.

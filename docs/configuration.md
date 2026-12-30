@@ -529,7 +529,7 @@ diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidd
 a partial trial with real providers did not prove a gain. Set it for a trial on one task.
 
 Local rules choose the cards, without any call. They are short lists of words, a hint and not an analysis. `CARDS` in
-`src/skills.py` holds the exact ones (`src/capabilities.py` for security), this page only sums them up. Some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
+`src/skills.py` holds the exact ones, with those of `ecc` for security, this page only sums them up. Some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
 gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. SQLite and Qt
 advice needs two things. The subject: a database word in the request, a database call or one of the main SQL statements in capitals in the changed lines, a Qt word, or a Python or Qt file.
 The proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder or a file guessed
@@ -542,9 +542,8 @@ Only a direct negation such as "do not optimize" is understood.
 A card is text checked against a SHA-256 in the code. It opens no tool and no permission, and the request and the project
 rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on.
 
-`ecc` and `skills` are two sources of advice for one reviewer, so a policy sets one of them at most. One rule, in
-`src/capabilities.py`, says for both whether a request or a file name is about security; the
-cards also skip a direct negation.
+`ecc` and `skills` are two sources of advice for one reviewer, so a policy sets one of them at most. The security card
+uses the security words of `ecc` and adds its own: it can speak where `ecc` says nothing. `ecc` itself does not change.
 
 A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
 keeps the same receipt for the developer in `skills`, and for the reviewer in `ecc_review`, whose `role` is then

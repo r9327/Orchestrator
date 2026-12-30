@@ -21,10 +21,10 @@ class Card(NamedTuple):
     """When one card applies: its words are asked, or its files are named, or its code is in the changed lines.
 
     With stack, one of these words must also be in the request, or in the files that are certain. With topic, the words are
-    those of capabilities, for the request and for the names of the files."""
+    added to those of this ECC subject, which stay in capabilities."""
     digest: str
     roles: tuple
-    asks: str = ""
+    asks: str
     files: str = ""
     change: str = ""
     stack: tuple = ()
@@ -35,14 +35,17 @@ class Card(NamedTuple):
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
 # Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
 WORD = r"(?<!\w)(?<!do not )(?<!don't )(?<!ne pas )(?<!ne rien )(?<!\bne )(?<!\bn')(?:%s)(?!\w)"
-NEGATED = r"(?:\b(?:do not|don't|ne pas|ne rien|ne) |\bn')\w+"  # The same, for the words that capabilities looks for.
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
 CARDS = {
     "security": Card(
         "6739c87792dca268f5e592edf8249c16b5100144bdc9354c810197e6f31574dc", BOTH,
-        change=r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
+        r"authenti\w*|authoriz\w*|autorisations?|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
+        r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
+        r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",
+        r"(?:^|/)(?:auth|login|security|permission|crypto)\w*(?:[./]|$)",
+        r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
         r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b",
         topic="security"),
     "diagnosis": Card(
@@ -111,11 +114,11 @@ def _text(name):
 def _reason(card, objective, files, certain, changed, root):
     """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
     objective = objective.replace("\u2019", "'")
-    asked = capabilities.mentioned(card.topic, re.sub(NEGATED, "", objective, flags=re.I)) if card.topic else re.search(WORD % card.asks, objective, re.I)
-    named = next((name for name in files if (capabilities.mentioned(card.topic, name) if card.topic
-                                             else card.files and re.search(card.files, name, re.I))), None)
+    asked = re.search(WORD % card.asks, objective, re.I)
+    named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
     written = card.change and re.search(card.change, changed)
-    if not (asked or named or written):
+    topic = card.topic and card.topic in capabilities.topics(objective, files)
+    if not (asked or named or written or topic):
         return None
     if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
         certain = [name for name in certain if not name.endswith("/")]  # A whole folder can hold several technologies.
@@ -124,7 +127,7 @@ def _reason(card, objective, files, certain, changed, root):
                 return None
         except search.Incomplete:
             return None
-    return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0]
+    return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0] if written else "topic: " + card.topic
 
 
 def select(policy, role, objective, files, root, lines=(), located=()):
@@ -139,7 +142,8 @@ def select(policy, role, objective, files, root, lines=(), located=()):
         return dict(mode="DISABLED"), ""
     reasons, expected = {}, targets(policy, files, located) if role == "developer" else files
     if not all(DOCUMENT.search(name) for name in expected):  # Nothing known is nothing to advise.
-        found = {name: _reason(card, objective, expected, files, "\n".join(lines), root) for name, card in CARDS.items() if role in card.roles}
+        changed = "\n".join(lines)
+        found = {name: _reason(card, objective, expected, files, changed, root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:
