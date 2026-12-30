@@ -147,7 +147,7 @@ def main(args=None):
             raise controller.Blocked("Unknown task")
         located = saved.get("located") or [] if saved else search.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
         cards = [skills.select(policy, "developer", controller.lot_request(opts.prompt or "", batch),
-                               skills.targets(policy, controller.lot_paths(policy, index), located), root)[0]
+                               skills.targets(policy, index, controller.lot_paths(policy, index), located), root)[0]
                  for index, batch in enumerate(policy.get("batches") or [""])] if opts.dry_run else "NOT_RUN"
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,

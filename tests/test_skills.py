@@ -80,7 +80,7 @@ class Cards(unittest.TestCase):
                     self.assertEqual((receipt["mode"], receipt["selected"], text), ("UNAVAILABLE", [], ""))
                     # Required: the stop comes at the first use, even for a card of another request.
                     with self.assertRaisesRegex(RuntimeError, "Required skill card unavailable: security"):
-                        skills.require({"skills": "required"})
+                        skills.select({"skills": "required"}, "developer", "rename a label", ["a.py"], ".")
             with patch.object(skills, "ONLINE_ONLY", 0x20 | 0x80):  # Stands for a file that is only online: any file has one of these.
                 self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE" if os.name == "nt" else "ADVISORY")
             if os.name == "nt":  # A real junction to the right cards. It needs no privilege.
@@ -99,11 +99,14 @@ class Cards(unittest.TestCase):
         self.assertEqual(names(receipt), ["security", "diagnosis"])
 
     def test_the_expected_files_keep_those_that_the_policy_names(self):
-        self.assertEqual(skills.targets({}, ["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
-        self.assertEqual(skills.targets({}, ["a.py"], ["a.py"]), ["a.py"])
-        self.assertEqual(skills.targets({}, ["src/"], []), ["src/"])
+        self.assertEqual(skills.targets({}, 0, ["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
+        self.assertEqual(skills.targets({}, 0, ["a.py"], ["a.py"]), ["a.py"])
+        self.assertEqual(skills.targets({}, 0, ["src/"], []), ["src/"])
         # The located files belong to the whole request: a batch about the guide is not one about the script.
-        self.assertEqual(skills.targets(dict(batches=["guide", "script"]), ["./"], ["guide.md", "setup.ps1"]), ["./"])
+        both, found = dict(batches=["Document the password reset in reset.md", "Change setup", "Change it"]), ["reset.md", "setup.ps1"]
+        self.assertEqual([skills.targets(both, index, ["./"], found) for index in range(3)], [["reset.md"], ["setup.ps1"], ["./"]])
+        for files in (["reset.md"], ["docs/"]):
+            self.assertEqual(skills.select(AUTO, "developer", both["batches"][0], files, ".")[0]["mode"], "NOT_APPLICABLE")
 
     def test_a_direct_negation_asks_for_nothing(self):
         for request in ("Ne refactorise pas", "N\u2019optimise rien", "Do not refactor", "Don\u2019t optimize", "Ne rien optimiser"):
@@ -212,7 +215,8 @@ class Lot(Workflow):
         self.assertEqual(self.calls, ["implement"])
         self.assertEqual(names(store.progress("ticket")["skills"]), ["security", "diagnosis"])
 
-    def test_a_required_card_that_vanishes_stops_the_correction(self):
+    def test_a_required_card_that_vanishes_is_already_kept_for_the_lot(self):
+        """A session goes on with the text that it got. The next choice, that of the reviewer for another tree, stops."""
         execute = engine.execute.side_effect
 
         def vanish(agent, prompt, mode, *args, **kwargs):
@@ -223,7 +227,8 @@ class Lot(Workflow):
         self.defects, self.answers = ["defect"], ["yes", "yes "]
         with patch.object(engine, "execute", side_effect=vanish), self.assertRaisesRegex(RuntimeError, "Required skill card"):
             self.work(skills="required")
-        self.assertEqual(self.calls, ["implement", "research"])
+        self.assertEqual(self.calls, ["implement", "research", "implement"])
+        self.assertEqual(store.progress("ticket")["phase"], "validated")  # Kept: the review resumes once the card is back.
 
     def test_a_paid_verdict_is_used_without_its_card(self):
         execute = engine.execute.side_effect
