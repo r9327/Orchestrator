@@ -3,7 +3,7 @@ Security of this change
 - A removed or moved check, and a new caller that goes around one, count as much as a new line.
 - Commands take a list of arguments, queries take parameters. A value that starts with "-" can become an option.
 - A path is resolved, links included, then compared with its root by components: "/app2" starts with "/app".
-- Being logged in does not give a right on this object: compare its owner on each access.
+- Being logged in does not give a right on this object: apply the access rule of the project to this object on each access.
 - When a check cannot run, the answer is no. Secrets stay out of logs, errors, URLs and command lines.
 - Test the refusal: the forbidden input, with nothing written after it.
 - A finding needs an attacker, the input they control, and the effect. Settings and constants of the operator are trusted.

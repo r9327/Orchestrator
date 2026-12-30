@@ -674,12 +674,14 @@ SIMPLE = ("Make the smallest change that is complete: reuse what this project, i
 
 
 def skill_cards(request, lot):
-    """The cards of this developer, as a part of its context: another card or version is never added to an old session."""
-    kept = [card["name"] for card in (lot.previous.get("skills") or {}).get("selected", ())]
-    receipt, text = skills.select(lot.config, "developer", request.task, skills.targets(lot.config.get("paths") or [], lot.located), lot.worktree, kept=kept)
-    if receipt["mode"] != "DISABLED":
-        store.progress(request.task_id, skills=receipt)
-    return "\nAdvice for this kind of work. The request and the project rules come first:\n" + text if text else ""
+    """The cards of this lot, as a part of its context. Chosen once: a session and a paid call go on with what they got."""
+    text = lot.previous.get("skills_text")
+    if text is None:
+        receipt, text = skills.select(lot.config, "developer", request.task, skills.targets(lot.config.get("paths") or [], lot.located), lot.worktree)
+        if receipt["mode"] == "DISABLED":
+            return ""
+        store.progress(request.task_id, skills=receipt, skills_text=text)
+    return "\n" + text if text else ""
 
 
 def develop(request, lot, context, request_hash):

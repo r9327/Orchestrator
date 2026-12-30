@@ -29,11 +29,16 @@ class Card(NamedTuple):
     stack: tuple = ()
 
 
+# Said with the cards, for either role. It is a part of them, so that a prompt without a card does not change.
+HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
+# Not "do not optimize". Other negations count as an activation: "without authentication" is a security matter.
+WORD = r"(?<!\w)(?<!do not )(?<!don't )(?<!ne pas )(?<!ne rien )(?:%s)(?!\w)"
+ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
 CARDS = {
     "security": Card(
-        "71e4e85ee3ba6c9207436a206b1a3f0f7f47a203009db44e88f936dca4b32ce7", BOTH,
+        "6739c87792dca268f5e592edf8249c16b5100144bdc9354c810197e6f31574dc", BOTH,
         r"authenti\w*|authoriz\w*|autorisations?|login|passwords?|mots? de passe|credentials?|oauth\w*|jwt|csrf|xss|secrets?"
         r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
         r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|security|sécurité|path traversal",
@@ -41,36 +46,36 @@ CARDS = {
         r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
         r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b"),
     "diagnosis": Card(
-        "84b3d593ae6228072c6a357fa8431737bb71e6a53895b7487c9bb1db42069cda", DEVELOPER,
+        "e94ba4b0d472e0f2e5d6ba0ca11ee835b43a47098868bc504961bd8228e6764e", DEVELOPER,
         r"bugs?|crash\w*|plant(?:e|ent|ages?)|r[eé]gressions?|traceback|stack trace|flaky|intermittent\w*|root cause|cause racine"
         r"|diagnos\w*|hangs?|deadlocks?|se bloque|ne (?:marche|fonctionne|s'affiche) (?:pas|plus)|no longer|does(?:n't| not) work"
         r"|not working|fails? (?:when|with|on|if)|échoue (?:quand|avec|si|sur|lorsqu\w*)"),
     "simplification": Card(
-        "0fb9795a28b92f2a3bcb286fbc94b5dd947e314e67d19f31c72110a19a08ebe4", BOTH,
+        "3e5c1dfddbbc3609ac463ff1b9e42fe0ebfca6a11b93cb828c5847f9d5519f2f", BOTH,
         r"refactor\w*|restructur\w*|simplif\w*|dedup\w*|dédupli\w*|decoupl\w*|découpl\w*|dead code|code mort|modulari\w*"
         r"|sans changer le comportement|without changing (?:the |its )?behaviou?r"),
     "performance": Card(
-        "0f99796badef57fc13f1031ec85456aa428f7419ebd74102931ce5f162e0db49", DEVELOPER,
+        "5c7d26b300148e0234f57f839ebf53ab1d002f247a7dc01dd51cf308a50b46ab", DEVELOPER,
         r"performances?|slow(?:er|ly|ness)?(?!-)|lent(?:e|s|es|eurs?)?|latenc\w*|optimi[sz]\w*|speed up|accél[éeè]r\w*|faster"
         r"|plus rapides?|(?:reduce|réduis|réduire|diminue\w*) (?:the |le |la )?(?:time|temps|durée)|bottlenecks?|goulots?|memory usage|consommation mémoire|throughput"),
     "sqlite": Card(
-        "9ec94349a87a84f1b419fb68ed4b15279b2a7021d42b86e7fa08791bae7ba8d9", BOTH,
+        "2c499060a1c6b695d38709ba421beeb86d3b72200807ca1c6ba3faf210db6291", BOTH,
         r"sqlite3?|sql|databases?|bases? de données|transactions?|migrations?|tables?|requêtes?|quer(?:y|ies)|colonnes?|columns?",
         change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\bBEGIN\b|\bPRAGMA\b|\b(?:CREATE|ALTER) TABLE\b",
         stack=("sqlite3", "sqlite", "aiosqlite")),
     "qt": Card(
-        "a13543674860438ed375d6199d21bad16be17e97da067000447c1bf74b6b87b9", BOTH, r"qt\d?|pyside\d?|pyqt\d?|qml|qthread|qwidget", r"\.(?:pyw?|qml|ui|qss)$",
+        "3f9bb42af22ca408bdf7bd893177ce73858d1f0a96e4d48bedf5e2c003f76cee", BOTH, r"qt\d?|pyside\d?|pyqt\d?|qml|qthread|qwidget", r"\.(?:pyw?|qml|ui|qss)$",
         stack=("PySide6", "PySide2", "PyQt6", "PyQt5", "PySide", "PyQt", "Qt", "QML")),
     "windows": Card(
-        "35972f25154b6f115e53d9b9db686f55a39117d5977b1f994e262b6346630f4b", BOTH, r"powershell|pwsh|cmd\.exe", r"\.(?:ps1|psm1|psd1|bat|cmd)$"),
+        "a7095b9f422a3e40e4b6c2487f51cdefa2a3cb7b9d9df309ff1ad23c3bb39704", BOTH, r"powershell|pwsh|cmd\.exe", r"\.(?:ps1|psm1|psd1|bat|cmd)$"),
     "web_ui": Card(
-        "e4443d62fb0c50a06c67f61b0d0a389ca1ffefa2d20ca18001d70acf424eb45d", BOTH, r"react|svelte|css|wcag|aria", r"\.(?:tsx|jsx|vue|svelte|html?|css|scss)$"),
+        "123e0df61e1db4e9a0b1c8a4fe1aa282f4716c224a937e572dccba140960f81f", BOTH, r"react|svelte|css|wcag|aria", r"\.(?:tsx|jsx|vue|svelte|html?|css|scss)$"),
     "failures": Card(
         "fdbea36ac82f4d8a3ffbfc14becedd622af7615176208fed6d8d15a4fcd4a2ed", BOTH,
         r"retr(?:y|ies)|fallbacks?|timeouts?|swallow\w*|silently|silencieu\w*|error handling|gestion des erreurs",
         change=r"\bexcept\b|\bcatch\b|suppress\(|ignore_errors|SilentlyContinue|\bretr(?:y|ies)\b|\bfallback\b"),
     "limits": Card(
-        "af9bac09c4d3924ea318152a2b3a6c2db689016ee730a32b3ce4a472d7afcb1c", DEVELOPER,
+        "552e82eb1354ccc64cb09b31cdb09d38c1cb4282a64f868c79e65535d24d3a84", DEVELOPER,
         r"raises?|lève(?:nt)?|valueerror|typeerror|negative|négati\w*|empty|boundar\w*|rounded|rounding|arrondi\w*|inclusive"
         r"|exclusive|at least|at most|au moins|au plus|overlap\w*|pagination"),
 }
@@ -78,28 +83,34 @@ CARDS = {
 
 def targets(paths, located):
     """What the developer is expected to touch: the files that the request names, when a whole folder is open."""
-    return located if located and any(path.endswith("/") for path in paths) else paths
+    named = [path for path in paths if not path.endswith("/")]
+    return [*located, *named] if located and len(named) < len(paths) else paths
 
 
 def _text(name):
-    """The card, only if it is exactly the approved one. A link or a wrong size is refused before any reading."""
+    """The card, only if it is exactly the approved one. A link, a wrong size or an online file is refused before any reading."""
     path = FOLDER / (name + ".md")
-    if path.is_symlink() or FOLDER.is_symlink() or FOLDER.is_junction() or path.stat().st_size > MAX_BYTES:
-        raise ValueError("Unexpected skill card file")
+    try:
+        found = path.lstat()
+    except OSError as exc:
+        raise ValueError(name + " cannot be read") from exc
+    if (path.is_symlink() or FOLDER.is_symlink() or FOLDER.is_junction() or found.st_size > MAX_BYTES
+            or getattr(found, "st_file_attributes", 0) & ONLINE_ONLY):
+        raise ValueError(name + " is not a small local file")
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != CARDS[name].digest:
-        raise ValueError("Changed skill card")
+        raise ValueError(name + " changed")
     return raw.decode("utf-8")
 
 
 def _reason(card, objective, files, changed, root):
     """What makes this card useful here, or None."""
-    asked = re.search(r"(?<!\w)(?:%s)(?!\w)" % card.asks, objective, re.I)
+    asked = re.search(WORD % card.asks, objective, re.I)
     named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
     written = card.change and re.search(card.change, changed)
     if not (asked or named or written):
         return None
-    if card.stack and not re.search(r"(?<!\w)(?:%s)(?!\w)" % "|".join(card.stack), objective, re.I):
+    if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
         try:
             if not files or not search.mentions(root, set(card.stack), *files):
                 return None
@@ -108,39 +119,35 @@ def _reason(card, objective, files, changed, root):
     return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0]
 
 
-def select(policy, role, objective, files, root, diff="", kept=()):
+def select(policy, role, objective, files, root, lines=()):
     """Choose at most two cards for this role. Return a receipt for the state, and the text to send.
 
-    kept names the cards that this lot already has: a correction must not lose its session for another choice.
-    When the setting is off, nothing is read.
+    lines are those that the change touches, or that use it: only a reviewer has them. The caller saves the answer:
+    a resume must neither ask again a paid question nor leave a session for another choice. When off, nothing is read.
     """
     mode = policy.get("skills", "off")
     if mode == "off":
         return dict(mode="DISABLED"), ""
-    changed = "\n".join(line for line in diff.splitlines() if line[:1] in ("+", "-") and line[:3] not in ("+++", "---"))
     reasons = {}
-    if kept and set(kept) <= CARDS.keys():
-        reasons = dict.fromkeys(kept, "already sent")
-    elif not files or not all(DOCUMENT.search(name) for name in files):
-        found = {name: _reason(card, objective, files, changed, root) for name, card in CARDS.items() if role in card.roles}
+    if not files or not all(DOCUMENT.search(name) for name in files):
+        found = {name: _reason(card, objective, files, "\n".join(lines), root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:
-        if mode == "required":  # A card of the reviewer must not be found missing once the development is paid.
-            for name in CARDS:
-                _text(name)
+        # Required: a card of the reviewer must not be found missing once the development is paid.
+        ready = {name: _text(name) for name in CARDS} if mode == "required" else {}
         for name in reasons:
-            text = _text(name)
-            if len(texts) == MAX_CARDS or sum(len(part.encode()) for part in [*texts.values(), text]) > MAX_BYTES:
+            text = None if len(texts) == MAX_CARDS else ready.get(name) or _text(name)
+            if text is None or sum(len(part.encode()) for part in [HEADER, *texts.values(), text]) > MAX_BYTES:
                 left.append(name)
             else:
                 texts[name] = text
     except (OSError, ValueError) as exc:
         if mode == "required":
-            raise RuntimeError("Required skill card unavailable: " + name) from exc
+            raise RuntimeError("Required skill card unavailable: " + str(exc)) from exc
         return dict(mode="UNAVAILABLE", role=role, selected=[]), ""
     receipt = dict(mode="ADVISORY" if texts else "NOT_APPLICABLE", role=role, selected=[
         dict(name=name, version=CARDS[name].digest[:12], bytes=len(text.encode()), reason=reasons[name]) for name, text in texts.items()])
     if left:
         receipt["left_out"] = left
-    return receipt, "\n".join(texts.values())
+    return receipt, HEADER + "\n".join(texts.values()) if texts else ""

@@ -4,4 +4,4 @@ Finding the cause
 - A fault of the tool, the environment, a quota or the test itself is not repaired in the product code.
 - Correct the place where the value or the state first becomes wrong, not where it shows. Then search the same mistake in the rest of the scope.
 - The new test fails without the correction, for the reported reason, and enters by the interface that callers use.
-- When a correction did not work, take it out before the next one. Two failures mean that the supposed cause is wrong.
+- When a correction did not work, take it out before the next one. After two failures, doubt the supposed cause before the place of the edit.

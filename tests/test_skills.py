@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -25,7 +26,7 @@ def names(receipt):
 def choose(case):
     stack = set(case.get("stack", ()))
     with patch.object(search, "mentions", side_effect=lambda root, words, *paths: words & stack):
-        return names(skills.select(AUTO, case["role"], case["request"], case["files"], ".", case.get("diff", ""))[0])
+        return names(skills.select(AUTO, case["role"], case["request"], case["files"], ".", case.get("diff", "").splitlines())[0])
 
 
 class Cards(unittest.TestCase):
@@ -34,7 +35,7 @@ class Cards(unittest.TestCase):
         for name in skills.CARDS:
             text = skills._text(name)
             self.assertTrue(text.isascii(), name)
-            self.assertLess(len(text), 1200, name)
+            self.assertLessEqual(2 * len(text) + len(skills.HEADER), skills.MAX_BYTES, name)
             # Advice only: nothing to run, to fetch or to delegate, and no order over the rules of the user.
             self.assertIsNone(re.search(r"https?://|`|\bcurl\b|\bpip\b|\bnpx?\b|sub-?agent|ignore (?:all|the|previous)|allowed-tools", text, re.I), name)
 
@@ -53,11 +54,11 @@ class Cards(unittest.TestCase):
     def test_at_most_two_cards_and_never_a_part_of_one(self):
         receipt, text = skills.select(AUTO, "developer", "Refactor the slow login to fix a crash", ["a.py"], ".")
         self.assertEqual((names(receipt), receipt["left_out"]), (["security", "diagnosis"], ["simplification", "performance"]))
-        self.assertEqual(text, "\n".join(skills._text(name) for name in names(receipt)))
+        self.assertEqual(text, skills.HEADER + "\n".join(skills._text(name) for name in names(receipt)))
         self.assertLessEqual(len(text.encode()), skills.MAX_BYTES)
         with patch.object(skills, "MAX_BYTES", 1500):
             receipt, text = skills.select(AUTO, "developer", "Refactor the slow login to fix a crash", ["a.py"], ".")
-        self.assertEqual(text, skills._text("security"))
+        self.assertEqual(text, skills.HEADER + skills._text("security"))
         self.assertEqual(receipt["left_out"], ["diagnosis", "simplification", "performance"])
 
     def test_nothing_is_read_when_off(self):
@@ -80,8 +81,27 @@ class Cards(unittest.TestCase):
                     # Required: the stop comes at the first use, even for a card of another request.
                     with self.assertRaisesRegex(RuntimeError, "Required skill card unavailable: security"):
                         skills.select({"skills": "required"}, "developer", "rename a label", ["a.py"], ".")
-            with patch.object(Path, "is_junction", return_value=True):
-                self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE")
+            with patch.object(skills, "ONLINE_ONLY", 0x20 | 0x80):  # Stands for a file that is only online: any file has one of these.
+                self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE" if os.name == "nt" else "ADVISORY")
+            if os.name == "nt":  # A real junction to the right cards. It needs no privilege.
+                junction = str(Path(home, "junction"))
+                subprocess.run(["cmd", "/c", "mklink", "/J", junction, str(skills.FOLDER)], check=True, capture_output=True)
+                try:
+                    with patch.object(skills, "FOLDER", Path(junction)):
+                        self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE")
+                finally:
+                    os.rmdir(junction)  # The link alone.
+
+    def test_a_missing_third_card_costs_nothing(self):
+        read = skills._text
+        with patch.object(skills, "_text", side_effect=lambda name: read(name if name != "simplification" else "absent")):
+            receipt, _ = skills.select(AUTO, "developer", "Refactor the slow login to fix a crash", ["a.py"], ".")
+        self.assertEqual(names(receipt), ["security", "diagnosis"])
+
+    def test_the_expected_files_keep_those_that_the_policy_names(self):
+        self.assertEqual(skills.targets(["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
+        self.assertEqual(skills.targets(["a.py"], ["a.py"]), ["a.py"])
+        self.assertEqual(skills.targets(["src/"], []), ["src/"])
 
     def test_the_stack_is_read_in_the_files_of_the_project(self):
         with tempfile.TemporaryDirectory() as home:
@@ -115,7 +135,7 @@ class Lot(Workflow):
         developer, reviewer = self.prompts()
         self.assertIn(skills._text("diagnosis"), developer)
         advisory = json.loads(reviewer.split("\n", 1)[1])["advisory"]
-        self.assertEqual(advisory, skills._text("security"))  # The diagnosis is a method to develop, not to review.
+        self.assertEqual(advisory, skills.HEADER + skills._text("security"))  # The diagnosis is a method to develop, not to review.
         self.assertEqual(names(state["skills"]), ["security", "diagnosis"])
         self.assertEqual((state["ecc_review"]["role"], names(state["ecc_review"])), ("reviewer", ["security"]))
         self.assertEqual(cli.summary("ticket")["skills"], state["skills"])
@@ -129,7 +149,7 @@ class Lot(Workflow):
         sent = self.prompts()
         for name in skills.CARDS:
             self.assertFalse(any(skills._text(name)[:40] in prompt for prompt in sent), name)
-        self.assertFalse(any("Advice for this kind" in prompt or "advisory" in prompt for prompt in sent))
+        self.assertFalse(any(skills.HEADER in prompt or "advisory" in prompt for prompt in sent))
         self.assertNotIn("skills", store.progress("ticket"))
 
     def test_a_correction_keeps_the_session_and_sends_no_card_twice(self):
@@ -146,24 +166,69 @@ class Lot(Workflow):
         self.assertEqual([session for _, session in seen], [None, "observed"])
         self.assertEqual([skills._text("diagnosis") in prompt for prompt, _ in seen], [True, False])
 
-    def test_another_version_of_a_card_never_continues_an_old_session(self):
-        execute, seen = engine.execute.side_effect, []
+    def test_a_lot_keeps_its_first_choice_even_none(self):
+        """The findings of a correction hold other words, and a card can change or vanish: the session goes on as it began."""
+        execute, prompts = engine.execute.side_effect, []
 
         def observed(agent, prompt, mode, *args, **kwargs):
             if mode == "implement":
-                seen.append((prompt, store.progress("ticket").get("session")))
+                prompts.append(prompt)
+                self.assertEqual(store.progress("ticket").get("session"), "observed" if len(prompts) > 1 else None)
                 store.progress("ticket", session="observed")
-                if len(seen) == 1:
-                    changed.start()
             return execute(agent, prompt, mode, *args, **kwargs)
-        read = skills._text
-        changed = patch.object(skills, "_text", side_effect=lambda name: read(name) + "- One more line.\n")
-        self.answers = ["no", "yes"]
-        self.addCleanup(changed.stop)
+        self.defects, self.answers, self.ASK = ["The timeout of the login crashes"], ["yes", "yes "], "write answer"
         with patch.object(engine, "execute", side_effect=observed):
+            state = self.work(skills="auto")
+        self.assertEqual(len(prompts), 2)
+        self.assertFalse(any(skills.HEADER in prompt for prompt in prompts))
+        self.assertEqual(state["skills"]["mode"], "NOT_APPLICABLE")
+
+    def test_a_paid_development_is_recovered_without_its_card(self):
+        """The direct route asks again for the same work after a stop that came between the call and its checks."""
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, skills="auto"))
+        ask = dict(acceptance_commands=self.policy["commands"], session_id="host")
+        execute = engine.execute.side_effect
+
+        def paid(*args, **kwargs):
+            result = execute(*args, **kwargs)
+            store.progress("ticket", attempt_metrics=dict(usage={}, duration=1.0))  # As the real one: the answer is complete.
+            return result
+        with patch.object(engine, "execute", side_effect=paid), patch.object(
+                engine, "judge_call", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            engine.implement("claude", self.ASK, self.repo, None, "ticket", **ask)
+        with tempfile.TemporaryDirectory() as empty, patch.object(skills, "FOLDER", Path(empty)):
+            text, valid = engine.implement("claude", self.ASK, self.repo, None, "ticket", **ask)
+        self.assertTrue(valid, text)
+        self.assertEqual(self.calls, ["implement"])
+        self.assertEqual(names(store.progress("ticket")["skills"]), ["security", "diagnosis"])
+
+    def test_a_paid_verdict_is_used_without_its_card(self):
+        execute = engine.execute.side_effect
+
+        def stopped(agent, prompt, mode, *args, **kwargs):
+            result = execute(agent, prompt, mode, *args, **kwargs)
+            if mode == "research":
+                kwargs["keep"](result[1])  # As the real one does before it returns.
+                reading.start()  # The verdict is saved, then the engine stops.
+            return result
+        reading = patch.object(c, "read_audit", side_effect=KeyboardInterrupt)
+        with patch.object(engine, "execute", side_effect=stopped), self.assertRaises(KeyboardInterrupt):
             self.work(skills="auto")
-        self.assertEqual([session for _, session in seen], [None, None])
-        self.assertIn("- One more line.", seen[1][0])
+        reading.stop()
+        self.assertTrue(store.progress("ticket")["answer"])
+        with tempfile.TemporaryDirectory() as empty, patch.object(skills, "FOLDER", Path(empty)):
+            state = self.work(skills="auto")
+        self.assertEqual(self.calls, ["implement", "research"])
+        self.assertEqual(names(state["ecc_review"]), ["security"])
+
+    def test_a_large_change_and_its_users_count_for_the_reviewer(self):
+        state = dict(tree="t", base="b", worktree=self.repo)
+        for evidence, diff in ((dict(files=["a.py"]), "+x = subprocess.run(a)"), (dict(diff="+x", uses={"b.py": ["b.py:3: subprocess.run(x())"]}), "")):
+            with self.subTest(evidence), patch.object(process, "git", return_value=diff):
+                store.progress("ticket", review_cards=None)
+                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence)
+                self.assertEqual(names(receipt), ["security"])
+                self.assertIn(skills._text("security"), text)
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
         self.defects = ["defect"]
