@@ -48,10 +48,10 @@ Base : `cc5d717`, moteur de #19. Mesures du 30/12/2026 sur Windows, Claude Code 
 |---|---|---|
 | L0 | DONE | 743 tests verts sur la base, bancs simulés, requête réelle de chaque CLI captée par un serveur local, médianes des anciennes campagnes |
 | L1 | DONE, gain natif NOT_RUN | `validation.REFUSED` : une définition, donnée au développeur et au relecteur, sans appel en plus (+ 283 caractères par lot) |
-| L2 | DONE, gain natif NOT_RUN | Le relecteur reçoit les trois derniers refus et ce qui a changé, avec le diff complet. Le développeur reçoit les constats à corriger et les anciens. Un code déjà refusé n'est jamais relu deux fois. Tests : second défaut ajouté par la correction, arrêt, reprise, version refusée effacée par Git |
+| L2 | DONE, gain natif NOT_RUN | Le relecteur reçoit les trois derniers refus et ce qui a changé, avec le diff complet (ou la liste des fichiers s'il est trop long, comme avant). Le développeur reçoit les constats à corriger et les anciens. Un code déjà refusé n'est jamais relu deux fois. Tests : second défaut ajouté par la correction, arrêt, reprise, version refusée effacée par Git |
 | L3 | DONE pour Claude, gain natif NOT_RUN | Outils déclarés limités à ceux d'un travail délégué : 55 670 caractères par étape deviennent 22 782 (- 59 %). Codex inchangé : 41 687 caractères fixes, aucun réglage propre pour les réduire |
 | L4 | DONE | Les constats des refus sont conservés et affichés (`--bilan`, `--toutes`). Même défaut : 4 appels sans règle locale, 3 avec. Aucune règle ajoutée d'office |
-| L5 | PARTIAL | Deux petites modifications dans un même lot : 2 appels au lieu de 4, sans code nouveau. Conseil de rôle à partir de 10 lots acceptés par IA. Revue légère toujours désactivée : aucune preuve nouvelle |
+| L5 | PARTIAL | Deux petites modifications dans un même lot : 2 appels au lieu de 4, sans code nouveau. `--toutes` donne le coût d'un lot accepté par développeur. Aucun conseil automatique de rôle : le programme ne sait pas si deux séries de tâches sont comparables. Revue légère toujours désactivée : aucune preuve nouvelle |
 | L6 | DONE, reset réel NOT_RUN | Attente jusqu'à 6 h par tranches de 30 s, essai après un reset connu de Claude, budget de trois appels par lot sans limite explicite. TTL du cache : option présente dans le CLI, aucune preuve de gain, non modifié |
 | L7 | DONE, gain natif NOT_RUN | Un lot dont un fichier cite un module du lot en cours attend. Trois lots, ordre, conflit, correction, reprise testés. Inactif par défaut |
 | L8 | Voir « Certification » | |

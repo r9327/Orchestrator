@@ -190,6 +190,13 @@ class Quotas(unittest.TestCase):
         self.assertEqual(r.confirm("claude:unscoped", 5004), [])
         self.assertEqual(self.claude(5005), ("ready", None))
 
+    def test_a_billing_refusal_is_not_lifted_by_the_reset_of_a_window(self):
+        event = dict(type="rate_limit_event", rate_limit_info=dict(status="rejected", rateLimitType="five_hour", resetsAt=200))
+        with patch.object(r.time, "time", return_value=100), patch.object(r, "classify", return_value="billing"):
+            r.observe("claude", 1, json.dumps(event))
+        self.assertEqual(self.claude(5000), ("quota", None))
+        self.assertEqual(r.unverified("claude", 5000), ["claude:unscoped"])
+
     def test_newer_refusal_survives_a_stale_confirmation(self):
         r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
         rows = r.quota_state.read("claude")

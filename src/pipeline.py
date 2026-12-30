@@ -30,9 +30,11 @@ def independent(root, current, following):
     """
     names = [*current, *process.git(root, "--literal-pathspecs", "ls-files", "-z", "--", *current).split("\0")]
     words = {word for name in names if name and not name.endswith("/") for word in (tools.module(name), Path(name).stem)}
+    if not words:
+        return True
     used = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, sorted(words))))
-    files = [Path(root, name) for name in following]
-    return not any(used.search(file.read_text(encoding="utf-8", errors="replace")) for file in files if file.is_file())
+    files = [Path(root, name) for name in following]  # Without its zeros, the UTF-16 of Windows reads like the rest.
+    return not any(used.search(file.read_bytes().replace(b"\0", b"").decode(errors="replace")) for file in files if file.is_file())
 
 
 def ready(lot):

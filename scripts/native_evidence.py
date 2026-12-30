@@ -310,7 +310,7 @@ def render(info):
         parts.append(table(("Priorité", "Statut", "Cause", "Preuve", "Gain potentiel", "Risque", "Action"), *(
             [row[key] for key in ("priority", "status", "cause", "proof", "gain", "risk", "action")] for row in advice)))
     if info.get("refusals"):
-        parts.append("\n".join(["Constats des relectures refusées :", *("- " + text for text in info["refusals"])]))
+        parts.append("\n".join(["Constats des relectures refusées (texte du relecteur, à relire avant de le partager) :", *("- " + text for text in info["refusals"])]))
     parts.append("Lecture, exploration, écriture et relecture se font dans le même appel : leur durée reste combinée. "
                  "Codex n'expose ni ses étapes ni les fichiers lus. L'usage réel des plugins n'est exposé par aucune IA. "
                  "Les tokens, surtout ceux du cache, ne mesurent pas le quota. Le quota est celui du compte autour des appels, entre deux "
@@ -378,14 +378,13 @@ def developers(infos):
     """What a lot cost with each developer, every call counted, the refused and the failed ones too."""
     rows = {}
     for info in infos:
-        calls = info.get("calls") or ()
-        if not calls or info.get("lost_calls") or any(call.get("lot") is None for call in calls):
-            continue  # Its cost, or the lot that caused it, is not known.
+        calls = info["calls"]
         for lot in sorted({call["lot"] for call in calls}):
             own = [call for call in calls if call["lot"] == lot]
-            first = next((call for call in own if label(call) == "Développement"), None)
-            if not first:
+            written = [call for call in own if label(call) == "Développement"]
+            if not written:
                 continue
+            first = next((call for call in written if not failed(call)), written[0])
             row = rows.setdefault((first["agent"], first.get("model") or "-", first.get("effort") or "-"), dict(
                 lots=0, accepted=0, first=0, calls=[]))
             accepted = lot < info["index"] or lot == info["index"] and info["audit"] and (info["delivery"] in ("STAGED", "COMMITTED") or info["ci"] == "PASS")
@@ -394,28 +393,17 @@ def developers(infos):
             row["first"] += accepted and not any(label(call) == "Correction" for call in own)
             row["calls"] += own
     for row in rows.values():
-        measured = [dict(tokens(call), tokens=whole(call), seconds=call.get("duration_seconds")) for call in row["calls"]]
+        measured = [dict(tokens(call), tokens=whole(call) if tokens(call)["cache_read"] is not None else call.get("total_tokens"), seconds=call.get("duration_seconds")) for call in row["calls"]]
         for key in COSTS:  # Codex has no counter of cache writes: those of Claude are then all of them.
             values = [found[key] for found, call in zip(measured, row["calls"]) if key != "cache_write" or call["agent"] == "claude"]
             row[key] = None if None in values or not row["accepted"] else sum(values) / row["accepted"]
     return rows
 
 
-def roles(rows):
-    """Advice only: the route is never changed. Quality first, then tokens. Speed says nothing of the quota."""
-    best = {}
-    for (agent, model, effort), row in rows.items():
-        if row["accepted"] >= ENOUGH and row["tokens"] is not None:
-            score = -row["first"] / row["lots"], row["tokens"]
-            mine = score, "%s %s %s" % (agent, model, effort)
-            best[agent] = min(best.get(agent, mine), mine)
-    if len(best) < 2:
-        return "Rôles : aucun conseil. Il faut au moins %d lots acceptés et entièrement mesurés par IA." % ENOUGH
-    return "Rôles : %s développe avec le meilleur taux sans correction, puis le moins de tokens. À confirmer sur des tâches comparables." % min(best.values())[1]
-
-
 def overview(infos):
-    rows = developers(infos)
+    # Elsewhere the cost, or the lot that caused it, is not known.
+    whole_ones = [info for info in infos if info.get("calls") and not info.get("lost_calls") and all(call.get("lot") is not None for call in info["calls"])]
+    rows = developers(whole_ones)
     found = [text for info in infos for text in info.get("refusals") or ()]
     return "\n\n".join([table(
         ("Développeur", "Lots", "Acceptés", "Sans correction", "Appels par lot accepté", "Durée (s)", "Entrée non cachée", "Cache lu",
@@ -424,8 +412,10 @@ def overview(infos):
            "%.1f" % (len(row["calls"]) / row["accepted"]) if row["accepted"] else "UNKNOWN",
            *("UNKNOWN" if row[name] is None else "%.0f" % row[name] for name in COSTS))
           for key, row in sorted(rows.items()))),
-        "Valeurs par lot accepté : tous les appels comptent, avec les relectures, les refus et les lots non acceptés. Un défaut vu après la livraison n'est pas connu ici.",
-        roles(rows), *(["\n".join(["Constats des relectures refusées, à chercher en double :", *("- " + text for text in found)])] if found else [])])
+        "%d tâche(s) comptées, %d écartées car mesurées en partie ou par une version antérieure. Valeurs par lot accepté, c'est-à-dire relu et livré "
+        "au moins localement : tous les appels comptent, avec les relectures, les refus et les lots non acceptés. Un défaut vu après la livraison "
+        "n'est pas connu ici. Pour choisir un rôle, comparer au moins %d lots acceptés par IA, sur des tâches de même nature." % (
+            len(whole_ones), len(infos) - len(whole_ones), ENOUGH), *(["\n".join(["Constats des relectures refusées, à chercher en double (texte du relecteur, à relire avant de le partager) :", *("- " + text for text in found)])] if found else [])])
 
 
 if __name__ == "__main__":
@@ -447,4 +437,4 @@ if __name__ == "__main__":
     if any(item["status"] == "NOT_RUN" for item in found):
         print(json.dumps({"status": "NOT_RUN"}, indent=2))
         sys.exit(3)
-    print(compare(*found) if options.avec else render(result) if options.bilan else json.dumps(result, indent=2))
+    print(compare(*found) if options.avec else render(result) if options.bilan else json.dumps(dict(result, refusals=len(result["refusals"])), indent=2))

@@ -123,6 +123,10 @@ class TwoLots(unittest.TestCase):
         Path(self.repo, "use.py").write_text("from parser import parse")
         self.assertFalse(pipeline.independent(self.repo, ["lib/"], ["use.py"]))  # The files of a folder count, not its name.
         self.assertTrue(pipeline.independent(self.repo, ["x.py"], ["new.py"]))
+        self.assertTrue(pipeline.independent(self.repo, ["empty/"], ["use.py"]))
+        Path(self.repo, "use.ps1").write_bytes("import parser".encode("utf-16"))
+        self.assertFalse(pipeline.independent(self.repo, ["lib/"], ["use.ps1"]))
+        Path(self.repo, "use.ps1").unlink()
         process.git(self.repo, "rm", "-qrf", "lib")
         Path(self.repo, "use.py").unlink()
         self.delivered(self.go())

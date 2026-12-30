@@ -75,7 +75,7 @@ def codex(options):
 
 if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()
-    own, other = ([part for part in settings.AGENTS[agent]["args"]["implement"] if part != "{personal_mcp_off}"] for agent in ("claude", "codex"))
+    own, other = ([part for part in settings.DEFAULT_AGENTS[agent]["args"]["implement"] if part != "{personal_mcp_off}"] for agent in ("claude", "codex"))
     own += ["--model", "sonnet"]
     print(json.dumps(dict(claude_all_tools=claude([part for part in own if part != settings.CLAUDE_TOOLS]), claude=claude(own),
                           codex=codex(other)), indent=2))

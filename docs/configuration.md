@@ -387,7 +387,7 @@ correction and the `max_task_calls` line to write in config.json.
 The planner checks capacity for the current plan, implementation and review,
 and the minimum for remaining batches before it calls a provider. The same check
 precedes each review, so a batch is not committed when the next ones cannot be
-finished. A call refused or never started uses no budget. The existing
+finished. A call that is never started uses no budget. The existing
 atomic call reservations enforce the configured limit at launch. Corrective
 iterations can require additional approved capacity.
 The controller stores compact plans, findings and phase transitions locally.
@@ -395,7 +395,7 @@ Keep secrets out of objectives, commands, plans and diagnostics.
 
 After a refused review, the developer gets its findings and the reviewer gets the last three
 refusals, with what changed since the last one. The complete change and its evidence
-are sent again and judged again: an earlier review approves nothing.
+are given again, or named when they are too long, and judged again: an earlier review approves nothing.
 
 `batch_paths` gives each batch its own part of the paths, one list per batch. A batch
 of one to three files then needs no separate plan.

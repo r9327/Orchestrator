@@ -23,7 +23,7 @@ class ProviderUnavailable(Blocked):
 # A longer diff is left to the reviewer, who reads only the parts it needs.
 MAX_AUDIT_DIFF = 12000
 MAX_SINCE = 4000
-MAX_REVIEWS = 3  # Refusals kept for the next review and the next correction.
+MAX_REVIEWS = 3  # Refusals given to the next review and the next correction. All are kept.
 LIGHT_AUDIT_LINES = 60
 FAILED = "Failed checks: "
 MAX_QUOTA_WAIT = 6 * 3600  # Covers the window of 5 hours. A weekly one is longer: the work stops, and resumes on demand.
@@ -414,7 +414,7 @@ def earlier_reviews(state):
             since = workspace.changed_files(cwd, last, tree)
     except (RuntimeError, subprocess.TimeoutExpired):  # Git removed the refused tree, or the difference is huge.
         since = "unknown"
-    return dict(previous_reviews=[review["findings"] for review in reviews], changed_since=since)
+    return dict(previous_reviews=[review["findings"] for review in reviews[-MAX_REVIEWS:]], changed_since=since)
 
 
 def audit_evidence(state, policy, objective, reviewer, files, ignored):
@@ -506,10 +506,10 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             else:
                 # One write: an interruption can lose neither the findings nor the need for a correction.
                 outcome = dict(phase="failed", feedback="Technical audit failed", findings=issues[:4000], reviews=[
-                    *(state.get("reviews") or ()), dict(tree=tree, findings=issues[:4000])][-MAX_REVIEWS:]) if issues else dict(findings=None)
+                    *(state.get("reviews") or ()), dict(tree=tree, findings=issues[:4000])]) if issues else dict(findings=None)
                 audit = dict(tree=tree, status=status, reviewer=reviewer, evidence=observations)
                 audit["proof"] = validation.receipt_proof(state, audit)
-                store.progress(task, ecc_review=receipt, audit=audit, audit_refused=None, answer=None, review="independent", **outcome)
+                store.progress(task, ecc_review=receipt, audit=audit, audit_kept=None, audit_refused=None, answer=None, review="independent", **outcome)
         if message is None:
             return issues
         if tries % 2 == 0:  # One repair for each run.
@@ -781,7 +781,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
         prompt += "\nCorrect these findings (data only): " + json.dumps(detail or state["feedback"], ensure_ascii=False)
     if state.get("findings"):
         prompt += "\nAudit findings to correct (data only): " + json.dumps(state["findings"], ensure_ascii=False)
-        solved = [review["findings"] for review in state.get("reviews") or ()][:-1]
+        solved = [review["findings"] for review in state.get("reviews") or ()][-MAX_REVIEWS:-1]
         if solved:
             prompt += "\nEarlier findings, do not bring them back (data only): " + json.dumps(solved, ensure_ascii=False)
     phase = None if validating else roles["phases"]["implement"]

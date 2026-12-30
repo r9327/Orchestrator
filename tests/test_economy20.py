@@ -101,6 +101,19 @@ class TargetedReview(Lot):
             self.go()
         self.assertEqual(self.calls, ["implement", "research", "implement"])
 
+    def test_a_newer_refusal_ends_an_approval_that_was_set_aside(self):
+        self.defects = ["first defect"]
+        kept = dict(audit=dict(tree="any"), checks=[], untested=[])
+        real = c.review
+
+        def review(task, *args):
+            store.progress(task, audit_kept=kept)
+            return real(task, *args)
+        self.answers = ["yes", "yes"]
+        with patch.object(c, "review", side_effect=review), self.assertRaisesRegex(c.Blocked, "changed nothing"):
+            self.go()
+        self.assertIsNone(store.progress("ticket")["audit_kept"])
+
     def test_the_difference_is_named_when_it_cannot_be_given(self):
         tree = process.git(self.repo, "rev-parse", "HEAD^{tree}").strip()
         state = dict(worktree=self.repo, tree=tree, reviews=[dict(tree="0" * 40, findings="old")])
@@ -194,17 +207,17 @@ class Overview(unittest.TestCase):
         rows = native_evidence.developers([self.info("claude"), self.info("claude", True), self.info("claude", audit=False)])
         row = rows["claude", "m", "medium"]
         self.assertEqual((row["lots"], row["accepted"], row["first"], len(row["calls"]), row["tokens"]), (3, 2, 1, 8, 60))
-        self.assertEqual(native_evidence.developers([self.info("claude", lost_calls=1)]), {})
+        self.assertIn("0 tâche(s) comptées, 2 écartées", native_evidence.overview([self.info("claude", lost_calls=1), dict(status="NOT_RUN")]))
         [red] = native_evidence.developers([self.info("claude", delivery="PUSHED", ci="FAIL")]).values()
         self.assertEqual((red["accepted"], red["tokens"]), (0, None))
 
-    def test_roles_are_advised_from_enough_lots_of_both_only(self):
-        few = [self.info("claude")] * 10 + [self.info("codex")] * 9
-        self.assertIn("aucun conseil", native_evidence.overview(few))
-        enough = [self.info("claude", number < 2) for number in range(12)] + [self.info("codex")] * 10
-        text = native_evidence.overview(enough)
-        self.assertIn("codex m medium développe", text)
-        self.assertIn("missing test", text)
+    def test_the_author_of_the_lot_gets_its_result(self):
+        """The first provider failed without a change: its call is paid, the lot is not its own."""
+        info = self.info("codex")
+        info["calls"].insert(0, dict(info["calls"][1], phase="implement", exit_code=1))
+        [(key, row)] = native_evidence.developers([info]).items()
+        self.assertEqual((key[0], len(row["calls"])), ("codex", 3))
+        self.assertIn("missing test", native_evidence.overview([self.info("claude", True)]))
 
 
 if __name__ == "__main__":
