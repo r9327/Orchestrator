@@ -22,7 +22,7 @@ Décision du mainteneur du 30/12/2026 : les comparaisons avec les anciennes vers
 
 ## Budget et autorisations
 
-Aucune API payante ni dépense hors abonnement. Les campagnes E6 et E7 appellent de vraies IA : `essai_reel.py` demande une confirmation de facturation que seul le mainteneur peut donner, dans son terminal.
+Aucune API payante ni dépense hors abonnement. Les campagnes E6 et E7 appellent de vraies IA : le mainteneur donne son accord. Depuis le 30/12/2026, à sa demande, `essai_reel.py` ne pose plus de question : il suppose les réglages de facturation déjà vérifiés dans les deux comptes. Le moteur refuse toujours une clé API et un crédit Codex visible, mais ne peut pas lire le réglage de Claude avant un appel.
 
 ## Surconsommation : cause et correction
 
