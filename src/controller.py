@@ -450,7 +450,7 @@ def review_cards(task, state, policy, objective, files, evidence, diff):
         if not diff:  # Too long with its context: the changed lines alone can still fit.
             with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
                 diff = process.git(state["worktree"], "diff", "--no-ext-diff", "-U0", state["base"], state["tree"])
-        lines = [line for line in diff.splitlines() if line[:1] in ("+", "-") and line[:3] not in ("+++", "---")]
+        lines = [text for sides in tools.changed_lines(diff).values() for side in sides for text in side.values()]
         lines.extend(line for found in (evidence.get("uses") or {}).values() for line in found)
         receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], lines)
         saved = dict(tree=state["tree"], receipt=receipt, text=text)

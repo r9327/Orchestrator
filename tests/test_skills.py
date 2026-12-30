@@ -141,20 +141,27 @@ class Cards(unittest.TestCase):
                 with self.subTest(request):
                     self.assertEqual(names(skills.select(AUTO, "developer", request, ["src/"], repo, located=located)[0]), cards)
 
-    def test_the_security_card_adds_to_the_subject_of_ecc_and_changes_nothing_there(self):
-        """What ECC calls security is security for the card. The card knows more: ECC and the light audit do not move."""
-        def card(request, files):
-            with patch.object(search, "mentions", return_value=set()):
-                return "security" in names(skills.select(AUTO, "reviewer", request, files, ".")[0])
-        for request, path in (("Read the auth_token", "a.py"), ("Rename a label", "src/user_login.py"), ("Rename a label", "src/logIn.ts"),
-                              *((case["request"], case["files"][0]) for case in CORPUS if case["files"])):
-            if "security" in capabilities.topics(request, [path]) and not skills.DOCUMENT.search(path):
-                with self.subTest(request, path=path):
-                    self.assertTrue(card(request, [path]))
-        for request, path in (("Rename a label", "src/loginHandler.ts"), ("Rename a label", "LogInForm.tsx"), ("Add CSRF protection to the form", "forms.py")):
-            with self.subTest(request, path=path):
-                self.assertTrue(card(request, [path]))
-                self.assertEqual(capabilities.topics(request, [path]), [])
+    def test_every_example_of_the_audits_holds_together(self):
+        """One table: a rule that repairs one of them must not break another one."""
+        for request, path, expected in (
+                ("Rename a label", "src/loginHandler.ts", ["security"]), ("Rename a label", "src/logIn.ts", ["security"]),
+                ("Rename a label", "LogInForm.tsx", ["security", "web_ui"]), ("Rename a label", "src/userLogin.ts", ["security"]),
+                ("Rename a label", "src/user_login.py", ["security"]), ("Rename a label", "authservice.py", ["security"]),
+                ("Rename a label", "src/auth_token.py", ["security"]), ("Rename a label", "certificate/authority.py", ["security"]),
+                ("Read the auth_token", "a.py", ["security"]), ("Add CSRF protection to the form", "forms.py", ["security"]),
+                ("Allow access without authentication", "a.py", ["security"]), ("Do not store passwords in clear", "a.py", ["security"]),
+                ("Fix the crash when the list is empty", "authors.py", ["diagnosis", "limits"]), ("Rename a label", "src/authorList.ts", []),
+                ("Do not password-protect the export. Fix the crash when the result is empty", "report.py", ["diagnosis", "limits"]),
+                ("Speed up the export for at least 500 rows. Do not encrypt it.", "export.py", ["performance", "limits"]),
+                ("Don\u2019t change the login", "a.py", ["security"]), ("Document the password reset", "docs/reset.md", [])):
+            with self.subTest(request, path=path), patch.object(search, "mentions", return_value=set()):
+                self.assertEqual(names(skills.select(AUTO, "developer", request, [path], ".")[0]), expected)
+
+    def test_the_security_card_follows_ecc_and_ecc_does_not_move(self):
+        for word in capabilities._CHECKS["security"][0].split("|"):
+            with self.subTest(word):
+                self.assertIn("security", names(skills.select(AUTO, "reviewer", "Change the " + word, ["a.py"], ".")[0]))
+        self.assertEqual(capabilities.topics("Add CSRF protection to the form", ["forms.py", "src/loginHandler.ts"]), [])
 
     def test_wrong_settings_are_refused_before_the_work(self):
         for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"]), dict(skills="auto", ecc="auto")):
@@ -267,12 +274,21 @@ class Lot(Workflow):
 
     def test_a_large_change_and_its_users_count_for_the_reviewer(self):
         state = dict(tree="t", base="b", worktree=self.repo)
-        for evidence, diff in ((dict(files=["a.py"]), "+x = subprocess.run(a)"), (dict(uses={"b.py": ["b.py:3: subprocess.run(x())"]}), "+x")):
+        change = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = %s\n"
+        for evidence, diff in ((dict(files=["a.py"]), change % "subprocess.run(a)"), (dict(uses={"b.py": ["b.py:3: subprocess.run(x())"]}), change % 1)):
             with self.subTest(evidence):
                 store.progress("ticket", review_cards=None)
                 receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, diff)
                 self.assertEqual(names(receipt), ["security"])
                 self.assertIn(skills._text("security"), text)
+
+    def test_a_changed_file_with_an_accent_counts_too(self):
+        repo = seed_repository(Path(self.repo, "accent"), "main", {"cr\u00e9er.py": "x = 1\n", "\u00e9t\u00e9.py": "y = 1\n"})
+        Path(repo, "cr\u00e9er.py").write_text("x = eval(a)\n", encoding="utf-8")
+        Path(repo, "\u00e9t\u00e9.py").write_text("y = 2\n", encoding="utf-8")
+        diff = process.git(repo, "diff")
+        receipt, _ = c.review_cards("ticket", dict(tree="t", base="b", worktree=repo), AUTO, "Add a button", ["cr\u00e9er.py"], {}, diff)
+        self.assertEqual(names(receipt), ["security"])
 
     def test_a_change_too_long_for_the_prompt_is_read_once_and_not_sent(self):
         with patch.object(c, "MAX_AUDIT_DIFF", 10), patch.object(process, "git", side_effect=process.git) as git:
@@ -284,7 +300,7 @@ class Lot(Workflow):
 
     def test_a_change_too_long_with_its_context_is_read_without_it(self):
         state = dict(tree="t", base="b", worktree=self.repo)
-        for answer, cards in ((dict(return_value="+x = eval(a)"), ["security"]), (dict(side_effect=process.TooLong("")), [])):
+        for answer, cards in ((dict(return_value="--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = eval(a)\n"), ["security"]), (dict(side_effect=process.TooLong("")), [])):
             with self.subTest(cards), patch.object(process, "git", **answer):
                 store.progress("ticket", review_cards=None)
                 self.assertEqual(names(c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], {}, "")[0]), cards)

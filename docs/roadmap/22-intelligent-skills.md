@@ -279,7 +279,7 @@ Référence historique, sur dix autres tâches, à ne pas comparer directement :
 
 | Contrôle | État |
 |---|---|
-| Suite complète locale | DONE : 790 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
+| Suite complète locale | DONE : 792 tests, 9 ignorés (POSIX ou droit de créer un lien), 0 échec |
 | `compileall`, `git diff --check` | DONE |
 | `test-launcher.ps1` | NOT_RUN en local, `pwsh` n'est pas installé ; fait par la CI Windows |
 | Audit Codex | Tableau ci-dessous |
@@ -302,6 +302,9 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `ab2e8f6` | Corrections | FAIL 9,0 : 2 majeurs, complexité 7/10 | 445 128 (379 124) | 6 179 |
 | `a5fa6ce` | Corrections | FAIL 9,1 : 2 majeurs, complexité 7/10 | 719 328 (646 885) | 8 864 |
 | `c6ffabe` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 509 839 (444 365) | 8 395 |
+| `8b32de1` | Corrections | FAIL 9,1 : 2 majeurs, complexité 5/10 | 505 855 (446 714) | 7 221 |
+
+Les corrections de `05f7d79` à `8b32de1` se défaisaient l'une l'autre. Tous les exemples de sélection donnés par Codex sont maintenant dans une seule table de tests.
 
 Suites des derniers audits :
 

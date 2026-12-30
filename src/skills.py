@@ -34,7 +34,8 @@ class Card(NamedTuple):
 # Said with the cards, for either role. It is a part of them, so that a prompt without a card does not change.
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
 # Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
-WORD = r"(?<!\w)(?<!do not )(?<!don't )(?<!ne pas )(?<!ne rien )(?<!\bne )(?<!\bn')(?:%s)(?!\w)"
+NOT = (r"\bdo not ", r"\bdon't ", r"\bne pas ", r"\bne rien ", r"\bne ", r"\bn'")
+WORD = r"(?<!\w)" + "".join("(?<!%s)" % words for words in NOT) + r"(?:%s)(?!\w)"
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
@@ -44,7 +45,7 @@ CARDS = {
         r"authenti\w*|authoriz\w*|autorisations?|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
         r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
         r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",
-        r"(?:^|/)(?:auth|login|security|permission|crypto)\w*(?:[./]|$)",
+        r"(?<![a-z])(?:auth(?!or(?:s|ed|ing)?(?!(?-i:[a-z])))|login|security|permission|crypto)",
         r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
         r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b",
         topic="security"),
@@ -115,9 +116,10 @@ def _reason(card, objective, files, certain, changed, root):
     """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
     objective = objective.replace("\u2019", "'")
     asked = re.search(WORD % card.asks, objective, re.I)
-    named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
+    # userLogin is about a login, and so is logIn.
+    named = card.files and next((name for name in files if re.search(card.files, name + " " + re.sub("(?<=[a-z0-9])(?=[A-Z])", " ", name), re.I)), None)
     written = card.change and re.search(card.change, changed)
-    topic = card.topic and card.topic in capabilities.topics(objective, files)
+    topic = card.topic and card.topic in capabilities.topics(re.sub("(?:%s)\\w+" % "|".join(NOT), "", objective, flags=re.I), files)
     if not (asked or named or written or topic):
         return None
     if card.stack and not re.search(WORD % "|".join(card.stack), objective, re.I):
