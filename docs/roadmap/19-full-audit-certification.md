@@ -158,11 +158,11 @@ L'essentiel du reste est Git : 36 commandes de 45 ms environ. Git coûte autant 
 
 ## Campagne native du 30/12/2026
 
-Vraies IA, moteur de `dffb1b3`, lots de `essai_reel.py`, un seul passage. Tokens : entrée, cache compris, et sortie. Ils ne mesurent pas le quota.
+Vraies IA, lots de `essai_reel.py`. Moteur de `dffb1b3`, sauf la campagne finale. Tokens : entrée, cache compris, et sortie. Ils ne mesurent pas le quota.
 
 Une IA seule, lot 3, tests cachés réussis, sans relecture : Claude 15,8 s et 107 329 tokens, Codex 57,5 s et 129 407 tokens. Au même essai, un défaut volontaire a été trouvé par la relecture à effort bas, puis corrigé.
 
-À rôles, modèles et efforts égaux, Orchestrator d'abord, puis la paire à la main :
+Premier passage à rôles, modèles et efforts égaux, Orchestrator d'abord, puis la paire à la main :
 
 | Lot | Orchestrator | Paire à la main |
 |---|---|---|
@@ -170,8 +170,24 @@ Une IA seule, lot 3, tests cachés réussis, sans relecture : Claude 15,8 s et 1
 | 2 | Livré, 38,8 s, 67 495 tokens | Livré, 54,4 s, 123 653 tokens |
 | 3 | Livré, 45,9 s, 81 123 tokens | Livré, 51,7 s, 113 429 tokens |
 
-- **E7** : 84,7 s contre 106,1 s sur les lots livrés, soit 20 % de moins. L'écart vient surtout de la durée variable des appels : hors IA, Orchestrator prend 1 à 3 s de plus par lot.
-- **Lot 1** : trois refus du relecteur, puis plafond d'appels atteint. La première version réussit pourtant les tests cachés. Le dernier refus porte sur un taux écrit `0E-1000000000`, valeur irréaliste que la consigne de relecture exclut déjà. Les deux premiers motifs n'ont pas été conservés. Codex juge le défaut majeur « non prouvé » et demande de rejouer ce lot en gardant les motifs : résultat dans la description de la PR.
+Lot 1 rejoué dans l'autre ordre : Orchestrator 149,9 s et 6 appels, paire 91,1 s et 4 appels. Les trois lots livrés donnent alors 234,6 s contre 197,2 s, soit + 19 % : **E7 échouait**.
+
+**Cause.** Le relecteur (Codex) refusait un arrondi juste pour des réglages du calcul décimal ou des valeurs extrêmes que la tâche ne demandait pas, comme un taux écrit `0E-1000000000`. La paire à la main avait les mêmes refus. Codex a jugé ce défaut majeur.
+
+**Correction** (`2ae9b13`). La consigne demande maintenant de nommer ce qui est enfreint et de montrer un usage pris en charge qui le casse. Les réglages inhabituels et les valeurs construites pour atteindre une limite technique vont dans les observations. Une première formulation plus courte n'avait pas suffi. Contrôle sur le lot 1, une relecture par cas : version juste acceptée 3 fois sur 3, vrai défaut d'arrondi (calcul en `float`) refusé 2 fois sur 2.
+
+**Campagne finale**, moteur de `2ae9b13`, un passage, ordre alterné. Claude développe et Codex relit partout, 2 appels par lot, aucun refus, tests cachés réussis partout.
+
+| Lot | Paire à la main | Orchestrator |
+|---|---|---|
+| 1 | 45,2 s, 101 717 tokens | 37,3 s, 90 307 tokens |
+| 2 | 42,7 s, 101 686 tokens | 50,1 s, 103 448 tokens |
+| 3 | 38,2 s, 125 714 tokens | 42,1 s, 127 572 tokens |
+| Total | 126,1 s, 329 117 tokens | 129,5 s, 321 327 tokens |
+
+- **E7** : + 2,7 % de durée au total, pour 15 % permis. Le lot 2 seul est à + 17 %.
+- **Coût à qualité égale** : mêmes livraisons, mêmes appels, tokens équivalents (- 2 %). Hors IA, Orchestrator prend 2 à 4 s de plus par lot. En échange : copie de travail isolée, périmètre contrôlé, preuves et reprise après coupure.
+- **Limites** : trois petites tâches, un seul passage. Aucune économie de tokens ou de quota n'est prouvée. La consigne a été réglée sur le lot 1 : les lots 2 et 3 n'ont pas servi au réglage.
 
 ## Lot séparé : performance (plan, rien n'est développé)
 
@@ -279,7 +295,7 @@ Les défauts majeurs confirmés sont corrigés. Il manque un audit final, qui do
 | Audit intégral | DONE : tout le dépôt lu, par Claude et par Codex |
 | Outils en situation, charge et pannes | DONE |
 | Corrections et simplifications | DONE |
-| Campagne native E6, E7 | PARTIAL : trois lots faits, lot 1 à rejouer |
+| Campagne native E6, E7 | DONE : section « Campagne native du 30/12/2026 » |
 | Audit transversal Codex | PARTIAL : corrections faites, PASS final attendu |
 | Suite complète | DONE : le résultat de chaque commit audité est dans la description de la PR |
 | Lot performance P1 à P7 | NOT_DONE : plan écrit, développement en attente du mainteneur |

@@ -6,7 +6,7 @@
 
 [Le cahier #19](roadmap/19-full-audit-certification.md) audite tout le dépôt, retire la complexité inutile et porte la certification V1. Il réutilise les preuves de [#17](roadmap/17-code-quality-foundations.md) (fondations) et de [#18](roadmap/18-local-tools-context.md) (outils locaux et bilan), toutes deux fusionnées comme consolidations fonctionnelles.
 
-**V1 non certifiée** : aucune fusion ni simulation ne vaut certification. La campagne native, qui exige une autorisation explicite, reste incomplète : voir #19. Windows est l'unique plateforme de livraison et de certification ; les preuves Linux historiques ne comptent plus.
+**V1 non certifiée** : aucune fusion ni simulation ne vaut certification. La campagne native est faite, avec ses limites : voir #19. Il manque la certification finale. Windows est l'unique plateforme de livraison et de certification ; les preuves Linux historiques ne comptent plus.
 
 ## Roadmap des versions
 
