@@ -2,7 +2,7 @@
 
 ## Statut et objectif
 
-Développé et vérifié sans IA. Gain natif NOT_RUN : il demande une campagne avec accord explicite. Suivi et preuves en fin de page. Succède à #19, fusionnée avec audit PASS (9,6/10, complexité 10/10) et CI Windows verte. Réutiliser les mécanismes existants ; aucune refonte. Priorité : maximiser le nombre de tâches acceptées par quota et la durée de travail sans intervention, à qualité égale. La vitesse absolue du moteur local n'est pas prioritaire.
+Développé, audité et mesuré avec de vraies IA : - 9 % de tokens au total, - 29 % pour Claude, qualité égale. L'objectif de - 20 % n'est pas atteint. Suivi et preuves en fin de page. Succède à #19, fusionnée avec audit PASS (9,6/10, complexité 10/10) et CI Windows verte. Réutiliser les mécanismes existants ; aucune refonte. Priorité : maximiser le nombre de tâches acceptées par quota et la durée de travail sans intervention, à qualité égale. La vitesse absolue du moteur local n'est pas prioritaire.
 
 Sources : [mesures et plan P1–P7 de #19](19-full-audit-certification.md), [règles permanentes](../../AGENTS.md), [notes sessions longues](https://github.com/r9327/Orchestrator/pull/19#issuecomment-8195207705). La campagne #19 (3 petites tâches, un passage) donne 321 327 contre 329 117 tokens, 129,5 contre 126,1 secondes ; elle ne prouve ni économie durable ni économie de quota. L'écart local #16/#19 (environ 0,24 s sur un lot simple) ne justifie pas le retrait de contrôles.
 
@@ -47,14 +47,14 @@ Base : `cc5d717`, moteur de #19. Mesures du 30/12/2026 sur Windows, Claude Code 
 | Lot | État | Résultat et preuve |
 |---|---|---|
 | L0 | DONE | 743 tests verts sur la base, bancs simulés, requête réelle de chaque CLI captée par un serveur local, médianes des anciennes campagnes |
-| L1 | DONE, gain natif NOT_RUN | `validation.REFUSED` : une définition, donnée au développeur et au relecteur, sans appel en plus (+ 283 caractères par lot) |
-| L2 | DONE, gain natif NOT_RUN | Le relecteur reçoit les trois derniers refus et le nom des fichiers changés depuis, avec le diff complet (ou la liste des fichiers s'il est trop long, comme avant). Le développeur reçoit les constats à corriger et les anciens. Un code déjà refusé n'est jamais relu deux fois. Tests : second défaut ajouté par la correction, arrêt, reprise, version refusée effacée par Git |
-| L3 | DONE pour Claude, gain natif NOT_RUN | Outils déclarés limités à ceux d'un travail délégué : 55 670 caractères par étape deviennent 22 782 (- 59 %). Codex inchangé : 41 687 caractères fixes, aucun réglage propre pour les réduire |
+| L1 | DONE, aucun gain natif vu | `validation.REFUSED` : une définition, donnée au développeur et au relecteur, sans appel en plus (+ 283 caractères par lot) |
+| L2 | DONE, aucun gain natif vu | Le relecteur reçoit les trois derniers refus et le nom des fichiers changés depuis, avec le diff complet (ou la liste des fichiers s'il est trop long, comme avant). Le développeur reçoit les constats à corriger et les anciens. Un code déjà refusé n'est jamais relu deux fois. Tests : second défaut ajouté par la correction, arrêt, reprise, version refusée effacée par Git |
+| L3 | DONE pour Claude, - 29 % de ses tokens en natif | Outils déclarés limités à ceux d'un travail délégué : 55 670 caractères par étape deviennent 22 782 (- 59 %). Codex inchangé : 41 687 caractères fixes, aucun réglage propre pour les réduire |
 | L4 | DONE | Les constats des refus sont conservés et affichés (`--bilan`, `--toutes`). Même défaut : 4 appels sans règle locale, 3 avec. Aucune règle ajoutée d'office |
 | L5 | PARTIAL | Deux petites modifications dans un même lot : 2 appels au lieu de 4, sans code nouveau. `--toutes` donne le coût d'un lot accepté par développeur. Aucun conseil automatique de rôle : le programme ne sait pas si deux séries de tâches sont comparables. Revue légère toujours désactivée : aucune preuve nouvelle |
 | L6 | DONE, reset réel NOT_RUN | Attente jusqu'à 6 h par tranches de 30 s, essai après un reset connu de Claude, budget de trois appels par lot sans limite explicite. TTL du cache : option présente dans le CLI, aucune preuve de gain, non modifié |
 | L7 | DONE, gain natif NOT_RUN | Un lot dont un fichier cite un module du lot en cours attend. Trois lots, ordre, conflit, correction, reprise testés. Inactif par défaut |
-| L8 | DONE sans IA, campagne native NOT_RUN | Section « Certification » |
+| L8 | DONE | Sections « Campagne native » et « Certification » |
 
 ### Écarté, avec la raison
 
@@ -95,15 +95,53 @@ Six petits lots simulés, 10 s par relecture et par modification :
 
 | Objectif | État |
 |---|---|
-| - 20 à - 30 % de tokens par tâche acceptée | NOT_RUN. Projection : un développement Claude passerait d'environ 52 000 à 22 000 tokens, soit environ - 28 % du total de #19 (107 000 par lot). Ce n'est pas une preuve |
-| Moins d'appels et de corrections | Prouvé en simulation : 2 appels au lieu de 4 pour deux modifications d'un même lot, 3 au lieu de 4 avec une règle locale. Effet des critères partagés : NOT_RUN |
+| - 20 à - 30 % de tokens par tâche acceptée | **Non atteint** : - 9 % (127 701 contre 115 798 par tâche livrée). Claude - 29 %, Codex + 14 %. La projection de - 28 % supposait Claude toujours développeur et Codex stable |
+| Moins d'appels et de corrections | Prouvé en simulation : 2 appels au lieu de 4 pour deux modifications d'un même lot, 3 au lieu de 4 avec une règle locale. En natif : même nombre d'appels et de corrections |
 | - 25 à - 40 % de temps sur séries indépendantes | Prouvé en simulation (- 29 à - 34 %). NOT_RUN avec de vraies IA |
 | Sessions autonomes plus longues | Attente de 5 h prouvée avec une horloge simulée. Aucun vrai reset observé |
-| Quota réel, tokens par rôle, taux au premier passage, défauts échappés | NOT_RUN |
+| Tokens par rôle, taux au premier passage, défauts échappés | Mesurés : section « Campagne native » |
+| Quota réel par version | Inconnu : les fournisseurs n'affichent que des points entiers |
 
-### Campagne native proposée, accord requis
+### Campagne native du 30/12/2026
 
-Dix tâches avec tests cachés, dont au moins quatre nouvelles, sur #19 puis #20 en ordre alterné, mêmes modèles et efforts : 40 appels, 60 au plus avec corrections. Prévision : 1,9 million de tokens, surtout du cache lu, et 20 minutes. Arrêt au premier signal de quota ou de facturation. Sans elle, le gain en tokens reste une projection et `pipeline` reste inactif.
+Accord du mainteneur, 60 appels au plus. Dix petites tâches à tests cachés, jamais jouées avant, sur #19 (`cc5d717`) puis #20 (`cf55d42`), ordre alterné, une à la fois, mêmes modèles et efforts. Un seul passage. Tokens : entrée, cache compris, et sortie.
+
+| Dix tâches | #19 | #20 | Écart |
+|---|---:|---:|---:|
+| Tokens, total | 1 277 010 | 1 157 979 | - 9 % |
+| Tokens de Claude | 690 355 | 489 846 | - 29 % |
+| dont développement et corrections (9 appels) | 551 914 | 390 413 | - 29 % |
+| dont relecture (4 appels) | 138 441 | 99 433 | - 28 % |
+| dont cache écrit | 40 155 | 38 463 | - 4 % |
+| Tokens de Codex | 586 655 | 668 133 | + 14 % |
+| dont développement (4 appels) | 198 196 | 239 219 | + 21 % |
+| dont relecture (9 appels) | 388 459 | 428 914 | + 10 % |
+| dont entrée hors cache | 68 963 | 82 394 | + 19 % |
+| Sortie, deux IA | 22 384 | 23 402 | + 5 % |
+| Huit tâches sans correction, total | 816 899 | 708 101 | - 13 % |
+| Appels / corrections | 26 / 3 | 26 / 3 | 0 |
+| Acceptées au premier passage | 8 sur 10 | 8 sur 10 | 0 |
+| Livrées et relues, périmètre respecté | 10 sur 10 | 10 sur 10 | 0 |
+| Tests cachés réussis | 9 sur 10 | 9 sur 10 | 0 |
+| Durée (s) | 541,5 | 927,4 | + 71 % |
+| Durée sans `intervalles` (s) | 504,2 | 518,2 | + 3 % |
+| Processeur, tous processus (s) | 141,7 | 164,3 | + 16 % |
+| Mémoire, maximum (Mio) | 295 | 264 | |
+
+- **Le gain de Claude est réel, mais surtout sur du cache lu**, la part la moins chère. Le gain total reste sous l'objectif.
+- **Codex** : #20 ne change pas son contexte fixe. À nombre d'appels égal, ses sessions ont été plus longues. Un seul passage ne sépare pas le hasard d'un effet de #20.
+- **`intervalles`** : un appel Codex de 390 s sur #20, contre 23 s sur #19, pour le même travail. Le moteur a pris 11 s.
+- **`taille`** : les deux moteurs échouent au même test caché. L'énoncé admet deux lectures (`1023,9 Kio` ou `1,0 Mio`) et le test en imposait une. Ce n'est pas compté comme un défaut échappé ; aucun autre n'a été vu.
+- **`journal`** : deux refus sur #20, un sur #19. Le second porte sur un fichier déplacé pendant une rotation, un cas que la tâche ne demandait pas. Les critères partagés n'ont donc pas réduit les refus ici.
+- **Quota** : sur toute la campagne, Claude passe de 3 à 8 % (cinq heures) et reste à 62 % (semaine) ; Codex passe de 3 à 11 % et de 12 à 13 %. Ces points entiers ne permettent pas de comparer les deux versions.
+
+Écarts au protocole :
+
+- Après 24 appels, une lecture gratuite du quota Codex a échoué sur #19. Le moteur s'est arrêté sans appel. Quota connu à 5 % et aucun signal de facturation : la campagne a repris.
+- Sur `version`, le choix automatique donnait un développeur différent à chaque moteur. Ce passage de #20 (2 appels, 78 856 tokens) est écarté et rejoué. Pour lui et les quatre dernières tâches, un lanceur externe fixe Claude au développement et Codex à la relecture, sans toucher aux refus de quota. Au total : six tâches développées par Claude, quatre par Codex.
+- 54 appels et 2,5 millions de tokens, contre 40 et 1,9 prévus.
+
+**Suite proposée**, sans développement ici : mesurer `pipeline` avec de vraies IA avant de le conseiller, et répéter la série avant d'attribuer à #20 l'écart de Codex.
 
 ### Certification
 
