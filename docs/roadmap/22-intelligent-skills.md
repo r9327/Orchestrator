@@ -119,7 +119,7 @@ Une clé de politique, `skills` : `off` (défaut), `auto` ou `required`. Au plus
 - **Relecteur** : demande, fichiers réellement changés, lignes réellement modifiées et lignes d'appelants que le moteur montre au relecteur (trois par fichier). C'est là qu'un risque absent de la demande apparaît. Le choix est gardé pour cette version du code : un verdict payé reste utilisable.
 - **`required`** : toutes les fiches sont vérifiées à chaque choix, donc avant le premier appel du lot et avant la revue d'une version. Ensuite, le texte gardé suffit.
 - **Planificateur** : rien.
-- **Doute** : aucune fiche. Un lot de documentation n'en reçoit pas.
+- **Doute** : aucune fiche. Un lot dont les fichiers connus sont tous de la documentation n'en reçoit pas.
 
 Le format est celui du moteur (texte court et table dans le code), pas `SKILL.md` : la découverte des CLI reste coupée, et aucune métadonnée n'est à lire ni à croire. `skills` et `ecc` s'excluent : deux conseils pour la même revue feraient doublon. Les fiches ECC ne changent pas avant V1.3.
 
@@ -245,7 +245,7 @@ L'accord donné pour la campagne de #20 est consommé. **Essai proposé, avec un
 - Les mots reconnus sont français et anglais. Une négation collée au mot (« ne rien optimiser », « ne refactorise pas », « do not refactor ») n'active rien ; les autres ne sont pas comprises.
 - Au-delà des mots reconnus, un risque qui n'est ni dans la demande, ni dans les lignes changées, ni dans une ligne d'appelant montrée au relecteur n'active rien.
 - « Transmise » est prouvé par le reçu et le prompt ; « utilisée par l'IA » reste inconnu.
-- Dans un lot dont tout un dossier est ouvert, ou une demande en plusieurs lots sans fichier nommé, le développeur n'a une fiche de technologie que si la demande la nomme ou désigne des fichiers. Le relecteur la reçoit d'après le diff.
+- Dans un lot dont tout un dossier est ouvert, ou une demande en plusieurs lots avec un dossier ouvert, le développeur n'a une fiche de technologie que si la demande la nomme ou désigne des fichiers. Le relecteur la reçoit d'après le diff.
 
 ### Certification
 
@@ -264,8 +264,9 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `ff12ca0` | Transversal | FAIL 7,4 : 6 majeurs, 0 critique | 708 893 (618 029) | 9 300 |
 | `b2627e0` | Corrections | FAIL 9,0 : 3 majeurs | 751 582 (660 364) | 6 795 |
 | `9c565e3` | Corrections | FAIL 9,1 : 2 majeurs | 704 465 (629 838) | 6 756 |
+| `4efbdd7` | Corrections | FAIL 9,2 : 1 majeur | 334 997 (274 537) | 4 607 |
 
-Le mode `required` a échoué à deux contre-audits de suite. Il a donc été simplifié, comme le demande AGENTS.md : une seule vérification, au moment du choix, au lieu d'un contrôle avant chaque appel.
+Le mode `required` a échoué à deux contre-audits de suite. Il a donc été simplifié, comme le demande AGENTS.md : une seule vérification, au moment du choix, au lieu d'un contrôle avant chaque appel. Même décision pour les fichiers repérés dans une demande en plusieurs lots : ils ne comptent plus.
 
 ## Suivi et hors périmètre
 

@@ -531,7 +531,7 @@ no gain has been measured yet with real providers. Set it for a trial on one tas
 Local rules choose the cards, without any call. The developer gets those that fit the request and its files. The reviewer
 gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. The choice is kept
 for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes
-in all, sent whole. Documentation work (`docs/`, Markdown, text) gets none, and neither does the planner. The words are French and English.
+in all, sent whole. Work whose known files are all documentation (`docs/`, Markdown, text) gets none, and neither does the planner. The words are French and English.
 Only a direct negation such as "do not optimize" is understood.
 
 A card is text checked against a SHA-256 in the code. It opens no tool and no permission, and the request and the project

@@ -99,13 +99,13 @@ class Cards(unittest.TestCase):
         self.assertEqual(names(receipt), ["security", "diagnosis"])
 
     def test_the_expected_files_keep_those_that_the_policy_names(self):
-        self.assertEqual(skills.targets({}, 0, ["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
-        self.assertEqual(skills.targets({}, 0, ["a.py"], ["a.py"]), ["a.py"])
-        self.assertEqual(skills.targets({}, 0, ["src/"], []), ["src/"])
+        self.assertEqual(skills.targets({}, ["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
+        self.assertEqual(skills.targets({}, ["a.py"], ["a.py"]), ["a.py"])
+        self.assertEqual(skills.targets({}, ["src/"], []), ["src/"])
         # The located files belong to the whole request: a batch about the guide is not one about the script.
-        both, found = dict(batches=["Document the password reset in reset.md", "Change setup", "Change it"]), ["reset.md", "setup.ps1"]
-        self.assertEqual([skills.targets(both, index, ["./"], found) for index in range(3)], [["reset.md"], ["setup.ps1"], ["./"]])
-        for files in (["reset.md"], ["docs/"]):
+        both = dict(batches=["Document how install.ps1 resets the password in guide.md", "Change install.ps1"])
+        self.assertEqual(skills.targets(both, ["docs/"], ["docs/guide.md", "scripts/install.ps1"]), ["docs/"])
+        for files in (["guide.md"], ["docs/"]):
             self.assertEqual(skills.select(AUTO, "developer", both["batches"][0], files, ".")[0]["mode"], "NOT_APPLICABLE")
 
     def test_a_direct_negation_asks_for_nothing(self):

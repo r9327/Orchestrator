@@ -81,17 +81,14 @@ CARDS = {
 }
 
 
-def targets(policy, index, paths, located):
+def targets(policy, paths, located):
     """What the developer is expected to touch: the files that the request names, when a whole folder is open.
 
-    They are those of the whole request: with several batches, only those that this one names.
+    They are those of the whole request: with several batches, only the paths of this one are certain.
     """
-    batches = policy.get("batches") or [""]
-    if len(batches) > 1:
-        words = set(re.findall(r"\w+", batches[index]))
-        located = [name for name in located if Path(name).stem in words]
     named = [path for path in paths if not path.endswith("/")]
-    return [*located, *named] if located and len(named) < len(paths) else paths
+    known = located and len(policy.get("batches") or [""]) == 1 and len(named) < len(paths)
+    return [*located, *named] if known else paths
 
 
 def _text(name):
