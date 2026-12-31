@@ -14,6 +14,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - The reviewer uses the web only for a fact that its verdict depends on. The effect on the cost is not measured yet.
 - An agent that sends nothing for a minute is shown on the terminal, and the longest silence is saved with the call. Nothing is stopped or launched again.
 - `essai_reel.py` reads the total of tokens again before each call and stops before its ceiling (`--tokens`, `--appels`), with an estimate for each role taken from real calls. `stabiliser` runs the four tasks of #24, and reads the weekly quota again before each call.
+- Codex started from its desktop app can run commands again: its Windows sandbox no longer inherits a setting that only the app can use. Any sandbox that cannot start now stops the task before the call, not only a program refused by Windows.
 - Seven skill cards instead of ten. `limits` now also covers failures and `diagnosis` covers slowness, for the developer only. The reviewer no longer gets a card for an `except` or a `catch`.
 
 ### Removed

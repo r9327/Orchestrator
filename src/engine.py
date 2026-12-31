@@ -105,7 +105,7 @@ def sandbox_starts(mode, folder, argv):
              "-C", folder, "--", *argv], None, 20, env=settings.clean_environment())
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         return None
-    return True if not code else False if "CreateProcess" in output else None
+    return True if not code else False if "windows sandbox failed" in output else None
 
 
 def test_advice(agent, folder, commands):

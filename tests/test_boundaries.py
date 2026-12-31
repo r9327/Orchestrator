@@ -175,6 +175,10 @@ class CallOutcome(CallCase):
         with patch.dict(os.environ, {**dict.fromkeys((*secrets, *kept), "x"), **addresses, **plain}, clear=True):
             self.assertEqual({name.upper() for name in settings.clean_environment()}, {*kept, *plain})
 
+    def test_codex_never_takes_itself_for_the_desktop_app_that_started_the_orchestrator(self):
+        with patch.dict(os.environ, {"CODEX_WINDOWS_REGISTERED_CORE": "1", "CODEX_HOME": "x"}, clear=True):
+            self.assertEqual(settings.clean_environment(), {"CODEX_HOME": "x"})
+
     def test_lost_final_events_are_a_failure(self):
         script = "import json; print(json.dumps(dict(type='result', subtype='success', result='PASS')))"
         with patch.object(cli_events.EventStream, "KEPT", 0):
