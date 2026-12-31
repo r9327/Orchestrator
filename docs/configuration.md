@@ -103,10 +103,10 @@ Une IA ne reçoit pas les variables de l'ordinateur qui portent un réglage de f
 **Tests existants.** Ils sont verrouillés, pour qu'une IA ne puisse pas faire passer son travail en changeant ce qui le vérifie.
 
 - Pour en laisser modifier un, écrire son chemin exact, comme `"paths": ["src/calcul.py", "tests/test_calcul.py"]`. Un dossier comme `tests/` ne suffit pas : il permet seulement d'ajouter de nouveaux tests.
-- Avec `perimeter`, le nommer dans l'objectif ou dans le périmètre suffit.
-- Aucun ne peut être supprimé ni renommé. Un test nommé dans une commande ou un contrôle, et `conftest.py`, restent protégés dans tous les cas.
+- Avec `perimeter`, le nommer dans l'objectif. Son chemin exact dans le périmètre suffit seulement si l'objectif ne nomme aucun fichier. Avec `batch_paths`, l'écrire dans la liste de l'étape qui le modifie.
+- Aucun ne peut être supprimé ni renommé. Un test dont une commande ou un contrôle donne le chemin, et `conftest.py`, restent protégés dans tous les cas.
 - La simulation montre dans `existing_tests` ceux qui sont modifiables, et le développeur reçoit la même liste. La relecture nomme chaque test existant modifié et doit vérifier qu'aucune vérification n'a été retirée ou affaiblie. C'est alors la protection principale : ne nommer que les tests à changer.
-- Un travail qui touche un test verrouillé est refusé avant les contrôles. Le message nomme le fichier et le worktree, et l'appel reste compté. Remettre ce fichier dans son état d'origine puis reprendre la tâche : le développement n'est pas payé une seconde fois.
+- Un travail qui touche un test verrouillé est refusé avant les contrôles. Le message nomme le fichier, et l'appel reste compté. Remettre ce fichier dans son état d'origine puis reprendre la tâche : le développement n'est pas payé une seconde fois. Exception : une étape écrite en avance avec `pipeline` est alors développée de nouveau à son tour.
 
 Un objectif peut aussi nommer son sujet sans chemin. Un mot qui est le nom d'un fichier (`prices` pour src/prices.py), ou écrit comme du code (`total_price`, `TotalPrice`, `total()`), est cherché localement dans les dossiers ouverts. S'il donne un à trois fichiers, la demande est tenue pour étroite ([plan](#plan-et-critères)). Les règles de ces fichiers sont envoyées en entier, et les autres règles du périmètre sont nommées, avec l'ordre de lire chacune avant de modifier ce qu'elle régit. Si rien ou trop est trouvé, toutes les règles sont envoyées. Cette recherche ne coûte aucun appel et ne change jamais ce qui peut être écrit. La simulation la montre dans `located`.
 

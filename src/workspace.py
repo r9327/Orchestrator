@@ -105,6 +105,8 @@ def check_paths(paths, policy):
     protected = {arg.replace("\\", "/").removeprefix("./").casefold()
                  for argv in settings.approved_commands(policy)
                  for arg in argv}
+    protected.update(os.path.normpath(os.path.join(check["cwd"], arg)).replace("\\", "/").casefold()
+                     for check in policy.get("checks", []) if check.get("cwd") for arg in check["argv"])
     protected.update(os.path.normpath(p).replace("\\", "/").casefold()
                      for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
     for path in paths:
@@ -115,7 +117,7 @@ def check_paths(paths, policy):
                 or path.casefold() in protected
                 or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
                                  ".gitmodules", ".netrc", ".npmrc", ".pypirc", ".git-credentials"}):
-            raise RuntimeError("Protected validation path, secret or artifact changed")
+            raise RuntimeError("Protected validation path, secret or artifact changed: " + path)
 
 
 def scope_paths(policy, objective):
