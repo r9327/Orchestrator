@@ -547,8 +547,8 @@ rules come first. A changed, linked, online-only or missing card is not sent, an
 reads the security words of `ecc` and adds its own: it can speak where `ecc` says nothing. `ecc` itself does not change.
 
 A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
-keeps the same receipt for the developer in `skills`, and for the reviewer in `ecc_review`, whose `role` is then
-`reviewer`. The sources and the decision for each card are in the [roadmap](roadmap/22-intelligent-skills.md#fiches-retenues).
+keeps the same receipt for the developer in `skills`, and for the last review in `ecc_review`, whose `role` is then
+`reviewer`. With several batches, `skills_by_batch` keeps both for each of them. The sources and the decision for each card are in the [roadmap](roadmap/22-intelligent-skills.md#fiches-retenues).
 
 ## Planning and acceptance criteria
 

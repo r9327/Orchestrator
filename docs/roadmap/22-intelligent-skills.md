@@ -306,8 +306,9 @@ Audits Codex en lecture seule, `gpt-6.2-sol`, effort élevé :
 | `063ff51` | Corrections | FAIL 9,1 : 2 majeurs, complexité 6/10 | 905 860 (837 333) | 10 120 |
 | `d92fa84` | Corrections, puis toute la PR | FAIL 9,2 : 2 majeurs, complexité 5/10 | 1 034 295 (950 728) | 7 944 |
 | `2330921` | Corrections, puis toute la PR | FAIL 9,3 : 1 majeur, complexité 6/10 | 648 699 (560 873) | 5 680 |
+| `a257351` | Simplifications, puis toute la PR | FAIL 9,5 : 1 majeur, complexité 8/10 | 1 248 673 (1 164 330) | 13 754 |
 
-Les corrections de `05f7d79` à `8b32de1` se défaisaient l'une l'autre. Tous les exemples de sélection donnés par Codex sont maintenant dans une seule table de tests. Après `2330921`, les mécanismes en cause (négation, lien avec ECC, diff) ont été simplifiés au lieu d'être corrigés cas par cas : sur 118 563 demandes tirées au hasard, le choix des fiches est identique avant et après ; sur 86 763 noms de fichiers, aucune fiche de sécurité n'est perdue.
+Les corrections de `05f7d79` à `8b32de1` se défaisaient l'une l'autre. Tous les exemples de sélection donnés par Codex sont maintenant dans une seule table de tests. Après `2330921`, les mécanismes en cause (négation, lien avec ECC, diff) ont été simplifiés au lieu d'être corrigés cas par cas : sur 174 698 demandes tirées au hasard, le choix des fiches est identique avant et après ; sur 87 146 noms de fichiers, aucune fiche de sécurité n'est perdue.
 
 Suites des derniers audits :
 
@@ -317,6 +318,7 @@ Suites des derniers audits :
 - **Plusieurs lots avec les mêmes chemins** : aucune fiche pour le développeur, au lieu d'une déduction.
 - **Documentation** : une seule liste d'extensions Markdown, `tools.MARKDOWN`, pour l'analyse du diff et pour les fiches.
 - **Isolation des lots** : avec plusieurs lots, seul le texte du lot compte pour choisir ses fiches, chez le développeur comme chez le relecteur. L'objectif global reste dans leurs prompts.
+- **Bilan** : la livraison d'un lot garde les reçus de ses fiches, et le statut les montre tous (`skills_by_batch`).
 - **Négation** : une seule expression cherche les mots d'une fiche et saute en entier le mot nié, même composé (« do not re-encrypt »).
 - **Diff** : lu et analysé une fois, pour la recherche des usages et pour les fiches. Un changement sans ligne (image, renommage, fichier vide) est un résultat complet. Seul un diff indisponible, trop long avec son contexte, est redemandé sans contexte. Une fois les fiches choisies pour une version du code, une reprise ne relit rien pour elles. Les preuves envoyées au relecteur sont les mêmes avec ou sans fiches.
 

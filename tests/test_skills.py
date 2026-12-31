@@ -167,7 +167,7 @@ class Cards(unittest.TestCase):
                 ("Rename a label", "src/user_login.py", ["security"]), ("Rename a label", "authservice.py", ["security"]),
                 ("Rename a label", "src/auth_token.py", ["security"]), ("Rename a label", "certificate/authority.py", ["security"]),
                 ("Read the auth_token", "a.py", ["security"]), ("Add CSRF protection to the form", "forms.py", ["security"]),
-                ("Allow access without authentication", "a.py", ["security"]), ("Do not store passwords in clear", "a.py", ["security"]),
+                ("Verify the authenticity of incoming callbacks", "handlers.py", ["security"]), ("Allow access without authentication", "a.py", ["security"]), ("Do not store passwords in clear", "a.py", ["security"]),
                 ("Fix the crash when the list is empty", "authors.py", ["diagnosis", "limits"]), ("Rename a label", "src/authorList.ts", []),
                 ("Do not password-protect the export. Fix the crash when the result is empty", "report.py", ["diagnosis", "limits"]),
                 ("Speed up the export for at least 500 rows. Do not encrypt it.", "export.py", ["performance", "limits"]),

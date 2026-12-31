@@ -41,7 +41,7 @@ CARDS = {
     "security": Card(
         "6739c87792dca268f5e592edf8249c16b5100144bdc9354c810197e6f31574dc", BOTH,
         r"(?:\w*_)?(?:" + ECC + r")(?:_\w*)?"
-        r"|authenticat(?:e\w*|ing|or\w*|ions)|authentifi(?:[eé]\w*|cations)|authoriz(?:e\w*|ing|ations)|autorisations?"
+        r"|authenti(?!(?:fi)?cation\b)\w*|authoriz(?!ation\b)\w*|autorisations?"
         r"|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
         r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
         r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",

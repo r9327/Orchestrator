@@ -60,6 +60,8 @@ def summary(task):
     report = {key: data[key] for key in fields if key in data}
     if data.get("history"):  # An old copy used by a delivered batch stays visible.
         report["docs"] = [item for state in (*data["history"], data) for item in state.get("docs") or ()]
+        if data["history"][0].get("skills"):  # The policy is the same for every batch.
+            report["skills_by_batch"] = [{key: state.get(key) for key in ("skills", "ecc_review")} for state in (*data["history"], data)]
     report.update(calls_reserved=store.used_slots(task)[0], quotas=routing.status())
     if data.get("audit"):
         report["audit"] = {key: data["audit"].get(key) for key in ("status", "reviewer", "tree")}

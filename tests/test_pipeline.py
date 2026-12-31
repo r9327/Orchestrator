@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import controller as c, engine, pipeline, process, routing, settings, skills, store, tools, validation, workspace
+from src import cli, controller as c, engine, pipeline, process, routing, settings, skills, store, tools, validation, workspace
 from tests.fixtures import seed_repository
 
 CHECK = ("import os, runpy; ns = [runpy.run_path(name) for name in ('x.py', 'y.py')]; "
@@ -307,6 +307,9 @@ class TwoLots(unittest.TestCase):
         self.delivered(state)
         self.assertEqual(seen, {("developer", 0): ["security", "diagnosis"], ("reviewer", 0): ["security"],
                                 ("developer", 1): ["performance"], ("reviewer", 1): []})
+        told = [{role: [card["name"] for card in lot[key]["selected"]] for role, key in (("developer", "skills"), ("reviewer", "ecc_review"))}
+                for lot in cli.summary("ticket")["skills_by_batch"]]  # The delivery of a batch keeps what it received.
+        self.assertEqual(told, [{role: seen[role, lot] for role in ("developer", "reviewer")} for lot in (0, 1)])
 
     def test_each_lot_gets_only_its_own_skill_cards_one_after_the_other(self):
         self.test_each_lot_gets_only_its_own_skill_cards(pipeline=False)
