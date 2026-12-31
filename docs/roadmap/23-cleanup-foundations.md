@@ -4,7 +4,7 @@
 
 Orchestrator garde un vieux système dont personne ne se sert, deux réserves de conseils pour les IA et une règle de notes qui pousse les audits à tourner en rond. Cette PR les retire. Le moteur doit faire **exactement la même chose** après, avec moins de code.
 
-État : en cours, voir le suivi. #22 est fusionnée (`b154fe1`). Suite : #24 (coût et vitesse), #25 (audit à l'aveugle), #26 (corrections et certification).
+État : terminé, à fusionner par le mainteneur. Voir le suivi. #22 est fusionnée (`b154fe1`). Suite : #24 (coût et vitesse), #25 (audit à l'aveugle), #26 (corrections et certification).
 
 ## Décisions du mainteneur (31/12/2026)
 
@@ -260,6 +260,8 @@ Défaut mineur corrigé : quatre cas ajoutés à `tests/skill_cases.json` pour l
 - Reclassé mineur : après une veille de l'ordinateur de plus d'une heure, un second essai peut partir avant que le premier renouvelle sa réservation. La conséquence est un appel d'essai en trop, sans perte de travail. Le renouvellement passe de dix minutes à une.
 - Mineurs corrigés : l'exception de `parser` et celle des contrôles facultatifs dans les guides.
 - Mineur noté : `--version` échoue tant que `config.json` contient une IA retirée. Le message nomme ce qu'il faut enlever.
+
+**Contre-audit unique** (`d8cae86`) : les quatre corrections sont confirmées. Une remarque, classée majeure par Codex, est reclassée mineure et acceptée : la relance après un refus de paiement oublie aussi un refus de quota sans date plus ancien. La conséquence est un seul appel d'essai, après une relance faite par l'utilisateur. S'il est refusé, l'attente d'une heure reprend : ni boucle, ni travail perdu.
 
 ## Livraison
 
