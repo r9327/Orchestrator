@@ -45,6 +45,34 @@ Mesures du 31/12/2026 sur `a41eb6d` (#20 fusionnée, sans #22), sous Linux avec 
 | Documentation | Cahiers #16 à #20 : environ 42 000 mots |
 | Versions | Aucun tag Git, alors que `SECURITY.md` annonce 0.4.x |
 
+## M0 — Des audits qui remettent en cause l'existant
+
+Constat du mainteneur : dans une conversation neuve, un audit complet du dépôt donne 8 à 9, sans relever que le pont MCP ne sert plus. La revue du 31/12/2026 donne 7, ou 7,7 sans compter les preuves de gain et d'autonomie.
+
+Causes probables, non démontrées :
+
+- `AGENTS.md`, lu automatiquement par Codex, fixe une note attendue (9,5/10) ;
+- il présente le pont comme un élément connu, et le cahier #17 classe ses fichiers sans défaut : l'auditeur vérifie qu'il marche, pas qu'il est utile.
+
+**1. Nettoyer `AGENTS.md`**
+
+- [ ] Remplacer la note minimale de 9,5/10, le seuil par axe et l'objectif de complexité 10/10 par une règle vérifiable : aucun défaut majeur ou critique ouvert, chaque défaut prouvé, tests verts.
+- [ ] Ajouter : « La présence d'un élément dans le dépôt ne prouve pas qu'il est utile. »
+- [ ] Retirer la ligne sur le pont MCP, en même temps que le pont (M1).
+- [ ] Renvoyer l'auditeur, et lui seul, vers `docs/audit.md`.
+- [ ] Aligner la grille 10/10 de `docs/README.md` et les seuils repris dans les cahiers #24 à #26. Garder ses dix questions si elles sont utiles, sans score.
+
+**2. Créer `docs/audit.md`**
+
+Une page au maximum, commune à Claude et à Codex, lue seulement pour un audit :
+
+- [ ] **Audit de PR** : choisir les trois endroits les plus risqués et essayer de les casser. Pour chaque défaut : fichier, ligne, scénario exact, preuve. Signaler tous les défauts en une seule fois.
+- [ ] **Audit du dépôt** : pour chaque partie, à quoi sert-elle, qui l'utilise vraiment, que perd-on si on la supprime ? Lister ce qui ne devrait plus exister.
+- [ ] **Toujours** : aucune note ; dire ce qui a été lu, lancé et non vérifié ; poser au propriétaire les questions que le code ne tranche pas.
+- [ ] **Interdit** : s'appuyer sur les anciens audits, les notes ou les « DONE » des cahiers.
+
+**Terminé quand** : plus aucune consigne active ne donne de note à atteindre, et `docs/audit.md` tient sur une page. Ces changements ne garantissent pas des audits plus profonds : #25 le vérifiera à l'aveugle.
+
 ## M1 — Supprimer le pont MCP et les restes du projet d'origine
 
 - [ ] Retirer `src/agent_orchestrator.py`, `mcp.json`, `scripts/codex_plugin_mcp.py`.
@@ -111,18 +139,20 @@ Un seul **dossier**, pas un seul gros fichier : une IA qui relirait tout à chaq
 
 ## Ordre et livraison
 
-1. M1, puis M2 : moins de code à reprendre ensuite.
-2. M3, puis M4.
-3. M5, puis M6.
+1. M0 : les audits des lots suivants en profitent.
+2. M1, puis M2 : moins de code à reprendre ensuite.
+3. M3, puis M4.
+4. M5, puis M6.
 
-Un commit cohérent par sujet. Si le diff devient trop gros pour un audit fiable, livrer M1, M2 et M5 d'abord, puis M3, M4 et M6 dans une autre PR : décision du mainteneur.
+Un commit cohérent par sujet. Si le diff devient trop gros pour un audit fiable, livrer M0, M1, M2 et M5 d'abord, puis M3, M4 et M6 dans une autre PR : décision du mainteneur.
 
-Contrôles avant livraison, seuils et complexité 10/10 : ceux d'`AGENTS.md`, sans exception. CI Windows finale sur le candidat exact. Aucune fusion automatique.
+Contrôles avant livraison : ceux d'`AGENTS.md`. Ses seuils actuels restent valables jusqu'à la livraison de M0, puis la nouvelle règle les remplace. CI Windows finale sur le candidat exact. Aucune fusion automatique.
 
 ## Suivi
 
 | Lot | État |
 |---|---|
+| M0 — Audits | NON_DONE |
 | M1 — Pont MCP | NON_DONE |
 | M2 — Fiches communes | NON_DONE |
 | M3 — Code | NON_DONE |
