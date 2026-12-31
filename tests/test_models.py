@@ -193,6 +193,14 @@ class Launch(unittest.TestCase):
         self.assertEqual(result[:2], (0, "ok"))
         self.assertRegex(said.getvalue(), r"claude has sent nothing for \d+ s\. The call goes on, for 60 s at most")
         self.assertGreater(details["silence_s"], 1.5)
+        # Something arrives just after the minute: the silence was said before.
+        stream, said = cli_events.EventStream(), io.StringIO()
+        with patch.object(engine, "SILENCE", 1), contextlib.redirect_stderr(said), engine.silence_shown("claude", stream, 60):
+            time.sleep(.2)
+            stream.feed(b"x")
+            time.sleep(1.12)
+            stream.feed(b"x")
+        self.assertIn("sent nothing", said.getvalue())
         with contextlib.redirect_stderr(io.StringIO()) as said:
             self.run_cli("claude", done)
         self.assertNotIn("sent nothing", said.getvalue())

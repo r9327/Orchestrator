@@ -111,7 +111,9 @@ def locked_paths(root, data):
     paths, rules = data.get("paths") or [], rule_files(root, data)
     folded = {name.casefold() for name in rules}
     known = [name for name in (*rules, *workspace.named_files(data)) if workspace.in_scope(name, paths) and Path(root, name).is_file()]
-    return sorted({*known, *workspace.protected_paths(paths, data), *(path for path in paths if path.casefold() in folded)})
+    # A command that names a folder protects nothing in it: only the kind of the folder counts.
+    locked = [path for path in paths if workspace.protected_paths([path], {} if path.endswith("/") else data)]
+    return sorted({*known, *locked, *(path for path in paths if path.casefold() in folded)})
 
 
 def check_rules(root, data, files):

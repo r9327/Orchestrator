@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from fixtures import PerimeterCase, ReviewCase
-from src import controller as c, engine, process, workspace
+from src import controller as c, engine, process, validation, workspace
 
 
 class Told(ReviewCase):
@@ -37,6 +37,12 @@ class Told(ReviewCase):
         with self.assertRaisesRegex(c.Blocked, "Every approved path is protected.*pyproject.toml"):
             self.go()
         self.assertEqual(self.calls, [])
+
+    def test_a_folder_named_by_a_command_is_still_open(self):
+        """The command protects a file with this exact name, never what the folder holds."""
+        self.sync(paths=["src/"], commands=[[sys.executable, "-B", "-m", "unittest", "discover", "-s", "src/"]])
+        self.assertEqual(validation.locked_paths(self.repo, self.policy), [])
+        c.check_outcome(self.repo, self.policy)
 
     def test_a_publication_that_can_only_be_refused_costs_no_call(self):
         process.git(self.repo, "remote", "add", "origin", "https://example.invalid/project")

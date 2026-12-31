@@ -183,7 +183,7 @@ def silence_shown(agent, stream, timeout):
 
     def watch():
         said = 0
-        while not ended.wait(SILENCE / 4):
+        while not ended.wait(SILENCE / 60):
             silent = stream.silence()
             if silent // SILENCE > said:
                 print("agent-orchestrator: {} has sent nothing for {:.0f} s. The call goes on, for {} s at most".format(

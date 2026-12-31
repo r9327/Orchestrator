@@ -210,7 +210,7 @@ class AuditContext(WorkflowCase):
         # A real change was refused twice, the second time only for Linux, FreeBSD and files moved by another program.
         self.assertIn("Another operating system, or another program changing files meanwhile, counts only if the request or the repo "
                       "provides for it", prompt)
-        # The four reviews that searched the web were the four most expensive ones, up to six times the usual cost.
+        # The four reviews that searched the web were the four most expensive ones, two to six times the median.
         self.assertIn("Use the web only for a fact that the verdict needs and the repo cannot show", prompt)
 
     def test_long_change_is_left_to_the_reviewer(self):

@@ -128,15 +128,51 @@ Essai proposé, une seule passe, dans des dépôts temporaires :
 - Un blocage du moteur arrête l'essai : reproduire avec de fausses IA et corriger. Un nouvel essai demande un nouvel accord.
 - La reprise après un **vrai** reset de quota se note si elle arrive naturellement. Ne pas vider un quota exprès ; sinon NOT_RUN.
 
+### Préparé le 31/12/2026, en attente d'accord
+
+Commande : `python scripts/essai_reel.py --dossier DOSSIER stabiliser`. Elle prépare les dépôts, les vérifie sans IA, puis lance les quatre tâches une fois.
+
+| Tâche | Lot de l'outil | Appels sans correction | Tokens estimés |
+|---|---|---|---|
+| Ajout simple, test existant nommé | 4 | 2 | 90 000 |
+| Bug d'arrondi avec cas limites | 1 | 2 | 90 000 |
+| Remise sur quatre fichiers | 5 | 3, dont un plan | 125 000 |
+| Deux étapes, coupées puis reprises | 6 | 5, dont une relecture perdue par la coupure | 215 000 |
+| **Total** | | **12** | **environ 520 000** |
+
+- Estimation : médianes de Q5. Une correction ajoute 2 appels et environ 75 000 tokens. Avec deux corrections : 16 appels et environ 670 000 tokens.
+- Plafonds : 16 appels et 800 000 tokens. Une relecture de Codex avec recherche web peut encore dépasser à elle seule.
+- Répété en entier avec de fausses IA : quatre tâches livrées, 12 appels, coupure pendant la relecture puis reprise sans redemander le code.
+- À relever en plus : nombre de recherches web de Codex et coût de ces relectures, pour Q1.
+
 ## S4 — Décider pour les fiches, puis livrer
 
 Seule `limits` a un signal favorable, sur une seule tâche. Les neuf autres n'ont aucune mesure.
 
-- [ ] Relire les dix fiches face aux défauts réellement vus dans les essais : laquelle aurait évité quoi ?
+- [x] Relire les dix fiches face aux défauts réellement vus dans les essais : laquelle aurait évité quoi ?
 - [ ] Présenter au mainteneur un tableau court : garder et tester, fusionner, ou supprimer, avec une recommandation. **Il décide.** Une fiche jamais utile reste du code à entretenir.
 - [ ] Sans preuve, tout reste coupé par défaut. Un essai avec et sans fiche demande un accord séparé.
 - [ ] Mettre à jour `docs/README.md` (état de #23, #24 et #27), `CHANGELOG.md`, les guides et la version si le comportement change.
 - [ ] Retirer les notes à atteindre des cahiers #25 et #26 quand chacun commencera, sur sa branche.
+
+### Les dix fiches face aux huit refus réels
+
+Refus relevés dans les campagnes #20 et #22 : `taille` (1), `journal` (3), `plages` (2), `partage_fichiers` (2). Ce sont les seules preuves disponibles.
+
+| Fiche | Ce qu'elle aurait évité | Recommandation |
+|---|---|---|
+| `limits` | Quatre refus sur huit : `taille` et `journal` (valeur nulle, argument vérifié trop tard, arrondi). Rien sur `plages` | **Garder et tester** |
+| `security` | Peut-être une partie du premier refus de `partage_fichiers`. Jamais essayée | **Garder et tester** : le sujet le plus risqué |
+| `diagnosis` | Rien. Les bugs des essais ont été corrigés sans elle | **Garder et tester**, en y fusionnant `performance` |
+| `failures` | L'erreur mal choisie d'un lien cassé, au plus | **Fusionner dans `limits`** : une ou deux lignes sur les erreurs |
+| `performance` | Rien | **Fusionner dans `diagnosis`** : mesurer avant et après |
+| `simplification` | Rien. Répète en partie la consigne commune et `AGENTS.md` | **Supprimer** |
+| `web_ui` | Rien. Aucun essai avec une interface | **Supprimer** |
+| `qt` | Rien. Aucun essai avec Qt | **Supprimer**, sauf si le mainteneur développe avec Qt |
+| `sqlite` | Rien | **Supprimer**, sauf projet SQLite prévu avec Orchestrator |
+| `windows` | Rien | **Supprimer**, sauf projet PowerShell prévu avec Orchestrator |
+
+Il resterait trois fiches. L'historique Git garde les autres.
 
 **Second audit Codex ici.** Suite complète, compilation, lanceur, `git diff --check`, puis CI Windows verte sur le commit final.
 
@@ -148,5 +184,5 @@ La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun déf
 |---|---|---|
 | S1 — Comprendre | DONE | Q1, Q2, Q3, Q5, Q6 confirmées ; cause de Q4 INCONNUE. Voir « Réponses du 31/12/2026 » |
 | S2 — Corriger | EN_COURS | |
-| S3 — Vraies tâches | NON_DONE | Accord du mainteneur à demander |
-| S4 — Fiches et livraison | NON_DONE | |
+| S3 — Vraies tâches | PRÉPARÉ | Accord du mainteneur à demander. Aucun appel fait |
+| S4 — Fiches et livraison | NON_DONE | Tableau des fiches prêt, décision du mainteneur attendue |

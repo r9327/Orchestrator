@@ -198,6 +198,21 @@ class RealTrial(unittest.TestCase):
                 run("claude", "x", "research")
         self.assertEqual(made, ["implement", "research", "research"])
 
+    def test_a_declared_total_counts_and_a_refused_call_hides_no_lost_one(self):
+        with patch.object(store, "USAGE_DB", str(self.home / "plafond.db")), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 9):
+            store.store_usage("refused", "codex", "m", "research", 1, False, 1.0, dict(total_tokens=150_000))  # Its slot was given back.
+            self.assertEqual(essai.consumed(), (1, 150_000))
+            store.reserve_agent_calls("lost", ["codex"])
+            self.assertEqual(essai.consumed(), (2, 225_000))
+
+    def test_a_ceiling_of_zero_is_a_ceiling(self):
+        for options, expected in ((["--tokens", "0", "--appels", "0"], dict(tokens=0, appels=0)), ([], dict(tokens=essai.TOKENS, appels=None))):
+            seen = []
+            with patch.object(essai, "isolate"), patch.dict(essai.os.environ), contextlib.redirect_stdout(io.StringIO()), \
+                    patch.object(essai, "start", side_effect=lambda *_: seen.append(json.loads(essai.os.environ[essai.CEILING])) or 0):
+                self.assertEqual(essai.main(["--dossier", str(self.home), *options, "lancer"]), 0)
+            self.assertEqual(seen, [expected])
+
     def test_the_engine_that_the_trial_starts_has_the_same_ceiling(self):
         """The default command goes through this program, never straight to the engine. No provider is started here."""
         self.assertEqual(essai.CLI, ("-B", str(Path(essai.__file__).resolve()), "moteur"))
@@ -215,10 +230,32 @@ class RealTrial(unittest.TestCase):
     def test_the_stabilisation_stops_at_the_first_blocked_task(self):
         for first, expected in ((3, 1), (0, 2)):
             with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
+                    patch.object(routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())), \
                     patch.object(essai, "launch", side_effect=[first, 0]) as launch, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.stabilize(self.home), first)
             self.assertEqual(launch.call_count, expected)
         launch.assert_called_with(self.home, ["6"], ("orchestrator",), cut=True)
+
+    def test_the_stabilisation_needs_a_weekly_quota_below_80(self):
+        for used, code in ((81, 3), (80, 0)):
+            rows = [dict(window="primary", minutes=300, used=99), dict(window="secondary", minutes=10080, used=used)]
+            with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
+                    patch.object(routing.quota_sources, "read_codex", return_value=("account", rows, ())), \
+                    patch.object(essai, "launch", return_value=0) as launch, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual((essai.stabilize(self.home), launch.called), (code, code == 0))
+
+    def test_no_rule_of_a_lot_forbids_what_it_asks(self):
+        for lot, spec in essai.LOTS.items():
+            if spec.get("autres"):
+                self.assertIn("sauf ceux que la demande nomme", (essai.paths(self.home, lot, "orchestrator")[0] / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_a_silent_agent_is_shown_during_a_trial(self):
+        script = self.home / "silence.py"
+        essai.write(script, "print('agent-orchestrator: codex has sent nothing for 60 s')\nprint('other')\n")
+        with patch.object(essai, "CLI", ("-B", str(script))), contextlib.redirect_stdout(io.StringIO()) as out:
+            essai.run_orchestrator(self.home, "1", {})
+        self.assertIn("codex has sent nothing", out.getvalue())
+        self.assertNotIn("other", out.getvalue())
 
     def test_restart_archives_only_the_requested_lot(self):
         for lot in "12":
@@ -245,7 +282,8 @@ class RealTrial(unittest.TestCase):
             seen = []
 
             def reviewer(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs):
-                self.assertEqual(mode, "research")  # The planted developer never reaches a provider.
+                self.assertEqual(mode, "research")  # The planted developer never reaches a provider, and is no call of the trial.
+                self.assertEqual(essai.consumed()[0], len(seen))
                 store.reserve_agent_calls(task_id, [agent])
                 refused = strict and "str(v)" in Path(cwd, "export.py").read_text(encoding="utf-8")
                 seen.append(refused)

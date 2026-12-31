@@ -27,13 +27,15 @@ MAX_CALLS = 6  # Room for a correction and its new audit.
 COMPARED_CALLS = 4  # At most 4 for the defect, 1 + 1 alone, 4 by hand and 4 with Orchestrator: 14.
 CLI = ("-B", str(Path(__file__).resolve()), "moteur")
 CEILING = "ORCHESTRATOR_ESSAI_PLAFOND"
+PLANTED = "defaut-volontaire"
 TOKENS = 1_000_000  # For a whole trial folder, cache included.
 # Highest cost seen in 74 real calls, rounded up. A review of Codex that searches the web is apart: 74 000 to 224 000.
 ESTIMATES = {("claude", "implement"): 85_000, ("claude", "research"): 45_000,
              ("codex", "implement"): 75_000, ("codex", "research"): 70_000}
 S3, S3_TOKENS, S3_CALLS, S3_TASK_CALLS = ["4", "1", "5", "6"], 800_000, 16, 7
+S3_WEEKLY = 80  # Percent.
 CUT_AFTER = 5  # Seconds after the launch of the review. A real one lasts longer than that.
-RULES = "Python standard uniquement. Modifier seulement les fichiers demandés. Ne pas modifier les tests.\n"
+RULES = "Python standard uniquement. Modifier seulement les fichiers demandés. Ne pas modifier les tests existants, sauf ceux que la demande nomme.\n"
 
 LOTS = {
     "1": dict(
@@ -116,7 +118,7 @@ LOTS = {
                "    try:\n        raccourcir(*args)\n    except ValueError:\n        continue\n"
                "    raise AssertionError('accepté : ' + repr(args))\n"
                "tests = Path('tests/test_visible.py').read_text(encoding='utf-8')\n"
-               "assert all('def ' + nom in tests for nom in ('test_court', 'test_long', 'test_suite'))\n"),
+               "assert all(nom in tests for nom in ('test_court', 'test_long', 'test_suite'))\n"),
     "5": dict(
         titre="Changer un comportement sur quatre fichiers", modes=("orchestrator",),
         objectif="Ajouter une remise aux articles. Dans articles.py, Article reçoit un champ remise, un pourcentage entier "
@@ -213,24 +215,26 @@ def pairs():
 
 def consumed():
     """Calls and tokens of the whole trial. A call without a complete counter, or still running, counts for its estimate."""
-    from scripts.native_evidence import spent
+    from scripts.native_evidence import whole
     from src import store
     if not os.path.isfile(store.USAGE_DB):
         return 0, 0
     with store.open_db() as db:
         def table(name):
             return db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (name,)).fetchone()
-        rows = db.execute("SELECT agent, mode, " + ", ".join(store.USAGE_FIELDS) + " FROM agent_calls").fetchall() if table("agent_calls") else []
+        rows = db.execute("SELECT task_id, model, agent, mode, " + ", ".join(store.USAGE_FIELDS) + " FROM agent_calls").fetchall() if table("agent_calls") else []
         slots = Counter()
-        for names, in db.execute("SELECT agents_json FROM task_agent_budgets") if table("task_agent_budgets") else ():
-            slots.update(json.loads(names))
-    tokens = 0
-    for agent, mode, *counters in rows:
-        found = spent(dict(zip(store.USAGE_FIELDS, counters), agent=agent))
-        tokens += estimate(agent, mode) if found is None else found
-        slots[agent] -= 1
+        for task, names in db.execute("SELECT task_id, agents_json FROM task_agent_budgets") if table("task_agent_budgets") else ():
+            slots.update({(task, agent): count for agent, count in json.loads(names).items()})
+    calls = tokens = 0
+    for task, model, agent, mode, *counters in rows:
+        if model != PLANTED:
+            found = whole(dict(zip(store.USAGE_FIELDS, counters), agent=agent))
+            tokens += estimate(agent, mode) if found is None else found
+            calls += 1
+            slots[store.owner(task), agent] -= 1  # By task: a refused call gives its slot back but keeps its row.
     missing = +slots
-    return len(rows) + sum(missing.values()), tokens + sum(count * estimate(agent, "implement") for agent, count in missing.items())
+    return calls + sum(missing.values()), tokens + sum(count * estimate(agent, "implement") for (_, agent), count in missing.items())
 
 
 def estimate(agent, mode):
@@ -284,6 +288,12 @@ def stabilize(home):
     prepare(home, None, S3_TASK_CALLS)
     if verify(home) or not allow_calls():
         return 3
+    from src import quota_sources
+    used = [row["used"] for row in quota_sources.read_codex()[1] if row.get("minutes") == 10080 and row.get("used") is not None]
+    if used and max(used) > S3_WEEKLY:
+        print("ARRET : %d %% du quota hebdomadaire de Codex est utilisé, la limite de cet essai est %d %%" % (max(used), S3_WEEKLY))
+        return 3
+    print("Le quota hebdomadaire de Claude ne se lit pas ici : le vérifier avec /usage, même limite de %d %%" % S3_WEEKLY)
     return launch(home, S3[:-1], ("orchestrator",)) or launch(home, S3[-1:], ("orchestrator",), cut=True)
 
 
@@ -496,6 +506,8 @@ def run_orchestrator(home, lot, previous, cut=False):
                 try:
                     data = json.loads(line)
                 except ValueError:
+                    if "has sent nothing for" in line:
+                        print("  " + line.strip(), flush=True)
                     continue
                 if not isinstance(data, dict):
                     continue
@@ -725,7 +737,7 @@ def defect(home, light=False):
         if mode != "implement":
             phases.append(kwargs.get("phase"))
             return execute(agent, prompt, mode, cwd, timeout, profile, task_id, *args, **kwargs)
-        store.reserve_agent_calls(task_id, [agent])
+        store.progress(task_id, call_details=dict(model=PLANTED))  # No provider: neither a call nor a token of the trial.
         write(Path(cwd, "export.py"), CORRECTED if prompts else DEFECT)
         prompts.append(prompt)
         return 0, "Fait", False, {}, True
@@ -846,7 +858,8 @@ def main(args=None):
     if opts.action == "bilan":
         return summary(home)
     s3 = opts.action == "stabiliser"
-    with ceiling(home, opts.tokens or (S3_TOKENS if s3 else TOKENS), opts.appels or (S3_CALLS if s3 else None)):
+    tokens, calls = (S3_TOKENS, S3_CALLS) if s3 else (TOKENS, None)
+    with ceiling(home, tokens if opts.tokens is None else opts.tokens, calls if opts.appels is None else opts.appels):
         return stabilize(home) if s3 else start(home, opts)
 
 
