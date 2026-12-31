@@ -1,161 +1,184 @@
-# V1.2.1 — Ménage du socle : pont MCP, fiches communes, code, CI et documentation
+# V1.2.1 — Ménage du socle : audits, pont MCP, fiches communes, code et documentation
 
-## Dépendance et état
+## En clair
 
-Préparation documentaire uniquement : aucun lot réalisé, aucun PASS. Commencer après la fusion de #22, depuis `main` à jour, et préserver #21. Ne pas modifier le worktree de #22.
+Orchestrator garde un vieux système dont personne ne se sert, deux réserves de conseils pour les IA et une règle de notes qui pousse les audits à tourner en rond. Cette PR les retire. Le moteur doit faire **exactement la même chose** après, avec moins de code.
 
-Suite : #24 (stabilisation, coût, vitesse), #25 (maxi-audit à l'aveugle), #26 (corrections et certification). Le ménage passe avant, pour que les mesures et l'audit portent sur le moteur final.
-
-**Hors périmètre** : preuves de gain en tokens, en temps et en quota, reset réel, longues sessions, activation des fiches par défaut (#24) ; nouveaux projets externes (V1.3) ; nouveaux fournisseurs (V1.4). Aucune campagne native ici.
+État : cahier prêt, aucun lot réalisé. Départ après la fusion de #22, depuis `main` à jour. Suite : #24 (coût et vitesse), #25 (audit à l'aveugle), #26 (corrections et certification).
 
 ## Décisions du mainteneur (31/12/2026)
 
-- L'ancien pont MCP ne sert plus : le supprimer.
-- Les skills et les plugins passent exclusivement en local, dans **un seul endroit commun à toutes les IA**.
-- Le contenu prévu en #23 est décalé en #24, celui de #24 en #25, celui de #25 en #26.
+1. L'ancien pont MCP ne sert plus : le supprimer.
+2. Les skills et plugins sont exclusivement locaux, dans **un seul endroit commun à toutes les IA**.
+3. Un audit ne vise plus une note. Pour #22 et #23, cette décision remplace les seuils 9,5/10, 9 par axe et 10/10 encore écrits dans `AGENTS.md` et `docs/README.md`.
+4. Développement autonome, sans validation manuelle à chaque étape.
 
-## Méthode de travail
+**Hors périmètre** : gains de tokens, de temps ou de quota, activation des fiches, campagne native (#24) ; nouveaux outils (V1.3) ; nouveaux fournisseurs (V1.4) ; serveur et interface (V1.7, V2.0). Une idée hors périmètre se note en une ligne, sans la développer.
 
-1. GPT prépare le prompt et la PR.
-2. Claude Code développe.
-3. Codex audite en lecture seule le candidat exact et rend ses constats.
-4. Claude vérifie chaque constat dans le code, corrige ceux qui sont confirmés et réfute les autres avec une preuve.
+## Règles de travail
 
-**Règle d'arrêt proposée.** Le cahier #22 affiche 18 audits en échec, soit environ 12 millions de tokens lus, cache compris, avec des corrections qui se défaisaient l'une l'autre. Pour cette PR :
+**Rôles** : GPT prépare prompts et PR. Claude Code développe. Codex audite en lecture seule. Claude vérifie chaque constat dans le code avant de corriger, et réfute les faux avec une preuve : un constat n'est pas un ordre.
 
-- un audit par étape cohérente, puis un audit final ;
-- un contre-audit seulement pour un défaut majeur ou critique corrigé, avec le diff et les critères concernés ;
-- après deux échecs sur le même mécanisme : le simplifier ou le retirer ;
-- jamais de nouvel audit pour gagner 0,1 point ;
-- au-delà de trois audits sur une étape : s'arrêter et demander au mainteneur.
+**Audits : deux au total**, un après M2, un à la fin.
 
-## Constat de départ
+- Un seul contre-audit par audit, limité aux défauts majeurs corrigés.
+- Si le même mécanisme échoue encore, le simplifier ou le retirer. Pas de troisième passage.
+- Un défaut majeur a un scénario reproductible, dans un usage prévu, avec une conséquence réelle. Le reste est mineur : corrigé si c'est simple, sinon noté, sans nouvel audit.
+- Une note ou un « FAIL » sans défaut majeur prouvé ne bloque pas.
 
-Mesures du 31/12/2026 sur `a41eb6d` (#20 fusionnée, sans #22), sous Linux avec Python 3.13. **À refaire après la fusion de #22.** Les notes de la revue sont un jugement, pas une certification.
+**Décisions** : quand le cahier tranche, appliquer. Quand il ne tranche pas, choisir la solution la plus simple qui se défait facilement, et l'écrire dans le suivi. Interroger le mainteneur seulement pour une perte de données, une dépense, une publication ou un vrai choix de produit : une question courte, sans jargon, avec une recommandation.
+
+**Si le cahier et le code se contredisent, le code a raison** : vérifier, corriger le cahier, continuer.
+
+## Mesures de départ
+
+Relevées sur la #22 (`4d57f63`), sous Linux, Python 3.13. À relancer une fois sur `main` après la fusion.
 
 | Sujet | Mesure |
 |---|---|
-| Tests | 765 lancés, 0 échec, 9 ignorés ; 482 s sur deux cœurs |
-| Taille | `src/` 7 084 lignes, `scripts/` 1 635, `tests/` 10 467 ; aucun fichier au-dessus de 1 000 lignes |
-| Complexité (radon) | `engine.execute` 53, `routing.choose` 42, `routing.judge_windows` 40, `validation.freeze` 38, `cli.main` 38, `controller.run_batch` 36 |
-| Types | Aucune annotation trouvée sur 424 fonctions ; Pyright (cible Windows, Python 3.12) : 88 erreurs dans `src/` et `scripts/` |
-| Ruff `E4,E7,E9,F,B` | 26 B023 (variable de boucle dans une fonction), 10 B905, 1 E402 |
-| Erreurs ignorées | 13 blocs `except` de `src/` ne font que `pass` ou `continue` |
-| CI | Tests, compilation et lanceur Windows ; ni style ni typage |
-| Documentation | Cahiers #16 à #20 : environ 42 000 mots |
-| Versions | Aucun tag Git, alors que `SECURITY.md` annonce 0.4.x |
+| Tests | 798 définis ; tous les modules passent, un par un |
+| Couverture (lignes et branches) | 94 % ; `windows_job.py` à 0 %, car il ne tourne que sous Windows |
+| Taille de `src/` | 7 299 lignes, dont 436 pour le pont |
+| Pyright (cible Windows, 3.12) | 87 erreurs : 51 dans `src/`, 36 dans `scripts/` |
+| Ruff `E4,E7,E9,F` | 1 alerte, dans un script du pont |
+| Complexité (radon) | `execute` 53, `choose` 42, `cli.main` 42, `freeze` 41, `judge_windows` 40, `run_batch` 36 |
+| Modules de test les plus lents | `test_pipeline` 222 s, `test_lot3` 133 s, `test_outcomes` 111 s, `test_controller` 86 s |
 
-## M0 — Des audits qui remettent en cause l'existant
+**Vérifié, donc à ne pas rouvrir sans reproduction :**
 
-Constat du mainteneur : dans une conversation neuve, un audit complet du dépôt donne 8 à 9, sans relever que le pont MCP ne sert plus. La revue du 31/12/2026 donne 7, ou 7,7 sans compter les preuves de gain et d'autonomie.
+- Les 8 alertes B023 de `src/` (`routing`, `search`, `validation`) : la fonction est appelée dans le même tour de boucle, pas de défaut. Les 18 autres sont dans `scripts/stress_tools.py`.
+- Les 13 blocs `except` qui ne font que `pass` ou `continue` ont été relus : aucun défaut évident.
+- La couverture est bonne : pas de campagne de nouveaux tests.
 
-Causes probables, non démontrées :
+## M0 — Des audits sans note
 
-- `AGENTS.md`, lu automatiquement par Codex, fixe une note attendue (9,5/10) ;
-- il présente le pont comme un élément connu, et le cahier #17 classe ses fichiers sans défaut : l'auditeur vérifie qu'il marche, pas qu'il est utile.
+- [ ] `AGENTS.md` : remplacer les deux règles de seuils par « aucun défaut majeur ouvert, chaque défaut prouvé, contrôles verts ». Ajouter : « La présence d'un élément dans le dépôt ne prouve pas qu'il est utile. »
+- [ ] `docs/README.md` : garder les dix questions de complexité si elles servent, sans score ni titre « 10/10 ».
+- [ ] Aligner les seuils des cahiers #24 à #26 quand chacun commencera, pas ici : ils sont sur d'autres branches.
+- [ ] Créer `docs/audit.md`, une page au maximum, avec les deux demandes de la section « Prompts ». Seul l'auditeur le lit.
 
-**1. Nettoyer `AGENTS.md`**
+**Preuve** : `git grep -nE '9,5|10/10' -- AGENTS.md ':(glob)docs/*.md'` ne renvoie rien.
 
-- [ ] Remplacer la note minimale de 9,5/10, le seuil par axe et l'objectif de complexité 10/10 par une règle vérifiable : aucun défaut majeur ou critique ouvert, chaque défaut prouvé, tests verts.
-- [ ] Ajouter : « La présence d'un élément dans le dépôt ne prouve pas qu'il est utile. »
-- [ ] Retirer la ligne sur le pont MCP, en même temps que le pont (M1).
-- [ ] Renvoyer l'auditeur, et lui seul, vers `docs/audit.md`.
-- [ ] Aligner la grille 10/10 de `docs/README.md` et les seuils repris dans les cahiers #24 à #26. Garder ses dix questions si elles sont utiles, sans score.
+## M1 — Supprimer le pont MCP
 
-**2. Créer `docs/audit.md`**
+**Fichiers à retirer** : `src/agent_orchestrator.py`, `mcp.json`, `plugin.json`, `.agents/`, `skills/`, `scripts/codex_plugin_mcp.py`, `site/`, `.impeccable/`, `PRODUCT.md`, `DESIGN.md`, `docs/upstream/`, `docs/screenshots/`, `docs/example-complex-task.ru.md`.
 
-Une page au maximum, commune à Claude et à Codex, lue seulement pour un audit :
+**À garder** : `LICENSE` (MIT, Alexander Blinov) et `UPSTREAM.md`.
 
-- [ ] **Audit de PR** : choisir les trois endroits les plus risqués et essayer de les casser. Pour chaque défaut : fichier, ligne, scénario exact, preuve. Signaler tous les défauts en une seule fois.
-- [ ] **Audit du dépôt** : pour chaque partie, à quoi sert-elle, qui l'utilise vraiment, que perd-on si on la supprime ? Lister ce qui ne devrait plus exister.
-- [ ] **Toujours** : aucune note ; dire ce qui a été lu, lancé et non vérifié ; poser au propriétaire les questions que le code ne tranche pas.
-- [ ] **Interdit** : s'appuyer sur les anciens audits, les notes ou les « DONE » des cahiers.
+**Code qui n'avait que le pont comme utilisateur** (retrait simulé sur une copie, à confirmer) :
 
-**Terminé quand** : plus aucune consigne active ne donne de note à atteindre, et `docs/audit.md` tient sur une page. Ces changements ne garantissent pas des audits plus profonds : #25 le vérifiera à l'aveugle.
+- [ ] `process.cancel_request` et `MCP_REQUESTS`, puis `escalate_child_group`.
+- [ ] Le paramètre `request_id`, transmis dans `engine` et `process`, et `ACTIVE_CHILDREN_BY_REQUEST` : aucun appel du contrôleur ne le remplit.
+- [ ] `store.required_session_id`, `validation.with_rules`.
+- [ ] `engine.cleanup_task` : aucun usage trouvé, même avec le pont.
+- [ ] `AGENT_ORCHESTRATOR_HOST`, `settings.ORCHESTRATOR` et le filtre de `available_agents`.
+- [ ] `agy`, `opencode`, leurs analyseurs dans `cli_events`, et les agents personnalisés : le contrôleur n'appelle que Claude et Codex. Garder la personnalisation de ces deux-là, que le test du lanceur utilise.
 
-## M1 — Supprimer le pont MCP et les restes du projet d'origine
+**Pièges :**
 
-- [ ] Retirer `src/agent_orchestrator.py`, `mcp.json`, `scripts/codex_plugin_mcp.py`.
-- [ ] Retirer le plugin Codex : `plugin.json`, `.agents/`, `skills/agent-orchestration/`.
-- [ ] Retirer `site/`, `.impeccable/`, `docs/upstream/`, `docs/example-complex-task.ru.md`, et les documents qui ne décrivent que le site ou le pont.
-- [ ] Retirer les réglages et l'analyse de sortie d'Antigravity (`agy`) et d'OpenCode : le contrôleur autonome n'utilise que Claude et Codex. V1.4 les réintroduira si besoin.
-- [ ] Chercher ensuite le code du moteur, du stockage et de la configuration qui n'avait que le pont comme consommateur. Une base existante doit rester lisible ou être refusée clairement.
-- [ ] Trier les sept fichiers de tests qui importent ou lancent le pont : `test_agent_orchestrator`, `test_boundaries`, `test_entrypoints`, `test_lot2`, `test_lot3`, `test_simplification`, `test_sobriety`. Un test qui protège aussi le moteur est réécrit sur le moteur, jamais effacé en silence.
-- [ ] Mettre à jour `AGENTS.md`, `README.md`, l'architecture, la configuration et `CHANGELOG.md`.
-- [ ] Garder `LICENSE` (MIT, Alexander Blinov) et l'origine dans `UPSTREAM.md`.
+- **Ne pas supprimer tout ce qui contient « mcp ».** `personal_mcp_off`, `--strict-mcp-config`, les lectures de `capabilities.py` et le compteur de `cli_events` **coupent ou recensent** les MCP personnels. Ce sont des protections du moteur.
+- `MCP_STATE_LOCK` protège les processus du moteur : le renommer, pas le supprimer.
+- `engine.execute`, le mode `research` et `CONSULT_TIMEOUT` servent aussi à la planification et à la relecture.
+- Une base ou une tâche créée par une version précédente doit rester lisible, ou être refusée avec un message clair.
 
-**Terminé quand** : aucune référence active au pont ne reste, le lanceur Windows et une tâche simulée complète passent, et chaque test retiré est justifié.
+**Tests** : retirer le pont casse l'import de onze autres modules, certains seulement par ricochet (`test_audit_cost`, `test_metrics`, `test_outcomes`, `test_tools`, etc. passent par `test_lot2`).
 
-## M2 — Un seul endroit pour les règles, skills et plugins
+- [ ] Dans `test_agent_orchestrator.py` (56 tests), 24 appellent des fonctions du pont et 32 seulement le moteur ou des alias. Déplacer ceux qui protègent le moteur : arguments des CLI, lecture des réponses, arrêt des processus, contrôles, budget, sessions.
+- [ ] Réécrire sur le moteur la garantie des dix tests qui appellent le pont dans `test_lot2`, `test_lot3` et `test_sobriety`, sauf si elle ne concerne que lui. Adapter les fonctions d'aide de `test_lot2` et de `test_simplification`, le test de `main` dans `test_boundaries` et `test_entrypoints`.
+- [ ] Écrire dans la PR la liste des tests retirés, chacun avec sa raison ou son remplaçant.
 
-Un seul **dossier**, pas un seul gros fichier : une IA qui relirait tout à chaque appel gaspillerait le quota.
+**Preuves** : suite complète et lanceur Windows verts. Aucun résultat pour :
 
-- [ ] `AGENTS.md` : règles communes de développement de ce dépôt, sans copie par fournisseur. Les projets pilotés gardent leurs propres règles.
-- [ ] Dossier de fiches de #22 (`src/skill_cards/`) : seule source de conseils, commune à Claude et à Codex. Une fiche par sujet, deux au plus par appel.
-- [ ] Fusionner les trois fiches de `src/ecc/` dans ce dossier, sans doublon avec les fiches `security` et `simplification`. Vérifier provenance, licence et SHA-256. Une seule option de politique au lieu de `ecc` et `skills`, avec un message clair pour une ancienne politique.
-- [ ] Attention : #22 a essayé d'élargir la règle d'ECC, puis l'a retirée, car elle changeait l'audit allégé (`light_audit`). Traiter ce lien explicitement.
-- [ ] Plugins externes : reprendre seulement les idées utiles sous forme de fiches. Aucun plugin natif, hook ou MCP chargé par les CLI.
-- [ ] Outils (ast-grep, Gitleaks, Context7) : lancés par Orchestrator, jamais installés une fois par IA.
-- [ ] Les fiches restent désactivées par défaut. #24 décide, fiche par fiche, de garder, d'adapter ou de supprimer.
+```
+git grep -nIiE 'agent_orchestrator\.py|codex_plugin_mcp|\bagy\b|antigravity|opencode|AGENT_ORCHESTRATOR_HOST' -- src scripts tests '*.ps1' README.md AGENTS.md ':(glob)docs/*.md'
+```
 
-**Terminé quand** : une seule source et une seule option existent, Claude et Codex reçoivent la même fiche pour un même rôle, et les prompts ne changent pas quand l'option est coupée.
+## M2 — Une seule réserve de conseils pour toutes les IA
 
-## M3 — Clarifier le code
+Un seul **dossier**, pas un seul gros fichier : tout relire à chaque appel gaspillerait le quota.
 
-- [ ] Découper par responsabilité `execute` (89 lignes, 16 paramètres), `choose`, `judge_windows`, `freeze`, `main` et `run_batch`. Pas de nouvelle couche ni de découpage pour le chiffre.
-- [ ] Alléger `controller.py` (968 lignes) et `engine.py` (843) si une responsabilité distincte s'en dégage.
-- [ ] Annoter d'abord les interfaces entre modules, puis traiter les 88 erreurs Pyright.
-- [ ] Examiner les 26 alertes B023 une par une : vrai défaut corrigé avec un test, ou faux positif justifié.
-- [ ] Examiner les 13 blocs qui ignorent une erreur : commentaire qui dit pourquoi, trace, ou correction.
+| Besoin | Endroit unique |
+|---|---|
+| Règles de développement de ce dépôt | `AGENTS.md` |
+| Consignes d'audit de ce dépôt | `docs/audit.md` |
+| Conseils envoyés par le moteur à Claude ou à Codex | `src/skill_cards/`, deux fiches au plus par appel |
+| Outils (ast-grep, Gitleaks, Context7) | Lancés par le moteur, jamais installés par IA |
 
-**Terminé quand** : le comportement est identique sur la suite complète, et chaque fonction citée est simplifiée ou son maintien est motivé.
+- [ ] Supprimer `src/ecc/` et l'option `ecc`. Ses trois listes font 900 octets et les fiches en couvrent l'essentiel. Ajouter seulement ce qui manque : secrets écrits en dur, XSS et CSRF dans `security` ; requêtes N+1 et listes sans limite dans `performance`. La liste d'architecture reste trop générale : ne pas la reprendre.
+- [ ] Reformuler au lieu de copier. Si un texte d'ECC est gardé, garder aussi sa licence.
+- [ ] Politique avec `"ecc": "off"` : acceptée. Avec une autre valeur : refus clair qui indique `skills`.
+- [ ] **Piège** : les listes de mots de `capabilities._CHECKS` servent aussi à choisir l'audit allégé (`light_audit`). Les garder sous un nom neutre, sans changer ce choix. #22 a déjà essayé de les élargir, puis est revenue en arrière.
+- [ ] Adapter `scripts/test-launcher.ps1`, qui utilise `ecc='auto'`, le statut, le dry run et la reprise d'une tâche qui contient un ancien reçu ECC.
+- [ ] Les empreintes des fiches modifiées sont recalculées. `skills` reste `off` par défaut : #24 décidera fiche par fiche.
+
+**Preuves** : prompts identiques à ceux d'avant avec l'option coupée, même fiche pour Claude et Codex à rôle égal, choix de `light_audit` inchangé.
+
+**Premier audit Codex ici**, sur M0 à M2.
+
+## M3 — Clarifier le code, sans changer son comportement
+
+- [ ] Reprendre d'abord `execute` (16 paramètres), souvent plus simple une fois `request_id` parti, puis `choose` et `freeze`.
+- [ ] Reprendre `cli.main`, `judge_windows` et `run_batch` seulement si une responsabilité claire s'en détache. Sinon, l'écrire et passer.
+- [ ] Corriger les erreurs Pyright de `src/`, en annotant d'abord les fonctions appelées d'un module à l'autre. Pas de `# type: ignore` sans raison écrite.
+
+**Interdit** : nouvelle couche, nouveau framework, découpage pour faire baisser un chiffre, changement de comportement caché dans un remaniement.
+
+**Preuve** : les tests du comportement passent sans modification de leurs attentes.
 
 ## M4 — CI et tests
 
-- [ ] Ajouter Ruff et Pyright à la CI Windows, versions épinglées. La dette existante est notée et ne peut que baisser. Ce sont des outils de développement, pas des dépendances du moteur.
-- [ ] Mesurer la couverture une fois, puis tester les cas importants oubliés. Aucun pourcentage imposé.
-- [ ] Renommer les tests par sujet (`test_lot2`, `test_lot3`, `test_core14`, `test_blockers16`, etc.) sans perdre de cas : comparer le nombre et la liste des tests avant et après.
-- [ ] Trouver les tests les plus lents et réduire la durée de la suite, sans retirer de protection.
-
-**Terminé quand** : la CI refuse une nouvelle erreur de style ou de type, et aucun test n'a disparu sans justification.
+- [ ] Ajouter à la CI Windows Ruff (`E4,E7,E9,F`) et Pyright sur `src/`, versions épinglées. Outils de développement seulement : le moteur reste sans dépendance. Si des erreurs Pyright restent, noter leur nombre, qui ne peut que baisser.
+- [ ] Renommer par sujet `test_lot2`, `test_lot3`, `test_core14`, `test_planning14`, `test_context14`, `test_blockers16`, `test_resume17`, `test_signals17`, `test_economy20`. Mettre les aides communes dans `fixtures.py`, pour qu'un module de test n'en importe plus un autre.
+- [ ] Comparer la liste des tests avant et après : aucune disparition non expliquée.
+- [ ] Regarder pourquoi `test_pipeline` prend 222 s. Accélérer les attentes ou les dépôts répétés si c'est simple, jamais en retirant une protection.
 
 ## M5 — Documentation
 
-- [ ] Réécrire le README autour du moteur autonome : à quoi il sert, installation, première tâche, limites.
-- [ ] Garder quatre guides courts : installation Windows, usage, configuration, architecture.
-- [ ] Déplacer les cahiers #16 à #20 dans `docs/archive/`, avec leurs liens corrigés.
-- [ ] Choisir une seule langue pour les guides. Le code et ses messages restent en anglais, les cahiers en français (`AGENTS.md`).
-- [ ] Mettre à jour l'index et la roadmap de `docs/README.md` avec la nouvelle numérotation, en préservant #21.
-- [ ] Corriger les documents de #22 qui renvoient à #23 pour le bénéfice des fiches : c'est maintenant #24.
+- [ ] Réécrire `README.md` en français, 150 lignes au maximum : à quoi sert le projet, installation, première tâche, limites connues.
+- [ ] Quatre guides en français dans `docs/` : `windows.md` (installation), `usage.md`, `configuration.md`, `architecture.md`. Déplacer le contenu existant, sans le dupliquer.
+- [ ] Déplacer les cahiers #16 à #20 et #22 dans `docs/archive/roadmap/`, avec leurs liens.
+- [ ] `docs/README.md` : index court, roadmap à jour (#23 à #26), contenu de #21 préservé.
+- [ ] Remplacer par #24 les renvois à #23 pour le bénéfice des fiches (`docs/README.md`, cahier #22).
+- [ ] Mettre à jour `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` et les README de `src/`, `scripts/` et `tests/`.
 
-**Terminé quand** : aucun lien interne n'est cassé et une personne qui découvre le projet peut l'installer avec le seul README.
+**Preuve** : un contrôle local ne trouve aucun lien interne cassé.
 
-## M6 — Version et installation
+## M6 — Version
 
-- [ ] Choisir un numéro de version, aligner `CHANGELOG.md` et `SECURITY.md`, puis créer un tag après accord du mainteneur.
-- [ ] Tester sur un Windows propre : installation, mise à jour depuis la version précédente et retour arrière, sans perte d'état ni de réglages.
+- [ ] Version 0.5.0, car le pont disparaît : `CHANGELOG.md` et `SECURITY.md` alignés, et numéro affiché par la commande.
+- [ ] Sous Windows, avec un dossier personnel temporaire : installation neuve, mise à jour depuis `main` d'avant #23, retour arrière. État et réglages conservés.
+- [ ] Tag `v0.5.0` : après la fusion, avec l'accord du mainteneur.
 
-**Terminé quand** : les trois parcours sont essayés sur une vraie machine. Sinon, écrire NOT_RUN.
+**Second audit Codex ici**, sur M3 à M6 et la cohérence de l'ensemble.
 
-## Ordre et livraison
+## Livraison
 
-1. M0 : les audits des lots suivants en profitent.
-2. M1, puis M2 : moins de code à reprendre ensuite.
-3. M3, puis M4.
-4. M5, puis M6.
+Un commit cohérent par sujet, dans l'ordre M0 à M6. Tests ciblés pendant le travail. Suite complète, compilation, lanceur et `git diff --check` avant chaque audit et à la fin. Ne pas lancer la CI à chaque petit commit ; CI Windows verte sur le commit final.
 
-Un commit cohérent par sujet. Si le diff devient trop gros pour un audit fiable, livrer M0, M1, M2 et M5 d'abord, puis M3, M4 et M6 dans une autre PR : décision du mainteneur.
+La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la raison, et qu'aucun défaut majeur n'est ouvert. Finir par un résumé en français simple : ce qui a disparu, ce qui change pour l'utilisateur, ce qui n'a pas été vérifié. Le mainteneur fusionne.
 
-Contrôles avant livraison : ceux d'`AGENTS.md`. Ses seuils actuels restent valables jusqu'à la livraison de M0, puis la nouvelle règle les remplace. CI Windows finale sur le candidat exact. Aucune fusion automatique.
+## Prompts
+
+**GPT, avant de proposer une étape ou une PR :**
+
+> Lis `AGENTS.md`, le cahier actif et le code concerné avant d'écrire. N'invente aucun fait : cite le fichier, ou écris « à vérifier ». Reste dans le périmètre du cahier. Pour chaque lot, donne le but, les fichiers, les pièges, ce qui est interdit et la preuve attendue. Cherche ce qui peut être supprimé avant d'ajouter. Ne fixe aucune note et n'ajoute aucun audit. Termine par ce que tu n'as pas vérifié. Si le mainteneur doit trancher, pose une seule question, sans jargon, avec ta recommandation.
+
+**Codex, audit de PR :**
+
+> Lecture seule. Lis le diff et les critères fournis. Ne donne aucune note. Choisis les trois endroits les plus risqués et essaie de les casser. Pour chaque défaut : fichier, ligne, scénario exact, conséquence, preuve. Classe-le majeur seulement s'il est reproductible dans un usage prévu. Signale tous les défauts en une seule fois. Dis ce que tu as lu, lancé et non vérifié. Ne t'appuie sur aucun ancien audit.
+
+**Codex, audit du dépôt entier :**
+
+> Lecture seule, sans note. Ignore les anciens audits et les « DONE » des cahiers. Pour chaque partie : à quoi sert-elle, qui l'utilise vraiment, que perd-on si on la supprime ? Liste ce qui ne devrait plus exister et les défauts prouvés, puis les questions que seul le propriétaire peut trancher.
 
 ## Suivi
 
-| Lot | État |
-|---|---|
-| M0 — Audits | NON_DONE |
-| M1 — Pont MCP | NON_DONE |
-| M2 — Fiches communes | NON_DONE |
-| M3 — Code | NON_DONE |
-| M4 — CI et tests | NON_DONE |
-| M5 — Documentation | NON_DONE |
-| M6 — Version et installation | NON_DONE |
+| Lot | État | Preuve ou décision |
+|---|---|---|
+| M0 — Audits | NON_DONE | |
+| M1 — Pont MCP | NON_DONE | |
+| M2 — Fiches communes | NON_DONE | |
+| M3 — Code | NON_DONE | |
+| M4 — CI et tests | NON_DONE | |
+| M5 — Documentation | NON_DONE | |
+| M6 — Version | NON_DONE | |
