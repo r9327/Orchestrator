@@ -20,6 +20,8 @@ Orchestrator is now a command that drives Claude Code and Codex by itself. The M
 - Added `acceptance_commands` and `acceptance_timeout` to implementation delegation. The engine runs the fixed argv commands itself in the worktree after the agent finishes, stops at the first failure, and marks the call as an error when acceptance fails.
 - The usage ledger now stores `session_id`, profile, base commit, diff hash, acceptance status with per-command exit codes and durations, and verdicts alongside token counters. Existing databases gain the columns by migration; prompts, responses, and acceptance output are still not stored.
 
+- An existing test can be edited when `paths` names it exactly. The developer and the dry run (`existing_tests`) are told which ones, and the reviewer must check that no check was removed or weakened. All the others stay locked, and none can be deleted or renamed.
+
 ### Removed
 
 - The `ecc` option and its three lists. The skill cards hold their advice, with `"skills": "auto"`. `"ecc": "off"` is accepted, another value is refused.

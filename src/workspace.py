@@ -154,6 +154,23 @@ def in_scope(path, paths):
     return path in paths or path.startswith(tuple(p for p in paths if p.endswith("/")))
 
 
+def is_test(path):
+    parts = path.casefold().split("/")
+    return "test" in parts or "tests" in parts or parts[-1].startswith("test_") or parts[-1].endswith("_test.py")
+
+
+def editable_tests(root, base, policy):
+    """The existing tests that the policy lets a developer edit: a folder is not enough, each one is named exactly."""
+    named = []
+    for path in policy.get("paths") or ():
+        if is_test(path) and not path.endswith("/"):
+            with contextlib.suppress(RuntimeError):  # A test that a command names stays protected.
+                check_paths([path], policy)
+                named.append(path)
+    known = process.git(root, "ls-tree", "-r", "--name-only", "-z", base, "--", *named).split("\0") if named else ()
+    return [path for path in named if path in known]
+
+
 def check_ignored(ignored, paths):
     for item in ignored:
         name = os.path.normcase(item)
@@ -335,8 +352,11 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
         raise RuntimeError("Integrated tree differs from validated tree")
 
 
-def snapshot(run_git, worktree, base, branch):
-    """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds."""
+def snapshot(run_git, worktree, base, branch, named=()):
+    """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds.
+
+    named are the approved paths: an existing test can be edited when it is one of them, never deleted or renamed.
+    """
     # An index read again from its own tree knows no date and has no mark, so Git reads the content of every file.
     run_git(worktree, "read-tree", run_git(worktree, "write-tree").strip())
     run_git(worktree, "add", "-A", "--", ".")
@@ -348,10 +368,9 @@ def snapshot(run_git, worktree, base, branch):
         if not line.startswith("1 "):
             raise RuntimeError("Unexpected Git status")
         path, kind = line.split(" ", 8)[-1], line[2:4]
-        parts = path.casefold().split("/")
-        if ("test" in parts or "tests" in parts or parts[-1].startswith("test_")
-                or parts[-1].endswith("_test.py")) and "A" not in kind:
-            raise RuntimeError("Existing validation changed")
+        if is_test(path) and "A" not in kind and not (path in named and set(kind) <= {"M", "."}):
+            raise RuntimeError("Existing validation changed: {}. An existing test can be edited only when paths names it exactly, never "
+                               "deleted or renamed. Restore it in {}, then resume".format(path, worktree))
         paths.append(path)
     check_paths(paths, settings.trusted_policy())
     tree = run_git(worktree, "write-tree").strip()

@@ -148,6 +148,7 @@ def main(args=None):
                               authentication="NOT_RUN", budget=settings.call_limit(),
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,
+                              existing_tests=dict(editable=workspace.editable_tests(root, checkout.head, policy), others="LOCKED"),
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
             controller.check_budget(task, policy, located)

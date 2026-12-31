@@ -115,6 +115,14 @@ def test_advice(agent, folder, commands):
         ": " + json.dumps(commands, ensure_ascii=False) if able else ": do not run them.")
 
 
+def test_rights(root, base, policy):
+    """What the developer can do to the tests that exist. The capture of its work refuses the rest."""
+    editable = workspace.editable_tests(root, base, policy)
+    return ("Existing tests you may edit, without removing or weakening a check: " + json.dumps(editable, ensure_ascii=False)
+            + ". Every other existing test is locked" if editable else "Every existing test is locked"
+            ) + ". Never delete or rename an existing test. You may add new test files inside the scope. "
+
+
 CAPABILITY_REFUSAL = "Required capability unavailable or unverified: "
 
 
@@ -577,7 +585,7 @@ class Lot:
     outcome: dict = field(default_factory=lambda: dict(diff_hash=None, acceptance_status="not_run", acceptance=None))
 
     def snapshot(self, request):
-        return workspace.snapshot(process.git, self.worktree, self.base, self.branch)
+        return workspace.snapshot(process.git, self.worktree, self.base, self.branch, self.config.get("paths") or ())
 
     def key(self, request, proof):
         return workspace.validation_key(request.root, self.worktree, self.base, self.tree, self.policy, request.task,
@@ -617,8 +625,8 @@ def open_lot(request):
     return Lot(policy, config, checks, source_branch, relative_path, base, located, previous, branch, worktree, base_tree, base_tree)
 
 
-def record_usage(request, lot):
-    call, details = lot.call, store.progress(request.task_id).get("call_details") or {}
+def record_usage(request, lot, call=None):
+    call, details = call or lot.call, store.progress(request.task_id).get("call_details") or {}
     try:
         store.store_usage(
             request.task_id, request.agent,
@@ -671,7 +679,7 @@ def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
     previous, context_hash = lot.previous, workspace.fingerprint(SIMPLE + context)
     prompt = request.task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
-                             "Summarize edits. ") + test_advice(request.agent, request.root, request.commands)
+                             "Summarize edits. ") + test_rights(lot.worktree, lot.base, lot.config) + test_advice(request.agent, request.root, request.commands)
     if previous and previous["agent"] != request.agent:
         previous["session"] = None
         prompt += " Previous developer stopped at tree " + str(previous.get("tree"))
@@ -699,7 +707,12 @@ def develop(request, lot, context, request_hash):
         # Nothing ran: no usage, no contributor and no failed attempt to remember.
         store.progress(request.task_id, phase="failed", exit_code=130, authors=authors)
         return False
-    lot.call, lot.tree = call, lot.snapshot(request)
+    try:
+        lot.tree = lot.snapshot(request)
+    except Exception:  # The refused call is counted. The saved phase does not move: once restored, a resume only checks the work.
+        record_usage(request, lot, call)
+        raise
+    lot.call = call
     if lot.tree == lot.start_tree:
         store.progress(request.task_id, authors=authors)
     return True
