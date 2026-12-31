@@ -12,7 +12,7 @@ Les règles communes aux IA sont dans [AGENTS.md](../AGENTS.md). Pour travailler
 
 ## Chantier actif
 
-[Cahier #24](roadmap/24-stabilization-performance.md) : stabilisation. Comprendre les gros coûts et les attentes, corriger ce qui est prouvé, puis vérifier le moteur sur quatre vraies tâches. Windows est l'unique plateforme de livraison et de certification.
+[Rapport de l'audit #25](roadmap/25-rapport.md) : ce que vaut le moteur, ce qu'il coûte, et la liste des corrections à faire dans #26 avant toute extension. Protocole dans le [cahier #25](roadmap/25-independent-blind-audit.md). Windows est l'unique plateforme de livraison et de certification.
 
 ## Roadmap des versions
 
@@ -22,8 +22,8 @@ Les règles communes aux IA sont dans [AGENTS.md](../AGENTS.md). Pour travailler
 | V1.1 (#18, #20) | ast-grep, Gitleaks et Context7 dans le moteur, statistiques, économie et autonomie | Fusionné. 9 % de tokens en moins mesurés avec de vraies IA, pour un objectif de 20 % |
 | V1.2 (#22) | Fiches de conseils choisies localement. Dix à l'origine, sept depuis #24 | Fusionné, coupé par défaut. Bénéfice non démontré |
 | V1.2.1 (#23) | Ménage : pont MCP, listes ECC, documentation, quota sans question. #27 : un test existant nommé peut changer | Fusionné |
-| V1.2.2 (#24) | Stabilisation : causes des gros coûts, refus annoncés avant l'appel, tri des fiches, essai réel | Essai réel et audits faits. Attend la fusion par le mainteneur |
-| V1.2.3 (#25) | Audit indépendant à l'aveugle | Préparé, attend #24 |
+| V1.2.2 (#24) | Stabilisation : causes des gros coûts, refus annoncés avant l'appel, tri des fiches, essai réel | Fusionné. [Cahier](roadmap/24-stabilization-performance.md) |
+| V1.2.3 (#25) | Audit indépendant à l'aveugle | Fait : 5 défauts majeurs, aucun critique. Attend la fusion par le mainteneur |
 | V1.2.4 (#26) | Corrections de cet audit et certification du socle | Préparé, attend #25 |
 
 ### Versions suivantes
