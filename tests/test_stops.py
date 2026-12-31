@@ -129,6 +129,7 @@ class CodexSandbox(unittest.TestCase):
         for said in ("runner failed during SpawnChild: CreateProcessAsUserW failed: 5",
                      "runtime registration requires a client in the service's installed package family"):
             self.assertIs(self.starts((1, "windows sandbox failed: " + said, ""))[0], False)
+        self.assertIs(self.starts((1, "CreateProcessAsUserW failed: 5", ""))[0], False)
         self.assertIsNone(self.starts((128, "fatal: not a git repository", ""))[0])
         self.assertIsNone(self.starts((2, "error: unrecognized subcommand 'sandbox'", ""))[0])
         self.assertIsNone(self.starts(subprocess.TimeoutExpired("codex", 1))[0])

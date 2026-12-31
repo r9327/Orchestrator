@@ -105,7 +105,7 @@ def sandbox_starts(mode, folder, argv):
              "-C", folder, "--", *argv], None, 20, env=settings.clean_environment())
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         return None
-    return True if not code else False if "windows sandbox failed" in output else None
+    return True if not code else False if "windows sandbox failed" in output or "CreateProcess" in output else None
 
 
 def test_advice(agent, folder, commands):
@@ -306,8 +306,9 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         return code, output, False, {}, False
     ended = read_ending(agent, model, stream, observation_started, code, output, failure)
     code, output, usage = ended.code, ended.output, ended.usage
-    if testing and reserve and code and ended.issue in ("quota", *routing.UNDATED) and not (
-            any((usage or {}).values()) or stream.activity.tools or stream.activity.broken):
+    released = bool(testing and reserve and code and ended.issue in ("quota", *routing.UNDATED) and not (
+        any((usage or {}).values()) or stream.activity.tools or stream.activity.broken))
+    if released:
         store.release_agent_call(task_id, agent)  # Only a test each hour, refused again without any work.
     finished = code == 0 and not timed_out
     if keep and finished:
@@ -315,7 +316,8 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     duration = time.monotonic() - started  # Without the reading of the quota, for a recovered call too.
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=ended.substitute,
                    **cli_events.call_facts(ended.events, model, effort), prompt_chars=len(task), duration=duration,
-                   first_event_s=stream.first_event_s, silence_s=round(stream.longest, 3), activity=stream.activity.report(), **stream.child, quota=[])
+                   first_event_s=stream.first_event_s, silence_s=round(stream.longest, 3), activity=stream.activity.report(), **stream.child, quota=[],
+                   **dict(released=True) if released else {})
     if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
         session = None if ended.expired else cli_events.observed_session(agent, ended.events) or checkpoint.get("session")
         issue = ended.failure if code == STOPPED else ended.issue if code else None

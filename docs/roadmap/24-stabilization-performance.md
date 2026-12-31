@@ -252,7 +252,20 @@ Vérifiée, sans modifier leurs branches. Passages contraires à la livraison sa
 
 #25 cite aussi l'option ECC, retirée par #23. Le reste est cohérent : audit en lecture seule, contre-audit limité aux défauts majeurs, aucun appel réel sans accord. La #21 se fusionne sans conflit avec cette branche.
 
-**Second audit Codex ici.** Suite complète, compilation, lanceur, `git diff --check`, puis CI Windows verte sur le commit final.
+### Second audit Codex, sur `e1a9d39`
+
+Quatre défauts majeurs annoncés. Trois confirmés, tous dans l'outil d'essai, un non reproduit.
+
+| Constat | Vérification | Suite |
+|---|---|---|
+| Un refus `CreateProcess` sans `windows sandbox failed` laisse partir l'appel | **Non reproduit** : le vrai Codex 0.179 écrit toujours `windows sandbox failed`, dans les deux modes de bac à sable essayés et en lecture seule | L'ancien motif est quand même remis, il avait été retiré sans raison |
+| Un quota hebdomadaire de Claude déjà réinitialisé bloque encore l'essai | Confirmé | Une mesure dont la date de réinitialisation est passée ne compte plus |
+| Un appel refusé puis un appel interrompu, sur la même tâche, comptent pour un seul | Confirmé. Le total de S3 n'est pas touché : aucun refus de quota | Le moteur note l'appel qui a rendu sa place, l'outil en tient compte |
+| `stabiliser` finit en succès malgré un test caché raté ou une coupure non exercée | Confirmé. Le résultat de S3 n'est pas touché : relu avec le nouveau contrôle, les quatre tâches passent | L'outil relit la preuve des quatre tâches et finit en erreur |
+
+Mineurs, laissés tels quels : `locked_paths` ne liste pas un fichier protégé situé sous un dossier approuvé ; il peut annoncer un verrou calculé sur l'ensemble des étapes ; un silence de 60 à 61 secondes peut ne pas être affiché ; le test caché du lot 6 accepte un fichier de test vide.
+
+**À la livraison.** Suite complète, compilation, lanceur, `git diff --check`, puis CI Windows verte sur le commit final.
 
 La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun défaut majeur n'est ouvert et que les essais non faits sont marqués NOT_RUN. Le mainteneur fusionne.
 

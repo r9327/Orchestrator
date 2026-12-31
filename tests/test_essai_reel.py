@@ -204,6 +204,9 @@ class RealTrial(unittest.TestCase):
             self.assertEqual(essai.consumed(), (1, 150_000))
             store.reserve_agent_calls("lost", ["codex"])
             self.assertEqual(essai.consumed(), (2, 225_000))
+            # The same task, refused by the quota and then interrupted.
+            store.store_usage("lost", "codex", "m", "research", 1, False, 1.0, dict(total_tokens=0), details=dict(released=True))
+            self.assertEqual(essai.consumed(), (3, 225_000))
 
     def test_a_ceiling_of_zero_is_a_ceiling(self):
         for options, expected in ((["--tokens", "0", "--appels", "0"], dict(tokens=0, appels=0, semaine=None)), ([], dict(tokens=essai.TOKENS, appels=None, semaine=None))):
@@ -231,17 +234,34 @@ class RealTrial(unittest.TestCase):
         for first, expected in ((3, 1), (0, 2)):
             with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
                     patch.object(routing.quota_sources, "read_codex", return_value=("account", [dict(minutes=10080, used=1)], ())), \
-                    patch.object(essai, "launch", side_effect=[first, 0]) as launch, contextlib.redirect_stdout(io.StringIO()):
+                    patch.object(essai, "launch", side_effect=[first, 0]) as launch, patch.object(essai, "unproven", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.stabilize(self.home), first)
             self.assertEqual(launch.call_count, expected)
         launch.assert_called_with(self.home, ["6"], ("orchestrator",), cut=True)
+
+    def test_the_stabilisation_succeeds_only_when_its_four_tasks_are_proven(self):
+        good = dict(fini=True, review="independent", coupure=True, controle=dict(visibles=True, caches=True, hors_perimetre=[]))
+        failed_check = dict(good, controle=dict(good["controle"], caches=False))
+        for lot, result, code in (("6", good, 0), ("1", failed_check, 3), ("6", dict(good, coupure=None), 3)):
+            for each in essai.S3:
+                essai.write(essai.paths(self.home, each, "orchestrator")[2], json.dumps(result if each == lot else good))
+            with self.subTest(lot, code=code), patch.object(essai, "prepare"), patch.object(essai, "verify", return_value=0), \
+                    patch.object(essai, "allow_calls", return_value=True), patch.object(essai, "weekly", return_value=1), \
+                    patch.object(essai, "launch", return_value=0), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(essai.stabilize(self.home), code)
+
+    def test_a_weekly_quota_that_was_reset_blocks_nothing(self):
+        rows = [dict(minutes=10080, used=85, reset=essai.time.time() + shift) for shift in (-1, 60)]
+        for kept, used in ((rows[:1], None), (rows[1:], 85)):
+            with patch.object(routing.quota_state, "read", return_value=kept):
+                self.assertEqual(essai.weekly("claude"), used)
 
     def test_the_stabilisation_needs_a_weekly_quota_below_80(self):
         for used, code in ((81, 3), (None, 3), (80, 0)):  # An unreadable quota is not a low one.
             rows = [dict(window="primary", minutes=300, used=99), dict(window="secondary", minutes=10080, used=used)]
             with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
                     patch.object(routing.quota_sources, "read_codex", return_value=("account", rows, ())), \
-                    patch.object(essai, "launch", return_value=0) as launch, contextlib.redirect_stdout(io.StringIO()):
+                    patch.object(essai, "launch", return_value=0) as launch, patch.object(essai, "unproven", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual((essai.stabilize(self.home), launch.called), (code, code == 0))
                 launch.reset_mock()  # The owner can raise the limit, never hide an unreadable quota.
                 self.assertEqual(essai.stabilize(self.home, 100), 3 if used is None else 0)

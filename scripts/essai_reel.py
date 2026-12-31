@@ -223,17 +223,18 @@ def consumed():
     with store.open_db() as db:
         def table(name):
             return db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (name,)).fetchone()
-        rows = db.execute("SELECT task_id, model, agent, mode, " + ", ".join(store.USAGE_FIELDS) + " FROM agent_calls").fetchall() if table("agent_calls") else []
+        rows = db.execute("SELECT task_id, model, agent, mode, " + ", ".join(store.USAGE_FIELDS) + ", details_json FROM agent_calls").fetchall() if table("agent_calls") else []
         slots = Counter()
         for task, names in db.execute("SELECT task_id, agents_json FROM task_agent_budgets") if table("task_agent_budgets") else ():
             slots.update({(task, agent): count for agent, count in json.loads(names).items()})
     calls = tokens = 0
-    for task, model, agent, mode, *counters in rows:
+    for task, model, agent, mode, *counters, details in rows:
         if model != PLANTED:
             found = whole(dict(zip(store.USAGE_FIELDS, counters), agent=agent))
             tokens += estimate(agent, mode) if found is None else found
             calls += 1
-            slots[store.owner(task), agent] -= 1  # By task: a refused call gives its slot back but keeps its row.
+            if not json.loads(details or "{}").get("released"):  # A refused call gave its slot back but keeps its row.
+                slots[store.owner(task), agent] -= 1
     missing = +slots
     return calls + sum(missing.values()), tokens + sum(count * estimate(agent, "implement") for (_, agent), count in missing.items())
 
@@ -246,7 +247,8 @@ def weekly(agent):
     """The part of the weekly quota already used, in percent, or None. Codex answers without a call, Claude only says it during one."""
     from src import quota_sources, quota_state
     rows = quota_sources.read_codex()[1] if agent == "codex" else quota_state.read(agent)
-    return max((row["used"] for row in rows if row.get("minutes") == 10080 and row.get("used") is not None), default=None)
+    return max((row["used"] for row in rows if row.get("minutes") == 10080 and row.get("used") is not None
+                and not (row.get("reset") and row["reset"] <= time.time())), default=None)
 
 
 def bounded(execute):
@@ -307,7 +309,17 @@ def stabilize(home, week=S3_WEEKLY):
             "illisible" if used is None else "utilisé à %d %%" % used, week))
         return 3
     print("Le quota hebdomadaire de Claude ne se lit qu'après son premier appel : le vérifier avant avec /usage, même limite de %d %%" % week)
-    return launch(home, S3[:-1], ("orchestrator",)) or launch(home, S3[-1:], ("orchestrator",), cut=True)
+    return (launch(home, S3[:-1], ("orchestrator",)) or launch(home, S3[-1:], ("orchestrator",), cut=True)
+            or 3 * bool(unproven(home)))
+
+
+def unproven(home):
+    """The tasks of the stabilisation that ended without the proof expected from them."""
+    results = {lot: json.loads(paths(home, lot, "orchestrator")[2].read_text(encoding="utf-8")) for lot in S3}
+    found = [lot for lot, data in results.items() if not valid(data) or lot == S3[-1] and not data.get("coupure")]
+    if found:
+        print("ESSAI NON CONCLUANT, lot(s) " + ", ".join(found) + " : voir bilan.md. Contrôle raté, ou coupure non exercée")
+    return found
 
 
 def write(path, text):
