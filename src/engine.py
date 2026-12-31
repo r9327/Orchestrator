@@ -15,7 +15,7 @@ import time
 import tomllib
 import uuid
 
-from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, routing, settings, store, tools, validation, workspace
+from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, routing, settings, skills, store, tools, validation, workspace
 
 MAX_TASK = 20000
 MAX_COMMAND = 32000  # Windows starts no process whose command line passes 32,767 units of UTF-16.
@@ -673,6 +673,17 @@ SIMPLE = ("Make the smallest change that is complete: reuse what this project, i
           "An independent reviewer refuses a change that " + validation.REFUSED + ": check yours against that before you finish. ")
 
 
+def skill_cards(request, lot):
+    """The cards of this lot, as a part of its context. Chosen once: a session and a paid call go on with what they got."""
+    text = lot.previous.get("skills_text")
+    if text is None:
+        receipt, text = skills.select(lot.config, "developer", request.task, lot.config.get("paths") or [], lot.worktree, located=lot.located, batch=request.batch)
+        if receipt["mode"] == "DISABLED":
+            return ""
+        store.progress(request.task_id, skills=receipt, skills_text=text)
+    return "\n" + text if text else ""
+
+
 def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
     previous, context_hash = lot.previous, workspace.fingerprint(SIMPLE + context)
@@ -809,7 +820,7 @@ def implement_locked(request):
         if lot.checks:
             preflight(request, lot)
         if not request.validate_only:
-            context = validation.context(lot.worktree, lot.config, lot.located, request.agent, request.task)
+            context = validation.context(lot.worktree, lot.config, lot.located, request.agent, request.task) + skill_cards(request, lot)
             request_hash = workspace.fingerprint([request.task, request.agent, request.profile, context])
             done = done and previous.get("request_hash") == request_hash
         if done:
