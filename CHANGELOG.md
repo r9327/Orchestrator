@@ -4,6 +4,8 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-31
+
 ### Changed
 
 - The developer is told which files are always refused: project rules, files named by an approved command, settings, secrets and build output. The dry run shows the approved ones in `locked_paths`.

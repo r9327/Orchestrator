@@ -33,7 +33,7 @@ TOKENS = 1_000_000  # For a whole trial folder, cache included.
 ESTIMATES = {("claude", "implement"): 85_000, ("claude", "research"): 45_000,
              ("codex", "implement"): 75_000, ("codex", "research"): 70_000}
 S3, S3_TOKENS, S3_CALLS, S3_TASK_CALLS = ["4", "1", "5", "6"], 800_000, 16, 7
-S3_WEEKLY = 80  # Percent.
+S3_WEEKLY = 80  # Percent. The owner of the quotas can raise it with --semaine.
 CUT_AFTER = 5  # Seconds after the launch of the review. A real one lasts longer than that.
 RULES = "Python standard uniquement. Modifier seulement les fichiers demandés. Ne pas modifier les tests existants, sauf ceux que la demande nomme.\n"
 
@@ -296,17 +296,17 @@ def engine_under_ceiling(args):
     return cli.main(args)
 
 
-def stabilize(home):
+def stabilize(home, week=S3_WEEKLY):
     """The four tasks of lot S3 of #24, once. A stop of the engine ends the trial."""
     prepare(home, None, S3_TASK_CALLS)
     if verify(home) or not allow_calls():
         return 3
     used = weekly("codex")
-    if used is None or used > S3_WEEKLY:
+    if used is None or used > week:
         print("ARRET : quota hebdomadaire de Codex %s, la limite de cet essai est %d %%" % (
-            "illisible" if used is None else "utilisé à %d %%" % used, S3_WEEKLY))
+            "illisible" if used is None else "utilisé à %d %%" % used, week))
         return 3
-    print("Le quota hebdomadaire de Claude ne se lit qu'après son premier appel : le vérifier avant avec /usage, même limite de %d %%" % S3_WEEKLY)
+    print("Le quota hebdomadaire de Claude ne se lit qu'après son premier appel : le vérifier avant avec /usage, même limite de %d %%" % week)
     return launch(home, S3[:-1], ("orchestrator",)) or launch(home, S3[-1:], ("orchestrator",), cut=True)
 
 
@@ -858,7 +858,8 @@ def main(args=None):
         "--audit-leger", action="store_true")
     actions.add_parser("comparer", help="tout l'essai, 14 appels au plus : défaut volontaire puis les quatre stratégies"
                        ).add_argument("--lot", choices=tuple(lot for lot in LOTS if "modes" not in LOTS[lot]), default="3")
-    actions.add_parser("stabiliser", help="les quatre tâches de l'étape S3 de la #24, dont une coupée puis reprise")
+    actions.add_parser("stabiliser", help="les quatre tâches de l'étape S3 de la #24, dont une coupée puis reprise").add_argument(
+        "--semaine", type=int, default=S3_WEEKLY, help="part du quota hebdomadaire à ne pas dépasser, en pourcentage")
     actions.add_parser("bilan")
     opts = parser.parse_args(args)
     home = Path(opts.dossier).resolve()
@@ -872,8 +873,8 @@ def main(args=None):
         return summary(home)
     s3 = opts.action == "stabiliser"
     tokens, calls = (S3_TOKENS, S3_CALLS) if s3 else (TOKENS, None)
-    with ceiling(home, tokens if opts.tokens is None else opts.tokens, calls if opts.appels is None else opts.appels, S3_WEEKLY if s3 else None):
-        return stabilize(home) if s3 else start(home, opts)
+    with ceiling(home, tokens if opts.tokens is None else opts.tokens, calls if opts.appels is None else opts.appels, opts.semaine if s3 else None):
+        return stabilize(home, opts.semaine) if s3 else start(home, opts)
 
 
 def start(home, opts):

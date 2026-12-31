@@ -243,6 +243,8 @@ class RealTrial(unittest.TestCase):
                     patch.object(routing.quota_sources, "read_codex", return_value=("account", rows, ())), \
                     patch.object(essai, "launch", return_value=0) as launch, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual((essai.stabilize(self.home), launch.called), (code, code == 0))
+                launch.reset_mock()  # The owner can raise the limit, never hide an unreadable quota.
+                self.assertEqual(essai.stabilize(self.home, 100), 3 if used is None else 0)
 
     def test_the_weekly_quota_is_read_again_before_each_call(self):
         limits = dict(tokens=10**6, appels=16, semaine=80)

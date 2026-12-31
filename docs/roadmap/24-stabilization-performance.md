@@ -143,6 +143,8 @@ Le mainteneur autorise une seule passe : 16 appels, 800 000 tokens prévus, quot
 
 L'outil ne lisait le quota hebdomadaire qu'au départ. Il le relit maintenant avant chaque appel. Limite : Claude ne donne le sien que pendant un appel, donc vérifier `/usage` avant de lancer.
 
+Le mainteneur autorise ensuite à dépasser 80 % pour cette passe (`stabiliser --semaine 100`), la réinitialisation étant proche. Les plafonds d'appels et de tokens ne changent pas, et les refus réels des fournisseurs arrêtent toujours l'essai.
+
 Commande : `python scripts/essai_reel.py --dossier DOSSIER stabiliser`. Elle prépare les dépôts, les vérifie sans IA, puis lance les quatre tâches une fois.
 
 | Tâche | Lot de l'outil | Appels sans correction | Tokens estimés |
@@ -166,7 +168,7 @@ Seule `limits` a un signal favorable, sur une seule tâche. Les neuf autres n'on
 - [x] Présenter au mainteneur un tableau court : garder et tester, fusionner, ou supprimer, avec une recommandation. **Il décide.** Une fiche jamais utile reste du code à entretenir.
 - [x] Sans preuve, tout reste coupé par défaut. Un essai avec et sans fiche demande un accord séparé.
 - [x] Mettre à jour `docs/README.md` (état de #23, #24 et #27), `CHANGELOG.md` et les guides.
-- [ ] Changer la version avec le candidat final, après S3 et le second audit.
+- [x] Version 0.5.1.
 - [ ] Retirer les notes à atteindre des cahiers #25 et #26 quand chacun commencera, sur sa branche.
 
 ### Les dix fiches face aux huit refus réels

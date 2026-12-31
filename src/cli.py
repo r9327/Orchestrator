@@ -13,7 +13,7 @@ import uuid
 
 from . import process
 
-VERSION = "0.5.0"  # The same number as the latest one of CHANGELOG.md.
+VERSION = "0.5.1"  # The same number as the latest one of CHANGELOG.md.
 
 
 def cause(exc):
