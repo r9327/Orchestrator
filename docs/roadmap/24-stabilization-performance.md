@@ -4,7 +4,7 @@
 
 Le moteur marche avec de fausses IA. Il reste à comprendre pourquoi certaines relectures coûtent très cher, pourquoi Codex est resté six minutes sans répondre, et à vérifier qu'il termine de vraies tâches. **On cherche la cause avant de corriger**, et on ne corrige que ce qui est prouvé.
 
-État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1 et S2 réalisés, fiches de S4 triées, S3 autorisé mais pas lancé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
+État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1, S2 et S3 réalisés, fiches de S4 triées. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
 
 Les mesures détaillées (F1 à F8) sont dans le [diagnostic d'origine](../archive/roadmap/24-diagnostic-initial.md). Lire seulement la section utile au point traité.
 
@@ -137,9 +137,9 @@ Essai proposé, une seule passe, dans des dépôts temporaires :
 - Un blocage du moteur arrête l'essai : reproduire avec de fausses IA et corriger. Un nouvel essai demande un nouvel accord.
 - La reprise après un **vrai** reset de quota se note si elle arrive naturellement. Ne pas vider un quota exprès ; sinon NOT_RUN.
 
-### Autorisé le 31/12/2026, NOT_RUN
+### Autorisé le 31/12/2026
 
-Le mainteneur autorise une seule passe : 16 appels, 800 000 tokens prévus, quotas vérifiés avant chaque appel, 80 % au plus du quota hebdomadaire, aucune dépense hors abonnement. **Aucun appel n'a été fait** : la session qui a repris la PR tourne sur une machine Linux distante, sans Codex ni accès aux deux abonnements. L'essai se lance sur le PC Windows du mainteneur.
+Le mainteneur autorise une seule passe : 16 appels, 800 000 tokens prévus, quotas vérifiés avant chaque appel, 80 % au plus du quota hebdomadaire, aucune dépense hors abonnement. L'essai se lance sur le PC Windows du mainteneur, seul endroit où les deux IA sont connectées.
 
 L'outil ne lisait le quota hebdomadaire qu'au départ. Il le relit maintenant avant chaque appel. Limite : Claude ne donne le sien que pendant un appel, donc vérifier `/usage` avant de lancer.
 
@@ -159,6 +159,40 @@ Commande : `python scripts/essai_reel.py --dossier DOSSIER stabiliser`. Elle pr�
 - Plafonds : 16 appels et 800 000 tokens. Une relecture de Codex avec recherche web peut encore dépasser à elle seule.
 - Répété en entier avec de fausses IA : quatre tâches livrées, 12 appels, coupure pendant la relecture puis reprise sans redemander le code.
 - À relever en plus : nombre de recherches web de Codex et coût de ces relectures, pour Q1.
+
+### Résultat : les quatre tâches livrées, en deux parties
+
+**Ce n'est pas une campagne homogène.** Le lot 4 a tourné sur le commit `8044992`. Le lot 1 a échoué sur ce même commit, l'essai s'est arrêté, le moteur a été corrigé, puis le mainteneur a autorisé la reprise. Les lots 1, 5 et 6 ont tourné sur `78a146c`. Le lot 4 n'a pas été rejoué.
+
+| Tâche | Commit | Développeur, relecteur | Livrée | Corrections | Appels | Tokens Claude | Tokens Codex | Durée |
+|---|---|---|---|---|---|---|---|---|
+| Lot 4, ajout simple | `8044992` | Claude, Codex | Oui | 0 | 2 | 78 410 | 49 323 | 43 s |
+| Lot 1, arrondi, premier essai | `8044992` | Codex, aucun | **Non** : bac à sable de Codex en panne | - | 1 | 0 | 59 383 | 20 s |
+| Lot 1, arrondi, repris de zéro | `78a146c` | Claude, Codex | Oui | 0 | 2 | 45 480 | 50 878 | 53 s |
+| Lot 5, quatre fichiers | `78a146c` | Codex, Claude | Oui | 0 | 3, dont un plan | 84 245 | 66 619 | 64 s |
+| Lot 6, deux étapes et coupure | `78a146c` | Codex, Claude | Oui | 0 | 5, dont un perdu par la coupure | 67 480 | 123 834 | 91 s |
+
+- **Total : 13 appels sur 16, 625 652 tokens mesurés.** L'appel coupé n'a pas de compteur. L'outil le compte pour 85 000, soit 710 652 sur 800 000. L'échec est compris.
+- Tests cachés réussis et aucun fichier hors périmètre pour les quatre tâches livrées.
+- Entrée, sortie : Claude 266 164 et 9 451 tokens, dont 238 882 relus en cache et 27 248 écrits. Codex 345 086 et 4 951, dont 285 981 relus en cache.
+- Quota hebdomadaire : Codex de 45 à 46 %, Claude de 78 à 79 %. Aucune dépense hors abonnement.
+- Interventions : une, la reprise autorisée après la correction. Aucune pendant les tâches. Aucune attente de quota.
+- Reprise après coupure : la relecture a été relancée, le code n'a été demandé qu'une fois par étape.
+- Plus long silence : 13 s. Les six minutes de Q4 ne se sont pas reproduites.
+- Aucune recherche web dans les deux relectures de Codex, à 49 323 et 50 878 tokens. C'est cohérent avec Q1, mais deux petites tâches ne prouvent pas l'effet de la nouvelle consigne.
+- **Limite du lot 4** : le bac à sable était déjà en panne. Codex a relu sur le diff fourni, sans pouvoir ouvrir de fichier, et l'a écrit dans son verdict.
+- Reprise après un vrai reset de quota : NOT_RUN.
+
+### Cause du blocage du lot 1 : CONFIRMÉE
+
+Codex a demandé le contenu de `calcul.py` parce qu'**aucune commande ne pouvait démarrer**. Il a essayé quatre fois, avec PowerShell puis `cmd`, et a reçu à chaque fois `runtime registration requires a client in the service's installed package family`.
+
+- **Déclencheur, environnement Windows** : l'essai a été lancé depuis l'application de bureau de Codex. Elle définit `CODEX_WINDOWS_REGISTERED_CORE` pour sa propre copie de Codex. Le Codex installé à part en hérite et se fait refuser par le service de l'application. Reproduit sans IA, avec le même message, par `codex sandbox` et cette variable. Que le lanceur l'ait reçue est déduit de ce message et de la marque `codex_work_desktop` de la session.
+- **Premier défaut du moteur** : il transmettait cette variable. Elle est maintenant retirée. Le bac à sable reste actif et inchangé.
+- **Second défaut du moteur** : sa vérification gratuite avant l'appel a vu l'échec, mais ne reconnaissait que `CreateProcess`. L'appel payant est parti. Toute réponse `windows sandbox failed` arrête maintenant la tâche avant l'appel.
+- **Écartés** : le modèle, la consigne, les permissions et le worktree. Le même worktree fonctionne dès que la variable est absente.
+
+Un test pour chaque défaut, en échec avant la correction. La reprise a été lancée exprès avec la variable posée : 47 démarrages dans le bac à sable de Codex, aucun refus.
 
 ## S4 — Décider pour les fiches, puis livrer
 
@@ -228,5 +262,5 @@ La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun déf
 |---|---|---|
 | S1 — Comprendre | DONE | Q1, Q2, Q3, Q5, Q6 confirmées ; cause de Q4 INCONNUE. Voir « Réponses du 31/12/2026 » |
 | S2 — Corriger | DONE | Six points traités, premier audit et contre-audit passés. Effet des consignes sur le coût : NOT_RUN |
-| S3 — Vraies tâches | NOT_RUN | Autorisé. À lancer sur le PC du mainteneur, seul endroit où les deux IA sont connectées |
+| S3 — Vraies tâches | DONE | Quatre tâches livrées, 13 appels, un échec corrigé en cours de route. Deux commits différents : voir « Résultat » |
 | S4 — Fiches et livraison | PARTIEL | Fiches et documentation faites. Second audit Codex : NOT_RUN, pour la même raison |
