@@ -52,12 +52,26 @@ Relevées sur la #22 (`4d57f63`), sous Linux, Python 3.13. À relancer une fois 
 
 ## M0 — Des audits sans note
 
-- [ ] `AGENTS.md` : remplacer les deux règles de seuils par « aucun défaut majeur ouvert, chaque défaut prouvé, contrôles verts ». Ajouter : « La présence d'un élément dans le dépôt ne prouve pas qu'il est utile. »
-- [ ] `docs/README.md` : garder les dix questions de complexité si elles servent, sans score ni titre « 10/10 ».
-- [ ] Aligner les seuils des cahiers #24 à #26 quand chacun commencera, pas ici : ils sont sur d'autres branches.
-- [ ] Créer `docs/audit.md`, une page au maximum, avec les deux demandes de la section « Prompts ». Seul l'auditeur le lit.
+- [x] `AGENTS.md` : remplacer les deux règles de seuils par « aucun défaut majeur ouvert, chaque défaut prouvé, contrôles verts ». Ajouter : « La présence d'un élément dans le dépôt ne prouve pas qu'il est utile. »
+- [x] `docs/README.md` : garder les dix questions de complexité si elles servent, sans score ni titre « 10/10 ».
+- Aligner les seuils des cahiers #24 à #26 quand chacun commencera, pas ici : ils sont sur d'autres branches.
+- [x] Créer `docs/audit.md`, une page au maximum, avec les deux demandes de la section « Prompts ». Seul l'auditeur le lit.
 
 **Preuve** : `git grep -nE '9,5|10/10' -- AGENTS.md ':(glob)docs/*.md'` ne renvoie rien.
+
+## MQ — Quota sans validation humaine
+
+But : Orchestrator ne doit plus jamais attendre un humain à cause du quota. Lot demandé par le mainteneur le 31/12/2026.
+
+- [ ] Supprimer l'obligation de définir `ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED` et `ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED`. Leur absence ne bloque plus un appel.
+- [ ] Supprimer `--confirm-quota`, `-ConfirmQuota`, `routing.confirm` et `needs_confirmation`, avec leurs textes, leur documentation et leur usage dans `scripts/essai_reel.py`. Chercher toute autre question du même type.
+- [ ] Refus de Claude avec une date de reset : attente puis reprise automatique, comme avant.
+- [ ] Refus sans date de reset ou de type inconnu : nouvel essai automatique espacé, une fois par heure par défaut, un seul appel à la fois, dans la limite d'attente de la tâche. L'état est conservé pour une reprise. Jamais de boucle rapide.
+- [ ] Codex : garder la lecture automatique du compte. Une lecture ratée est retentée seule, sans question.
+- [ ] Garder les protections automatiques : clés API retirées de l'environnement, arrêt si un fournisseur signale un usage payant, des crédits utilisés ou un dépassement activé. Dans ce cas seulement, arrêt net avec un message clair, sans question « oui/non ». Réglage corrigé, une simple relance suffit : aucun ancien refus ne reste bloqué pour toujours.
+- [ ] Tests sans IA : variables absentes, refus daté, refus sans date, type inconnu, ancien état enregistré en attente de confirmation, usage payant détecté, reprise après interruption.
+
+**Preuve** : aucune demande de confirmation dans `src`, `scripts`, le lanceur et les guides actifs.
 
 ## M1 — Supprimer le pont MCP
 
@@ -153,7 +167,7 @@ Un seul **dossier**, pas un seul gros fichier : tout relire à chaque appel gasp
 
 ## Livraison
 
-Un commit cohérent par sujet, dans l'ordre M0 à M6. Tests ciblés pendant le travail. Suite complète, compilation, lanceur et `git diff --check` avant chaque audit et à la fin. Ne pas lancer la CI à chaque petit commit ; CI Windows verte sur le commit final.
+Un commit cohérent par sujet, dans l'ordre M0, MQ, puis M1 à M6. Tests ciblés pendant le travail. Suite complète, compilation, lanceur et `git diff --check` avant chaque audit et à la fin. Ne pas lancer la CI à chaque petit commit ; CI Windows verte sur le commit final.
 
 La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la raison, et qu'aucun défaut majeur n'est ouvert. Finir par un résumé en français simple : ce qui a disparu, ce qui change pour l'utilisateur, ce qui n'a pas été vérifié. Le mainteneur fusionne.
 
@@ -163,19 +177,14 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 
 > Lis `AGENTS.md`, le cahier actif et le code concerné avant d'écrire. N'invente aucun fait : cite le fichier, ou écris « à vérifier ». Reste dans le périmètre du cahier. Pour chaque lot, donne le but, les fichiers, les pièges, ce qui est interdit et la preuve attendue. Cherche ce qui peut être supprimé avant d'ajouter. Ne fixe aucune note et n'ajoute aucun audit. Termine par ce que tu n'as pas vérifié. Si le mainteneur doit trancher, pose une seule question, sans jargon, avec ta recommandation.
 
-**Codex, audit de PR :**
-
-> Lecture seule. Lis le diff et les critères fournis. Ne donne aucune note. Choisis les trois endroits les plus risqués et essaie de les casser. Pour chaque défaut : fichier, ligne, scénario exact, conséquence, preuve. Classe-le majeur seulement s'il est reproductible dans un usage prévu. Signale tous les défauts en une seule fois. Dis ce que tu as lu, lancé et non vérifié. Ne t'appuie sur aucun ancien audit.
-
-**Codex, audit du dépôt entier :**
-
-> Lecture seule, sans note. Ignore les anciens audits et les « DONE » des cahiers. Pour chaque partie : à quoi sert-elle, qui l'utilise vraiment, que perd-on si on la supprime ? Liste ce qui ne devrait plus exister et les défauts prouvés, puis les questions que seul le propriétaire peut trancher.
+**Codex** : les deux demandes d'audit sont dans [docs/audit.md](../audit.md).
 
 ## Suivi
 
 | Lot | État | Preuve ou décision |
 |---|---|---|
-| M0 — Audits | NON_DONE | |
+| M0 — Audits | DONE | Aucun seuil dans `AGENTS.md` ni dans `docs/*.md`. Dix questions gardées sans score. Les deux demandes d'audit sont dans `docs/audit.md`, retirées d'ici pour n'exister qu'à un endroit |
+| MQ — Quota sans validation humaine | NON_DONE | |
 | M1 — Pont MCP | NON_DONE | |
 | M2 — Fiches communes | NON_DONE | |
 | M3 — Code | NON_DONE | |

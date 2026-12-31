@@ -29,24 +29,24 @@ V1.3 à V2.0 sont planifiées, non implémentées. Les extensions sont livrées 
 
 Principes communs aux extensions : moteur de base utilisable sans elles, disponibilité permanente après configuration, exécution adaptée au workflow et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
 
-## Maîtrise de la complexité — porte de livraison 10/10
+## Maîtrise de la complexité
 
-Le catalogue est un inventaire de capacités et alternatives, pas une liste de dépendances obligatoires. La note est un verdict binaire par critère (1 = prouvé, 0 = échec ou preuve manquante). Objectif : 10/10, sans compensation entre critères. Les exigences de fiabilité, sécurité, performance et les portes V1 restent distinctes et toutes obligatoires. Une note n'est pas une certification.
+Dix questions à se poser avant d'ajouter ou de garder un élément. Elles servent à simplifier : elles ne donnent ni score, ni verdict. Le catalogue d'outils est un inventaire, pas une liste d'installations obligatoires.
 
-| Critère | Preuve attendue |
+| Question | Réponse attendue |
 |---|---|
-| 1. Moteur unique | Un seul chemin d'orchestration autonome ; aucune seconde boucle de planification, revue ou validation. |
-| 2. Interfaces existantes | Un outil lançable par le profil de validation approuvé utilise cette interface ; aucun adaptateur, plug-in manager ou abstraction sans manque démontré. |
-| 3. Responsabilités uniques | Une source de vérité pour configuration, contexte, état, preuves et métriques ; pas de stockage, index de même fonction, règle ni audit dupliqué. |
-| 4. Dépendances minimales | Mode de base opérationnel sans extension ; aucun paquet ajouté au moteur pour un outil facultatif exécutable séparément. Licence, version, maintenance et consommateurs vérifiés. |
-| 5. Code minimal et lisible | Audit du diff et des consommateurs, code mort/doublons retirés, pas de réarchitecture spéculative, callbacks ou options inutiles. |
-| 6. Exécution ciblée | Sélection déterministe selon scope, langage, risque et phase ; aucune IA supplémentaire pour choisir un outil ; aucun chargement global, double exécution ou indexation répétée sans invalidation. |
-| 7. Configuration simple | Une commande après configuration et politiques existantes ; pas de configuration obligatoire par outil ni choix quotidien ; outils de profil uniquement quand pertinents. |
-| 8. Échec et reprise maîtrisés | Résultats explicites, délais bornés, repli sûr pour outil facultatif ; contrôles obligatoires jamais contournés, preuves exactes et reprise testée. |
-| 9. Coût justifié | Bénéfice retenu comparé à la baseline à qualité égale, coût et empreinte documentés ; aucune surcharge inutile du mode de base ni conservation d'un outil sans bénéfice démontré. |
-| 10. Vérification indépendante | Tests positifs/négatifs concernés et audit Codex en lecture seule du candidat final ; verdict par critère avec références code/tests/mesures, aucune régression importante, suivi des inconnues. |
+| 1. Moteur unique | Un seul chemin d'orchestration, sans seconde boucle de planification, de revue ou de validation ? |
+| 2. Interfaces existantes | Un outil lançable par un contrôle approuvé passe-t-il par là, sans adaptateur nouveau ? |
+| 3. Responsabilités uniques | Une seule source de vérité pour la configuration, l'état, les preuves et les mesures ? |
+| 4. Dépendances minimales | Le mode de base marche-t-il sans extension ni paquet ajouté ? |
+| 5. Code minimal et lisible | Code mort, doublons et options inutiles retirés ? |
+| 6. Exécution ciblée | Choix local et déterministe, sans appel IA pour choisir, sans exécution répétée ? |
+| 7. Configuration simple | Une commande après la configuration, sans choix quotidien ? |
+| 8. Échec et reprise | Résultat explicite, délai borné, reprise testée, contrôle obligatoire jamais contourné ? |
+| 9. Coût justifié | Bénéfice comparé à qualité égale, ou inconnue écrite comme telle ? |
+| 10. Vérification indépendante | Tests positifs et négatifs, et audit en lecture seule du candidat final ? |
 
-Appliquer la grille à chaque lot selon ses responsabilités, puis à l'ensemble du dépôt en audit final. Les preuves nécessitant les mesures consolidées/native restent en attente jusqu'aux jalons de métrologie et validation ; aucune note 10/10 provisoire ni audit supplémentaire de notation. Un échec ou une absence de preuve impose correction, réduction de périmètre, ou statut non validé ; jamais de 10/10 automatique. Les compteurs de fichiers, lignes, dépendances, interfaces et coûts servent à identifier la complexité évitable, pas à imposer une réduction arbitraire au détriment de la qualité. Aucun appel de notation séparé : intégrer cette grille aux audits et rapports existants.
+Les nombres de fichiers, de lignes et de dépendances aident à repérer ce qui est évitable. Ils n'imposent aucune réduction au détriment de la qualité. Les consignes de l'auditeur sont dans [audit.md](audit.md).
 
 ## Suites de l'étude des outils
 
