@@ -15,8 +15,8 @@ Thanks for looking at Agent Orchestrator.
 
 ## House rules for the pull request
 
-- `README.md` still describes the current behavior. If your change
-  alters the behaviour, the README changes in the same pull request.
+- `README.md` and the guides of `docs/` still describe the current behavior. If your
+  change alters it, they change in the same pull request. They are in French, code and messages in English.
 - `CHANGELOG.md` has an entry, if the change is visible to a user.
 - New behaviour comes with a test.
 - No new dependency without a reason written down next to it.
@@ -24,13 +24,39 @@ Thanks for looking at Agent Orchestrator.
 
 ## Running the checks
 
-```bash
-python3 -m unittest discover -s tests -v
-python3 -m compileall -q src scripts
+```powershell
+python scripts/parallel_tests.py
+python -m compileall -q src scripts
+pip install -r requirements-dev.txt
+ruff check .
+pyright
+.\scripts\test-launcher.ps1
 ```
 
-On Windows, also run `./scripts/test-launcher.ps1` with PowerShell 7. CI runs the
-same checks on Windows for every pull request. Windows is the only certified target.
+`parallel_tests.py` runs every test on every core, or only the modules that you name.
+`python -m unittest discover -s tests -v` runs the same tests one after the other.
+Ruff and Pyright are development tools only: the engine needs the standard library alone.
+The launcher test needs PowerShell 7. CI runs the same checks on Windows for every pull
+request. Windows is the only certified target.
+
+The [scripts](scripts/README.md) that measure the engine call no AI, except `lancer`, `defaut` and
+`comparer` of `essai_reel.py`: these need an explicit agreement.
+
+## Graphify, optional
+
+A local graph of the code can guide the reading of this repository. The engine, CI and providers do not use it.
+Checked version: `graphifyy==0.9.72`.
+
+```powershell
+uv tool install graphifyy==0.9.72 --python 3.13
+graphify extract . --code-only --max-workers 4
+graphify query "controller" --budget 800
+graphify affected "run_batch()" --depth 2
+```
+
+The extraction calls no model. Its results stay in `graphify-out/`, outside Git. Do not use its skills, MCP server,
+hooks, cloud or semantic options. The graph guides the reading, it replaces neither the sources nor the tests.
+A file that it reports as partially read must be read directly.
 
 ## Commit messages
 

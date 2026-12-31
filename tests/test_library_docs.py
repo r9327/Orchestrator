@@ -14,8 +14,8 @@ import urllib.error
 import urllib.parse
 from unittest.mock import patch
 
+from fixtures import ReviewCase
 from src import library_docs as docs, settings, validation
-import test_audit_cost
 
 LATER = time.monotonic() + 3600
 ITEM = dict(library="/pallets/flask", version="3.0.0", topic="Register a blueprint")
@@ -125,7 +125,8 @@ class Client(Offline):
         self.web.assert_not_called()
 
     def test_the_policy_is_checked(self):
-        freeze = lambda value: validation.freeze(json.dumps(dict(docs=value)))
+        def freeze(value):
+            return validation.freeze(json.dumps(dict(docs=value)))
         freeze([ITEM, dict(library="/vercel/next.js", topic="Proxy", batch=1)])
         for wrong in ("x", [ITEM] * 4, [{}], [dict(ITEM, code="x")], [dict(ITEM, library="flask")], [dict(ITEM, library="/a/b?c=d")],
                       [dict(ITEM, topic="two\nlines")], [dict(ITEM, topic="x" * 201)], [dict(ITEM, version=3)], [dict(ITEM, batch=2)], [dict(ITEM, batch=0)], [dict(ITEM, batch="1")], [dict(ITEM, batch=True)], [dict(ITEM, version="1/2")]):
@@ -176,7 +177,7 @@ class Redirection(unittest.TestCase):
         self.assertEqual((caught.exception.code, len(asked)), (302, 1))
 
 
-class Workflow(Offline, test_audit_cost.Audit):
+class Workflow(Offline, ReviewCase):
     def test_the_developer_gets_the_documentation_once(self):
         from src import engine, store
         self.sync(docs=[ITEM])

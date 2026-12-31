@@ -138,11 +138,12 @@ def claude_event(info, observed):
         else:
             status = "unknown"
     billing = info.get("overageEnabled", info.get("overage_enabled"))
-    if type(billing) is bool:
-        yield quota_window("subscription", "billing", observed, source, "rejected" if billing else "allowed")
-    elif info.get("isUsingOverage") is True or info.get("overageStatus", info.get("overage_status")) in (
+    # One sign of a possible payment is enough, whatever the other fields say.
+    if billing is True or info.get("isUsingOverage") is True or info.get("overageStatus", info.get("overage_status")) in (
             "allowed", "allowed_warning"):
         yield quota_window("subscription", "billing", observed, source, "rejected")
+    elif billing is False:
+        yield quota_window("subscription", "billing", observed, source, "allowed")
     if info.get("errorCode") == "credits_required":
         status = "rejected"
         if window == "overage":
@@ -172,16 +173,12 @@ def claude_event(info, observed):
                        used=used * 100 if used is not None else None, reset=reset, minutes=minutes, model=model)
 
 
-def paid(events):
-    """A Claude stream that reports paid usage. An account that merely allows it is blocked before the next call."""
-    for event in events:
-        info = event.get("rate_limit_info")
-        if isinstance(info, dict) and info.get("isUsingOverage") is True:
-            return True
-        source = event.get("apiKeySource") if event.get("subtype") == "init" else None
-        if isinstance(source, str) and source not in ("none", "oauth"):
-            return True
-    return False
+def paid(agent, events_seen):
+    """Whether this stream reports a paid usage, credits, or an account that allows them. Nothing may go on then."""
+    if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in events(agent, events_seen, 0)):
+        return True
+    keys = [event.get("apiKeySource") for event in events_seen if agent == "claude" and event.get("subtype") == "init"]
+    return any(isinstance(source, str) and source not in ("none", "oauth") for source in keys)
 
 
 def written_at(event, earliest):
@@ -319,7 +316,7 @@ def read_codex():
     env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1")
     try:
         proc = process.launch([settings.agent_binary("codex"), "app-server"], None, env,
-                             None, separate=True, stdin=subprocess.PIPE)
+                             separate=True, stdin=subprocess.PIPE)
     except (OSError, RuntimeError):
         raise NativeReadError("Codex app-server is unavailable") from None
     inbox = queue.Queue(maxsize=16)
@@ -355,7 +352,8 @@ def read_codex():
         raise NativeReadError("Codex app-server disconnected during the account read") from None
     finally:
         try:
-            proc.stdin.close()
+            if proc.stdin:
+                proc.stdin.close()
             proc.wait(timeout=1)
         except (OSError, subprocess.TimeoutExpired):
             process.signal_child_group(proc.pid, process.KILL_SIGNAL)
@@ -363,6 +361,6 @@ def read_codex():
         finally:
             for worker, stream in ((stdout, proc.stdout), (stderr, proc.stderr)):
                 process.drain_reader(worker, proc.pid)
-                if not worker.is_alive():
+                if stream and not worker.is_alive():
                     stream.close()
-            process.unregister_child(None, proc.pid)
+            process.unregister_child(proc.pid)

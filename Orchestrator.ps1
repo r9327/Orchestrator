@@ -1,9 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$Repo, [string]$Prompt, [string]$Branch, [string]$Policy,
-    [string]$Resume, [string]$Status, [switch]$DryRun, [switch]$Help,
-    [switch]$Install, [switch]$Uninstall, [string]$PolicyHash,
-    [string]$ConfirmQuota
+    [string]$Resume, [string]$Status, [switch]$DryRun, [switch]$Help, [switch]$Version,
+    [switch]$Install, [switch]$Uninstall, [string]$PolicyHash
 )
 $ErrorActionPreference = 'Stop'
 if ($Install -or $Uninstall) {
@@ -37,7 +36,7 @@ if ($Install -or $Uninstall) {
         $definition = Get-Content -Raw -LiteralPath $PSCommandPath
         $parameters = $definition.Substring(0, $definition.IndexOf('$ErrorActionPreference'))
         $binding = @'
-if (!$Policy -and !$Install -and !$Uninstall -and !$Status -and !$Help -and !$ConfirmQuota) {
+if (!$Policy -and !$Install -and !$Uninstall -and !$Status -and !$Help -and !$Version) {
     $saved = (Get-Content -LiteralPath $PSCommandPath -TotalCount 2)[1].Substring(10) | ConvertFrom-Json
     if ($saved.path) {
         $PSBoundParameters['Policy'] = $saved.path
@@ -58,8 +57,8 @@ foreach ($key in 'Repo','Prompt','Branch','Policy','Resume','Status') {
     }
 }
 if ($DryRun) { $arguments += '--dry-run' }
-if ($ConfirmQuota) { $arguments += "--confirm-quota=$ConfirmQuota" }
 if ($Help) { $arguments += '--help' }
+if ($Version) { $arguments += '--version' }
 if ($PolicyHash) { $arguments += "--policy-hash=$PolicyHash" }
 Push-Location -LiteralPath $PSScriptRoot
 try {

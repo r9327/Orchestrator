@@ -7,14 +7,11 @@ import threading
 import unittest
 from unittest.mock import patch
 
-import test_controller
+from fixtures import WorkflowCase
 from src import cli, controller as c, engine, process, store, validation
 
 
-class Workflow(unittest.TestCase):
-    setUp = test_controller.ControllerTests.setUp
-    go = test_controller.ControllerTests.go
-
+class Workflow(WorkflowCase):
     def count(self, *revisions):
         return int(process.git(self.repo, "rev-list", "--count", *revisions))
 
@@ -151,7 +148,7 @@ class Launch(unittest.TestCase):
             cancel.set()
             return proc
         with patch.object(process, "launch", side_effect=launch):
-            code, _, _ = process.run_local([sys.executable, "-c", "import time; time.sleep(60)"], None, 50, None, cancel)
+            code, _, _ = process.run_local([sys.executable, "-c", "import time; time.sleep(60)"], None, 50, cancel)
         self.assertEqual(code, 130)
         self.assertIsNotNone(started[0].wait(10))
         self.assertEqual(process.ACTIVE_CHILD_GROUPS, set())

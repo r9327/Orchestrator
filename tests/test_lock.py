@@ -10,8 +10,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fixtures import seed_repository, write_link
 from src import controller, process, store, workspace
-from tests.fixtures import seed_repository, write_link
 
 
 class LockTests(unittest.TestCase):
@@ -59,7 +59,7 @@ class LockTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q", repo], check=True)
             script = ("import sys\nfrom src import process, workspace\nwith workspace.developer_lock(sys.argv[1]):\n"
                       " process.run_local([sys.executable, '-c', 'import os, time; open(\"pid\", \"w\").write(str(os.getpid())); "
-                      "time.sleep(60)'], sys.argv[1], 60, None, None)")
+                      "time.sleep(60)'], sys.argv[1], 60)")
             pid = Path(repo, "pid")
             with subprocess.Popen([sys.executable, "-c", script, repo]) as controller:
                 try:
@@ -396,7 +396,7 @@ class LockTests(unittest.TestCase):
             with workspace.developer_lock(repos[1]):
                 code = ("import os\nfor name in os.listdir('/proc/self/fd'):\n try: print(os.readlink('/proc/self/fd/' + name))\n"
                         " except OSError: pass")
-                seen = process.run_local([sys.executable, "-c", code], None, 30, None, None)[1]
+                seen = process.run_local([sys.executable, "-c", code], None, 30)[1]
             done.set()
             worker.join()
         self.assertIn(str(Path(repos[1]).resolve() / ".git/orchestrator.lock"), seen)

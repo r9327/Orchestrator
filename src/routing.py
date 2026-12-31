@@ -1,11 +1,14 @@
 """Subscription-only routing for the local controller, using independent quota and technical signals."""
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import json
 import math
 import os
 import re
+import sqlite3
 import subprocess
+import threading
 import time
 from typing import NamedTuple
 
@@ -14,6 +17,8 @@ from . import cli_events, metrics, process, quota_sources, quota_state, settings
 AGENTS = ("codex", "claude")
 FRESH_SECONDS = 300
 RESET_PROBE_SECONDS = 30
+# A refusal that gives no usable date is tested again by one call at most in this time.
+RETRY_SECONDS = 3600
 # Ignore small differences in point-in-time measurements when keeping a session.
 CONTINUITY_MARGIN = 10
 # Points of a reported window that development must leave for the audit.
@@ -23,6 +28,8 @@ MODEL_RECHECK_SECONDS = 86400
 TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit", "unrecognized_limit")
 NATIVE_DENIALS = ("native_billing", "native_auth", "native_billing_unverified", "native_unverified", "native_pending")
 UNPROVEN = ("billing_unverified", "unverified")
+DATED = (*quota_sources.CLAUDE_WINDOWS, "restriction", "unscoped")  # Windows whose reset can be trusted.
+UNDATED = ("rate_limit", "unrecognized_limit")  # Limits that a text names without any date.
 PENDING_SECONDS = 10
 
 
@@ -70,8 +77,6 @@ def preflight(agent):
     if agent not in AGENTS or any(os.environ.get(k) for k in settings.BILLING
                                   if k.startswith(("ANTHROPIC", "CLAUDE")) == (agent == "claude")):
         return "billing"
-    if os.environ.get(f"ORCHESTRATOR_{agent.upper()}_EXTRA_USAGE_DISABLED") != "1":
-        return "billing"
     args = ["login", "status"] if agent == "codex" else ["auth", "status", "--json"]
     try:
         binary = settings.agent_binary(agent)
@@ -82,7 +87,7 @@ def preflight(agent):
             return "ready"
         started = time.time()
         with metrics.span("login"):
-            code, output, _ = process.run_local([binary, *args], None, 10, None, None, env=settings.clean_environment())
+            code, output, _ = process.run_local([binary, *args], None, 10, env=settings.clean_environment())
         if code:
             reason = classify(output)
             return reason if reason != "cli" else "auth"
@@ -167,9 +172,9 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
     # refusal from its end. If another stream overlapped, the refusal therefore wins.
     seen = now if started is None else started
     events = cli_events.json_events(output) if events is None else events
-    windows = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
+    windows: list[dict] = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
                for row in quota_sources.latest(quota_sources.events(agent, events, seen))]
-    if agent == "claude" and quota_sources.paid(events):
+    if quota_sources.paid(agent, events):
         quota_state.save(agent, windows, snapshot_started=started)
         record(agent, "billing", now=now)
         return "billing"
@@ -183,10 +188,12 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
     if reason == "quota" and not any(w["status"] == "rejected" for w in windows):
         # Codex gives no date in text, but its account reading can lift this window.
         windows.append(_rejection(now, window="restriction" if agent == "codex" else "unscoped"))
-    # Nothing dates the end of a billing refusal of Claude, and nothing reads it: the operator checks it.
-    unpaid = [_rejection(now)] if agent == "claude" and reason == "billing" else []
+    # No reading tells that Claude stopped asking for a payment: this lasts until the next launch.
+    unpaid = [_rejection(now, window="billing")] if agent == "claude" and reason == "billing" else []
     if windows or unpaid:
         quota_state.save(agent, windows + unpaid, snapshot_started=started)
+    if not code or reason not in ("quota", "billing", *UNDATED) and any(w["status"].startswith("allowed") for w in windows):
+        _lift(agent, model, seen)
     if reason in TECHNICAL and not (reason in ("cli", "unrecognized_limit")
                                     and any(w["status"] == "rejected" for w in windows)):
         record(agent, reason, now=now)
@@ -195,7 +202,8 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
 
 def _failures(agent, now):
     failures = quota_state.health(agent)
-    recent = {reason for reason, seen in failures if seen <= now < seen + FRESH_SECONDS}
+    recent = {reason for reason, seen in failures if (
+        not _due(seen, now) if reason in UNDATED else seen <= now < seen + FRESH_SECONDS)}
     recent_reason = next((reason for reason in ("billing", "auth", "network", "rate_limit", "unrecognized_limit", "cli")
                           if reason in recent), None)
     native = {reason for reason, _ in failures if reason in NATIVE_DENIALS}
@@ -241,16 +249,15 @@ def judge_windows(agent, model, now, rows):
     if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in applicable):
         return Signal("billing")
     if agent == "claude":  # Codex has a reading that settles its windows. Here, the next call tells.
-        applicable = [row for row in applicable if not (_dated(row) and row["reset"] + RESET_PROBE_SECONDS <= now)]
+        applicable = [row for row in applicable if not _refused(row) or _blocks(row, now)]
     rejected = [row for row in applicable if row["status"] == "rejected"]
     # An allowed status with a full counter is contradictory: it cannot authorize a call.
     full = [row for row in applicable if _saturated(row)]
     retry = None
-    if (rejected or full) and all(row["observed"] <= now and (_dated(row) if agent == "claude" else row.get("reset"))
-                                  for row in rejected + full):
-        retry = max(row["reset"] for row in rejected + full) + RESET_PROBE_SECONDS * (agent == "claude")
-        if retry <= now:
-            retry = None
+    if (rejected or full) and agent == "claude":
+        retry = max(map(_next_call, rejected + full))
+    elif (rejected or full) and all(row["observed"] <= now < (row.get("reset") or 0) for row in rejected + full):
+        retry = max(row["reset"] for row in rejected + full)
     fresh = [row for row in applicable if _fresh(row, now)]
     used = max((row["used"] for row in fresh if row.get("used") is not None), default=None)
     warning = any(row["status"] == "allowed_warning" for row in fresh)
@@ -264,42 +271,98 @@ def _saturated(row):
     return row["status"] != "rejected" and (row.get("used") or 0) >= 100
 
 
+def _refused(row):
+    return row["status"] == "rejected" or _saturated(row)
+
+
 def _dated(row):
-    """Whether this window, once its reset is past, permits a call. A refusal received after its own reset does not: it would be tried forever.
-    An older version named its source claude_event and did not keep a billing refusal beside it: that one waits for the operator."""
-    return bool(row.get("reset")) and row["observed"] < row["reset"] and row["window"] in quota_sources.CLAUDE_WINDOWS and (
-        row["source"] != "claude_event") and (
-        row["status"] == "rejected" or _saturated(row))
+    """Whether the reset of this window tells when to call again.
+
+    One that was past when the refusal came tells nothing, nor does the one of a kind of window that nobody knows.
+    """
+    return bool(row.get("reset")) and row["observed"] < row["reset"] and row["window"] in DATED
 
 
-def _needs_confirmation(row, now):
-    """Refusals which no later local signal is guaranteed to lift."""
-    return (not row["window"].startswith("billing") and not _dated(row) and (row["status"] == "rejected" or _saturated(row))
-            and (row.get("reset") is None or row["reset"] <= now))
+def _due(seen, now):
+    """The clock can have been corrected backwards: a refusal dated far ahead must not block for that long."""
+    return abs(now - seen) >= RETRY_SECONDS
 
 
-def unverified(agent, now=None):
-    """Name Claude windows that need an operator check. Codex has a native reading."""
+def _next_call(row):
+    return row["reset"] + RESET_PROBE_SECONDS if _dated(row) else row["observed"] + RETRY_SECONDS
+
+
+def _blocks(row, now):
+    return now < _next_call(row) if _dated(row) else not _due(row["observed"], now)
+
+
+def _undated(agent, model) -> tuple[list[dict], list[tuple[str, float]]]:
+    """The refusals of this model that only another call can lift: the windows of Claude, and the limits read in a text."""
+    rows = [row for row in quota_state.read(agent) if agent == "claude" and _refused(row) and not _dated(row)
+            and row["group"] != "model" and not row["window"].startswith("billing") and _applies(agent, row["model"], model)]
+    return rows, [(reason, seen) for reason, seen in quota_state.health(agent) if reason in UNDATED]
+
+
+def take_turn(agent, model=None, now=None):
+    """Reserve the only call that tests refusals without a date. None: nothing to test. False: it is not our turn.
+
+    The reservation dates the refusal again. A program killed during its test is thus followed by a normal wait.
+    """
     now = time.time() if now is None else now
-    if agent != "claude":
-        return []
-    rows = [row for row in quota_state.read(agent) if _needs_confirmation(row, now)]
-    return sorted(agent + ":" + row["window"] for row in rows)
+    rows, limits = _undated(agent, model)
+    if not rows and not limits:
+        return None
+    return all(_due(seen, now) for seen in (*(row["observed"] for row in rows), *(seen for _, seen in limits))) and (
+        quota_state.renew(agent, rows, limits, now))
 
 
-def confirm(target, now=None):
-    """Lift one refusal after the operator checked the account. Never launch a provider."""
-    now = time.time() if now is None else now
-    agent, _, window = target.partition(":")
-    if agent != "claude" or not window:
-        raise ValueError("Expected claude:WINDOW, as listed by --status")
-    rows = [row for row in quota_state.read(agent) if row["window"] == window]
-    ready = [row for row in rows if _needs_confirmation(row, now)]
-    if not ready:
-        raise ValueError("This window is not awaiting confirmation: unknown, billing or reset still ahead")
-    if not quota_state.forget(agent, ready):
-        raise ValueError("Quota evidence changed; check it again")
-    return unverified(agent, now)
+@contextlib.contextmanager
+def hold_turn(agent, model=None):
+    """Keep the reservation of take_turn while its call runs: a call can last longer than the interval between two tests."""
+    over, last, dates = threading.Event(), None, {}
+
+    def date(restore=False):
+        nonlocal last
+        with contextlib.suppress(sqlite3.Error, OSError):  # The next beat comes long before the end of the reservation.
+            rows, limits = _undated(agent, model)
+            for item in (*rows, *limits):
+                seen, key = (item["observed"], (item["group"], item["window"])) if isinstance(item, dict) else (item[1], item[0])
+                if seen != last:
+                    dates[key] = seen  # The reservation itself, or a refusal that another call met meanwhile.
+                if restore:
+                    quota_state.renew(agent, *(([item], []) if isinstance(item, dict) else ([], [item])), dates.get(key, seen))
+            now = time.time()
+            if not restore and quota_state.renew(agent, rows, limits, now):
+                last = now
+
+    def beat():
+        while not over.wait(RETRY_SECONDS / 60):  # Often: after a sleep of the computer, the reservation looks old until the next beat.
+            date()
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()
+        date(restore=True)  # An accepted call lifts only the refusals older than itself.
+
+
+def _lift(agent, model, started):
+    """A call that started after a refusal was accepted: this refusal is over."""
+    rows, limits = _undated(agent, model)
+    quota_state.forget(agent, [row for row in rows if row["observed"] <= started])
+    if any(seen <= started for _, seen in limits):
+        record(agent, "ready", now=started)
+
+
+def forget_billing():
+    """A new launch checks the payment settings again: nothing else could tell that they were corrected.
+
+    A provider that still reports a paid usage is stopped again, at its first event or at the next Codex reading.
+    """
+    for agent in AGENTS:
+        quota_state.forget_billing(agent)
 
 
 def _fresh(row, now):
@@ -313,8 +376,12 @@ def _awaits_reading(rows, now):
                and (row.get("reset") is None or row["reset"] <= now) for row in rows)
 
 
-def _next_reading(agent, reason, rows, now):
-    """Date the next Codex reading when the last one is too recent to repeat."""
+def _next_try(agent, reason, rows, now):
+    """Date the next try: after a limit without a date, or when the last Codex reading is too recent to repeat."""
+    if reason in UNDATED:
+        seen = dict(quota_state.health(agent)).get(reason)
+        if seen is not None and not _due(seen, now):
+            return seen + RETRY_SECONDS
     if agent == "codex" and (reason in UNPROVEN or (
             reason in ("quota", "unrecognized_limit") and _awaits_reading(rows, now))):
         return max(now + 1, (quota_state.claimed(agent) or now) + RESET_PROBE_SECONDS)
@@ -394,7 +461,7 @@ def consumption(before, after, started):
                  and abs((old["reset"] or 0) - (row["reset"] or 0)) <= 120)
         result.append(dict(group=row["group"], window=row["window"], model=row["model"], before=old and old["used"], after=row["used"],
                            before_at=old and old["observed"], after_at=row["observed"], reset=row["reset"],
-                           change=round(row["used"] - old["used"], 2) if known else None))
+                           change=round(row["used"] - old["used"], 2) if old and known else None))
     return result
 
 
@@ -423,11 +490,13 @@ def status(now=None):
     for row in quota_state.read():
         entry = report[row["agent"]]
         fresh = _fresh(row, now)
-        detail = {key: row.get(key) for key in fields}
+        detail: dict = {key: row.get(key) for key in fields}
         detail.update(remaining=None if detail["used"] is None else 100 - detail["used"],
                       reset_at=_local_time(row.get("reset")), observed_at=_local_time(row["observed"]),
                       freshness="FRESH" if fresh else "STALE",
-                      needs_confirmation=row["agent"] == "claude" and _needs_confirmation(row, now))
+                      retry_at=_local_time(_next_call(row)) if (
+                          row["agent"] == "claude" and _refused(row) and not row["window"].startswith("billing")
+                          and row["group"] != "model" and _blocks(row, now)) else None)
         entry["windows"].append(detail)
         if fresh and detail["status"] != "unknown":
             entry["state"] = "FRESH"
@@ -443,20 +512,9 @@ def _keeps_reserve(agent, model, now, rows):
     return not tight, max(tight) if tight and all(tight) else None
 
 
-def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phases=None, audit=None, reviewing=False):
-    """Pick a developer and the other provider to review it, using shared evidence and approved models.
-
-    last_worker keeps its place unless the other one has clearly more quota left.
-    authors already wrote a part of the delivery. Only one of them can continue: a second author
-    would leave nobody to review the change.
-    unable lists the agents that lack a required capability in the current checkout.
-    phases names the work of each mode. audit names the audit phase that must follow this work:
-    its own model must then be usable, with a margin, before anything is written.
-    reviewing: the work is written, so only the reviewer must be ready.
-    """
-    phases, models, signals = phases or {}, {}, {}
-    health = {agent: _probe(agent, time.time() if now is None else now) for agent in AGENTS}
-    now = time.time() if now is None else now
+def _signals(health, now, unable, profile, phases, audit):
+    """What each agent answers for each mode, and the models that would be used."""
+    signals, models = {}, {}
     for agent, (technical, rows) in health.items():
         def ask(mode, phase, label):
             model, effort = usable(agent, settings.model_options(agent, profile, mode, phase), rows, now)
@@ -474,7 +532,25 @@ def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phas
                 enough, reset = _keeps_reserve(agent, model, now, rows)
                 if signal.reason == "ready" and not enough:
                     signal = Signal("audit_reserve", reset)
-            signals[agent, mode] = signal._replace(retry=signal.retry or _next_reading(agent, signal.reason, rows, now))
+            signals[agent, mode] = signal._replace(retry=signal.retry or _next_try(agent, signal.reason, rows, now))
+    return signals, models
+
+
+def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phases=None, audit=None, reviewing=False):
+    """Pick a developer and the other provider to review it, using shared evidence and approved models.
+
+    last_worker keeps its place unless the other one has clearly more quota left.
+    authors already wrote a part of the delivery. Only one of them can continue: a second author
+    would leave nobody to review the change.
+    unable lists the agents that lack a required capability in the current checkout.
+    phases names the work of each mode. audit names the audit phase that must follow this work:
+    its own model must then be usable, with a margin, before anything is written.
+    reviewing: the work is written, so only the reviewer must be ready.
+    """
+    phases = phases or {}
+    health = {agent: _probe(agent, time.time() if now is None else now) for agent in AGENTS}
+    now = time.time() if now is None else now
+    signals, models = _signals(health, now, unable, profile, phases, audit)
     # For each allowed pair, the signals that must be ready.
     routes = {(a, b): [signals[b, "research"]] + ([] if reviewing else [signals[a, "implement"]])
               for a in AGENTS for b in AGENTS if a != b and (not authors or a in authors and b not in authors)}
@@ -492,6 +568,6 @@ def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phas
         # A route resumes once all its signals are ready. One without a date prevents a reliable deadline.
         waits = [[signal.retry for signal in needed if signal.reason != "ready"] for needed in routes.values()]
         retry_at = min((max(dates) for dates in waits if all(dates)), default=None)
-    return dict(lead=ready.get(worker), worker=worker, last_worker=worker or last_worker, mode="pair" if ready else "blocked",
+    return dict(lead=ready[worker] if worker else None, worker=worker, last_worker=worker or last_worker, mode="pair" if ready else "blocked",
                 reason=reason, models=models, phases=phases, retry_at=retry_at,
                 availability={agent: signals[agent, "research"].reason for agent in AGENTS})

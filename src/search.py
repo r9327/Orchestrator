@@ -37,7 +37,7 @@ def grep(root, words, form, *paths):
         return ""
     try:
         code, output, error = process.run_local(["git", "-C", str(root), "grep", "--no-color", "--no-column", form, "-I", "-z", "-w", "-F", *(
-            part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, None, None, separate=True)
+            part for word in sorted(words) for part in ("-e", word)), "--", *paths], None, 30, separate=True)
     except (subprocess.TimeoutExpired, process.NotLaunched) as exc:  # Windows refuses a command with too many words.
         raise Incomplete("text search not done") from exc
     if output.startswith("...[earlier output truncated]"):
@@ -72,7 +72,7 @@ def locate(root, paths, objective):
         outlines = tools.definitions([path for path, name in paths.items() if sendable(name)])
         defined = [(name, paths.get(path)) for path, items in outlines.items() for name, _, _ in items]
         if code <= {name for name, _ in defined} and paths.keys() <= outlines.keys():  # A missing file could define it too.
-            using = {path for name, path in defined if name in code}
+            using = {path for name, path in defined if path and name in code}
     found = named | using
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 

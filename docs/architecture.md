@@ -1,79 +1,49 @@
 # Architecture
 
-The autonomous CLI and the stdio MCP bridge use the same local Python engine and
-SQLite ledger. Project permissions, branch, candidate paths and validation commands
-come from a trusted host policy. Native providers keep their authentication and
-configured model. The autonomous controller selects Codex and Claude. The original
-MCP bridge also supports configured providers.
+Un seul moteur Python local et un seul journal SQLite. Les permissions, la branche, les fichiers autorisés et les commandes de validation viennent d'une politique de confiance. Les CLI gardent leur connexion et leur modèle. Le contrôleur n'appelle que Codex et Claude.
 
-| Owner | Shared responsibility |
+Chemin d'une demande : `cli` lit la politique, `controller` déroule les étapes, `routing` donne les rôles, `engine` appelle le développeur dans un worktree et lance les contrôles, `controller` demande la relecture à l'autre IA, puis `workspace` intègre l'arbre approuvé.
+
+## Qui fait quoi
+
+| Module | Responsabilité |
 |---|---|
-| settings | Provider configuration, native arguments, limits and the trusted policy |
-| process | Bounded stdout/stderr, cancellation and process cleanup, used for providers, Git and tests. On Windows, windows_job ties each command to a job object that dies with the engine |
-| store | Atomic budget, task state, call journal and resume in one private SQLite database |
-| cli_events | One decode of the native events: answer, usage, session, limits |
-| workspace | One writer per Git repository, worktree/base/scope checks, saved proof, exact-tree integration. `observe` is the only reading of the changes and marks of a checkout on which a decision rests. The resume of an interrupted delivery also compares HEAD alone |
-| engine | One provider call, then one development with its local checks: open the lot, call the developer, judge the call, run the checks |
-| pipeline | Optional: write the next independent lot during the review of the current one |
-| validation.context / freeze / run | Applicable rules, policy checks and deterministic project commands |
-| search | Lines that use a changed definition, neighbours of a change, and the files that a request is about. Text searches that resolve no module: a renamed definition is told, not followed. Reading hints, never a proof. They cover every tracked file, except the ones that could hold a secret: `paths` limits what a task can write, not what its reviewer must see |
-| tools | Optional local programs, today ast-grep and Gitleaks: run outside the repository, no answer on any failure |
-| library_docs | Public documentation that the policy asks for: the only network access that is not a provider, GitHub or its quota pages |
-| capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
-| skills | Optional: the choice of at most two verified advice cards for the developer or the reviewer of a lot. Local rules, no call |
-| metrics | Own time of each local operation, CPU and memory of the engine and its commands, activity seen in Claude events. Names and numbers only, one row per run in the same database |
-| quota_sources / quota_state | Reading of the subscription windows, and the only record of windows, accounts and provider refusals |
-| routing | Subscription preflight, observed availability, one choice of the writer and the reviewer |
-| controller | Plan when needed, worker, checks, seven-area audit, corrections and authorized publication |
-| cli / Orchestrator.ps1 | Host configuration, prompt, resume, status and installation relay |
-| agent_orchestrator | The stdio MCP server: tools, reports and protocol errors |
+| settings | Réglages des IA, arguments natifs, limites et politique de confiance |
+| process | Sorties bornées, annulation et nettoyage des processus, pour les IA, Git et les tests. Sous Windows, windows_job lie chaque commande à un objet qui meurt avec le moteur |
+| store | Budget, état des tâches, journal des appels et reprise, dans une base SQLite privée |
+| cli_events | Un seul décodage des événements natifs : réponse, compteurs, session, limites |
+| workspace | Un seul écrivain par dépôt Git, worktree, base et périmètre, preuve enregistrée, intégration de l'arbre exact. `observe` est la seule lecture des changements et des marques sur laquelle une décision repose. La reprise d'une livraison interrompue compare aussi HEAD seul |
+| engine | Un appel d'IA, puis un développement avec ses contrôles : ouvrir l'étape, appeler le développeur, juger l'appel, lancer les contrôles |
+| pipeline | Facultatif : écrire l'étape suivante, si elle est indépendante, pendant la relecture en cours |
+| validation | Règles applicables, vérification de la politique et commandes du projet, sans IA |
+| search | Lignes qui utilisent une définition modifiée, voisins d'un changement, fichiers dont parle une demande. Recherche de texte, sans résoudre les modules : une définition renommée est signalée, pas suivie. Des indices de lecture, jamais une preuve. Elle couvre tous les fichiers suivis, sauf ceux qui pourraient contenir un secret : `paths` limite ce qu'une tâche écrit, pas ce que son relecteur doit voir |
+| tools | Programmes locaux facultatifs, aujourd'hui ast-grep et Gitleaks : lancés hors du dépôt, aucune réponse en cas d'échec |
+| library_docs | Documentation publique demandée par la politique : le seul accès réseau hors des IA, de GitHub et des pages de quota |
+| capabilities | Noms et drapeaux des outils déclarés, jamais leurs réglages. Mots des sujets sensibles |
+| skills | Facultatif : le choix de deux fiches de conseils vérifiées au plus, pour le développeur ou le relecteur. Règles locales, aucun appel |
+| metrics | Durée de chaque opération locale, processeur et mémoire du moteur et de ses commandes, activité vue dans les événements. Noms et nombres seulement |
+| quota_sources, quota_state | Lecture des fenêtres d'abonnement, et seul enregistrement des fenêtres, des comptes et des refus |
+| routing | Vérification de l'abonnement, disponibilité observée, un seul choix du développeur et du relecteur |
+| controller | Plan si besoin, développeur, contrôles, relecture sur sept sujets, corrections et publication autorisée |
+| cli, Orchestrator.ps1 | Politique, demande, reprise, état et relais d'installation |
 
-The internal dependency graph is acyclic. Keep settings, metrics,
-process and other foundational modules independent of the controller; store / cli_events /
-workspace / quota helpers feed routing and validation, then engine, pipeline, controller,
-and the CLI/MCP entry points. Do not treat this grouping as a complete import list. A decision has one owner:
-`validation.audit_passed` for an approval, `routing.choose` for the roles,
-`store.reserve_agent_calls` for the budget, `workspace.require_proof` for a saved validation.
+## Règles de structure
 
-A state has one owner too. `store` alone reads and writes the task state and the call budget, `quota_state` the
-quota windows, the accounts and the refusals of the providers. The MCP server reads and judges the call journal
-inside the transactions of `store`. The phase of a task moves with the work: `engine` during a development, its checks
-and its integration, `controller` when a review fails or a proof expires, `pipeline` for the lot written ahead.
+- Les imports ne forment aucun cycle. `settings`, `metrics` et `process` ne dépendent pas du contrôleur. `store`, `cli_events`, `workspace` et les modules de quota servent `routing` et `validation`, puis viennent `engine`, `pipeline`, `controller` et la commande.
+- Une décision a un seul propriétaire : `validation.audit_passed` pour une approbation, `routing.choose` pour les rôles, `store.reserve_agent_calls` pour le budget, `workspace.require_proof` pour une validation enregistrée.
+- Un état aussi. `store` est seul à lire et écrire l'état des tâches et le budget, `quota_state` les fenêtres, les comptes et les refus. La phase d'une tâche avance avec le travail : `engine` pendant le développement, ses contrôles et son intégration, `controller` quand une relecture échoue ou qu'une preuve expire, `pipeline` pour l'étape écrite en avance.
+- Le registre des processus, les annulations et la configuration du moteur restent des états de module, protégés par des verrous là où deux appels peuvent tourner ensemble.
 
-For each lot the controller fixes scope, criteria and checks before the worker.
-A non-complex lot on at most three known files with explicit criteria can combine planning and implementation when the policy permits it. The paths are exact or located by Git; multiple lots need explicit batch paths. A lot that publishes the final delivery requires a separate plan, as do the other cases that fail `controller.short_plan`. The reviewer must inspect the exact validated tree. A checkout whose edits Git was told to ignore is refused, and so is a Python that would import another checkout: the known limits are in [configuration](configuration.md#edits-hidden-from-git). The same
-budget covers retries and review. A failed or unsupported audit cannot authorize
-integration. A provider that wrote any part of the delivery, in this batch or an earlier
-one, can never approve it, and no option lifts this rule. When the other provider is
-unavailable the validated work waits.
+## Déroulement d'une étape
 
-With `pipeline`, the developer of the first lot writes the second one, unless its files name a module of the first, in its own
-worktree and its own state while the other provider reviews the first. When both lots are
-delivered, the number of calls is the same; when the first one stays blocked, the call that wrote the second is lost. Once the first lot is approved and committed, the second is merged on that
-commit by Git, then checked and reviewed as part of the whole tree. A conflict, a path
-outside the lot or a worktree changed meanwhile stops the merge and keeps the work.
+Le contrôleur fixe périmètre, critères et contrôles avant le développeur. Un plan court peut être réuni au développement dans les cas que vérifie `controller.short_plan` ([détail](configuration.md#plan-et-critères)). Le relecteur examine l'arbre exact qui a été validé. Le même budget couvre essais et relectures. Une relecture refusée ou sans preuve n'autorise aucune intégration. Une IA qui a écrit une partie de la livraison ne peut jamais l'approuver : si l'autre n'est pas disponible, le travail validé attend.
 
-A task has one controller at a time: it holds a small file beside the usage database until it ends, and a
-second one is refused at once. The next lot starts only on the commit that was approved.
-Outside Windows, an agent that outlives a killed controller still holds the repository lock:
-a resume is refused until it ends or is stopped.
-On Windows it ends with its controller.
+Avec `pipeline`, le développeur de la première étape écrit la deuxième dans son propre worktree et son propre état, pendant que l'autre IA relit la première. Une fois la première approuvée et enregistrée, Git fusionne la deuxième sur ce commit, puis elle est contrôlée et relue comme une partie de l'ensemble. Un conflit, un chemin hors de l'étape ou un worktree changé entre-temps arrête la fusion et garde le travail. Si la première reste bloquée, l'appel qui a écrit la deuxième est perdu.
 
-The MCP tools call the same execution, budget and worktree functions. They return
-results to their host, which owns the review. The autonomous controller enforces
-the review itself. The MCP outcome ledger and autonomous proof receipts serve
-different contracts. Neither can replace the other.
+Une tâche a un seul contrôleur à la fois : il tient un petit fichier à côté de la base jusqu'à sa fin, et un second est refusé aussitôt. L'étape suivante ne part que du commit approuvé. Sous Windows, une IA s'arrête avec son contrôleur. Ailleurs, une IA qui survit à un contrôleur tué garde le verrou du dépôt, et une reprise est refusée jusqu'à sa fin.
 
-A resumed native session omits unchanged rules and plan only after a real session
-ID was observed and the context fingerprint matches. A new provider or lost session
-receives the context again. Rules are reread on each attempt, so no persistent
-context cache needs invalidation. Within one preparation, ancestor directories and
-resolved rule files are visited once.
+Une session reprise ne renvoie pas les règles et le plan inchangés, seulement si un vrai identifiant de session a été vu et que l'empreinte du contexte correspond. Une nouvelle IA ou une session perdue reçoit tout de nouveau. Les règles sont relues à chaque essai : aucun cache durable n'est à invalider.
 
-The process registry, cancellation events and engine configuration remain module
-state, behind locks where two calls can run together.
+## Limites
 
-A worktree separates ordinary edits and is not an OS sandbox. The configured
-executables, Git hooks and validation commands must be trusted. The engine starts no
-model API, background learner or remote service. Provider counters remain
-unavailable when the native CLI does not report them.
+Un worktree sépare des modifications ordinaires, ce n'est pas un bac à sable du système. Les exécutables, les hooks Git et les commandes de validation doivent être fiables. Le moteur ne lance ni API de modèle, ni apprentissage en arrière-plan, ni service distant. Un compteur que la CLI ne donne pas reste inconnu.
