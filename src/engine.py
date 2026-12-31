@@ -649,7 +649,7 @@ def preflight(request, lot):
         raise RuntimeError("Preflight changed the checkout")
 
 
-# From the rules of Ponytail and Code Simplifier (both compared in docs/roadmap/18-local-tools-context.md).
+# From the rules of Ponytail and Code Simplifier (both compared in docs/archive/roadmap/18-local-tools-context.md).
 SIMPLE = ("Make the smallest change that is complete: reuse what this project, its dependencies and the standard library already have, "
           "fix a cause once in the shared code, update its callers and tests. Nothing that was not asked. "
           "Keep validation, error handling and readability. "

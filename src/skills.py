@@ -1,7 +1,7 @@
 """The skill cards: short advice of this repository, chosen by local rules, for the developer or the reviewer of one lot.
 
 No call, no network and no file of the project decides what is loaded. A card is text: it opens no tool and no permission.
-Their origin and the evidence for each of them are in docs/roadmap/22-intelligent-skills.md.
+Their origin and the evidence for each of them are in docs/archive/roadmap/22-intelligent-skills.md.
 """
 import hashlib
 from pathlib import Path

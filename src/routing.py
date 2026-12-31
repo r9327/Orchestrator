@@ -319,18 +319,25 @@ def take_turn(agent, model=None, now=None):
 @contextlib.contextmanager
 def hold_turn(agent, model=None):
     """Keep the reservation of take_turn while its call runs: a call can last longer than the interval between two tests."""
-    rows, limits = _undated(agent, model)
-    first, over = max([row["observed"] for row in rows] + [seen for _, seen in limits], default=0), threading.Event()
+    over, last, dates = threading.Event(), None, {}
 
-    def date(now):
-        nonlocal rows, limits
+    def date(restore=False):
+        nonlocal last
         with contextlib.suppress(sqlite3.Error, OSError):  # The next beat comes long before the end of the reservation.
-            if quota_state.renew(agent, rows, limits, now):
-                rows, limits = [{**row, "observed": now} for row in rows], [(reason, now) for reason, _ in limits]
+            rows, limits = _undated(agent, model)
+            for item in (*rows, *limits):
+                seen, key = (item["observed"], (item["group"], item["window"])) if isinstance(item, dict) else (item[1], item[0])
+                if seen != last:
+                    dates[key] = seen  # The reservation itself, or a refusal that another call met meanwhile.
+                if restore:
+                    quota_state.renew(agent, *(([item], []) if isinstance(item, dict) else ([], [item])), dates.get(key, seen))
+            now = time.time()
+            if not restore and quota_state.renew(agent, rows, limits, now):
+                last = now
 
     def beat():
         while not over.wait(RETRY_SECONDS / 6):
-            date(time.time())
+            date()
     thread = threading.Thread(target=beat, daemon=True)
     thread.start()
     try:
@@ -338,8 +345,7 @@ def hold_turn(agent, model=None):
     finally:
         over.set()
         thread.join()
-        if first:
-            date(first)  # The answer of this call is newer than the refusal that it tested.
+        date(restore=True)  # An accepted call lifts only the refusals older than itself.
 
 
 def _lift(agent, model, started):

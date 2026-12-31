@@ -138,11 +138,12 @@ def claude_event(info, observed):
         else:
             status = "unknown"
     billing = info.get("overageEnabled", info.get("overage_enabled"))
-    if type(billing) is bool:
-        yield quota_window("subscription", "billing", observed, source, "rejected" if billing else "allowed")
-    elif info.get("isUsingOverage") is True or info.get("overageStatus", info.get("overage_status")) in (
+    # One sign of a possible payment is enough, whatever the other fields say.
+    if billing is True or info.get("isUsingOverage") is True or info.get("overageStatus", info.get("overage_status")) in (
             "allowed", "allowed_warning"):
         yield quota_window("subscription", "billing", observed, source, "rejected")
+    elif billing is False:
+        yield quota_window("subscription", "billing", observed, source, "allowed")
     if info.get("errorCode") == "credits_required":
         status = "rejected"
         if window == "overage":

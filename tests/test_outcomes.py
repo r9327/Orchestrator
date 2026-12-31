@@ -346,6 +346,7 @@ class Workflow(ReviewCase):
         for number, (agent, event) in enumerate((
                 ("claude", dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY")), ("claude", limit(isUsingOverage=True)),
                 ("claude", limit(isUsingOverage=False, overageEnabled=True)), ("claude", limit(isUsingOverage=False, overageStatus="allowed")),
+                ("claude", limit(isUsingOverage=True, overageEnabled=False)), ("claude", limit(overageEnabled=False, overageStatus="allowed")),
                 ("codex", credit))):
             end = dict(type="result", subtype="success", is_error=False, result="done") if agent == "claude" else dict(type="turn.completed")
             kept, stops = [], []

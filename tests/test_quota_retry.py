@@ -126,6 +126,21 @@ class Retries(RoutingCase):
             self.assertGreater(time.time() - started, 2)
             self.assertIsNone(r.take_turn("claude"))
 
+    def test_a_newer_refusal_does_not_end_the_reservation_of_a_running_test(self):
+        with patch.object(r, "RETRY_SECONDS", 2):
+            self.observe(time.time() - 3, 1, limit(status="rejected", rateLimitType="seven_day_opus"))
+            started = time.time()
+            self.assertTrue(r.take_turn("claude", "opus"))
+            with r.hold_turn("claude", "opus"):
+                time.sleep(.5)
+                self.observe(time.time(), 1, limit(status="rejected", rateLimitType="seven_day_opus"))  # Seen by another call.
+                time.sleep(3)
+                self.assertFalse(r.take_turn("claude", "opus"))
+            [row] = quota_state.read("claude")
+            self.assertTrue(started + .4 < row["observed"] < started + 2)  # Its own date, which this test does not lift.
+            r.observe("claude", 0, '{"type":"result","subtype":"success"}', started=started, model="opus")
+            self.assertEqual(len(quota_state.read("claude")), 1)
+
     def test_a_payment_refusal_of_the_previous_version_leaves_nothing_after_a_new_launch(self):
         r.record("claude", "billing", now=1000)  # It saved both, at the same instant.
         r.quota_state.save("claude", [r._rejection(1000)])
