@@ -108,6 +108,14 @@ Une IA ne reçoit pas les variables de l'ordinateur qui portent un réglage de f
 - La simulation montre dans `existing_tests` ceux qui sont modifiables, et le développeur reçoit la même liste. La relecture nomme chaque test existant modifié et doit vérifier qu'aucune vérification n'a été retirée ou affaiblie. C'est alors la protection principale : ne nommer que les tests à changer.
 - Un travail qui touche un test verrouillé est refusé avant les contrôles. Le message nomme le fichier, et l'appel reste compté. Remettre ce fichier dans son état d'origine puis reprendre la tâche : le développement n'est pas payé une seconde fois. Exception : une étape écrite en avance avec `pipeline` est alors développée de nouveau à son tour.
 
+**Fichiers toujours protégés.** Aucune tâche ne peut les changer, même si `paths` les nomme :
+
+- les règles du projet et ce qu'elles importent, et tout fichier nommé par une commande ou un contrôle approuvé ;
+- `conftest.py`, `pytest.ini`, `pyproject.toml`, `.gitignore`, `.gitattributes`, `.gitmodules`, les fichiers `.env*`, les clés et les identifiants ;
+- le contenu de `.github`, `.claude`, `.codex`, `.venv`, `node_modules`, `build` et `dist`.
+
+Le développeur reçoit cette liste. La simulation montre dans `locked_paths` les chemins approuvés qui sont protégés. Si tous le sont, la tâche est refusée avant tout appel.
+
 Un objectif peut aussi nommer son sujet sans chemin. Un mot qui est le nom d'un fichier (`prices` pour src/prices.py), ou écrit comme du code (`total_price`, `TotalPrice`, `total()`), est cherché localement dans les dossiers ouverts. S'il donne un à trois fichiers, la demande est tenue pour étroite ([plan](#plan-et-critères)). Les règles de ces fichiers sont envoyées en entier, et les autres règles du périmètre sont nommées, avec l'ordre de lire chacune avant de modifier ce qu'elle régit. Si rien ou trop est trouvé, toutes les règles sont envoyées. Cette recherche ne coûte aucun appel et ne change jamais ce qui peut être écrit. La simulation la montre dans `located`.
 
 ## Consignes du projet
@@ -230,7 +238,7 @@ Le reçu est lié à l'arbre, aux contrôles, au relecteur appelé et à son ind
 
 Par défaut, le résultat est STAGED : modifications indexées, sans commit. `commit: true` permet les commits locaux et il est obligatoire avec plusieurs étapes.
 
-`publish` est facultatif. Il demande `url` (adresse exacte de push de `origin`), `checks` (noms exigés) et `base_sha` (base de la PR, figée). `base_branch` vaut `main` par défaut. `head_sha` ne sert que si la branche distante part d'un autre commit que la première étape. Seules une branche de travail existante et une PR du même dépôt sont acceptées. Le dépôt distant doit être celui de la CLI GitHub et permettre le push. Une information de PR absente ou périmée bloque le push.
+`publish` est facultatif. Il demande `url` (adresse exacte de push de `origin`), `checks` (noms exigés) et `base_sha` (base de la PR, figée). `base_branch` vaut `main` par défaut. `head_sha` ne sert que si la branche distante part d'un autre commit que la première étape. Sans `checks` ni `base_sha`, ou avec une autre adresse, la tâche est refusée avant tout appel, et par la simulation aussi. Seules une branche de travail existante et une PR du même dépôt sont acceptées. Le dépôt distant doit être celui de la CLI GitHub et permettre le push. Une information de PR absente ou périmée bloque le push.
 
 Plusieurs étapes font un seul push, du dernier commit, sans jamais forcer, et refusé si la branche a bougé. Aucune PR n'est fusionnée. Seuls comptent un SHA et une base identiques, avec des contrôles réussis. `ci_wait_seconds`, de 0 à 3600, règle l'attente de la CI (165 par défaut, 0 lit le dernier résultat). Le verrou du dépôt est libéré entre deux lectures. Un contrôle en attente se relit en reprenant la même tâche. Un contrôle exigé en échec termine la livraison par `FAIL`, et une correction demande une autre tâche approuvée.
 

@@ -55,7 +55,8 @@ class Announced(PerimeterCase):
         named = [sys.executable, NAMED]
         for paths, commands, editable in (
                 (["src/a.py", NAMED, "tests/test_new.py"], [["python", "-V"]], [NAMED]), (["src/", "tests/"], [["python", "-V"]], []),
-                (["tests/conftest.py"], [["python", "-V"]], []), ([NAMED], [named], [])):  # A command names it: it stays protected.
+                (["src/a.py", "tests/conftest.py"], [["python", "-V"]], []),
+                (["src/a.py", NAMED], [named], [])):  # A command names it: it stays protected.
             with self.subTest(paths=paths, commands=commands):
                 code, out, err = self.cli("work", "--dry-run", paths=paths, commands=commands)
                 self.assertEqual((code, out[0]["existing_tests"]), (0, dict(editable=editable, others="LOCKED")), err)
@@ -64,7 +65,7 @@ class Announced(PerimeterCase):
             with self.subTest(paths=paths, second=second):
                 code, out, err = self.cli("work", "--dry-run", paths=paths, batches=["one", "two"], batch_paths=[["src/a.py"], second])
                 self.assertEqual((code, out[0]["existing_tests"]["editable"]), (0, editable), err)
-        code, out, err = self.cli("work", "--dry-run", paths=[NAMED], checks=[  # Named from the folder where the check starts.
+        code, out, err = self.cli("work", "--dry-run", paths=["src/a.py", NAMED], checks=[  # Named from the folder where the check starts.
             dict(name="own", stage="always", cwd="tests", argv=["python", "test_named.py"])])
         self.assertEqual((code, out[0]["existing_tests"]["editable"]), (0, []), err)
 

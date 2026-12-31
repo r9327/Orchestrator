@@ -682,12 +682,26 @@ def commit_lot(root, task, policy, state):
     return state
 
 
+def check_publish(root, publish):
+    if not publish.get("checks") or not publish.get("base_sha") or process.git(
+            root, "remote", "get-url", "--push", "origin").strip() != publish.get("url"):
+        raise Blocked("Unapproved remote or missing checks: publish needs checks, base_sha, and the push address of origin as url")
+
+
+def check_outcome(root, policy):
+    """Refuse, before any call, a policy whose result could only be refused after it was paid."""
+    for index in range(len(policy.get("batches") or [""])):
+        paths = lot_paths(policy, index)
+        if paths and set(paths) <= set(validation.locked_paths(root, dict(policy, paths=paths))):
+            raise Blocked("Every approved path is protected, so any change would be refused: " + ", ".join(paths))
+    if policy.get("publish"):
+        check_publish(root, policy["publish"])
+
+
 def push(root, task, policy, state):
     """Move the approved pull request to the approved commit. Return its number."""
     publish, branch, sha = policy["publish"], policy["branch"], state["sha"]
-    if not publish.get("checks") or not publish.get("base_sha") or process.git(
-            root, "remote", "get-url", "--push", "origin").strip() != publish["url"]:
-        raise Blocked("Unapproved remote or missing checks")
+    check_publish(root, publish)
     remote = remote_head(root, branch)
     # The lots are pushed together, so the branch is still where the first one began, or where the operator said.
     first = (state.get("history") or [state])[0]["sha"]
@@ -984,6 +998,7 @@ def run_task(root, task, objective, located):
         raise Blocked("Multiple batches require authorized local commits")
     saved = store.progress(task)
     if policy.get("paths"):
+        check_outcome(root, policy)
         if saved:
             located = saved.get("located") or ()
         elif located is None:

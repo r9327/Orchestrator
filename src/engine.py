@@ -115,6 +115,15 @@ def test_advice(agent, folder, commands):
         ": " + json.dumps(commands, ensure_ascii=False) if able else ": do not run them.")
 
 
+def file_rights(root, policy):
+    """What the capture of the work always refuses, so that no call is spent on it."""
+    locked = validation.locked_paths(root, policy)
+    return ("A change outside the scope is refused. So is, even inside it, a change of a project rule, of a file that an approved "
+            "command names, of anything in a folder {}, and of a file named {}, or starting with {}, or ending with {}. ".format(*map(
+                ", ".join, (workspace.PROTECTED_FOLDERS, workspace.PROTECTED_NAMES, workspace.PROTECTED_STARTS, workspace.PROTECTED_ENDS)))
+            + ("Locked in this scope: " + json.dumps(locked, ensure_ascii=False) + ". " if locked else ""))
+
+
 def test_rights(root, base, policy):
     """What the developer can do to the tests that exist. The capture of its work refuses the rest."""
     editable = workspace.editable_tests(root, base, policy)
@@ -679,7 +688,8 @@ def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
     previous, context_hash = lot.previous, workspace.fingerprint(SIMPLE + context)
     prompt = request.task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
-                             "Summarize edits. ") + test_rights(lot.worktree, lot.base, lot.config) + test_advice(request.agent, request.root, request.commands)
+                             "Summarize edits. ") + file_rights(lot.worktree, lot.config) + test_rights(
+                                 lot.worktree, lot.base, lot.config) + test_advice(request.agent, request.root, request.commands)
     if previous and previous["agent"] != request.agent:
         previous["session"] = None
         prompt += " Previous developer stopped at tree " + str(previous.get("tree"))

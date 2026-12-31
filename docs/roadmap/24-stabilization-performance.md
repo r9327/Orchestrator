@@ -89,7 +89,7 @@ Restent tardives, car invisibles d'avance : dépôt Git imbriqué, lien sortant,
 
 ## S2 — Corriger ce qui est prouvé
 
-- [ ] **Q6 d'abord** : une règle connue d'avance est dite à l'IA et montrée par la simulation, sans affaiblir la protection.
+- [x] **Q6 d'abord** : une règle connue d'avance est dite à l'IA et montrée par la simulation, sans affaiblir la protection.
 - [ ] Q1 et Q2, selon la cause : la plus petite correction qui garde une relecture indépendante et complète. Ne pas couper le web à Codex si une recherche utile au verdict est prouvée.
 - [ ] Q3 : si des refus sont disproportionnés, préciser la consigne du relecteur : un refus s'appuie sur la demande, un critère approuvé ou un usage prévu. Ne pas l'assouplir pour les vrais défauts.
 - [ ] Q4 : montrer à l'utilisateur depuis quand l'IA n'a rien envoyé, si ce n'est pas déjà visible. **Pas de coupure ni de relance automatique** : un silence n'est pas une panne, et la réponse peut déjà être payée.

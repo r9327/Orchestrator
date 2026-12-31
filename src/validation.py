@@ -97,13 +97,25 @@ def rules_for(root, data, paths, ignored=()):
     return found
 
 
-def check_rules(root, data, files):
-    """Refuse a change of a file that the rules of this scope include, even a missing one: it would become a rule."""
+def rule_files(root, data):
+    """The files that the rules of this scope include, even a missing one: it would become a rule."""
     root = Path(root).resolve()
     rules = rules_for(root, data, data.get("paths", []), workspace.ignored_files(str(root)))
     protected = {*rules, *(target for rule in rules if not rule.name.startswith("AGENTS")
                            for _, target, _ in imports(root, rule) if target)}
-    changed = {path.relative_to(root).as_posix().casefold() for path in protected} & {name.casefold() for name in files}
+    return {path.relative_to(root).as_posix() for path in protected}
+
+
+def locked_paths(root, data):
+    """The approved paths, and the known files of the approved folders, that no task can change."""
+    paths, rules = data.get("paths") or [], rule_files(root, data)
+    folded = {name.casefold() for name in rules}
+    known = [name for name in (*rules, *workspace.named_files(data)) if workspace.in_scope(name, paths) and Path(root, name).is_file()]
+    return sorted({*known, *workspace.protected_paths(paths, data), *(path for path in paths if path.casefold() in folded)})
+
+
+def check_rules(root, data, files):
+    changed = {name.casefold() for name in rule_files(root, data)} & {name.casefold() for name in files}
     if changed:
         raise RuntimeError("Protected project rule changed: " + ", ".join(sorted(changed)))
 

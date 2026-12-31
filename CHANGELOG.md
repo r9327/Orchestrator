@@ -2,6 +2,13 @@
 
 All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
+## [Unreleased]
+
+### Changed
+
+- The developer is told which files are always refused: project rules, files named by an approved command, settings, secrets and build output. The dry run shows the approved ones in `locked_paths`.
+- A policy whose approved paths are all protected, or whose `publish` lacks `checks`, `base_sha` or the address of `origin`, is refused before any call instead of after the paid ones.
+
 ## [0.5.0] - 2026-12-31
 
 Orchestrator is now a command that drives Claude Code and Codex by itself. The MCP bridge is gone. To upgrade, run

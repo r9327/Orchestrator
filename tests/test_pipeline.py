@@ -546,6 +546,7 @@ class TwoLots(unittest.TestCase):
         self.assertEqual(state["worktree"], stopped["worktree"])
 
     def test_the_budget_of_a_stopped_lot_counts_the_plan_of_the_published_one(self):
+        process.git(self.repo, "remote", "add", "origin", "x")
         self.sync(batches=["change x", "change y", "change z"], batch_paths=[["x.py"], ["y.py"], ["z.py"]],
                   paths=["x.py", "y.py", "z.py"], publish=dict(url="x", checks=["test"], base_sha=self.base))
         with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 7):

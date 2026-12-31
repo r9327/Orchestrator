@@ -170,7 +170,8 @@ class Git(ReviewCase):
         self.assertEqual(sum(args[:3] == ["diff", "--raw", "--no-abbrev"] for args in commands), 1)
         # Three of them read the marks that would hide an edit from the reviewer, once for each new index.
         # Two others make Git read the content of every file at the capture, instead of trusting its size and date.
-        self.assertLessEqual(len(commands), 34)
+        # Two more ask which files are ignored, to know the locked paths before any call, then for the developer.
+        self.assertLessEqual(len(commands), 36)
 
     def test_a_checkout_holds_a_tree_only_when_index_and_folder_are_exactly_this_tree(self):
         git = process.git
