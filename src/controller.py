@@ -9,7 +9,7 @@ import subprocess
 import time
 from urllib.parse import quote
 
-from . import capabilities, engine, metrics, pipeline, process, routing, search, settings, store, tools, validation, workspace
+from . import capabilities, engine, metrics, pipeline, process, routing, search, settings, skills, store, tools, validation, workspace
 
 
 class Blocked(RuntimeError):
@@ -337,7 +337,8 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if diff is not None and len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
     given = files if "diff" in change and whole else []  # A part of a changed file can hide a use of another change.
-    changed, explained = tools.changed_definitions(diff or "", before, cwd)
+    lines = tools.changed_lines(diff or "")
+    changed, explained = tools.changed_definitions(diff or "", before, cwd, lines)
     shown, unread, incomplete = {}, [], False
     try:
         found, leads, incomplete = search.uses(cwd, changed, given)
@@ -354,7 +355,10 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     if len(unread) > search.MAX_RELATED:
         unread[search.MAX_RELATED:] = ["and %d more" % (len(unread) - search.MAX_RELATED)]
     evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
-    return {name: value for name, value in evidence.items() if value}
+    evidence = {name: value for name, value in evidence.items() if value}
+    if policy.get("skills", "off") != "off":  # For review_cards alone, never sent. None is an unknown change, not one without any line.
+        evidence["changed_lines"] = None if diff is None else lines
+    return evidence
 
 
 def audit_prompt(evidence):
@@ -442,6 +446,21 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
     return evidence
 
 
+def review_cards(task, state, policy, objective, files, evidence, changed):
+    """The skill cards for the review of this tree. Chosen once: the question of a paid verdict must stay the same."""
+    saved = state.get("review_cards") or {}
+    if saved.get("tree") != state["tree"]:
+        if changed is None:  # Too long with its context: the changed lines alone can still fit.
+            with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
+                changed = tools.changed_lines(process.git(state["worktree"], "diff", "--no-ext-diff", "-U0", state["base"], state["tree"]))
+        lines = [text for sides in (changed or {}).values() for side in sides for text in side.values()]
+        lines.extend(line for found in (evidence.get("uses") or {}).values() for line in found)
+        receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], lines, batch=state.get("index", 0))
+        saved = dict(tree=state["tree"], receipt=receipt, text=text)
+        store.progress(task, review_cards=saved)
+    return dict(saved["receipt"]), saved["text"]
+
+
 def review(task, roles, objective, meanwhile=contextlib.nullcontext):
     """Ask the other provider about the exact tree. meanwhile is an independent work that waits for nothing here."""
     root = store.progress(task)["root"]
@@ -467,7 +486,11 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         if not files:
             raise Blocked("Empty change")
         evidence = audit_evidence(state, policy, objective, reviewer, files, checkout.ignored)
-        receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
+        if policy.get("skills", "off") != "off":
+            changed = evidence.pop("changed_lines")
+            receipt, checklist = review_cards(task, state, policy, objective, files, evidence, changed)
+        else:
+            receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
         if checklist:
             evidence["advisory"] = checklist
             receipt["advisory_hash"] = workspace.fingerprint(checklist)
@@ -910,7 +933,7 @@ def advance(root, task, branch, state, index):
         if checkout.head != state["sha"] or checkout.changes:
             raise Blocked("Moved HEAD or uncommitted changes")
         history = state.get("history", []) + [
-            {k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "reviews", "ci", "docs")}]
+            {k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "reviews", "ci", "docs", "skills", "ecc_review")}]
         next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))

@@ -21,6 +21,7 @@ MAX_PARSED = 80  # Files parsed at once: more would not be a precise question, n
 # Files that import each other by name, by family.
 FAMILIES = ({".py"}, {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue"}, {".java", ".kt"}, {".rb"}, {".php"})
 IMPORTED_BY_NAME = set().union(*FAMILIES)
+MARKDOWN = (".md", ".mdx", ".markdown")
 UNSPECIFIC = {"__init__", "index", "main"}  # File names that say nothing about their content.
 RENAME = re.compile(r"(?m)^rename from (.+)\nrename to (.+)$")
 # Methods that the users of a class call without writing their name.
@@ -115,13 +116,14 @@ def changed_lines(diff):
     return found
 
 
-def changed_definitions(diff, before, after):
+def changed_definitions(diff, before, after, lines=None):
     """{file: names} that the change adds, edits or removes, and the files that these names explain whole.
 
     before and after are folders with both versions. A file is not explained when it also changed outside its
     definitions, or when no tool understands one side of it. A document is, without any name: nothing uses its titles.
+    lines are the changed_lines of this diff, when the caller has them.
     """
-    lines, found, moved = changed_lines(diff), {}, set()
+    lines, found, moved = changed_lines(diff) if lines is None else lines, {}, set()
     for old, new in RENAME.findall(diff):  # Its users name its module, then all that it defines.
         if Path(old).suffix in IMPORTED_BY_NAME:
             found[old], found[new] = {module(old)}, set()
@@ -139,7 +141,7 @@ def changed_definitions(diff, before, after):
             found.setdefault(paths[path][0], set()).add(UNNAMED)
     for path, items in known.items():
         name, touched = paths[path]
-        document = name.lower().endswith((".md", ".mdx", ".markdown"))
+        document = name.lower().endswith(MARKDOWN)
         names = found.setdefault(name, set())
         if name in moved:
             names.update(item[0] for item in items)

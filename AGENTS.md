@@ -20,7 +20,7 @@
 - `src/` : moteur, contrôleur, espace de travail Git, routage, configuration, stockage. `src/agent_orchestrator.py` : ancien pont MCP JSON-RPC, distinct du moteur CLI ; `agy --print=<texte>` dans ce pont.
 - Les worktrees partent de HEAD sans copier les changements non commités et ne sont pas un bac à sable OS. Préserver le travail utilisateur et ses branches ; ne pas modifier les permissions ni fusionner automatiquement.
 - Ne pas exposer secrets, réglages personnels, journaux ou données privées ; aucune dépense hors abonnement. La campagne native réelle nécessite un accord explicite.
-- Si `src/ecc/` est modifié, vérifier provenance, licence MIT et SHA-256 ; ne pas installer les plugins ni exécuter les hooks ECC. Pas d'emoji dans les fichiers.
+- Si `src/ecc/` est modifié, vérifier provenance, licence MIT et SHA-256 ; ne pas installer les plugins ni exécuter les hooks ECC. Une fiche de `src/skill_cards/` est un texte original : mettre à jour son empreinte dans `src/skills.py`, son cas positif et négatif dans `tests/skill_cases.json`, et sa ligne dans le cahier #22. Pas d'emoji dans les fichiers.
 
 ## Validation et livraison
 - Tester les changements et les invariants sur des dépôts temporaires, sans modèle. Vérifier les cas négatifs, les régressions et les limites de plateforme lorsque concernés.

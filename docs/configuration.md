@@ -522,6 +522,34 @@ audit and deterministic validation are always required. Do not enable
 unrelated automatic services in native profiles. The launcher cannot constrain
 arbitrary third-party code.
 
+## Skill cards
+
+`"skills": "auto"` sends short advice cards of this repository (`src/skill_cards/`) with the work that they fit: security,
+diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidden failures, limits. It is `off` by default:
+a partial trial with real providers did not prove a gain. Set it for a trial on one task.
+
+Local rules choose the cards, without any call. They are short lists of words, a hint and not an analysis. `CARDS` in
+`src/skills.py` holds the exact ones, with those of `ecc` for security, this page only sums them up. Some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
+gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. SQLite and Qt
+advice needs two things. The subject: a database word in the request, a database call or one of the main SQL statements in capitals in the changed lines, a Qt word, or a Python or Qt file.
+The proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder or a file guessed
+from the request proves nothing. The file is a proof even when the request is about another database. The choice is kept
+for the whole lot, and for each version that is reviewed: a resume never pays a call again because a card changed. Each of them gets at most two cards, 4,000 bytes
+in all, sent whole. Work whose known files are all documentation (`docs/`, Markdown, text) gets none, and neither does the planner. With several
+`batches`, the developer gets cards only when `batch_paths` tells the files of each one, and only the text of the batch
+chooses its cards, for both roles. The words are French and English.
+Only a negation right before the word, such as "do not optimize" or "do not re-encrypt", is understood.
+
+A card is text checked against a SHA-256 in the code. It opens no tool and no permission, and the request and the project
+rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on.
+
+`ecc` and `skills` are two sources of advice for one reviewer, so a policy sets one of them at most. The security card
+reads the security words of `ecc` and adds its own: it can speak where `ecc` says nothing. `ecc` itself does not change.
+
+A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
+keeps the same receipt for the developer in `skills`, and for the last review in `ecc_review`, whose `role` is then
+`reviewer`. With several batches, `skills_by_batch` keeps both for each of them. The sources and the decision for each card are in the [roadmap](roadmap/22-intelligent-skills.md#fiches-retenues).
+
 ## Planning and acceptance criteria
 
 An optional trusted policy field fixes the task's acceptance contract before

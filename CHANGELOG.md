@@ -6,6 +6,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Added
 
+- Added `skills`: at most two short advice cards for the developer and the reviewer of a lot, chosen by local rules without any call. Off by default: no gain is proven yet with real providers.
 - The reviewer of a correction gets the earlier refusals and the names of the files changed since, with the complete change. The developer knows from the first call what a reviewer refuses.
 - Added `native_evidence.py --toutes` (cost of an accepted lot for each developer, findings of refused reviews) and `base_context.py` (what each CLI sends before any work, without AI).
 - Added `batch_paths` and `pipeline`: an independent batch can be written while the other provider reviews the previous one, with the same calls. Off by default.

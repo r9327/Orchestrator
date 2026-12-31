@@ -4,6 +4,7 @@
 
 Configure the authorized checkout, file scope and validation commands once.
 The controller uses project rules and optional [path-specific guidance](docs/configuration.md#ecc).
+Optional [skill cards](docs/configuration.md#skill-cards), off by default, give targeted advice chosen by local rules.
 Three [ECC checklists](docs/archive/selective-audit.md) are bundled as text for relevant reviews.
 No ECC download, Node runtime, global plugin, Graphify or Doctor is required.
 Keep the approved policy outside the target checkout.
