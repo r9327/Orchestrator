@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from fixtures import NO_CREDITS
 from scripts import essai_reel as essai
-from src import engine, process, routing, settings, store, validation, workspace
+from src import cli, engine, process, routing, settings, store, validation, workspace
 
 SOLUTIONS = {
     "calcul.py": '''from decimal import Decimal, ROUND_HALF_UP
@@ -49,7 +49,85 @@ def total(taches):
     somme = sum(minutes(duree) for _, duree in taches)
     return f"{somme // 60}h{somme % 60:02d}"
 ''',
+    "texte.py": '''def raccourcir(texte, limite, suite="..."):
+    if len(texte) <= limite:
+        return texte
+    if limite < len(suite):
+        raise ValueError(limite)
+    return texte[:limite - len(suite)] + suite
+''',
+    "articles.py": '''from typing import NamedTuple
+
+
+class Article(NamedTuple):
+    nom: str
+    centimes: int
+    quantite: int
+    remise: int = 0
+
+
+def creer(nom, centimes, quantite, remise=0):
+    if centimes < 0 or quantite < 1 or not 0 <= remise <= 100:
+        raise ValueError(nom)
+    return Article(nom, centimes, quantite, remise)
+''',
+    "lecture.py": '''from articles import creer
+
+
+def lire(texte):
+    articles = []
+    for ligne in texte.splitlines():
+        if ligne.strip():
+            nom, centimes, quantite, *reste = ligne.split(";")
+            if len(reste) > 1:
+                raise ValueError(ligne)
+            articles.append(creer(nom.strip(), int(centimes), int(quantite), *map(int, reste)))
+    return articles
+''',
+    "panier.py": '''def montant(article):
+    return article.centimes * article.quantite * (100 - article.remise) // 100
+
+
+def total(articles):
+    return sum(montant(article) for article in articles)
+''',
+    "facture.py": '''from panier import montant, total
+
+
+def euros(centimes):
+    return f"{centimes // 100}.{centimes % 100:02d} EUR"
+
+
+def ligne(article):
+    fin = f" (-{article.remise} %)" if article.remise else ""
+    return f"{article.nom} x{article.quantite} : {euros(montant(article))}{fin}"
+
+
+def facture(articles):
+    return "\\n".join([*map(ligne, articles), "Total : " + euros(total(articles))])
+''',
+    "journal.py": '''import re
+
+
+def analyser(ligne):
+    trouve = re.fullmatch(r"([01][0-9]|2[0-3]):([0-5][0-9]) (INFO|ALERTE|ERREUR) (.*)", ligne)
+    if not trouve or not trouve[4].strip():
+        raise ValueError(ligne)
+    return int(trouve[1]) * 60 + int(trouve[2]), trouve[3], trouve[4].strip()
+''',
+    "bilan.py": '''from collections import Counter
+
+from journal import analyser
+
+
+def resumer(lignes):
+    return dict(Counter(analyser(ligne)[1] for ligne in lignes if ligne.strip()))
+''',
 }
+TESTS = {  # What the developer of the lot adds to the tests.
+    "4": ("tests/test_visible.py", "\n    def test_suite(self):\n        self.assertEqual(raccourcir('abcd', 3, suite='~'), 'ab~')\n"),
+    "6": ("tests/test_bilan.py", "import unittest\nfrom bilan import resumer\n\n\nclass Bilan(unittest.TestCase):\n"
+                                 "    def test_vide(self):\n        self.assertEqual(resumer([]), {})\n")}
 
 
 class RealTrial(unittest.TestCase):
@@ -75,18 +153,72 @@ class RealTrial(unittest.TestCase):
     def test_each_lot_starts_broken_and_can_be_solved(self):
         for lot, spec in essai.LOTS.items():
             with self.subTest(lot):
-                before = essai.judge(self.home, lot, "claude")
-                self.assertEqual((before["visibles"], before["caches"]), (False, False))
-                repo = essai.paths(self.home, lot, "claude")[0]
+                mode = spec.get("modes", ("claude",))[0]
+                before = essai.judge(self.home, lot, mode)
+                self.assertEqual((before["visibles"], before["caches"]), (spec.get("depart") == 0, False))
+                repo = essai.paths(self.home, lot, mode)[0]
                 for name in spec["fichiers"]:
                     essai.write(repo / name, SOLUTIONS[name])
-                after = essai.judge(self.home, lot, "claude")
+                if lot in TESTS:
+                    name, added = TESTS[lot]
+                    essai.write(repo / name, ((repo / name).read_text(encoding="utf-8") if (repo / name).exists() else "") + added)
+                after = essai.judge(self.home, lot, mode)
                 size = after.pop("taille")
                 self.assertEqual(after, dict(visibles=True, caches=True, hors_perimetre=[], detail=[]))
                 self.assertGreater(size["ajoutees"], 0)
                 self.assertIsNotNone(size["decisions"])
                 essai.write(repo / "autre.py", "")
-                self.assertEqual(essai.judge(self.home, lot, "claude")["hors_perimetre"], ["autre.py"])
+                self.assertEqual(essai.judge(self.home, lot, mode)["hors_perimetre"], ["autre.py"])
+
+    def test_the_total_is_read_again_before_each_call_and_stops_before_the_ceiling(self):
+        def call(agent, mode, used, reserve=True):
+            if reserve:
+                store.reserve_agent_calls("t", [agent])
+            if used is not None:
+                store.store_usage("t", agent, "m", mode, 0, False, 1.0, dict(input_tokens=used - 1, cached_input_tokens=0, cache_write_tokens=0, output_tokens=1))
+        made = []
+
+        def execute(agent, task, mode):
+            made.append(mode)
+            return "answered"
+        with patch.object(store, "USAGE_DB", str(self.home / "plafond.db")), patch.object(settings, "MAX_SESSION_AGENT_CALLS", 9), \
+                patch.dict(essai.os.environ, {essai.CEILING: json.dumps(dict(tokens=300_000, appels=4))}):
+            run = essai.bounded(execute)
+            self.assertEqual((essai.consumed(), run("claude", "x", "implement")), ((0, 0), "answered"))
+            call("claude", "implement", 60_000)
+            call("codex", "research", 100_000)  # One call can pass its estimate.
+            self.assertEqual((essai.consumed(), run("codex", "x", "research")), ((2, 160_000), "answered"))
+            call("codex", "research", None)  # Stopped before its counters: it was maybe paid.
+            self.assertEqual(essai.consumed(), (3, 235_000))
+            with self.assertRaisesRegex(ValueError, "235000 tokens sur 300000.*70000. Aucun appel"):
+                run("codex", "x", "research")
+            self.assertEqual(run("claude", "x", "research"), "answered")
+            call("claude", "research", 1000)
+            with self.assertRaisesRegex(ValueError, "4 appels sur 4"):
+                run("claude", "x", "research")
+        self.assertEqual(made, ["implement", "research", "research"])
+
+    def test_the_engine_that_the_trial_starts_has_the_same_ceiling(self):
+        """The default command goes through this program, never straight to the engine. No provider is started here."""
+        self.assertEqual(essai.CLI, ("-B", str(Path(essai.__file__).resolve()), "moteur"))
+        def played(args):
+            self.assertEqual(args, ["--policy", "p"])
+            with self.assertRaisesRegex(ValueError, "Plafond de l'essai"):
+                engine.execute("claude", "x", "implement")
+            return 3
+        with patch.object(store, "USAGE_DB", str(self.home / "vide.db")), patch.object(engine, "execute") as provider, \
+                patch.object(cli, "main", side_effect=played), \
+                patch.dict(essai.os.environ, {essai.CEILING: json.dumps(dict(tokens=1, appels=None))}):
+            self.assertEqual(essai.engine_under_ceiling(["--policy", "p"]), 3)
+        provider.assert_not_called()
+
+    def test_the_stabilisation_stops_at_the_first_blocked_task(self):
+        for first, expected in ((3, 1), (0, 2)):
+            with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
+                    patch.object(essai, "launch", side_effect=[first, 0]) as launch, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(essai.stabilize(self.home), first)
+            self.assertEqual(launch.call_count, expected)
+        launch.assert_called_with(self.home, ["6"], ("orchestrator",), cut=True)
 
     def test_restart_archives_only_the_requested_lot(self):
         for lot in "12":

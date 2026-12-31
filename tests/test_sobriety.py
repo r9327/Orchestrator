@@ -56,9 +56,10 @@ class Review(ReviewCase):
         self.assertIn("arrondir à l'unité", c.audit_prompt(dict(tree="t", criteria="arrondir à l'unité")))
 
     def test_the_contract_is_short(self):
-        # The contract is sent with each review. It took 1927 characters before.
+        # The contract is sent with each review. It took 1927 characters before. Two sentences for costs and refusals
+        # that were seen in real reviews came later: about 50 tokens, against 40 000 to 190 000 for each of these reviews.
         contract = c.audit_prompt(dict(tree="t" * 40, diff="", sources={"a": "b"})).split("\n", 1)[0]
-        self.assertLess(len(contract), 1700)
+        self.assertLess(len(contract), 1920)
 
 
 class Context(ReviewCase):

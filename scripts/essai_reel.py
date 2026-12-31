@@ -1,11 +1,12 @@
 """Essai réel sur dépôts jetables : une IA seule, deux IA sans Orchestrator, Orchestrator.
 
-Commandes : preparer, verifier, lancer, defaut, comparer, bilan. Seules lancer, defaut et comparer
-appellent une IA, sans rien demander.
+Commandes : preparer, verifier, lancer, defaut, comparer, stabiliser, bilan. Seules lancer, defaut,
+comparer et stabiliser appellent une IA, sans rien demander.
 """
 import argparse
 import ast
 from collections import Counter
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -24,7 +25,13 @@ DIRECT = {"claude": ("claude", None), "codex": ("codex", None), "manuel": ("clau
 MODES = (*DIRECT, "orchestrator")
 MAX_CALLS = 6  # Room for a correction and its new audit.
 COMPARED_CALLS = 4  # At most 4 for the defect, 1 + 1 alone, 4 by hand and 4 with Orchestrator: 14.
-CLI = ("-B", "-m", "src.cli")
+CLI = ("-B", str(Path(__file__).resolve()), "moteur")
+CEILING = "ORCHESTRATOR_ESSAI_PLAFOND"
+TOKENS = 1_000_000  # For a whole trial folder, cache included.
+# Highest cost seen in 74 real calls, rounded up. A review of Codex that searches the web is apart: 74 000 to 224 000.
+ESTIMATES = {("claude", "implement"): 85_000, ("claude", "research"): 45_000,
+             ("codex", "implement"): 75_000, ("codex", "research"): 70_000}
+S3, S3_TOKENS, S3_CALLS, S3_TASK_CALLS = ["4", "1", "5", "6"], 800_000, 16, 7
 CUT_AFTER = 5  # Seconds after the launch of the review. A real one lasts longer than that.
 RULES = "Python standard uniquement. Modifier seulement les fichiers demandés. Ne pas modifier les tests.\n"
 
@@ -84,6 +91,104 @@ LOTS = {
                "for texte in ('', 'h', '1h60', '-1h', '1.5h', 'abc', '30'):\n"
                "    try:\n        minutes(texte)\n    except ValueError:\n        continue\n"
                "    raise AssertionError('accepté : ' + repr(texte))\n"),
+    "4": dict(
+        titre="Ajouter une option, avec un test existant à compléter", modes=("orchestrator",), depart=0,
+        objectif="Dans texte.py, ajouter à raccourcir un paramètre facultatif suite, par défaut '...', qui remplace les "
+                 "trois points à la fin d'un texte coupé. Le résultat, suite comprise, ne dépasse jamais limite. Une suite "
+                 "plus longue que limite lève ValueError, mais seulement si le texte doit être coupé. Sans ce paramètre, "
+                 "rien ne change. Dans tests/test_visible.py, ajouter un test nommé test_suite et garder les tests existants.",
+        fichiers={"texte.py": "def raccourcir(texte, limite):\n"
+                              '    """Coupe un texte trop long et le termine par trois points."""\n'
+                              "    if len(texte) <= limite:\n        return texte\n"
+                              "    if limite < 3:\n        raise ValueError(limite)\n"
+                              "    return texte[:limite - 3] + '...'\n"},
+        autres=("tests/test_visible.py",),
+        visibles="import unittest\nfrom texte import raccourcir\n\n\nclass Visible(unittest.TestCase):\n"
+                 "    def test_court(self):\n        self.assertEqual(raccourcir('abc', 3), 'abc')\n\n"
+                 "    def test_long(self):\n        self.assertEqual(raccourcir('abcdefgh', 6), 'abc...')\n",
+        caches="from pathlib import Path\nfrom texte import raccourcir\n"
+               "assert raccourcir('abcdefgh', 6) == 'abc...' and raccourcir('abc', 3) == 'abc'\n"
+               "assert raccourcir('abcdefgh', 6, suite='~') == 'abcde~'\n"
+               "assert raccourcir('abcdefgh', 4, suite='') == 'abcd'\n"
+               "assert raccourcir('abcd', 2, suite='--') == '--'\n"
+               "assert raccourcir('ab', 2, suite='-----') == 'ab'\n"
+               "for args in (('abcdef', 2, '---'), ('abcdef', 2)):\n"
+               "    try:\n        raccourcir(*args)\n    except ValueError:\n        continue\n"
+               "    raise AssertionError('accepté : ' + repr(args))\n"
+               "tests = Path('tests/test_visible.py').read_text(encoding='utf-8')\n"
+               "assert all('def ' + nom in tests for nom in ('test_court', 'test_long', 'test_suite'))\n"),
+    "5": dict(
+        titre="Changer un comportement sur quatre fichiers", modes=("orchestrator",),
+        objectif="Ajouter une remise aux articles. Dans articles.py, Article reçoit un champ remise, un pourcentage entier "
+                 "de 0 à 100, 0 par défaut ; creer le reçoit en dernier paramètre facultatif et lève ValueError hors de "
+                 "ces bornes. Dans lecture.py, lire accepte une quatrième colonne facultative, la remise ; une ligne de moins de trois "
+                 "ou de plus de quatre colonnes lève toujours ValueError. Dans panier.py, montant applique la remise au prix total de "
+                 "la ligne, arrondi au centime inférieur, et total en tient compte. Dans facture.py, ligne ajoute "
+                 "' (-10 %)' à la fin, avec la valeur de la remise, seulement si elle n'est pas nulle.",
+        fichiers={"articles.py": "from typing import NamedTuple\n\n\nclass Article(NamedTuple):\n    nom: str\n"
+                                 "    centimes: int\n    quantite: int\n\n\n"
+                                 "def creer(nom, centimes, quantite):\n"
+                                 "    if centimes < 0 or quantite < 1:\n        raise ValueError(nom)\n"
+                                 "    return Article(nom, centimes, quantite)\n",
+                  "lecture.py": "from articles import creer\n\n\ndef lire(texte):\n"
+                                '    """Une ligne par article : nom;centimes;quantité."""\n    articles = []\n'
+                                "    for ligne in texte.splitlines():\n        if ligne.strip():\n"
+                                "            nom, centimes, quantite = ligne.split(';')\n"
+                                "            articles.append(creer(nom.strip(), int(centimes), int(quantite)))\n"
+                                "    return articles\n",
+                  "panier.py": "def montant(article):\n    return article.centimes * article.quantite\n\n\n"
+                               "def total(articles):\n    return sum(montant(article) for article in articles)\n",
+                  "facture.py": "from panier import montant, total\n\n\ndef euros(centimes):\n"
+                                "    return f'{centimes // 100}.{centimes % 100:02d} EUR'\n\n\n"
+                                "def ligne(article):\n"
+                                "    return f'{article.nom} x{article.quantite} : {euros(montant(article))}'\n\n\n"
+                                "def facture(articles):\n"
+                                "    return '\\n'.join([*map(ligne, articles), 'Total : ' + euros(total(articles))])\n"},
+        visibles="import unittest\nfrom facture import facture\nfrom lecture import lire\n\n\n"
+                 "class Visible(unittest.TestCase):\n"
+                 "    def test_remise(self):\n"
+                 "        self.assertEqual(facture(lire('Stylo;500;2;10')), 'Stylo x2 : 9.00 EUR (-10 %)\\nTotal : 9.00 EUR')\n\n"
+                 "    def test_melange(self):\n"
+                 "        self.assertEqual(facture(lire('Stylo;500;2\\nCahier;300;1;50')),\n"
+                 "                         'Stylo x2 : 10.00 EUR\\nCahier x1 : 1.50 EUR (-50 %)\\nTotal : 11.50 EUR')\n",
+        caches="from articles import Article, creer\nfrom facture import facture, ligne\nfrom lecture import lire\n"
+               "from panier import montant, total\n"
+               "assert Article('a', 1, 1).remise == 0 and creer('a', 1, 1) == Article('a', 1, 1, 0)\n"
+               "assert montant(creer('a', 333, 1, 10)) == 299 and montant(creer('a', 5, 3, 10)) == 13\n"
+               "assert montant(creer('a', 999, 1, 100)) == 0 and total([]) == 0\n"
+               "assert total(lire('a;333;1;10\\n\\nb;5;3;10')) == 312\n"
+               "assert ligne(creer('a', 100, 1, 100)) == 'a x1 : 0.00 EUR (-100 %)'\n"
+               "assert ligne(lire('a;100;1;0')[0]) == 'a x1 : 1.00 EUR'\n"
+               "assert facture(lire('Stylo;500;2')) == 'Stylo x2 : 10.00 EUR\\nTotal : 10.00 EUR'\n"
+               "for texte in ('a;1;1;101', 'a;1;1;-1', 'a;1', 'a;1;1;1;1', 'a;-1;1;5', 'a;1;0'):\n"
+               "    try:\n        lire(texte)\n    except ValueError:\n        continue\n"
+               "    raise AssertionError('accepté : ' + repr(texte))\n"),
+    "6": dict(
+        titre="Deux étapes, coupées puis reprises", modes=("orchestrator",),
+        objectif="Lire puis résumer un journal, en deux étapes. Une ligne vaut 'HH:MM NIVEAU message', avec un niveau INFO, "
+                 "ALERTE ou ERREUR en majuscules.",
+        etapes=(("Dans journal.py, analyser(ligne) renvoie le triplet (minutes depuis minuit, niveau, message sans espaces "
+                 "autour). Une heure impossible, un niveau inconnu ou un message vide lève ValueError.", ["journal.py"]),
+                ("Dans bilan.py, resumer(lignes) renvoie le nombre de lignes de chaque niveau présent, dans un dictionnaire, "
+                 "et ignore les lignes vides. Une ligne invalide lève ValueError. Réutiliser analyser. Écrire aussi "
+                 "tests/test_bilan.py, qui vérifie resumer.", ["bilan.py", "tests/test_bilan.py"])),
+        fichiers={"journal.py": "def analyser(ligne):\n    raise NotImplementedError\n",
+                  "bilan.py": "def resumer(lignes):\n    raise NotImplementedError\n"},
+        autres=("tests/test_bilan.py",),
+        visibles="import unittest\nfrom journal import analyser\n\n\nclass Visible(unittest.TestCase):\n"
+                 "    def test_info(self):\n"
+                 "        self.assertEqual(analyser('08:30 INFO départ'), (510, 'INFO', 'départ'))\n\n"
+                 "    def test_erreur(self):\n"
+                 "        self.assertEqual(analyser('00:00 ERREUR disque plein'), (0, 'ERREUR', 'disque plein'))\n",
+        caches="from pathlib import Path\nfrom bilan import resumer\nfrom journal import analyser\n"
+               "assert analyser('23:59 ALERTE  deux  mots ') == (1439, 'ALERTE', 'deux  mots')\n"
+               "for ligne in ('24:00 INFO x', '12:60 INFO x', '12:00 info x', '12:00 AUTRE x', '12:00 INFO', '12:00 INFO  ', ''):\n"
+               "    try:\n        analyser(ligne)\n    except ValueError:\n        continue\n"
+               "    raise AssertionError('accepté : ' + repr(ligne))\n"
+               "assert resumer(['08:00 INFO a', '', '09:00 ERREUR b', '10:00 INFO c']) == {'INFO': 2, 'ERREUR': 1}\n"
+               "assert resumer([]) == {}\n"
+               "try:\n    resumer(['x'])\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError('ligne invalide acceptée')\n"
+               "assert 'resumer' in Path('tests/test_bilan.py').read_text(encoding='utf-8')\n"),
 }
 
 
@@ -99,6 +204,87 @@ def exporter(lignes):
     return sortie.getvalue()
 '''
 DEFECT = CORRECTED.replace("writerows(lignes)", "writerows([str(v) for v in ligne] for ligne in lignes)")
+
+
+def pairs():
+    """Every lot with each strategy that it serves."""
+    return [(lot, mode) for lot, spec in LOTS.items() for mode in spec.get("modes", MODES)]
+
+
+def consumed():
+    """Calls and tokens of the whole trial. A call without a complete counter, or still running, counts for its estimate."""
+    from scripts.native_evidence import spent
+    from src import store
+    if not os.path.isfile(store.USAGE_DB):
+        return 0, 0
+    with store.open_db() as db:
+        def table(name):
+            return db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (name,)).fetchone()
+        rows = db.execute("SELECT agent, mode, " + ", ".join(store.USAGE_FIELDS) + " FROM agent_calls").fetchall() if table("agent_calls") else []
+        slots = Counter()
+        for names, in db.execute("SELECT agents_json FROM task_agent_budgets") if table("task_agent_budgets") else ():
+            slots.update(json.loads(names))
+    tokens = 0
+    for agent, mode, *counters in rows:
+        found = spent(dict(zip(store.USAGE_FIELDS, counters), agent=agent))
+        tokens += estimate(agent, mode) if found is None else found
+        slots[agent] -= 1
+    missing = +slots
+    return len(rows) + sum(missing.values()), tokens + sum(count * estimate(agent, "implement") for agent, count in missing.items())
+
+
+def estimate(agent, mode):
+    return ESTIMATES[agent, "implement" if mode == "implement" else "research"]
+
+
+def bounded(execute):
+    """Read the total again before each call, and refuse the one that would pass the ceiling of the trial."""
+    limits = json.loads(os.environ[CEILING])
+
+    def run(agent, task, mode, *args, **kwargs):
+        calls, tokens = consumed()
+        if limits["appels"] is not None and calls >= limits["appels"]:
+            raise ValueError("Plafond de l'essai : %d appels sur %d. Aucun appel lancé" % (calls, limits["appels"]))
+        if tokens + estimate(agent, mode) > limits["tokens"]:
+            raise ValueError("Plafond de l'essai : environ %d tokens sur %d, et l'appel suivant en demande environ %d. Aucun appel lancé"
+                             % (tokens, limits["tokens"], estimate(agent, mode)))
+        return execute(agent, task, mode, *args, **kwargs)
+    return run
+
+
+@contextlib.contextmanager
+def ceiling(home, tokens, calls=None):
+    """The same ceiling for the calls of this program and for those of the engine that it starts."""
+    isolate(home)
+    from src import engine
+    print("Plafond de l'essai : %d tokens%s, total relu avant chaque appel. Un seul appel peut encore le dépasser : une "
+          "relecture de Codex avec recherche web a déjà coûté 224 000 tokens." % (
+              tokens, "" if calls is None else " et %d appels" % calls))
+    os.environ[CEILING] = json.dumps(dict(tokens=tokens, appels=calls))
+    execute = engine.execute
+    engine.execute = bounded(execute)
+    try:
+        yield
+    finally:
+        engine.execute = execute
+        del os.environ[CEILING]
+
+
+def engine_under_ceiling(args):
+    """The command line of Orchestrator, as an operator uses it, with the ceiling of the trial before each call."""
+    sys.path.insert(0, str(SOURCE))
+    from src import cli, engine
+    if CEILING in os.environ:
+        engine.execute = bounded(engine.execute)
+    return cli.main(args)
+
+
+def stabilize(home):
+    """The four tasks of lot S3 of #24, once. A stop of the engine ends the trial."""
+    prepare(home, None, S3_TASK_CALLS)
+    if verify(home) or not allow_calls():
+        return 3
+    return launch(home, S3[:-1], ("orchestrator",)) or launch(home, S3[-1:], ("orchestrator",), cut=True)
 
 
 def write(path, text):
@@ -156,8 +342,10 @@ def prepare_one(home, lot, mode):
         config.write("[user]\nname = Essai\nemail = essai@example.invalid\n[commit]\ngpgsign = false\n[core]\nautocrlf = false\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Point de départ")
-    data = dict(repo=str(repo), branch="work/essai", paths=list(spec["fichiers"]),
+    data = dict(repo=str(repo), branch="work/essai", paths=[*spec["fichiers"], *spec.get("autres", ())],
                 criteria=[spec["objectif"]], commands=[test_command()], commit=True)
+    if "etapes" in spec:
+        data.update(batches=[text for text, _ in spec["etapes"]], batch_paths=[files for _, files in spec["etapes"]])
     write(policy, json.dumps(data, ensure_ascii=False, indent=2))
 
 
@@ -168,10 +356,9 @@ def test_command():
 def prepare(home, force, calls=MAX_CALLS):
     write(home / "config/agent-orchestrator/config.json", json.dumps({"max_task_calls": calls}))
     (home / "resultats").mkdir(exist_ok=True)
-    for lot in LOTS:
-        for mode in MODES:
-            if force in (lot, "tous") or not paths(home, lot, mode)[0].exists():
-                prepare_one(home, lot, mode)
+    for lot, mode in pairs():
+        if force in (lot, "tous") or not paths(home, lot, mode)[0].exists():
+            prepare_one(home, lot, mode)
     print("Dépôts d'essai prêts dans " + str(home))
     return 0
 
@@ -221,24 +408,23 @@ def verify(home):
                     print("        quota Codex utilisé : " + str(used) + " %")
             except RuntimeError as exc:
                 report("codex quota lisible sans appel IA", False, str(exc) + ". Mettre Codex à jour")
-    for lot in LOTS:
-        for mode in MODES:
-            repo, policy, result = paths(home, lot, mode)
-            if result.exists():
-                continue
-            if not policy.exists():
-                report("dépôt " + repo.name, False, "lancer preparer")
-                continue
-            tests = subprocess.run(test_command(), cwd=repo, capture_output=True, text=True,
-                                   encoding="utf-8", errors="replace")
-            report("dépôt " + repo.name + " (le bug de départ est bien là)",
-                   tests.returncode == 1 and "Ran 2 tests" in tests.stderr,
-                   "code " + str(tests.returncode))
-            if mode == "orchestrator":
-                dry = subprocess.run([sys.executable, "-B", "-m", "src.cli", "--policy", str(policy), "--dry-run",
-                                      "--prompt", LOTS[lot]["objectif"]], cwd=SOURCE, capture_output=True,
-                                     text=True, encoding="utf-8")
-                report("profil " + repo.name + " à blanc", dry.returncode == 0, dry.stderr.strip()[-300:])
+    for lot, mode in pairs():
+        repo, policy, result = paths(home, lot, mode)
+        if result.exists():
+            continue
+        if not policy.exists():
+            report("dépôt " + repo.name, False, "lancer preparer")
+            continue
+        tests = subprocess.run(test_command(), cwd=repo, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
+        report("dépôt " + repo.name + " (point de départ attendu)",
+               tests.returncode == LOTS[lot].get("depart", 1) and "Ran 2 tests" in tests.stderr,
+               "code " + str(tests.returncode))
+        if mode == "orchestrator":
+            dry = subprocess.run([sys.executable, "-B", "-m", "src.cli", "--policy", str(policy), "--dry-run",
+                                  "--prompt", LOTS[lot]["objectif"]], cwd=SOURCE, capture_output=True,
+                                 text=True, encoding="utf-8")
+            report("profil " + repo.name + " à blanc", dry.returncode == 0, dry.stderr.strip()[-300:])
     print("\nPRET : aucun appel IA effectué." if not problems else "\nPAS PRET : " + ", ".join(problems))
     return 3 if problems else 0
 
@@ -446,7 +632,7 @@ def judge(home, lot, mode):
     visible = subprocess.run(test_command(), cwd=repo, capture_output=True)
     first = git(repo, "rev-list", "--max-parents=0", "HEAD").strip()  # Commits of the lot count too.
     names = (git(repo, "diff", "--name-only", first) + git(repo, "ls-files", "--others", "--exclude-standard"))
-    outside = sorted(set(names.splitlines()) - set(LOTS[lot]["fichiers"]))
+    outside = sorted(set(names.splitlines()) - {*LOTS[lot]["fichiers"], *LOTS[lot].get("autres", ())})
     return dict(visibles=visible.returncode == 0, caches=hidden.returncode == 0, hors_perimetre=outside,
                 taille=code_size(repo, first, list(LOTS[lot]["fichiers"])),
                 detail=hidden.stderr.strip().splitlines()[-1:] if hidden.returncode else [])
@@ -458,7 +644,7 @@ def launch(home, lots, modes, cut=False, light=False):
     isolate(home)
     failed = False
     for lot in lots:
-        for mode in modes:
+        for mode in [mode for mode in modes if mode in LOTS[lot].get("modes", MODES)]:
             repo, policy, path = paths(home, lot, mode)
             previous = saved(home, lot, mode)
             if previous.get("fini"):
@@ -594,28 +780,27 @@ def summary(home):
     def tokens(calls, agent):
         used = [report.spent(c) for c in calls if c.get("agent") == agent]
         return report.shown(*report.total(used), len(used)) if used else "0"
-    for lot in LOTS:
-        for mode in MODES:
-            path = paths(home, lot, mode)[2]
-            if not path.exists():
-                rows.append((lot, mode, "à faire", *["-"] * 15))
-                continue
-            data = json.loads(path.read_text(encoding="utf-8"))
-            check, calls, used = data["controle"], data["calls"], data.get("ressources") or {}
-            size = check.get("taille") or {}
-            quota = ["{} {} {}".format(c["agent"], q["window"], "inconnu" if q["change"] is None else "%+g" % q["change"])
-                     for c in calls for q in c.get("quota") or ()]
-            rows.append((lot, mode, "bloqué" if not data["fini"] else "valide" if valid(data, mode not in ("claude", "codex")) else "INVALIDE", "oui" if check["caches"] else "NON",
-                         ", ".join(check["hors_perimetre"]) or "non", str(data.get("appels_lances") or len(calls)), str(data["secondes"]),
-                         tokens(calls, "claude"), tokens(calls, "codex"), data.get("review") or "-",
-                         str(used.get("cpu_s", "-")), str(used.get("ram_mio", "-")),
-                         ", ".join("{} {}".format(c.get("observed_model") or c.get("model") or "?", c.get("effort") or "")
-                                   for c in calls), ", ".join(quota) or "inconnu",
-                         str(sum(c.get("phase") in ("correction", "escalation") for c in calls)),
-                         str(data.get("lancements", 1) - 1),
-                         "+%s/-%s" % (size["ajoutees"], size["retirees"]) if size else "-", str(size.get("decisions", "-"))))
-            details.append("## Lot " + lot + ", " + mode + "\n\n" + report.render(data))
-            done[lot, mode] = data
+    for lot, mode in pairs():
+        path = paths(home, lot, mode)[2]
+        if not path.exists():
+            rows.append((lot, mode, "à faire", *["-"] * 15))
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        check, calls, used = data["controle"], data["calls"], data.get("ressources") or {}
+        size = check.get("taille") or {}
+        quota = ["{} {} {}".format(c["agent"], q["window"], "inconnu" if q["change"] is None else "%+g" % q["change"])
+                 for c in calls for q in c.get("quota") or ()]
+        rows.append((lot, mode, "bloqué" if not data["fini"] else "valide" if valid(data, mode not in ("claude", "codex")) else "INVALIDE", "oui" if check["caches"] else "NON",
+                     ", ".join(check["hors_perimetre"]) or "non", str(data.get("appels_lances") or len(calls)), str(data["secondes"]),
+                     tokens(calls, "claude"), tokens(calls, "codex"), data.get("review") or "-",
+                     str(used.get("cpu_s", "-")), str(used.get("ram_mio", "-")),
+                     ", ".join("{} {}".format(c.get("observed_model") or c.get("model") or "?", c.get("effort") or "")
+                               for c in calls), ", ".join(quota) or "inconnu",
+                     str(sum(c.get("phase") in ("correction", "escalation") for c in calls)),
+                     str(data.get("lancements", 1) - 1),
+                     "+%s/-%s" % (size["ajoutees"], size["retirees"]) if size else "-", str(size.get("decisions", "-"))))
+        details.append("## Lot " + lot + ", " + mode + "\n\n" + report.render(data))
+        done[lot, mode] = data
     table = report.table(head, *rows)
     verdicts = [text for lot in LOTS if (text := overhead(lot, done.get((lot, "manuel")), done.get((lot, "orchestrator"))))]
     write(home / "bilan.md", "# Bilan de l'essai réel\n\n" + table + "\n\nTokens : entrée, cache compris, et sortie déclarées par "
@@ -633,6 +818,8 @@ def main(args=None):
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dossier", default=str(Path.home() / "orchestrator-essai"))
+    parser.add_argument("--tokens", type=int, help="plafond de tokens de tout le dossier, un million par défaut")
+    parser.add_argument("--appels", type=int, help="plafond d'appels de tout le dossier")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("preparer").add_argument("--recommencer", choices=(*LOTS, "tous"),
                                                 help="archive ce lot et le recrée")
@@ -645,7 +832,8 @@ def main(args=None):
     actions.add_parser("defaut", help="vraie relecture d'une erreur volontaire").add_argument(
         "--audit-leger", action="store_true")
     actions.add_parser("comparer", help="tout l'essai, 14 appels au plus : défaut volontaire puis les quatre stratégies"
-                       ).add_argument("--lot", choices=tuple(LOTS), default="3")
+                       ).add_argument("--lot", choices=tuple(lot for lot in LOTS if "modes" not in LOTS[lot]), default="3")
+    actions.add_parser("stabiliser", help="les quatre tâches de l'étape S3 de la #24, dont une coupée puis reprise")
     actions.add_parser("bilan")
     opts = parser.parse_args(args)
     home = Path(opts.dossier).resolve()
@@ -655,16 +843,22 @@ def main(args=None):
         return prepare(home, opts.recommencer)
     if opts.action == "verifier":
         return verify(home)
+    if opts.action == "bilan":
+        return summary(home)
+    s3 = opts.action == "stabiliser"
+    with ceiling(home, opts.tokens or (S3_TOKENS if s3 else TOKENS), opts.appels or (S3_CALLS if s3 else None)):
+        return stabilize(home) if s3 else start(home, opts)
+
+
+def start(home, opts):
     if opts.action == "defaut":
         return defect(home, opts.audit_leger)
     if opts.action == "comparer":
         return compare(home, opts.lot)
-    if opts.action == "bilan":
-        return summary(home)
     return launch(home, list(LOTS) if opts.lot == "tous" else [opts.lot],
                   {"deux": ("orchestrator", "claude"), "tous": MODES}.get(opts.mode, (opts.mode,)), opts.coupure,
                   opts.audit_leger)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(engine_under_ceiling(sys.argv[2:]) if sys.argv[1:2] == ["moteur"] else main())

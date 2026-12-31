@@ -116,6 +116,15 @@ locales et des recommandations calculées sans IA. `UNKNOWN` : aucun appel ne do
 `>= n (a/b)` : seuls a appels sur b le donnent. Pour une tâche normale :
 `python -B scripts/native_evidence.py ID --bilan`.
 
+`stabiliser` lance une fois les quatre tâches de l'étape S3 de la #24 : un ajout avec un test existant à compléter,
+un bug avec cas limites, un changement sur quatre fichiers, puis deux étapes coupées et reprises.
+Plafond : 16 appels et 800 000 tokens. Le premier blocage arrête l'essai.
+
+Tout essai a un plafond de tokens pour son dossier, un million par défaut (`--tokens`, et `--appels` pour les appels,
+à écrire avant la commande). Le total est relu avant chaque appel, qui ne part pas s'il risque de dépasser. L'estimation
+de chaque rôle est le plus haut coût vu sur 74 vrais appels. **Ce n'est pas un plafond exact** : un seul appel peut encore
+dépasser, surtout une relecture de Codex avec recherche web, qui a déjà coûté 224 000 tokens.
+
 ## Audit avant livraison
 
 Le statut affiche le reçu technique, le relecteur et l'arbre. Une réponse

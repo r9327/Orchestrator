@@ -90,13 +90,24 @@ Restent tardives, car invisibles d'avance : dépôt Git imbriqué, lien sortant,
 ## S2 — Corriger ce qui est prouvé
 
 - [x] **Q6 d'abord** : une règle connue d'avance est dite à l'IA et montrée par la simulation, sans affaiblir la protection.
-- [ ] Q1 et Q2, selon la cause : la plus petite correction qui garde une relecture indépendante et complète. Ne pas couper le web à Codex si une recherche utile au verdict est prouvée.
-- [ ] Q3 : si des refus sont disproportionnés, préciser la consigne du relecteur : un refus s'appuie sur la demande, un critère approuvé ou un usage prévu. Ne pas l'assouplir pour les vrais défauts.
-- [ ] Q4 : montrer à l'utilisateur depuis quand l'IA n'a rien envoyé, si ce n'est pas déjà visible. **Pas de coupure ni de relance automatique** : un silence n'est pas une panne, et la réponse peut déjà être payée.
-- [ ] Q5 : corriger l'estimation dans l'outil d'essai. Il relit le total après chaque appel et s'arrête avant de dépasser. Un seul appel peut encore dépasser : le dire, ne pas promettre un plafond exact.
-- [ ] Deux refus de suite sur le même point dans une tâche : vérifier que le moteur s'arrête déjà proprement. N'ajouter un mécanisme que si une boucle est reproduite.
+- [x] Q1 et Q2, selon la cause : la plus petite correction qui garde une relecture indépendante et complète. Ne pas couper le web à Codex si une recherche utile au verdict est prouvée.
+- [x] Q3 : si des refus sont disproportionnés, préciser la consigne du relecteur : un refus s'appuie sur la demande, un critère approuvé ou un usage prévu. Ne pas l'assouplir pour les vrais défauts.
+- [x] Q4 : montrer à l'utilisateur depuis quand l'IA n'a rien envoyé, si ce n'est pas déjà visible. **Pas de coupure ni de relance automatique** : un silence n'est pas une panne, et la réponse peut déjà être payée.
+- [x] Q5 : corriger l'estimation dans l'outil d'essai. Il relit le total après chaque appel et s'arrête avant de dépasser. Un seul appel peut encore dépasser : le dire, ne pas promettre un plafond exact.
+- [x] Deux refus de suite sur le même point dans une tâche : vérifier que le moteur s'arrête déjà proprement. N'ajouter un mécanisme que si une boucle est reproduite.
 
 Chaque correction a un test qui échouait avant. **Premier audit Codex ici.**
+
+### Fait le 31/12/2026
+
+| Point | Correction |
+|---|---|
+| Q6 | Le développeur reçoit la liste des fichiers toujours refusés, la simulation montre `locked_paths`. Une politique dont tous les chemins sont protégés, ou dont `publish` est incomplet, est refusée avant tout appel |
+| Q1, Q2 | Web gardé pour Codex. Consigne : seulement pour un fait dont dépend le verdict et que le dépôt ne montre pas. Guide corrigé. **Effet sur le coût NOT_RUN** : S3 le montrera |
+| Q3 | Un autre système, ou un autre programme qui modifie les fichiers en même temps, ne compte que si la demande ou le dépôt le prévoit |
+| Q4 | Message après chaque minute de silence, plus long silence gardé avec l'appel. Aucune coupure ni relance |
+| Q5 | `essai_reel.py` relit le total avant chaque appel, avec une estimation par rôle. Un seul appel peut encore dépasser |
+| Deux refus de suite | Aucune boucle : avec le même constat à chaque relecture, la tâche s'arrête à sa limite d'appels, et une reprise n'en paie pas d'autre. Rien n'a été ajouté |
 
 ## S3 — Prouver sur de vraies tâches
 
