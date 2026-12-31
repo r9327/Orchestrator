@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.4.x | Yes |
+| 0.5.x | Yes |
+| 0.4.x and older | No |
 
 ## Reporting a vulnerability
 
@@ -26,7 +27,7 @@ a fix and a release follow; if it is not, you will be told why.
 
 The security surface of this project is:
 
-- **the local MCP server on standard input, and the files it reads**
+- **the command line, and the policy and configuration files it reads**
 - **what an agent can change: scope, protected files, approval and publication**
 - **what an agent receives: no key that can pay, no file that Git ignores**
 

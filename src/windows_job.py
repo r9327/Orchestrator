@@ -33,7 +33,7 @@ class Job:
             self._require(self.handle and self.kernel.SetInformationJobObject(self.handle, 9, info, len(info)))
             # The command runs no instruction before it has joined the job.
             proc = self.proc = subprocess.Popen(argv, creationflags=CREATE_SUSPENDED, **options)
-            process = ctypes.c_void_p(int(proc._handle))
+            process = ctypes.c_void_p(int(proc._handle))  # pyright: ignore[reportAttributeAccessIssue] Popen gives its handle under no public name.
             self._require(self.kernel.AssignProcessToJobObject(self.handle, process))
             if ctypes.WinDLL("ntdll").NtResumeProcess(process):
                 raise OSError("Unable to resume the process: " + argv[0])

@@ -25,7 +25,6 @@ target/
 !.env.*.example
 
 # Local configuration
-.impeccable/config.local.json
 .claude/settings.local.json
 .idea/
 .vscode/*

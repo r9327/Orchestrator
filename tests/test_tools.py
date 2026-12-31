@@ -10,10 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fixtures import PerimeterCase, ReviewCase, seed_repository
 from src import controller as c, metrics, process, search, settings, tools, validation, workspace
-from fixtures import seed_repository
-import test_audit_cost
-import test_lot3
 
 
 def outline(name, args, timeout=20):
@@ -273,7 +271,7 @@ class Definitions(unittest.TestCase):
         self.assertLessEqual({"outline", "Definitions", "test_lines_of_a_diff"}, {name for name, _, _ in found})
 
 
-class Uses(test_audit_cost.Audit):
+class Uses(ReviewCase):
     """The reviewer gets the exact callers of what changed, instead of files that share a word."""
 
     def setUp(self):
@@ -717,8 +715,7 @@ class Uses(test_audit_cost.Audit):
             self.assertIn(said, c.audit_prompt(evidence))
 
 
-@test_lot3.only_own_tests
-class Locate(test_lot3.NaturalScope):
+class Locate(PerimeterCase):
     """A name that many files use is located by its definition: no separate planning call."""
 
     def setUp(self):

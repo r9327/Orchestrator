@@ -1,7 +1,7 @@
 """Essai réel sur dépôts jetables : une IA seule, deux IA sans Orchestrator, Orchestrator.
 
-Commandes : preparer, verifier, lancer, defaut, comparer, quota, bilan. Seules lancer, defaut et comparer
-appellent une IA, sans rien demander : vérifier une fois les réglages de facturation des deux comptes.
+Commandes : preparer, verifier, lancer, defaut, comparer, bilan. Seules lancer, defaut et comparer
+appellent une IA, sans rien demander.
 """
 import argparse
 import ast
@@ -208,17 +208,7 @@ def verify(home):
                + agent.upper() + "_BIN vers le vrai .exe")
         if not native:
             continue
-        # This flag only opens the login check in this process. It is never saved.
-        flag = "ORCHESTRATOR_" + agent.upper() + "_EXTRA_USAGE_DISABLED"
-        previous = os.environ.get(flag)
-        os.environ[flag] = "1"
-        try:
-            state = routing.preflight(agent)
-        finally:
-            if previous is None:
-                del os.environ[flag]
-            else:
-                os.environ[flag] = previous
+        state = routing.preflight(agent)
         report(agent + " connecté par abonnement", state == "ready", state + advice_for(state))
         if agent == "codex" and state == "ready":
             try:
@@ -259,14 +249,10 @@ def advice_for(state):
 
 
 def allow_calls():
-    """Nobody is asked: the maintainer checks the accounts once. An agent of Orchestrator cannot start a trial."""
+    """An agent of Orchestrator cannot start a trial."""
     if os.environ.get("ORCHESTRATOR_CHILD"):
         print("Un agent lancé par Orchestrator ne peut pas lancer un essai.")
         return False
-    print("Rappel, aucune dépense hors abonnement : utilisation supplémentaire de Claude et recharge automatique "
-          "de Codex désactivées, aucun crédit Codex utilisable.")
-    for agent in ("CLAUDE", "CODEX"):
-        os.environ["ORCHESTRATOR_" + agent + "_EXTRA_USAGE_DISABLED"] = "1"
     return True
 
 
@@ -502,8 +488,6 @@ def launch(home, lots, modes, cut=False, light=False):
             write(path, json.dumps(entry, ensure_ascii=False, indent=2))
             if not entry["fini"]:
                 print("ARRET, code " + str(entry["code"]) + " : " + (entry["reason"] or "voir " + str(path.with_suffix(".log"))))
-                if "--confirm-quota" in entry["reason"]:
-                    print("Pour cet essai, utiliser plutôt : essai_reel.py quota claude:FENETRE")
                 print("Relancer la même commande reprend ce lot. Si le même motif revient, le recréer avec "
                       "preparer --recommencer " + lot)
                 summary(home)
@@ -662,7 +646,6 @@ def main(args=None):
         "--audit-leger", action="store_true")
     actions.add_parser("comparer", help="tout l'essai, 14 appels au plus : défaut volontaire puis les quatre stratégies"
                        ).add_argument("--lot", choices=tuple(LOTS), default="3")
-    actions.add_parser("quota").add_argument("fenetre", help="par exemple claude:five_hour, après contrôle de /usage")
     actions.add_parser("bilan")
     opts = parser.parse_args(args)
     home = Path(opts.dossier).resolve()
@@ -672,10 +655,6 @@ def main(args=None):
         return prepare(home, opts.recommencer)
     if opts.action == "verifier":
         return verify(home)
-    if opts.action == "quota":
-        isolate(home)
-        from src import cli
-        return cli.main(["--confirm-quota", opts.fenetre])
     if opts.action == "defaut":
         return defect(home, opts.audit_leger)
     if opts.action == "comparer":

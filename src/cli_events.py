@@ -5,7 +5,7 @@ import re
 import threading
 import time
 
-from . import metrics, process, settings
+from . import metrics, process
 
 
 def json_events(output):
@@ -57,47 +57,29 @@ def normalized_usage(value):
     return found or None
 
 
-def agent_parser(agent):
-    return settings.AGENTS.get(agent, {}).get("parser", agent)
-
-
-def _answer(parser, event):
+def _answer(agent, event):
     """The part of the answer and the counters that this event brings, each as the CLI wrote it."""
-    kind = event.get("type")
-    if parser in ("claude", "agy"):
-        return event.get("result" if parser == "claude" else "response"), event.get("usage")
-    if parser == "codex":
-        item = event.get("item")
-        said = kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message"
-        return item.get("text") if said else None, event.get("usage") if kind == "turn.completed" else None
-    if parser == "opencode":
-        part = event.get("part")
-        part = part if isinstance(part, dict) else {}
-        return part.get("text") if kind == "text" else None, (
-            part.get("tokens") or event.get("tokens")) if kind == "step_finish" else None
-    return None, None
+    if agent == "claude":
+        return event.get("result"), event.get("usage")
+    kind, item = event.get("type"), event.get("item")
+    said = kind == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message"
+    return item.get("text") if said else None, event.get("usage") if kind == "turn.completed" else None
 
 
 def extract_usage(agent, output, events):
     """Return the readable answer, and only the counters that the CLI reported."""
-    parser, usage, texts = agent_parser(agent), None, []
+    usage, texts = None, []
     for event in events:
-        text, found = _answer(parser, event)
-        found = normalized_usage(found)
+        text, found = _answer(agent, event)
         if isinstance(text, str):
             texts.append(text)
-        if found:
-            if parser == "opencode":
-                usage = {key: (usage or {}).get(key, 0) + found.get(key, 0)
-                         for key in (usage or {}).keys() | found.keys()}
-            else:
-                usage = found
-    if parser == "codex" and usage is None:
+        usage = normalized_usage(found) or usage
+    if agent == "codex" and usage is None:
         # Codex may expose a total in its human-readable footer on older versions.
         match = re.search(r"tokens used\s+([0-9][0-9 ,]*)", output, re.IGNORECASE)
         if match:
             usage = {"total_tokens": int(re.sub(r"[^0-9]", "", match.group(1)[:40]))}
-    if usage:  # A sum or a printed total can also exceed what the database holds.
+    if usage:  # A printed total can also exceed what the database holds.
         usage = {key: count for key, count in usage.items() if metrics.counter(count) is not None} or None
     if texts:
         prefix = "...[earlier output truncated]\n" if output.startswith("...[earlier output truncated]\n") else ""
@@ -107,17 +89,11 @@ def extract_usage(agent, output, events):
 
 def agent_exit_status(agent, return_code, events):
     """Trust structured CLI failure status even when the CLI exits zero."""
-    parser = agent_parser(agent)
-    failed = False
-    if parser == "agy":
-        last = next((event for event in reversed(events) if {"status", "error", "finished_reason"} & set(event)), {})
-        failed = (last.get("error") or last.get("status") not in (None, "SUCCESS")
-                  or last.get("finished_reason") in ("error", "print_timeout", "interrupted"))
-    elif parser == "claude":
+    if agent == "claude":
         failed = any(event.get("is_error") is True or event.get("type") == "result"
                      and str(event.get("subtype")).startswith("error") for event in events) or not (
             return_code or any(event.get("type") == "result" and event.get("subtype") == "success" for event in events))
-    elif parser == "codex":
+    else:
         kinds = [event.get("type") for event in events]
         failed = "turn.failed" in kinds or not return_code and "turn.completed" not in kinds
     return return_code or int(bool(failed))

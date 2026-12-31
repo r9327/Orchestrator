@@ -6,26 +6,13 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from fixtures import ReviewCase
 from src import controller as c, engine, process, search, settings, validation, workspace
-import test_lot2
 
 
-class Audit(test_lot2.Repository):
-    def add(self, **files):
-        for name, text in files.items():
-            path = Path(self.repo, name.replace("__", "/").replace("_py", ".py").replace("_md", ".md"))
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        process.git(self.repo, "add", ".")
-        process.git(self.repo, "commit", "-m", "files")
-
-    def reviews(self):
-        """Phase, prompt and evidence of each review."""
-        return [(call.kwargs["phase"], call.args[1], json.loads(call.args[1].split("\n", 1)[1]))
-                for call in engine.execute.call_args_list if call.args[2] == "research" and not call.args[1].startswith("Plan")]
 
 
-class Sources(Audit):
+class Sources(ReviewCase):
     def test_small_files_are_supplied_whole_once(self):
         Path(self.repo, "answer").write_text("\n".join(map(str, range(40))) + "\n")
         self.add(caller_py="open('answer')  # caller")
@@ -109,7 +96,7 @@ class Sources(Audit):
         self.assertEqual((evidence["criteria"], "acceptance_criteria" in evidence), ("write answer", False))
 
 
-class Versions(Audit):
+class Versions(ReviewCase):
     def test_the_evidence_names_the_version_that_ran_the_tests(self):
         self.go()
         [test] = self.reviews()[0][2]["tests"]
@@ -135,7 +122,7 @@ class Contract(unittest.TestCase):
         self.assertIn("a defect seen only on another version is not a finding unless the repo declares support", text)
 
 
-class Depth(Audit):
+class Depth(ReviewCase):
     def setUp(self):
         super().setUp()
         self.sync(light_audit=True)

@@ -1,8 +1,8 @@
 """External data is untrusted: a wrong value never crashes a call, hides a failure or grants a success."""
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
-import io
 import itertools
+import io
 import json
 import os
 from pathlib import Path
@@ -18,13 +18,10 @@ import unittest
 import venv
 from unittest.mock import patch
 
-from src import agent_orchestrator as mcp
+from fixtures import CallCase, line, seed_repository, write_link
 from src import cli_events, engine, metrics, process, quota_sources, routing, settings, store, workspace
-from tests.fixtures import seed_repository, write_link
 
 
-def line(**event):
-    return json.dumps(event).encode() + b"\n"
 
 
 class Counters(unittest.TestCase):
@@ -36,9 +33,7 @@ class Counters(unittest.TestCase):
                          dict(input_tokens=0, output_tokens=3))
         self.assertIsNone(cli_events.normalized_usage(dict(input_tokens=float("inf"))))
 
-    def test_sums_and_the_text_total_stay_storable(self):
-        steps = [dict(type="step_finish", part=dict(tokens=dict(input=2**62))) for _ in range(4)]
-        self.assertIsNone(cli_events.extract_usage("opencode", "", steps)[1])
+    def test_the_text_total_stays_storable(self):
         self.assertIsNone(cli_events.extract_usage("codex", "tokens used 9" + "0" * 40, [])[1])
 
     def test_a_wrong_counter_loses_neither_the_answer_nor_its_record(self):
@@ -87,7 +82,7 @@ class Stream(unittest.TestCase):
         self.assertTrue(stream.lost)
 
     def run_script(self, script, observe):
-        return process.run_local([sys.executable, "-c", script], None, 30, None, None, observe=observe)
+        return process.run_local([sys.executable, "-c", script], None, 30, observe=observe)
 
     def test_a_failing_observer_neither_blocks_the_child_nor_passes(self):
         def broken(chunk):
@@ -98,21 +93,20 @@ class Stream(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 20)
         self.assertFalse(process.ACTIVE_CHILD_GROUPS)
 
+    def test_bounded_stream_retains_exact_tail_across_chunk_sizes(self):
+        for size in (1, 7, 65536, 100000):
+            with self.subTest(size=size):
+                raw = bytes(range(128)) * 1200
+                collect, text = process.read_bounded_stream(io.BytesIO(raw), size)
+                collect()
+                self.assertEqual(text(), "...[earlier output truncated]\n" + raw[-size:].decode("utf-8"))
+        collect, text = process.read_bounded_stream(io.BytesIO(b"exact"), 5)
+        collect()
+        self.assertEqual(text(), "exact")
 
-class CallOutcome(unittest.TestCase):
+
+class CallOutcome(CallCase):
     """What a provider process did, whatever its text claims."""
-
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.folder = folder.name
-        self.enterContext(patch.object(store, "USAGE_DB", str(Path(folder.name, "u.db"))))
-        self.enterContext(patch.object(engine, "launch_refusal", return_value=None))
-        self.enterContext(patch.object(routing, "measure", return_value=[]))
-
-    def call(self, script, agent="claude", cancel=None, **options):
-        with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", script]):
-            return engine.execute(agent, "work", "research", self.folder, 30, task_id="t", cancel_event=cancel, **options)
 
     def test_a_success_text_never_hides_a_failure(self):
         passed = json.dumps(dict(type="result", subtype="success", result="PASS"))
@@ -139,12 +133,14 @@ class CallOutcome(unittest.TestCase):
         def cancel_once_started():
             while not started.exists():
                 time.sleep(0.02)
-            process.cancel_request("r")
-        self.enterContext(patch.dict(process.MCP_REQUESTS, r=event))
-        threading.Thread(target=cancel_once_started, daemon=True).start()
+            event.set()
+            process.stop_active_children()
+        stopper = threading.Thread(target=cancel_once_started, daemon=True)
+        stopper.start()
         script = "import pathlib, time; pathlib.Path(%r).touch(); time.sleep(60)" % str(started)
         for used in (1, 1):  # The event is already set for the second one, which never starts.
-            self.assertEqual(self.call(script, cancel=event, reserve=True, request_id="r")[0], 130)
+            self.assertEqual(self.call(script, cancel=event, reserve=True)[0], 130)
+            stopper.join()  # It stops every child, so it must not outlive this one.
             with store.open_db() as db:
                 self.assertEqual(db.execute("SELECT calls_reserved FROM task_agent_budgets").fetchall(), [(used,)])
 
@@ -189,42 +185,8 @@ class CallOutcome(unittest.TestCase):
 class Environment(unittest.TestCase):
     def test_an_empty_environment_is_not_a_missing_one(self):
         with patch.dict(os.environ, LEAK="secret"):
-            _, names, _ = process.run_local([sys.executable, "-c", "import os; print(*os.environ)"], None, 30, None, None, env={})
+            _, names, _ = process.run_local([sys.executable, "-c", "import os; print(*os.environ)"], None, 30, env={})
         self.assertNotIn("LEAK", names)
-
-
-class Protocol(unittest.TestCase):
-    def exchange(self, *lines):
-        """Run the real server loop on raw lines and return its replies."""
-        raw = b"\n".join(text if isinstance(text, bytes) else text.encode() for text in lines) + b"\n"
-        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
-        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))), contextlib.redirect_stdout(out), \
-                patch.object(mcp.signal, "signal"), patch.object(mcp, "call_tool", side_effect=AssertionError("agent")):
-            mcp.main()
-        return [json.loads(reply) for reply in out.buffer.getvalue().decode().splitlines()]
-
-    def test_a_malformed_request_gets_an_error_and_the_next_one_works(self):
-        wrong = ({"method": 7, "id": 1}, {"method": ["ping"], "id": 1}, {"id": 1}, {"method": None, "id": 1}, [], 3, None,
-                 {"method": "ping", "id": {}}, {"method": "ping", "id": True}, {"method": "ping", "id": 1.5},
-                 {"method": "ping", "id": 1, "params": []}, {"method": "tools/call", "id": 1, "params": {"name": []}},
-                 {"method": "tools/call", "id": 1, "params": {"name": "delegate_agent", "arguments": 3}})
-        for request in wrong:
-            with self.subTest(request=request):
-                replies = self.exchange(json.dumps(request), json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 9}))
-                self.assertEqual([reply["id"] for reply in replies][-1], 9)
-                self.assertEqual(len(replies), 2)
-                self.assertIn("error", replies[0])
-
-    def test_unreadable_lines_do_not_stop_the_server(self):
-        replies = self.exchange("{", "[" * 200000, b"\xff\xfe{", json.dumps({"method": "ping", "id": 9}))
-        self.assertEqual([reply.get("error", {}).get("code") for reply in replies], [-32700] * 3 + [None])
-
-    def test_an_internal_error_is_an_error_without_a_secret(self):
-        with patch.object(mcp, "tools_for_host", side_effect=RuntimeError("https://me:pass@host sk-abcdefghijkl")):
-            [reply] = self.exchange(json.dumps({"method": "tools/list", "id": 4}))
-        self.assertEqual(reply["error"]["code"], -32603)
-        self.assertNotIn("pass@", json.dumps(reply))
-        self.assertNotIn("sk-abc", json.dumps(reply))
 
 
 class Database(unittest.TestCase):
@@ -312,7 +274,7 @@ class Probes(unittest.TestCase):
         engine.sandbox_starts.cache_clear()
         self.addCleanup(engine.sandbox_starts.cache_clear)
         with patch.dict(os.environ, {name: "x" for name in settings.BILLING if name.startswith("ANTHROPIC")},
-                        GITHUB_TOKEN="x", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"), \
+                        GITHUB_TOKEN="x"), \
                 patch.object(settings, "agent_binary", return_value=sys.executable), \
                 patch.dict(routing._LOGINS, clear=True), patch.object(process, "launch", side_effect=record):
             routing.preflight("codex")
@@ -330,8 +292,7 @@ class Accounts(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(store, "USAGE_DB", str(self.folder / "u.db")))
-        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.folder), CODEX_HOME=str(self.folder),
-                                     ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED="1", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
+        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.folder), CODEX_HOME=str(self.folder)))
         for name in settings.BILLING:
             os.environ.pop(name, None)
         self.enterContext(patch.object(settings, "agent_binary", return_value=sys.executable))
@@ -611,7 +572,7 @@ class Isolation(unittest.TestCase):
         for name, value in names.items():
             with self.subTest(name), patch.dict(os.environ, {name: value}):
                 self.assertEqual(process.git(self.repo, "show", self.captured() + ":src/a.py"), "A = 2\n")
-                shown = process.run_local([sys.executable, "-c", "import os; print(os.environ.get(%r))" % name], self.repo, 20, None, None)
+                shown = process.run_local([sys.executable, "-c", "import os; print(os.environ.get(%r))" % name], self.repo, 20)
                 self.assertEqual(shown[1].strip(), "None")
 
     def test_a_replaced_object_does_not_hide_a_change(self):
@@ -621,7 +582,7 @@ class Isolation(unittest.TestCase):
         process.git(self.repo, "replace", tree + ":src/a.py", self.base + ":src/a.py")
         self.assertEqual(process.git(self.repo, "show", tree + ":src/a.py"), "A = 2\n")
         # The approved checks and the agents see the same objects.
-        shown = process.run_local(["git", "show", tree + ":src/a.py"], self.repo, 20, None, None)
+        shown = process.run_local(["git", "show", tree + ":src/a.py"], self.repo, 20)
         self.assertEqual(shown[1], "A = 2\n")
 
     @unittest.skipIf(os.name == "nt", "Windows finds a program from the folder of the controller")
@@ -788,7 +749,7 @@ class CheckedTree(unittest.TestCase):
                 ("-BV", str(script)), ("-h -m ran",), ("--help-all -m ran",), ("-J -m ran",), ("--unknown -m ran",))]
 
             def agreed(argv):
-                code, output, _ = process.run_local(argv, folder, 60, None, None, separate=True)
+                code, output, _ = process.run_local(argv, folder, 60, separate=True)
                 known = workspace.interpreter(argv, folder)
                 try:
                     read = known is not None and bool(workspace.imports(*known, folder))
@@ -836,7 +797,7 @@ class CheckedTree(unittest.TestCase):
             for command, path in (("./check", elsewhere), ("tools/check", elsewhere), ("check", "tools:" + elsewhere),
                                   ("check", ":" + elsewhere), ("check", elsewhere + ":tools"), ("tools/link/../check", "tools")):
                 with self.subTest(command, path=path), patch.dict(os.environ, PATH=path):
-                    ran = process.run_local([command], folder, 20, None, None)[1].split()  # What the system really chose.
+                    ran = process.run_local([command], folder, 20)[1].split()  # What the system really chose.
                     self.assertEqual(list(workspace.interpreter([command], folder)[0][1:]), ran[:2])
 
     def test_the_path_of_a_program_is_not_simplified(self):
@@ -868,14 +829,14 @@ class CheckedTree(unittest.TestCase):
             script, found = Path(folder, "sub", "a.py"), set()
 
             def ask(argv):
-                return process.run_local(argv, folder, 20, None, None, separate=True)[1].strip()
-            for line in ('"my env\\Scripts\\python.exe" -B', '"./my env/Scripts/python.exe"', '"..\\my env\\Scripts\\python.exe"',
+                return process.run_local(argv, folder, 20, separate=True)[1].strip()
+            for typed in ('"my env\\Scripts\\python.exe" -B', '"./my env/Scripts/python.exe"', '"..\\my env\\Scripts\\python.exe"',
                          '"%s\\my env\\Scripts\\python.exe"' % folder, ".\\env\\Scripts\\python.exe -B", "env/Scripts/python.exe",
                          "..\\my env\\Scripts\\python.exe -B", "my env\\Scripts\\python.exe", "%s\\my env\\Scripts\\python.exe -B" % folder,
                          "..\\env\\Scripts\\python -B", "/usr/bin/env python", "python3", "python3 -X a/b"):
-                script.write_text("#!%s\nimport sys; print(sys.prefix)" % line)
+                script.write_text("#!%s\nimport sys; print(sys.prefix)" % typed)
                 for name in ("sub\\a.py", "sub/a.py", str(script)):
-                    with self.subTest(line, name=name):
+                    with self.subTest(typed, name=name):
                         ran = ask(["py", name])
                         try:
                             asked = workspace.imports(*workspace.interpreter(["py", name], folder), folder)[1]
