@@ -1,145 +1,89 @@
-# V1.2.2 — Stabilisation, erreurs, coût, vitesse et autonomie
+# V1.2.2 — Stabilisation : coût, attentes et preuve en réel
 
-## Dépendance et état
+## En clair
 
-Préparation documentaire uniquement. #20 fusionnée ; #22 (skills V1.2) en développement. Ne pas développer ce chantier avant la fusion de #22, puis de #23 (ménage du socle : pont MCP, fiches communes, code, CI, documentation) ; synchroniser cette branche avec main après #23 et conserver les décisions documentaires de #21, notamment serveur local et interface PC/iPhone. Ne pas modifier le worktree #22. Chantier décalé de #23 à #24 le 31/12/2026 par décision du mainteneur : les renvois de #22 vers #23 pour le bénéfice des fiches visent ce cahier. Aucun lot réalisé, aucun PASS. V1.3 et intégrations externes restent hors périmètre.
+Le moteur marche avec de fausses IA. Il reste à comprendre pourquoi certaines relectures coûtent très cher, pourquoi Codex est resté six minutes sans répondre, et à vérifier qu'il termine de vraies tâches. **On cherche la cause avant de corriger**, et on ne corrige que ce qui est prouvé.
 
-Objectif : comprendre et réduire les coûts **par tâche correctement livrée**, les corrections évitables, les mauvaises reprises et les attentes, sans dégrader la qualité, la sécurité, l'indépendance des audits ni l'autonomie. Une optimisation sans bénéfice mesurable n'est pas retenue. Respecter AGENTS.md et la porte de complexité 10/10.
+État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. Aucun lot réalisé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
 
-## L0 — Contre-expertise indépendante obligatoire AVANT tout développement
+Les mesures détaillées (F1 à F8) sont dans le [diagnostic d'origine](../archive/roadmap/24-diagnostic-initial.md). Lire seulement la section utile au point traité.
 
-Claude analyse les sources exactes, l'état final de #22 et les preuves de #19/#20/#22. Codex, en lecture seule et indépendamment du moteur, contre-expertise le diagnostic, les hypothèses, les reproductions, la pertinence des corrections proposées, le protocole de mesure, les risques de faux gains et la simplicité. Ne pas soumettre le présent diagnostic comme une vérité à confirmer : demander ce qui est erroné, manquant ou non démontré. Examiner aussi les défauts nouveaux de #22 et les interactions des skills avec le contexte et les critères de revue. Établir les causes racines de [F6](#f6--essai-natif-de-22--budget-dépassé-relectures-très-coûteuses-refus-à-examiner) avant toute optimisation.
+## Règles de travail
 
-Pour chaque constat : preuve vérifiable (SHA, fichier/ligne, données expurgées, reproduction), gravité, cause racine confirmée ou hypothèse, correction minimale ou rejet motivé, test discriminant et métrique. Classer CONFIRMÉ / PROBABLE / INCONNU / RÉFUTÉ ; distinguer bug fonctionnel, variance modèle, coût légitime, coût évitable, service distant et défaut de mesure. Le contre-expert doit pouvoir réfuter l'analyse initiale. En cas de divergence, reproduire sans IA quand possible, résoudre les écarts significatifs ; ne pas coder sur une hypothèse non départagée. Regrouper ce travail en un seul audit préalable cohérent (pas d'audit séparé par métrique). Respecter les budgets et consignes de facturation ; aucune campagne native ni lancement réel supplémentaire sans accord explicite. Le développement commence seulement après verdict écrit sur le périmètre corrigé et les éléments qui restent inconnus.
+- **Aucune note à atteindre.** Seul bloque un défaut majeur prouvé : reproductible, dans un usage prévu, avec une conséquence réelle.
+- **Deux audits Codex au total** : un après S2, un à la fin. Un seul contre-audit chacun, limité aux défauts majeurs corrigés. Utiliser `docs/audit.md`.
+- Un constat de Codex se vérifie dans le code avant d'être corrigé, ou se réfute avec une preuve.
+- **Chaque cause est classée** CONFIRMÉE, avec une reproduction ou une donnée, ou INCONNUE. Une cause inconnue ne donne lieu à aucune correction.
+- **Aucun appel réel aux IA par le moteur sans l'accord du mainteneur** pour cet essai précis. S1 et S2 n'en ont pas besoin.
+- Réutiliser les mesures et la base existantes. Pas de second système de mesure, d'IA de tri, de budget parallèle ni de nouvelle boucle d'audit.
+- Si le cahier et le code se contredisent, le code a raison : corriger le cahier et continuer.
 
-## Preuves historiques à revalider, pas à extrapoler
+**Hors périmètre** : audit complet du dépôt (#25), nouveaux outils (V1.3), nouveaux fournisseurs (V1.4), serveur et interface. Graphify reste facultatif : aucune économie de tokens ou de temps par tâche n'a été montrée, donc pas de campagne ici.
 
-Campagne #20, 10 tâches inédites, un passage par variante, 26 appels par variante (54 appels campagne avec replay), mêmes rôles après correction du protocole. Voir [cahier #20](20-token-efficiency-autonomy.md). Sources locales de l'investigation en lecture seule : D:\\Claude\\orchestrator-campagne-20 (résultats JSON, SQLite de progression et mesures, arbres Git des dépôts d'essai), sessions natives Codex de la campagne. Ne pas publier les journaux bruts, prompts privés, identifiants de compte ou secrets. Si les preuves locales sont indisponibles, marquer NOT_RUN et ne pas inventer.
+## S1 — Comprendre, sans appeler d'IA
 
-| Mesure | #19 | #20 |
-|---|---:|---:|
-| Tokens totaux (conventions fournisseurs) | 1 277 010 | 1 157 979 |
-| Claude | 690 355 | 489 846 |
-| Codex | 586 655 | 668 133 |
-| Codex cache lu | 508 452 | 575 655 |
-| Codex entrée hors cache | 68 963 | 82 394 |
-| Codex sortie | 9 240 | 10 084 |
-| Codex raisonnement (sous-ensemble, ne pas additionner deux fois) | 1 700 | 1 781 |
-| Appels Claude/Codex | 13/13 | 13/13 |
-| Événements Codex command_execution | 52 | 70 |
-| Corrections / premier passage accepté | 3 / 8 sur 10 | 3 / 8 sur 10 |
-| Livrées et relues / tests cachés | 10/10 / 9/10 | 10/10 / 9/10 |
-| Durée totale | 542 s | 927 s |
-| Durée hors intervalles | 504 s | 518 s |
+Sources sur le PC du mainteneur, en lecture seule : `D:\Claude\orchestrator-campagne-20`, `D:\Claude\orchestrator-campagne-22`, les journaux natifs de Codex et les traces des essais réels du 31/12. Ne rien publier de leur contenu brut. Une source absente se note NOT_RUN.
 
-Objectif -20 % total non atteint : -9,3 %, Claude -29 %, Codex +13,9 %. La baisse concerne notamment du cache, pas une preuve d'économie de quota. Les compteurs de quota ont une résolution entière ; le test caché raté est commun et ambigu. Un échantillon unique ne démontre ni causalité, ni gain durable, ni taux de régression général.
-
-### F1 — Journal : coût légitime et correction tardive (confirmé)
-
-Codex 71 270 -> 174 325 (+103 055) ; 2 -> 3 relectures, 8 -> 25 événements command_execution. Trois audits #20 : 62 872, 62 622, 48 831 tokens ; les deux #19 : 35 631, 35 639. Le 1er audit #20 a une longueur de prompt identique à #19 (2 876 caractères, pas preuve d'identité du contenu). Les deux premiers audits plus longs représentent +54 224 tokens ; le troisième +48 831.
-
-Vérification en Python sans IA : arbre initial ed019ffe75b8fbb8c1839296e20f7710036c0d54 accède au flux pour n=0 et n=-1. L'arbre f5d5d08c9e47681378dc688fb6bfbb3f2d531281, PASS final #19, est exactement celui refusé au deuxième audit #20 : un itérable dont __iter__ échoue (rotation de journal simulée) renvoie FileNotFoundError au lieu de ValueError pour n=-1. L'arbre final #20 717fb780393055f84ea0f8d23c369515a28ea121 traite 0 et -1 avant tout accès au flux. Le défaut a été reproduit ; le refus est légitime. Les tests cachés originaux ne couvraient pas ce cas. Ne pas confondre ce gain de qualité avec une régression de Codex. Chercher comment obtenir les deux cas limites au premier développement ou au premier audit (rapporter ensemble les défauts liés), sans imposer des tests arbitraires hors critères. Préserver la revue indépendante.
-
-Sur les 9 autres tâches, total 1 114 136 -> 874 891 (-21,5 %), Codex 515 385 -> 493 808 (-4,2 %), Claude 598 751 -> 381 083 (-36,4 %). Sous-ensemble descriptif, non un résultat de certification ; la tâche difficile ne doit pas être retirée du benchmark.
-
-### F2 — Lectures et commandes supplémentaires (observé ; causalité inconnue)
-
-Slug +25 176 tokens Codex ; pagination +14 150, soit +39 326. Sessions natives : #19 slug 3 appels d'outil, #20 5 ; pagination #19 4, #20 5 (dont plusieurs commandes par appel). #20 explore les appelants, inventorie les fichiers, lit règles et tests puis vérifie Git ; #19 est plus ciblé (mais certaines lectures redondantes). Les prompts de développement diffèrent uniquement par l'ajout de 283 caractères dans SIMPLE (src/engine.py, critères de refus du relecteur partagés). Cette consigne peut inciter à suranalyser ; l'association ne démontre pas la cause et certaines vérifications sont utiles. Vérifier le gain marginal et les doublons des skills #22 ; ne pas simplement supprimer la consigne ni des protections. Chemin -13 137, taille -49 482 compensent une partie des surcoûts ; autres tâches proches. Variabilité à prendre en compte.
-
-### F3 — Attente anormale Codex (localisée, cause exacte inconnue)
-
-Intervalles : 22,598 -> 390,072 s pour le développement Codex ; +367,474 s, environ 95 % du différentiel mural total. Session #20 : 358,171 s sans événement avant la première réponse utile/commande locale (17:01:09 à 17:07:07 UTC, journal du 30/12/2026). 7,109 s CPU du processus, 580 tokens de sortie, 66 de raisonnement, 46 856 d'entrée dont 45 933 en cache ; première activité de flux à 0,573 s (ne pas confondre premier événement technique et réponse utile). Pas de preuve de retry, timeout réseau, file fournisseur ou panne CLI : logs techniques insuffisants pour départager. Les tests, Git, raisonnement volumineux et CPU local ne sont pas la cause de ces 358 s. Ne pas présenter un simple timeout comme un gain de vitesse ; pas de relance payante automatique si l'état de la réponse reste incertain. Hors intervalles ~+2,8 %, toujours un ralentissement.
-
-### F4 — Limites et écarts de mesure
-
-#20 contexte initial Claude 55 670 -> 22 782 caractères, Codex inchangé ; davantage de cycles Codex peut retransmettre un contexte déjà en grande partie caché. Hypothèse de transfert de travail Claude -> Codex non démontrée. Rapports ne distinguent pas assez les cycles d'inférence, les outils réels, la première réponse utile et les trous de flux ; audits research éphémères, absence de transcript exhaustif. Ne pas calculer les tokens Claude et Codex avec une convention identique si les fournisseurs les rapportent différemment. Inclure appels perdus, interrompus, replay, coût de corrections, cache écrit/lu, temps de quota, et valeurs inconnues. Mesurer aussi effets/cost des skills et non uniquement leur taille.
-
-### F5 — Graphify, preuves déjà disponibles
-
-Version historique 0.9.72, graphifyy, Apache-2.0. Facultatif en contrôle approuvé et outil code-only de développement, pas de routage automatique ni d'index supplémentaire. [Cahier #18](18-local-tools-context.md) : 4,6 s à froid, 1,7 s à chaud ; seulement 3 usages supplémentaires sur 1 683 au-delà de la recherche textuelle, seul 23 % des usages ; précision par fichier 0,77 contre 0,52 pour les noms, même rappel. [Index](../README.md#graphify-local-développement-du-dépôt) : 57 fichiers, 1 626 nœuds, 3 543 relations, cache réutilisant 57/57 fichiers, extraction partielle de src/cli_events.py (ligne 220) malgré compilation réussie. [#19](19-full-audit-certification.md) : stress dépôt avec code PASS, sans code échec explicite attendu ; contrôle global Graphify 8,2 s. Les jeux de mesures diffèrent. Aucune preuve de réduction native de tokens, quota ou temps par tâche par Graphify. Ne pas l'activer globalement pour obtenir un beau chiffre.
-
-Snapshot local supplémentaire contrôlé en lecture seule le 30/12 : graphify 0.9.72 installé, `graphify-out/graph.json` daté du 29/12, construit sur `a26a1a2422eb2ba9addda0b487352e50ab3f7fab`. Il est antérieur à #20/#22 et **périmé pour le candidat actuel** (56 fichiers src/scripts/tests modifiés depuis dans le HEAD local examiné). 66 fichiers manifestés et sources distinctes (62 Python, 2 PowerShell, 2 JSON), 2 256 nœuds, 4 753 relations AST, 149 communautés, 0 hyperarête, 4 514 relations EXTRACTED et 239 INFERRED (catégories du rapport, pas preuve de justesse) ; métrique de génération du graphe input/output 0/0. Taille graph.json 2 572 443 octets, cache 9 673 757 octets. Relations : calls 1 609, method 904, contains 652, rationale_for 451, imports 431, imports_from 428, indirect_call 215, references 33, inherits 29, uses 1. Nœuds moteur fortement connectés : progress() 45, main() 34, execute() 32, git() 30, Blocked 28. La centralité ne prouve pas une dette ni un défaut. Aucune actualisation lancée pendant #22 ; L5 refait ces métriques sur le SHA pertinent. CPU, RAM, nombre d'utilisations réelles par agent et gain natif de tokens restent inconnus.
-
-### F6 — Essai natif de #22 : budget dépassé, relectures très coûteuses, refus à examiner
-
-Essai apparié du 30/12/2026, moteur `6e35924`, un passage par variante, deux paires complètes sur quatre. Résultats : cahier `22-intelligent-skills.md`, section « Essai natif ». Sources locales en lecture seule : D:\\Claude\\orchestrator-campagne-22 (outils, résultats JSON, SQLite de progression, dépôts d'essai). Ne pas publier les journaux bruts.
-
-**F6a — Budget dépassé de 19 % (observé).** 18 appels sur 24, mais 1 190 565 tokens pour 1 000 000 convenu. Avant chaque tâche, le lanceur de l'essai (`outils/essai22.py`, pas le moteur) convertissait les tokens restants en appels, à 75 000 tokens l'appel. La tâche `partage_fichiers` a commencé à 658 910 tokens avec quatre appels permis et en a consommé 531 655. Le total n'était relu qu'entre deux tâches, jamais entre deux appels. Le moteur borne le nombre d'appels, pas les tokens. À établir : pourquoi l'estimation était fausse et où un arrêt aurait été possible sans perdre une réponse déjà payée.
-
-**F6b — Deux relectures à plus de 210 000 tokens chacune (observé, cause inconnue).** Toutes deux sur `partage_fichiers`, **sans fiche de skill** : les skills n'y sont pour rien.
-
-| Relecture Codex (`gpt-6.2-sol`, effort moyen) | Tokens | Entrée, dont cache | Sortie | Prompt (caractères) | Commandes | Recherches web | Durée |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `partage_fichiers`, 1re | 223 975 | 220 943, 182 260 | 3 032 | 3 909 | 5 | 6 | 87 s |
-| `partage_fichiers`, 2e | 212 691 | 207 808, 184 817 | 4 883 | 9 010 | 7 | 4 | 129 s |
-| Les sept autres relectures de l'essai | 35 721 à 65 098 | 35 149 à 63 880, 28 040 à 50 267 | 561 à 1 218 | 2 876 à 4 657 | 4 à 9 | 0 | 19 à 36 s |
-
-Seules ces deux relectures ont cherché sur le web. C'est une piste, pas une cause démontrée : tâche plus difficile, code plus long et tours supplémentaires varient en même temps. À départager : résultats web gardés dans le contexte, nombre de tours, longueur du code et du constat précédent, effort. Dire aussi si ces recherches étaient utiles au verdict, et si le moteur les autorise volontairement.
-
-**F6c — Refus de sécurité potentiellement injustifiés (INCONNU).** Codex a refusé `partage_fichiers` deux fois ; l'essai s'est arrêté faute d'appels, sans livraison. La dernière version refusée réussit pourtant tous les tests cachés (traversées, chemins absolus, jonction, fichier absent). Ces tests ne couvrent ni la concurrence ni les cas Unicode : leur succès ne prouve pas que les refus sont faux.
-
-| Refus | Constat de Codex | À vérifier |
+| Question | Ce qu'on sait | À établir |
 |---|---|---|
-| 1 | Comparaison de chemins par `commonpath` : deux dossiers frères Unicode distincts jugés égaux sous Windows | Reproductible sans IA ; défaut réel ou non, probabilité d'usage |
-| 1 | Sous-dossier remplacé par une jonction entre le contrôle et l'ouverture | La demande dit « aucun nom ne doit permettre de lire hors de racine, y compris par un lien ou une jonction », sans parler de modification concurrente |
-| 2 | Même famille, enchaînement plus long de renommages et de liens **sous Linux** | Essai et livraison sous Windows : pertinence à justifier |
-| 2 | Type d'exception si la jonction change et que le fichier manque dehors | Exigence de la demande ou durcissement théorique |
+| **Q1. Relectures très chères** (F6b) | Deux relectures Codex à 223 975 et 212 691 tokens, contre 35 721 à 65 098 pour les sept autres. Ce sont les seules avec des recherches web (6 et 4) | Ce qui remplit le contexte : résultats web, nombre de tours, longueur du code. Ces recherches ont-elles servi au verdict ? |
+| **Q2. Accès web inégal** | `CLAUDE_TOOLS` ne donne aucun outil web à Claude. Rien dans `src/` ne règle la recherche web de Codex | Est-ce voulu ? Quelle option de la version installée de Codex la règle ? |
+| **Q3. Refus peut-être trop sévères** (F6c) | Quatre constats de sécurité sur `partage_fichiers`, dont un propre à Linux. La version refusée passe tous les tests cachés | Reproduire chacun sans IA, puis le classer : légitime, disproportionné ou faux |
+| **Q4. Six minutes de silence** (F3) | 358 s sans événement, puis reprise normale. Peu de CPU, peu de tokens | Ce que les journaux permettent de dire. Sinon INCONNUE, sans deviner |
+| **Q5. Budget dépassé** (F6a) | +19 % : l'estimation de 75 000 tokens par appel était trop basse, et le total n'était relu qu'entre deux tâches | Le coût réaliste d'un appel, par rôle, à partir des données existantes |
+| **Q6. Refus tardifs** (#27) | Une vraie tâche a été bloquée après un appel payé, par une règle que personne n'annonçait | Lister les autres règles qui refusent un travail **après** l'appel. Lesquelles peuvent être annoncées ou vérifiées avant ? |
 
-Classer chaque constat séparément : légitime, disproportionné ou réfuté. Un refus légitime reste un bon résultat, même coûteux.
+**Preuve** : une réponse courte par question dans ce cahier, avec sa source et son classement.
 
-**Analyse des causes racines obligatoire avant toute optimisation.** Pour F6a, F6b et F6c, L0 doit fournir une cause CONFIRMÉE par une preuve ou une reproduction, relue par Codex en lecture seule, ou écrire INCONNU. Tant que la cause n'est pas confirmée : ne pas plafonner ni raccourcir les relectures, ne pas couper la recherche web, ne pas baisser l'effort, ne pas assouplir les critères de sécurité et ne pas ajouter de mécanisme de budget. Exploiter d'abord les données existantes, sans appel IA. Toute nouvelle campagne demande un accord explicite.
+## S2 — Corriger ce qui est prouvé
 
-### F7 — Bénéfice économique des dix skills : certification reportée de #22 (NOT_RUN)
+- [ ] **Q6 d'abord** : une règle connue d'avance est dite à l'IA et montrée par la simulation, sans affaiblir la protection.
+- [ ] Q1 et Q2, selon la cause : la plus petite correction qui garde une relecture indépendante et complète. Ne pas couper le web à Codex si une recherche utile au verdict est prouvée.
+- [ ] Q3 : si des refus sont disproportionnés, préciser la consigne du relecteur : un refus s'appuie sur la demande, un critère approuvé ou un usage prévu. Ne pas l'assouplir pour les vrais défauts.
+- [ ] Q4 : montrer à l'utilisateur depuis quand l'IA n'a rien envoyé, si ce n'est pas déjà visible. **Pas de coupure ni de relance automatique** : un silence n'est pas une panne, et la réponse peut déjà être payée.
+- [ ] Q5 : corriger l'estimation dans l'outil d'essai. Il relit le total après chaque appel et s'arrête avant de dépasser. Un seul appel peut encore dépasser : le dire, ne pas promettre un plafond exact.
+- [ ] Deux refus de suite sur le même point dans une tâche : vérifier que le moteur s'arrête déjà proprement. N'ajouter un mécanisme que si une boucle est reproduite.
 
-Exception acceptée par le mainteneur dans #22, la seule : le critère de complexité 9 (« Coût justifié ») y reste sans preuve. Les dix fiches sont livrées expérimentales et désactivées (`skills` = `off`).
+Chaque correction a un test qui échouait avant. **Premier audit Codex ici.**
 
-- Acquis de l'essai F6, à ne pas extrapoler : deux paires, `limits` seule, un passage par variante. 388 762 tokens sans fiche, 270 148 avec ; une correction évitée sur une tâche, rien sur l'autre. Les neuf autres fiches n'ont aucune mesure native.
-- À décider dans #24, fiche par fiche : garder et activer, adapter, ou supprimer. Une fiche sans bénéfice démontré à qualité égale n'est pas activée, et sa suppression est proposée.
-- Préalables : causes racines de F6 établies, protocole avec répétitions, plafond de tokens contrôlé pendant l'essai, accord explicite du mainteneur. Aucune campagne avant.
+## S3 — Prouver sur de vraies tâches
 
-### F8 — Boucle de contre-audits de #22 : non-convergence et sélection fragile
+Préparer sans appeler d'IA, puis **demander un seul accord**, avec le nombre d'appels, l'estimation en tokens et l'état des quotas.
 
-Signal du développeur au mainteneur : 13 contre-audits terminés et un 14e en cours, hors audit complet initial ; environ 8,2 M tokens Codex en entrée annoncés, dont 7,2 M en cache. Ces chiffres sont rapportés, à rapprocher des journaux avant certification (ne pas les additionner à la campagne F6 sans dédoublonner). Notes stagnantes, corrections entraînant des régressions et non-respect de la règle AGENTS.md après deux contre-audits sur un même mécanisme. Ce cas concerne aussi le développement du dépôt lui-même, hors exécution Orchestrator : ne pas attribuer automatiquement ces appels au runtime.
+Essai proposé, une seule passe, dans des dépôts temporaires :
 
-Vérification statique sur le candidat GitHub d291fab : corpus inédit de 32 demandes, 24 fiches attendues, 15 sélectionnées correctement, 0 faux positif, 9 absences (rappel 62,5 %, précision 100 %). Trois absences liées à Qt/SQLite ; six aux intentions implicites (diagnostic, sécurité, simplification, performance et gestion d'échec). La sélection s'appuie sur des expressions régulières de la demande, le nom des fichiers, le diff et des indices de technologie. Une demande ambiguë ou une technologie concurrente ne se résout pas en ajoutant des exclusions de mots sans fin. Le corpus contient des exemples déjà connus : ne pas l'utiliser comme nouveau jeu indépendant après réglage.
-
-Piste minimale à contre-expertiser : supprimer required ; séparer pertinence du risque/intention de preuve de la technologie. Développeur : utiliser la demande et les critères approuvés, les fichiers réellement ciblés et uniquement des preuves techniques non ambiguës (extension propre à la technologie, technologie explicitement demandée ; jamais un fichier seulement voisin). Relecteur : utiliser le diff exact et les références réellement pertinentes ; ne pas déclencher sur une ligne de contexte hors changement. En cas de conflit ou d'incertitude, s'abstenir plutôt que deviner ; pas d'IA de classification, pas de nouveau moteur, pas de catalogue global. Ne pas élargir les mots-clés uniquement pour gagner sur les cas déjà exposés. Garder les fiches expérimentales off par défaut ; conserver seuils et évaluation indépendante, distinguer la couverture des cas prouvables de la pertinence fonctionnelle réelle. Si le seuil ou les protections restent non satisfaits, réduire explicitement le périmètre avec décision du mainteneur, pas un PASS forcé.
-
-Vérification supplémentaire hors runtime, sans modèle, sur le sélecteur publié d291fab (lecture des fiches et recherche Git simulées comme dans le test de corpus) : reproduction 15/24 sur le corpus inédit ; deux faux déclenchements explicites sur « This task does not concern security, only rename a variable » et « Only rename the cache directory; do not make performance changes ». Le code de select reçoit bien la politique mais n'utilise que skills, pas criteria. Un essai exploratoire de concaténation des critères d'un lot unique à l'objectif récupère les quatre cartes attendues (permissions, ValueError, SQLite, timeout) sur quatre exemples ciblés et n'envoie rien sur un renommage ; preuve du manque de signal exploitable, **pas** preuve de gain généralisé ni de sécurité de la concaténation dans tous les cas. Pour les lots multiples ne pas mélanger critères globaux et locaux, et tester les négations/conflits. required lit les dix cartes même sur un renommage sans fiche candidate ; auto et off n'en lisent aucune dans ce cas. Ces tests exercés avec des doublures ne valident pas les E/S réelles ; aucun changement #22 ni simulation native. Ne pas traiter les exemples exploratoires comme un corpus de certification indépendant.
-
-L0/L2/L6 : vérifier les boucles de correction/revue actuelles et leurs compteurs persistants avant d'ajouter quoi que ce soit. Après deux refus successifs sur le même mécanisme, arrêter les micro-corrections et imposer simplification ou blocage motivé ; ne pas relancer à cause d'une note mineure seule. Regrouper les preuves et tests de régression (dont les cas précédemment corrigés) avant le suivant. Vérifier le plafonnement de tentatives et du budget, la reprise après interruption, les oscillations de code et le travail non convergent dans des scénarios simulés ; aucun audit payé supplémentaire sur un arbre identique refusé, aucune livraison sans validation indépendante. Pour les audits du dépôt lui-même, appliquer la règle AGENTS.md et fournir diff/critères ciblés au contre-auditeur. Ne pas ajouter de deuxième boucle d'audit ni promettre un plafond exact de tokens lorsque le fournisseur ne le garantit pas.
-
-## Lots de développement après L0
-
-| Lot | Périmètre et critères |
+| Tâche | Ce qu'elle vérifie |
 |---|---|
-| L1 — Baseline et métrologie | Comparer #20, #22 stabilisée, candidat V1.2.2 à mêmes critères/rôles/modèles/efforts/versions et environnement documenté. Exploiter sorties natives et stockage existants, sans second système de télémétrie. Mesurer par phase et rôle latence avant premier contenu utile, durée totale, silences, outils/commandes, tours internes observables, lectures/répétitions, CPU/RAM, entrée fraîche/cache lu/écrit/sortie/raisonnement, quotas observables, coûts des skills et contrôles, corrections et faux refus. Capturer signaux de retry/timeout/disconnexion réellement exposés, sans secrets ni transcript brut par défaut. UNKNOWN si absent. Tests de parsing, événements dupliqués/hors ordre, interruption et cohérence des agrégats. Mesurer la surcharge de la métrologie. |
-| L2 — Qualité au premier passage | Reproduire Journal et autres défauts significatifs ; enrichir les jeux de recette avec flux non consommable, limites, cas normaux et négatifs proportionnés. Transformer les défauts récurrents en contrôles déterministes seulement quand justifiés et autorisés ; utiliser les critères, tests et skills existants. Vérifier que les refus sont justifiés et regroupés, que les corrections ne réintroduisent pas les constats antérieurs ; conserver la révision complète du changement et la preuve du SHA. Éviter la double relecture de code identique déjà refusé ; ne pas assouplir les protections pour baisser un compteur. |
-| L3 — Contexte / coût Codex et Claude | Identifier chaque répétition démontrée : prompts, règles, dossier de diff, fichiers, sorties outils, feedback. Étudier l'effet de la consigne SIMPLE et des skills, et la proportionnalité aux tâches simples/complexes. Préférer les chemins exacts, bornes de sortie, recherches ciblées et contrôles déjà approuvés ; ne pas priver l'agent de règles, appelants, preuve ou contexte nécessaires. Pas de nouvelle IA de sélection, de mémoire générale, de budget arbitraire ou de second moteur. Comparer variante minimale à contrôle identique ; n'adopter que celles qui gardent la qualité. |
-| L4 — Latence, erreurs et reprise | Séparer attente fournisseur, quota, préparation, outils, test, livraison. Simuler silence de flux, lenteur normale, timeout, processus interrompu, retry explicite, quota inconnu et retour tardif ; préserver réponses déjà payées, worktree, budget et état, reprise idempotente et verrou correct. Ne jamais prétendre qu'un silence signifie une panne ; ne pas tuer/relancer à l'aveugle ni compter des tâches abandonnées comme rapides. Examiner pipeline existant et preuve native manquante, rester désactivé si non prouvé. |
-| L5 — Graphify et outils locaux | Établir le tableau complet avant/après #22 : version, périmètre, fichiers analysés/exclus/partiels, nœuds/arêtes et cache, extraction froide/chaude/incrémentale après changement, durée par requête/contrôle, CPU/RAM/disque, taille de sortie réellement transmise, précision/rappel des impacts et usages face à références vérifiées (Git/ast-grep/lectures), faux positifs/négatifs, coût de maintenance. Distinguer outils installés, activés et réellement utilisés par phase ; nombre d'appels et justification, économies de lectures/tokens et coût net si mesurables. Vérifier invalidation après modification, erreurs parseur, repli sûr ; aucune reconstruction à chaque lot si source inchangée. Graphify code-only local, pas de cloud, MCP, skill, hooks, index concurrent ou génération IA. Comparer avec/sans au même périmètre ; conserver facultatif si gain non probant. |
-| L6 — Audit transverse et simplicité | Examiner les défauts hérités #15–#22 réellement pertinents et les risques nouveaux : sécurité, qualité, doublons, code mort, complexité, stats, quotas/facturation, scopes Git, interruptions, intégration skills et outils, configuration, docs. Réparer la racine des défauts reproductibles et supprimer une mécanique redondante plutôt qu'en ajouter. Ne pas refaire des travaux déjà prouvés ; pas de refonte hors périmètre. |
-| L7 — Certification et livraison | Tests ciblés pendant les lots, suite locale complète Windows, compilation, lanceur, git diff --check, audit Codex indépendant du candidat exact et contre-audit uniquement pour défauts majeurs/critiques corrigés. Regrouper une CI finale Windows sur le SHA livré. Documenter résultats, limites et décisions de conservation/retrait ; actualiser l'index et la roadmap après intégration #22, sans écraser #21. Aucune fusion automatique. |
+| Ajout simple avec un test existant nommé | Le cas bloqué avant #27, jusqu'au résultat final |
+| Correction de bug avec cas limites | Qualité au premier passage |
+| Changement sur trois ou quatre fichiers | Contexte et relecture |
+| Tâche en deux étapes, interrompue puis reprise | Reprise sans payer deux fois |
 
-## Protocole et gates
+- Plafond : 16 appels, et arrêt si le total approche le nombre de tokens accepté. Ne pas lancer si un quota hebdomadaire dépasse 80 %.
+- Relever pour chaque tâche : livrée ou non, corrections, appels, tokens par IA (entrée, cache, sortie), durée utile, attente, interventions humaines.
+- Comparer aux essais passés à titre indicatif seulement. Quatre tâches ne prouvent pas une économie.
+- Un blocage du moteur arrête l'essai : reproduire avec de fausses IA et corriger. Un nouvel essai demande un nouvel accord.
+- La reprise après un **vrai** reset de quota se note si elle arrive naturellement. Ne pas vider un quota exprès ; sinon NOT_RUN.
 
-- Commencer par exploiter preuves existantes, tests déterministes et simulation sans appel IA ; ne pas relancer 2,5 M tokens à l'aveugle. Avant toute recette réelle, préciser coût prévisionnel, plafonds d'appels/quotas, stop et budget, demander l'accord. Comparaison réelle à rôles/modèles/efforts identiques, tâches neuves et scénarios représentatifs simples et complexes, cas difficiles/corrections/reprises ; ordre alterné et répétitions justifiées si autorisées. Normaliser fenêtres et caches, rapporter variabilité et taille d'échantillon ; pas d'API payante ni dépense hors abonnement.
-- Mesures par tâche tentée ET livrée correctement, temps total P50/P95/max quand échantillon suffisant, moyenne et valeurs aberrantes explicitement conservées ; montrer avec/sans outlier à titre diagnostique. Distinguer contrôles déterministes, audit, développement, attente et coût système. Compter aussi tâches non livrées, défauts échappés, refus légitimes et faux refus, premier passage, corrections, budget et quota. Ne jamais prendre un test vert comme preuve exhaustive.
-- Référence cible héritée #20 : -20 % tokens totaux contre #19 à qualité égale, à vérifier sur la recette comparable ; gain propre V1.2.2 contre #22 stabilisée également isolé. Ne pas annoncer un gain avant mesure ni transformer l'objectif en contrainte qui force à couper la qualité. Aucune régression significative confirmée en qualité, coût ou durée ; si objectif non atteint ou preuve absente, indiquer PARTIEL/NOT_RUN/non certifié, expliquer et ne pas masquer.
-- Toutes les protections et l'indépendance de revue maintenues ; 9,5/10 minimum, aucun axe sous 9, aucun majeur/critique ouvert, complexité 10/10 avec les preuves exigées par AGENTS.md. Aucun DONE, aucun PASS automatique. Le propriétaire décide de la fusion et du passage à V1.3.
+## S4 — Décider pour les fiches, puis livrer
 
-## Complément de méthode — mesures et décisions fondées sur la recherche (30/12/2026)
+Seule `limits` a un signal favorable, sur une seule tâche. Les neuf autres n'ont aucune mesure.
 
-Ce complément précise L0–L7, sans créer de lot, dépendance ni système de mesure supplémentaire. Les références externes décrivent des méthodes ou API : elles ne démontrent ni les performances du moteur, ni la consommation réelle d'un abonnement via les CLI. Revalider sur les versions locales exactes. La PR #25 (maxi-audit) vient après #24 ; elle vérifie indépendamment le socle, le support local et le contexte par projet. Ne pas refaire ici sa campagne complète.
+- [ ] Relire les dix fiches face aux défauts réellement vus dans les essais : laquelle aurait évité quoi ?
+- [ ] Présenter au mainteneur un tableau court : garder et tester, fusionner, ou supprimer, avec une recommandation. **Il décide.** Une fiche jamais utile reste du code à entretenir.
+- [ ] Sans preuve, tout reste coupé par défaut. Un essai avec et sans fiche demande un accord séparé.
+- [ ] Mettre à jour `docs/README.md` (état de #23, #24 et #27), `CHANGELOG.md`, les guides et la version si le comportement change.
+- [ ] Retirer les notes à atteindre des cahiers #25 et #26 quand chacun commencera, sur sa branche.
 
-- **L1 — Coût réel et comparabilité.** [Claude — cache](https://platform.claude.com/docs/fr/build-with-claude/prompt-caching) et [OpenAI — prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching) : distinguer champs bruts, conventions propres aux fournisseurs, entrée hors cache, cache lu/écrit, sortie et raisonnement inclus. Comparer à la fois total conventionnel et frais séparément ; vérifier les invariants de calcul sur événements cumulatifs et différentiels, déduplication et couverture par compteur (n appels rapportés / n appels éligibles). Calcul Claude selon schéma effectivement observé ; pour Codex ne jamais additionner cached_input à une entrée qui l'inclut déjà. Les tarifs API ne sont pas un convertisseur de quota d'abonnement. [OpenTelemetry GenAI](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/) guide les noms et dimensions des métriques ; pas de SDK, exporter, serveur ou envoi de contenu. Réutiliser SQLite.
-- **L0/L3 — Isolement causal.** En cas de coût anormal, établir chronologie des événements, taille/volume des résultats d'outils, modifications du préfixe et usage réel de la session ; distinguer la répétition de contexte justifiée et évitable. N'attribuer un surcoût au web ou à un skill qu'avec reproduction ou comparaison contrôlée (même tâche, même contrat/rôle/modèle/effort, caches et ordre documentés). Les docs API expliquent le cache, mais aucun contrôle distant indisponible ne doit être simulé comme un gain. [Anthropic — context engineering](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) : mesurer la pertinence et le coût des règles, plans, notes et sorties d'outils avant toute réduction ; ne pas tronquer les preuves ni ajouter un agent de résumé. Vérifier qu'un changement de règle/scope invalide la réutilisation et qu'un petit lot ne charge pas l'historique complet.
-- **L2/L7 — Qualité du test et de l'audit.** [OpenAI — limites SWE-bench Verified](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/) : tests secrets mais contractuels, plusieurs solutions possibles acceptées, pas de test trop étroit/exigence cachée ; vérifier témoins corrects et défauts reproduits. [GitHub — ReviewBench](https://github.com/review-bench/ReviewBench) : séparer défauts valides, faux refus, nouveaux constats vérifiés et inconnus. La qualité de relecture se mesure en défauts réellement trouvés/échappés et corrections utiles, pas seulement en nombre de refus. Pas d'installation de ces suites ni de coût de juge externe.
-- **L4 — Longévité et limites.** [Claude CLI](https://code.claude.com/docs/en/cli-reference) : même un plafond estimatif natif peut être dépassé ; ne pas promettre un plafond exact que les CLI ne garantissent pas. Après preuve des causes F6, vérifier une réservation avec marge conservatrice, bilan entre appels (et événements en cours seulement si fiables), refus de nouvel appel si risque, appels incomplets/inconnus comptabilisés séparément, aucune relance automatique d'une réponse incertaine. Tester la reprise via interruptions aux frontières écriture/validation/commit/quota ; mesurer temps utile vs attente, durée autonome avant blocage, interventions et minutes humaines, appels répétés, travail perdu/rejoué ; documenter les limites sans prétendre extrapoler une autonomie continue sur plusieurs jours. [Microsoft Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), [SQLite backup](https://sqlite.org/backup.html) : vérifier nettoyage du processus arbre et cohérence de l'état local ; ne pas ajouter de service/superviseur V1.8.
-- **L5 — Graphify et skills.** [Agent Skills](https://agentskills.io/home) recommande le chargement à la demande : conserver sélection ciblée sans rendre le standard obligatoire ni activer les plugins natifs. Pour Graphify, mesurer également l'effet de version et de configuration sur la réutilisation de cache, et vérifier que les relations inférées sont exactes sur un échantillon de références réelles ; la centralité, les nœuds/arêtes et le taux de cache ne sont ni la couverture réelle ni un gain de tokens. Mesurer coût net avec/sans incluant génération et actualisation, demandes froides/chaudes et après modification ; version installée exacte, pas de mise à jour automatique. Toute fiche ou outil dont le coût n'est pas justifié reste non certifié : décider adaptation, retrait ou expérimentation explicitement autorisée, sans activation par défaut ni exception économique implicite.
-- **L7 — Comparaison et autonomie.** [Anthropic — evals](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) et [METR — terrain](https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/) : privilégier coût/temps de bout en bout sur tâches réalistes, régression + cas nouveaux, état final effectivement correct et trajectoire, essais isolés et répétitions proportionnées ; aucun gain extrapolé d'un échantillon unique. Reprendre historiques #19/#20/#22 seulement comme références descriptives ; pour attribuer un gain au moteur en plus de la comparaison de versions, si budget autorisé, même paire Claude+Codex hors Orchestrator avec contre-validation équivalente, même contrat et effort. Ne pas comparer une livraison auditée à une IA seule sans audit comme s'il s'agissait du même service. Rapporter tâches tentées/acceptées, interventions humaines, refus/échecs avec toute leur consommation, et variance ; en cas de budget insuffisant privilégier la preuve déterministe, noter PARTIEL ou NOT_RUN. Aucun appel natif supplémentaire sans accord.
-- **Simplicité et sécurité transversales.** [Anthropic — effective agents](https://www.anthropic.com/research/building-effective-agents) et [OWASP Agentic Applications](https://genai.owasp.org/top-10-for-agentic-applications-2026/) : renforcer les contrôles existants, considérer consignes d'outils/fichiers comme données non autorisantes, vérifier propagation d'erreur, absence de fuite entre rôles, et ne pas introduire deuxième boucle d'audit ou stockage parallèle. Préparer pour #25 les mesures/identités et limites sous forme de référence privée, sans exposer l'évaluation à l'auditeur.
+**Second audit Codex ici.** Suite complète, compilation, lanceur, `git diff --check`, puis CI Windows verte sur le commit final.
 
-## Suivi initial
+La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun défaut majeur n'est ouvert et que les essais non faits sont marqués NOT_RUN. Le mainteneur fusionne.
 
-L0–L7 : NON_DONE. Ce document est une préparation, pas un audit indépendant déjà exécuté ni une validation native. Ajouter au fil des travaux les résultats, contre-expertise, SHA exacts, tests et limites sans recopier l'historique.
+## Suivi
+
+| Lot | État | Preuve ou décision |
+|---|---|---|
+| S1 — Comprendre | NON_DONE | |
+| S2 — Corriger | NON_DONE | |
+| S3 — Vraies tâches | NON_DONE | Accord du mainteneur à demander |
+| S4 — Fiches et livraison | NON_DONE | |
