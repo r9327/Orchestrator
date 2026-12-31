@@ -84,7 +84,7 @@ Relevées sur la #22 (`4d57f63`), sous Linux, Python 3.13. À relancer une fois 
 **Tests** : retirer le pont casse l'import de onze autres modules, certains seulement par ricochet (`test_audit_cost`, `test_metrics`, `test_outcomes`, `test_tools`, etc. passent par `test_lot2`).
 
 - [ ] Dans `test_agent_orchestrator.py` (56 tests), 24 appellent des fonctions du pont et 32 seulement le moteur ou des alias. Déplacer ceux qui protègent le moteur : arguments des CLI, lecture des réponses, arrêt des processus, contrôles, budget, sessions.
-- [ ] Réécrire sur le moteur la garantie des dix tests qui appellent le pont dans `test_lot2`, `test_lot3` et `test_sobriety`, sauf si elle ne concerne que lui. Adapter les fonctions d'aide de `test_lot2` et de `test_simplification`, le test de `main` dans `test_boundaries` et `test_entrypoints`.
+- [ ] Réécrire sur le moteur la garantie des neuf tests qui appellent directement le pont dans `test_lot2`, `test_lot3` et `test_sobriety`, sauf si elle ne concerne que lui. Adapter les fonctions d'aide de `test_lot2` et de `test_simplification`, le test de `main` dans `test_boundaries` et `test_entrypoints`.
 - [ ] Écrire dans la PR la liste des tests retirés, chacun avec sa raison ou son remplaçant.
 
 **Preuves** : suite complète et lanceur Windows verts. Aucun résultat pour :
