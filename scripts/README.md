@@ -16,4 +16,4 @@
 - stress_tools.py loads and breaks the optional local tools: many files, many secrets, parallel runs, programs that
   crash, hang or answer nonsense. It needs ast-grep and Gitleaks. No AI, no network.
 - essai_reel.py compares Orchestrator with one AI alone, and with two without it, on disposable repositories.
-  Only its lancer, defaut and comparer commands call real models, from a terminal, after confirmation.
+  Only its lancer, defaut and comparer commands call real models. They ask nothing.

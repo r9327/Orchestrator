@@ -151,6 +151,34 @@ def forget(agent, rows):
                  row["status"], row["observed"])).rowcount for row in rows) == len(rows)
 
 
+def renew(agent, rows, limits, now):
+    """Date these refusals again, only if all of them are unchanged. Of several programs, a single one succeeds."""
+    scope, health = storage_scope(agent), health_scope(agent)
+    with transaction() as db:
+        current = db.execute("SELECT account FROM quota_account WHERE agent=?", (scope,)).fetchone()
+        windows = [(scope, current[0] if current else "", row["group"], row["window"], row["observed"]) for row in rows]
+        failures = [(health, reason, seen) for reason, seen in limits]
+        where = "WHERE agent=? AND account=? AND quota_group=? AND window=? AND observed=?"
+        same = "WHERE agent=? AND reason=? AND observed=?"
+        if not all(db.execute("SELECT 1 FROM quota_windows " + where, key).fetchone() for key in windows) or not all(
+                db.execute("SELECT 1 FROM provider_health " + same, key).fetchone() for key in failures):
+            return False
+        db.executemany("UPDATE quota_windows SET observed=? " + where, [(now, *key) for key in windows])
+        db.executemany("UPDATE provider_health SET observed=? " + same, [(now, *key) for key in failures])
+        return True
+
+
+def forget_billing(agent):
+    """Delete what a payment refusal left, of every account. The next Codex reading then takes place at once."""
+    scope = storage_scope(agent)
+    with transaction() as db:
+        found = db.execute("DELETE FROM quota_windows WHERE agent=? AND window GLOB 'billing*' AND status='rejected'", (scope,)).rowcount
+        found += db.execute("DELETE FROM provider_health WHERE (agent=? OR agent GLOB ?) AND reason IN ('billing','native_billing')",
+                            (scope, scope + "@*")).rowcount
+        if found:
+            db.execute("UPDATE quota_account SET claimed=NULL WHERE agent=?", (scope,))
+
+
 def claimed(agent):
     """Return the time of the last reserved refresh."""
     return next((row[0] for row in store.select("quota_account", "SELECT claimed FROM quota_account WHERE agent=?", (storage_scope(agent),))), None)

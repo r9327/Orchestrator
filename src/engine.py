@@ -204,6 +204,9 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     refusal = None if admitted else launch_refusal(agent, cancel_event, cwd, model, mode)
     if refusal:
         return (*refusal, False, {}, False)
+    testing = routing.take_turn(agent, model) if agent in routing.AGENTS and not admitted else None
+    if testing is False:
+        return 126, "Subscription preflight: quota", False, {}, False
     before = routing.snapshot(agent)
     lot = int(task_id.partition("#")[2] or store.progress(task_id).get("index", 0))  # Lots can overlap: a cost names its own.
     try:
@@ -250,6 +253,8 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         code, failure = 1, "Stopped: Claude reported paid usage"
     output, usage = cli_events.extract_usage(agent, output, events)
     output = (failure or output)[-MAX_OUTPUT:]
+    if testing and reserve and code and provider_issue in ("quota", *routing.UNDATED) and not any((usage or {}).values()):
+        store.release_agent_call(task_id, agent)  # Only a test each hour, refused again without any work.
     finished = code == 0 and not timed_out
     if keep and finished:
         keep(output)

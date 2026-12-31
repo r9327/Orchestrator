@@ -105,9 +105,7 @@ class RealTrial(unittest.TestCase):
             isolate.assert_not_called()
             del essai.os.environ["ORCHESTRATOR_CHILD"]
             self.assertTrue(essai.allow_calls())
-            self.assertEqual(essai.os.environ["ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED"], "1")
         asked.assert_not_called()
-        self.assertIn("aucune dépense hors abonnement", said.getvalue())
 
     def test_planted_defect_is_reported_only_when_the_reviewer_finds_it(self):
         from test_routing import NO_CREDITS

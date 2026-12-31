@@ -63,15 +63,25 @@ Relevées sur la #22 (`4d57f63`), sous Linux, Python 3.13. À relancer une fois 
 
 But : Orchestrator ne doit plus jamais attendre un humain à cause du quota. Lot demandé par le mainteneur le 31/12/2026.
 
-- [ ] Supprimer l'obligation de définir `ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED` et `ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED`. Leur absence ne bloque plus un appel.
-- [ ] Supprimer `--confirm-quota`, `-ConfirmQuota`, `routing.confirm` et `needs_confirmation`, avec leurs textes, leur documentation et leur usage dans `scripts/essai_reel.py`. Chercher toute autre question du même type.
-- [ ] Refus de Claude avec une date de reset : attente puis reprise automatique, comme avant.
-- [ ] Refus sans date de reset ou de type inconnu : nouvel essai automatique espacé, une fois par heure par défaut, un seul appel à la fois, dans la limite d'attente de la tâche. L'état est conservé pour une reprise. Jamais de boucle rapide.
-- [ ] Codex : garder la lecture automatique du compte. Une lecture ratée est retentée seule, sans question.
-- [ ] Garder les protections automatiques : clés API retirées de l'environnement, arrêt si un fournisseur signale un usage payant, des crédits utilisés ou un dépassement activé. Dans ce cas seulement, arrêt net avec un message clair, sans question « oui/non ». Réglage corrigé, une simple relance suffit : aucun ancien refus ne reste bloqué pour toujours.
-- [ ] Tests sans IA : variables absentes, refus daté, refus sans date, type inconnu, ancien état enregistré en attente de confirmation, usage payant détecté, reprise après interruption.
+- [x] Supprimer l'obligation de définir `ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED` et `ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED`. Leur absence ne bloque plus un appel.
+- [x] Supprimer `--confirm-quota`, `-ConfirmQuota`, `routing.confirm` et `needs_confirmation`, avec leurs textes, leur documentation et leur usage dans `scripts/essai_reel.py`. Chercher toute autre question du même type.
+- [x] Refus de Claude avec une date de reset : attente puis reprise automatique, comme avant.
+- [x] Refus sans date de reset ou de type inconnu : nouvel essai automatique espacé, une fois par heure par défaut, un seul appel à la fois, dans la limite d'attente de la tâche. L'état est conservé pour une reprise. Jamais de boucle rapide.
+- [x] Codex : garder la lecture automatique du compte. Une lecture ratée est retentée seule, sans question.
+- [x] Garder les protections automatiques : clés API retirées de l'environnement, arrêt si un fournisseur signale un usage payant, des crédits utilisés ou un dépassement activé. Dans ce cas seulement, arrêt net avec un message clair, sans question « oui/non ». Réglage corrigé, une simple relance suffit : aucun ancien refus ne reste bloqué pour toujours.
+- [x] Tests sans IA : variables absentes, refus daté, refus sans date, type inconnu, ancien état enregistré en attente de confirmation, usage payant détecté, reprise après interruption.
 
 **Preuve** : aucune demande de confirmation dans `src`, `scripts`, le lanceur et les guides actifs.
+
+**Décisions prises :**
+
+- `quota_wait_seconds` vaut maintenant 21 600 (six heures, le maximum) quand la politique ne dit rien, au lieu de 0. Avec 0, un refus arrêtait la tâche et quelqu'un devait la relancer. `0` garde l'ancien comportement.
+- L'essai horaire est réservé dans la base commune avant l'appel : une seule tâche du PC l'utilise. Un programme coupé pendant l'essai laisse une attente normale d'une heure au plus.
+- Un essai refusé à nouveau sans aucun travail ne compte pas dans le budget d'appels : sinon trois refus épuisaient une tâche.
+- Une limite de débit sans date et une limite inconnue lue dans un texte suivent la même règle d'une heure, au lieu d'un arrêt.
+- Un refus de paiement de Claude restait bloqué pour toujours : seul un appel pouvait le lever, et il était interdit. Chaque lancement l'oublie ; si le réglage n'a pas changé, le premier signal arrête à nouveau.
+
+**Tests remplacés** dans `tests/test_quota_retry.py` : `test_operator_lifts_only_the_window_that_was_reset`, `test_only_a_known_reset_that_followed_the_refusal_rearms_without_a_confirmation`, `test_a_billing_refusal_is_not_lifted_by_the_reset_of_a_window`, `test_a_window_saved_by_an_older_version_still_waits_for_the_operator` et `test_confirmation_command`. Ils vérifiaient la commande de confirmation, qui n'existe plus.
 
 ## M1 — Supprimer le pont MCP
 
@@ -184,7 +194,7 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 | Lot | État | Preuve ou décision |
 |---|---|---|
 | M0 — Audits | DONE | Aucun seuil dans `AGENTS.md` ni dans `docs/*.md`. Dix questions gardées sans score. Les deux demandes d'audit sont dans `docs/audit.md`, retirées d'ici pour n'exister qu'à un endroit |
-| MQ — Quota sans validation humaine | NON_DONE | |
+| MQ — Quota sans validation humaine | DONE | `tests/test_quota_retry.py` (18 tests, sans IA). Décisions ci-dessous |
 | M1 — Pont MCP | NON_DONE | |
 | M2 — Fiches communes | NON_DONE | |
 | M3 — Code | NON_DONE | |

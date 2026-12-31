@@ -28,7 +28,7 @@ class Workflow(unittest.TestCase):
         self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
         self.enterContext(patch.object(settings, "HOME", str(home)))
         self.enterContext(patch.object(store, "USAGE_DB", str(home / "db")))
-        self.policy = dict(repo=self.repo, branch="work/demo", paths=["answer"], commit=True,
+        self.policy = dict(repo=self.repo, branch="work/demo", paths=["answer"], commit=True, quota_wait_seconds=0,
                            commands=[[sys.executable, "-c", "assert open('answer').read().strip() == 'yes'"]])
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))

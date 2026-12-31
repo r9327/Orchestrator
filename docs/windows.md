@@ -2,11 +2,10 @@
 
 Utiliser Python 3.12, Git pour Windows et PowerShell 7. Installer les exécutables natifs
 Codex et Claude avec les abonnements existants. Vérifier `codex login status` et
-`claude auth status --json`. Aucune connexion par clé API. Désactiver les dépenses
-supplémentaires de Claude et la recharge automatique de Codex. Vérifier
-l’absence de crédits utilisables en débordement avant de définir
-`$env:ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED='1'` et
-`$env:ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED='1'`. Ces déclarations sont manuelles.
+`claude auth status --json`. Aucune connexion par clé API. Garder désactivées l'utilisation
+supplémentaire de Claude et la recharge automatique de Codex : rien d'autre à déclarer.
+Si une IA signale malgré tout un usage payant, Orchestrator s'arrête et dit quoi couper.
+Relancer ensuite la même tâche suffit.
 Les deux CLI sont nécessaires : si l'une manque, le travail validé attend sa relecture.
 
 Dans un dépôt propre sur une branche de travail autorisée, préparer un fichier
@@ -172,13 +171,13 @@ Un texte UTF-16 avec sa marque de début, comme l'écrit Windows PowerShell, est
   est séparé. Un nouvel essai conserve le budget. Après refus de quota, relancer avec
   le même identifiant à partir de retry_at. Aucun ordonnanceur permanent.
 - Pour enchaîner plusieurs tâches sans intervention, lister les étapes dans `batches`,
-  avec `commit: true`, `quota_wait_seconds` (21600 au maximum, soit une fenêtre de cinq heures). Sans
+  avec `commit: true`. L'attente du quota est automatique, six heures au plus par lancement
+  (`quota_wait_seconds`, 0 pour s'arrêter tout de suite). Sans
   `max_task_calls`, le plafond suit le nombre d'étapes. `-DryRun` indique les appels nécessaires (`budget_needed`) et refuse un
   plafond trop bas. Une attente plus longue s'arrête proprement et reprend avec `-Resume ID`.
-- Après un refus de Claude sur cinq heures ou la semaine, reçu avant son échéance connue, un appel par tâche en cours est permis 30 secondes après cette échéance (sauf refus enregistré par une version antérieure).
-  Dans les autres cas, vérifier `/usage` dans Claude Code puis lancer
-  `-ConfirmQuota claude:FENETRE`, avec le nom affiché par le blocage ou le statut.
-  Seule cette fenêtre est levée. Une échéance future ou un signal de facturation reste bloquant.
+- Après un refus daté, le travail reprend seul 30 secondes après l'échéance. Sans date, ou si le refus est
+  d'un type inconnu, un seul appel réessaie une heure plus tard. Rien n'est demandé. `-Status ID` donne
+  la prochaine date (`retry_at`).
 - Limiter capabilities aux noms utiles, préfixés par tool:, mcp:, plugin: skill:, agent:, command: ou hook:.
   Seul un exécutable résolu est AVAILABLE. Un plugin configuré ou un skill installé
   reste à vérifier. Une capacité obligatoire non vérifiée bloque le lot.
@@ -190,8 +189,7 @@ Un texte UTF-16 avec sa marque de début, comme l'écrit Windows PowerShell, est
 
 `python scripts/essai_reel.py preparer` crée des dépôts jetables hors de cette copie,
 puis `verifier` contrôle les CLI et les profils sans appel génératif.
-`lancer --lot 1` exécute le premier lot. Aucune question n'est posée : vérifier avant, dans
-les deux comptes, les réglages de facturation décrits en haut de cette page. `lancer --lot tous --mode deux` compare avec Claude Code seul.
+`lancer --lot 1` exécute le premier lot. Aucune question n'est posée. `lancer --lot tous --mode deux` compare avec Claude Code seul.
 `lancer --lot 3 --coupure` coupe l'Orchestrator pendant la relecture, puis reprend le même lot.
 `defaut` fait relire une erreur volontaire par la vraie IA de relecture.
 Les reçus et réglages de l'essai restent séparés de l'installation normale. Les tests

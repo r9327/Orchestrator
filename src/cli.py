@@ -68,16 +68,6 @@ def summary(task):
     return report
 
 
-def confirm_quota(target):
-    from . import controller, routing
-    if os.environ.get("ORCHESTRATOR_CHILD"):
-        raise controller.Blocked("Only the operator can confirm a quota")
-    try:
-        print(json.dumps(dict(confirmed=target, still_unverified=routing.confirm(target))))
-    except ValueError as exc:
-        raise controller.Blocked(str(exc)) from exc
-
-
 def read_policy(opts):
     """Return the policy exactly as it was approved, or an empty text."""
     if not opts.policy:
@@ -101,7 +91,7 @@ def installed(agent):
 def main(args=None):
     start = time.monotonic()
     parser = argparse.ArgumentParser(description="Run an approved local development task")
-    for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash", "confirm-quota"):
+    for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash"):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args)
@@ -111,9 +101,6 @@ def main(args=None):
     task = opts.status or opts.resume or uuid.uuid4().hex
     try:
         store.required_task_id({"task_id": task})
-        if opts.confirm_quota:
-            confirm_quota(opts.confirm_quota)
-            return 0
         if opts.status:
             info = summary(task)
             print(json.dumps(dict(task=task, status=info or "NOT_RUN")))

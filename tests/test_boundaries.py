@@ -312,7 +312,7 @@ class Probes(unittest.TestCase):
         engine.sandbox_starts.cache_clear()
         self.addCleanup(engine.sandbox_starts.cache_clear)
         with patch.dict(os.environ, {name: "x" for name in settings.BILLING if name.startswith("ANTHROPIC")},
-                        GITHUB_TOKEN="x", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"), \
+                        GITHUB_TOKEN="x"), \
                 patch.object(settings, "agent_binary", return_value=sys.executable), \
                 patch.dict(routing._LOGINS, clear=True), patch.object(process, "launch", side_effect=record):
             routing.preflight("codex")
@@ -330,8 +330,7 @@ class Accounts(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(store, "USAGE_DB", str(self.folder / "u.db")))
-        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.folder), CODEX_HOME=str(self.folder),
-                                     ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED="1", ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
+        self.enterContext(patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.folder), CODEX_HOME=str(self.folder)))
         for name in settings.BILLING:
             os.environ.pop(name, None)
         self.enterContext(patch.object(settings, "agent_binary", return_value=sys.executable))

@@ -171,14 +171,13 @@ Git could own it. Check that no Git runs, delete it, then retry.
 
 ## Subscription routing
 
-Use subscription-only accounts. Disable Claude extra usage and Codex
-automatic reload, and confirm the accounts cannot spend overflow credits.
-Set `ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED=1` and
-`ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED=1` in the trusted host only after
-checking those settings. These flags are operator assertions. API keys,
-provider overrides, and observed enabled overflow or Codex credit balances
-block execution for the affected provider. The controller does not change
-billing settings.
+Use subscription-only accounts, with Claude extra usage and Codex automatic
+reload turned off. Nothing has to be declared, and nothing is ever asked. API
+keys and provider overrides are removed from the environment of the providers,
+and one that could pay stops the run. So does a provider that reports a paid
+usage, spent credits or enabled overage. The message then says what to turn off.
+Once it is done, launch the same task again: the old refusal is forgotten and the
+account is checked again. The controller does not change billing settings.
 
 At routing boundaries, the controller checks authentication and reads Codex
 subscription windows through the local app-server. It shares the observations
@@ -190,31 +189,27 @@ refreshes are at least five minutes apart. An expired rejection with a known
 reset allows a recheck at intervals of at least 30 seconds. Claude window data
 comes from the structured stream of work already requested. Without a verified
 non-generating read, Claude has no automatic account snapshot after a reset.
-So when a five-hour or weekly Claude window was refused or full before its known reset, calls are
-allowed again 30 seconds after that reset, one for each task that runs. If it is refused again, the new reset is awaited,
-or the calls stay blocked when none is given: nothing is tried in a loop.
-A window saved by a version before this rule waits for the operator, like the cases below.
-After any other Claude refusal, without a known reset, received after it or about billing, open `/usage` in
-Claude Code. If the window is available again, run
-`--confirm-quota claude:WINDOW` with the name shown by `--status` or the
-blocking message. This lifts only that window. It refuses a reset still ahead
-and a window that reports paid usage, and it starts no provider.
+So when a Claude window was refused or full before its known reset, calls are
+allowed again 30 seconds after that reset, one for each task that runs. If it is refused again, the new reset is awaited.
+A refusal without a reset, received after its own reset or of an unknown type is tested again one hour later,
+by a single call at a time for all the tasks of the computer. The call is reserved before it starts, so a program
+killed during the test leaves a normal wait and never a loop. An accepted call ends the refusal. A test refused
+again without any work does not count in the calls of the task. `--status` gives the next date as `retry_at`.
+Windows saved by an older version follow the same rule.
 
 Quota signals are decoded while the CLI runs, so a long answer cannot hide them.
 Within one stream the last explicit signal of a window applies. Between streams
 whose order is uncertain, the refusal applies. A provider message about a limit
-that is not recognized gives `unrecognized_limit`: calls stay blocked, without a
-billing claim or an invented reset. For Codex, a later account reading lifts it.
-For Claude, a structured refusal of unknown type needs `--confirm-quota
-claude:unrecognized` after checking `/usage`. An unknown text error alone blocks
-for five minutes.
+that is not recognized gives `unrecognized_limit`, without a billing claim or an
+invented reset. It is tested again one hour later, like a rate limit without a date.
+A structured refusal of Codex is settled by its next account reading.
 
 If the Codex account cannot be read, or if Codex does not name it, the controller cannot tell included usage
 from paid credits. Codex becomes `unverified` and stays unavailable until a
 reading succeeds. Reads are retried at intervals of at least 30 seconds. A
 Claude window reported as allowed with a full counter also blocks calls until
-its reset. Claude billing remains based on the operator assertion and the
-events of earlier calls, because no reading is available before the first one.
+its reset. Claude billing is known from the events of its calls only, because no
+reading is available before the first one. A call that reports a paid usage is stopped at once.
 
 Every provider that changed any batch of the delivery is excluded from
 its audit, and a second provider cannot continue the work of the first. The policy
@@ -234,15 +229,14 @@ while leaving the provider eligible. Routing preserves the previous worker
 when fresh margins differ by less than ten percentage points. The comparison
 uses the tightest applicable window, without adding quotas or estimating task
 consumption. A rejected applicable window remains blocking until newer
-evidence for the same scope, a verified account change, or the known reset of a Claude window as described above. Signing in again
-with the same account cannot clear an unknown quota rejection.
+evidence for the same scope, a verified account change, or the next test of a Claude window as described above.
 
 The subscription state is local and can lag consumption from outside
 Orchestrator. The evidence of each account is kept apart, under a fingerprint and
 never its address. A new Codex login makes the account be read again at once. If the login status
 of Claude names no account, its last refusal stays valid after a switch. Resume with the
 original `--resume TASK --prompt ...` command to check current availability.
-An unverifiable refusal remains paused and the saved worktree is retained.
+The saved worktree is always kept.
 
 ## Local validation profiles
 
@@ -583,12 +577,11 @@ The original developer can stay unavailable during this review. A provider call
 that already started consumes its reserved slot.
 
 Set `quota_wait_seconds` in the trusted policy to allow up to that many seconds
-of automatic waiting across a run (0 by default, maximum 21600, which covers a window of five hours). A reset
+of automatic waiting across a run (21600 by default, the maximum, which covers a window of five hours; 0 stops at once). A reset
 farther than what is left stops the run, as a weekly one mostly does. A route must
 have a verifiable retry time for its unavailable quota windows. The controller
 releases the repository lock before waiting and checks provider availability
 again after the deadline. If a Codex reset has passed but the last account
 reading is too recent to repeat, it schedules the next reading instead of stopping. Restart with the same task ID, objective and policy
-when automatic waiting is disabled, exceeds its budget or cannot establish a
-retry time. A validated worktree keeps its local evidence. The review rechecks
+when automatic waiting is disabled or exceeds its budget. A validated worktree keeps its local evidence. The review rechecks
 the authorized branch, tree and validation environment before using that evidence.

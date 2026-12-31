@@ -248,7 +248,7 @@ class Technical(unittest.TestCase):
         for path in (self.binary, self.home / "auth.json"):
             path.write_text("one")
         self.enterContext(patch.dict(routing._LOGINS, clear=True))
-        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home), ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED="1"))
+        self.enterContext(patch.dict(os.environ, CODEX_HOME=str(self.home)))
         for name in settings.BILLING:
             os.environ.pop(name, None)
         self.enterContext(patch.object(store, "USAGE_DB", str(self.home / "db")))

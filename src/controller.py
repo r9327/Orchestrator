@@ -25,7 +25,7 @@ MAX_AUDIT_DIFF = 12000
 MAX_REVIEWS = 3  # Refusals given to the next review and the next correction. All are kept.
 LIGHT_AUDIT_LINES = 60
 FAILED = "Failed checks: "
-MAX_QUOTA_WAIT = 6 * 3600  # Covers the window of 5 hours. A weekly one is longer: the work stops, and resumes on demand.
+MAX_QUOTA_WAIT = 6 * 3600  # Also the default. Covers the window of 5 hours. A weekly one is longer: the work stops, and resumes on demand.
 
 
 class AuditRefused(Blocked):
@@ -730,6 +730,15 @@ def await_ci(root, task, policy, sha, number):
         return store.progress(task, delivery="PUSHED", ci=status, failed_checks=failures)
 
 
+def paid_usage(agents):
+    """Say what to correct. Nothing is asked: the next launch checks again by itself."""
+    keys = [name for name in settings.BILLING if os.environ.get(name)]
+    return "Stopped to avoid a cost outside the subscription: {}. Progress preserved. {}, then launch the same task again".format(
+        "paid access in the environment (" + ", ".join(keys) + ")" if keys else
+        " and ".join(agents) + " reported paid usage, credits or enabled overage",
+        "Remove these variables" if keys else "Turn this off in the settings of the account")
+
+
 def wait_for_quota(task, state, roles, reason, remaining):
     retry_at = roles["retry_at"]
     delay = max(0, retry_at - time.time()) if retry_at is not None else None
@@ -737,12 +746,12 @@ def wait_for_quota(task, state, roles, reason, remaining):
     store.progress(task, roles=roles, provider_wait=dict(phase=state.get("phase", "preflight"),
                     reason=reason, retry_at=retry_at, automatic=wait))
     if not wait:
-        pending = routing.unverified("claude")
-        hint = ("; Claude quota needs a manual check: open /usage in Claude Code, then run --confirm-quota "
-                + " or ".join(pending)) if pending else ""
-        if roles.get("availability", {}).get("codex") == "billing_unverified":
-            hint += "; Codex did not report that paid credits are off: update Codex, then check its usage page"
-        raise Blocked(reason + "; progress preserved, resume the same task after checking availability" + hint)
+        states = roles.get("availability", {})
+        paying = [agent for agent in routing.AGENTS if states.get(agent) == "billing"]
+        if paying and retry_at is None:
+            raise Blocked(paid_usage(paying))
+        hint = "; Codex did not report whether paid credits are off: update Codex" if states.get("codex") == "billing_unverified" else ""
+        raise Blocked(reason + "; progress preserved, resume the same task later" + hint)
     started = time.monotonic()
     try:  # In short parts: a computer that slept, or a corrected clock, must not delay the work by hours.
         while (left := min(retry_at - time.time(), remaining - (time.monotonic() - started))) > 0:
@@ -870,7 +879,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, meanwhile=con
     objective = lot_request(objective, batch)
     delivery = policy if final else {key: value for key, value in policy.items() if key != "publish"}
     detail, validated_here = "", False
-    wait_seconds = policy.get("quota_wait_seconds", 0)
+    wait_seconds = policy.get("quota_wait_seconds", MAX_QUOTA_WAIT)
     # Short waits before a new account reading must not use up the attempts.
     for _ in range(2 * settings.call_limit() + 2 + wait_seconds // routing.RESET_PROBE_SECONDS):
         state = current_state(task, validated_here)
@@ -975,6 +984,7 @@ def run_task(root, task, objective, located):
         check_budget(task, policy, located)
     initial_wait = saved.get("quota_wait_seconds", 0)
     open_workflow(root, task, objective, located)  # Before a lot written ahead takes the identity of this policy.
+    routing.forget_billing()
     while True:
         index = store.progress(task).get("index", 0)
         final = index == len(batches) - 1

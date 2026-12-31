@@ -91,7 +91,7 @@ def ensure_agent_budget(task_id, agents):
 
 
 def release_agent_call(task_id, agent):
-    """Return the slot of a call whose process never started. A launched call is never refunded."""
+    """Return the slot of a call whose process never started, or that only met the same quota refusal again."""
     with transaction() as database:
         calls, counts = _slots(database, task_id)
         counts[agent] -= 1

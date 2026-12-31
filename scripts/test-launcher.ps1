@@ -29,9 +29,7 @@ New-Item -ItemType Directory -Path $copy | Out-Null
 Copy-Item -LiteralPath $launcher -Destination $copy
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../src') -Destination $copy -Recurse
 $env:CODEX_BIN = (Get-Command python -CommandType Application | Select-Object -First 1).Source
-$env:ORCHESTRATOR_CODEX_EXTRA_USAGE_DISABLED = '1'
 $env:CLAUDE_BIN = $env:CODEX_BIN
-$env:ORCHESTRATOR_CLAUDE_EXTRA_USAGE_DISABLED = '1'
 $env:XDG_DATA_HOME = Join-Path $root 'data'
 $env:XDG_CONFIG_HOME = Join-Path $root 'config'
 $env:FIXTURE_COUNT = Join-Path $root 'calls.txt'
@@ -97,9 +95,6 @@ if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAG
 & pwsh @run -Resume $result.task
 if ($LASTEXITCODE -ne 0 -or @(Get-Content $env:FIXTURE_COUNT).Count -ne 3) { throw 'Resume repeated work' }
 if ((Get-Content (Join-Path $repo 'sample.py')) -ne 'value = 42') { throw 'Wrong staged file' }
-
-& pwsh -NoProfile -File $managed -ConfirmQuota claude:five_hour
-if ($LASTEXITCODE -ne 3) { throw 'Unknown quota window confirmed' }
 
 Add-Content -LiteralPath $policy -Value ' '
 & pwsh @run -DryRun
