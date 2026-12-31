@@ -1,8 +1,4 @@
 # Index repository code, not archived evidence, documentation or agent configuration.
-/.agents/
 /.github/
-/.impeccable/
 /docs/
-/site/
-/skills/
 /graphify-out/

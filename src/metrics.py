@@ -178,8 +178,9 @@ class Activity:
     def _context(self, usage):
         names = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
         counts = [counter(usage.get(name, 0)) for name in names] if isinstance(usage, dict) else [None]
-        if None not in counts:
-            self.last = sum(counts)
+        known = [count for count in counts if count is not None]
+        if len(known) == len(names):
+            self.last = sum(known)
             self.first = self.last if self.first is None else self.first
 
     def _block(self, block):

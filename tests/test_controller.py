@@ -3,71 +3,17 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
-import unittest
 from unittest.mock import patch
 
-from fixtures import seed_repository
-from test_routing import NO_CREDITS
-from src import controller as c, engine, process, settings, store, tools, validation, workspace
+from fixtures import record_launch, WorkflowCase
+from src import controller as c, engine, process, settings, store, validation, workspace
 
 
-def record_launch(agent, args, kwargs):
-    if kwargs.get("reserve"):
-        store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
 
 
-class Workflow(unittest.TestCase):
-    """One approved lot on a real repository, with simulated providers."""
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        home = Path(tmp.name).resolve()
-        self.repo = str(home / "project")
-        seed_repository(self.repo, "work/demo", {"AGENTS.md": "exact test rule"})
-        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
-        self.enterContext(patch.object(settings, "HOME", str(home)))
-        self.enterContext(patch.object(store, "USAGE_DB", str(home / "db")))
-        self.policy = dict(repo=self.repo, branch="work/demo", paths=["answer"], commit=True,
-                           commands=[[sys.executable, "-c", "assert open('answer').read().strip() == 'yes'"]])
-        self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
-        self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
-        self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))  # Never the installed Codex.
-        self.enterContext(patch.dict(settings.TOOLS, dict.fromkeys(tools.NAMES, False)))  # Nor an installed tool.
-        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
-        self.calls = []
-        self.answers = ["yes"]
-        self.defects = []
-        def fake(agent, prompt, mode, cwd, *args, **kwargs):
-            record_launch(agent, args, kwargs)
-            self.calls.append(mode)
-            if mode == "research":
-                if prompt.startswith("Plan"):
-                    self.assertEqual("exact test rule" in prompt, agent != "codex")  # Codex loads the root rules itself.
-                    text = "write answer"
-                else:
-                    issue = self.defects.pop(0) if self.defects else ""
-                    given = json.loads(prompt.split("\n", 1)[1])
-                    red = "".join(", %s is not from the change" % row["name"] for row in given.get("checks", []) if row["status"] == "FAIL")
-                    text = json.dumps(dict(tree=given["tree"],
-                        status="FAIL" if issue else "PASS", findings=issue,
-                        evidence={k: "answer checked against test for " + k + red for k in validation.AUDIT_AREAS}))
-            else:
-                value = self.answers.pop(0)
-                if value == "quota":
-                    Path(cwd, "answer").write_text("partial")
-                    c.routing.observe(agent, 1, "quota exceeded")
-                    return 1, "quota exceeded", False, {}, True
-                Path(cwd, "answer").write_text(value)
-                text = "done"
-            return 0, text, False, {}, True
-        self.enterContext(patch.object(engine, "execute", side_effect=fake))
-
-    def go(self):
-        return c.run(self.repo, "ticket", "write answer")
 
 
-class ControllerTests(Workflow):
+class ControllerTests(WorkflowCase):
     def test_correct_then_resume(self):
         self.answers = ["no", "yes"]
         result = self.go()
@@ -356,6 +302,20 @@ class ControllerTests(Workflow):
         self.assertFalse(validation.audit_passed(dict(state, tree="different")))
         self.assertFalse(validation.audit_passed(dict(state, validation=[])))
 
+    def test_a_stop_during_the_integration_is_completed_without_another_call(self):
+        original = workspace.integrate_tree
+
+        def crash(*args, **kwargs):
+            original(*args, **kwargs)
+            raise KeyboardInterrupt
+        with patch.object(workspace, "integrate_tree", side_effect=crash), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual(store.progress("ticket")["phase"], "integrating")
+        calls = list(self.calls)
+        with patch.object(workspace, "integrate_tree", side_effect=AssertionError):
+            self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual(self.calls, calls)
+
     def test_reject_bare_approval(self):
         with patch.object(c, "research", side_effect=["plan", "ACCEPT", "ACCEPT"]):
             with self.assertRaisesRegex(c.Blocked, "technical audit"):
@@ -460,14 +420,13 @@ class ControllerTests(Workflow):
 
     def test_selective_review_after_correction(self):
         self.answers = ["no", "yes"]
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, ecc="auto"))
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, skills="auto"))
         state = c.run(self.repo, "ticket", "Repair authentication")
         prompts = [call.args[1] for call in engine.execute.call_args_list]
         self.assertEqual(len(prompts), 4)
-        self.assertFalse(any("SQL injection" in p for p in prompts[:-1]))
-        self.assertIn("SQL injection", prompts[-1])
+        self.assertEqual(["Security of this change" in p for p in prompts], [False, True, True, True])  # Not the planner.
         self.assertTrue(validation.audit_passed(state))
-        state["ecc_review"] = {}
+        state["review_skills"] = {}
         self.assertFalse(validation.audit_passed(state))
 
     def test_preflight_sends_status_not_raw_logs(self):
@@ -478,9 +437,3 @@ class ControllerTests(Workflow):
         prompts = [call.args[1] for call in engine.execute.call_args_list]
         self.assertIn('["check", "PASS"]', prompts[0])
         self.assertFalse(any("private-raw-log" in prompt for prompt in prompts))
-
-    def test_required_checklist_blocks_before_work(self):
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, ecc="required"))
-        with self.assertRaisesRegex(RuntimeError, "Required ECC"):
-            self.go()
-        self.assertEqual(self.calls, [])

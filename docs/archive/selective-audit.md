@@ -12,13 +12,13 @@
 
 ## Provenance et périmètre retenu
 
-Source [affaan-m/ECC, révision 88e768f](https://github.com/affaan-m/ECC/tree/88e768f5966094ce7ee163d205ce61c0a566ae31), package 2.2.3. [Licence MIT et attribution](../../src/ecc/LICENSE). Sélection depuis la copie déjà vérifiée pour b214b66. Seules trois listes autonomes sont distribuées. La vérification SHA-256 dans [capabilities._CHECKS](../../src/capabilities.py) porte sur les octets transmis, avant décodage. Aucun import, script, lien à suivre, accès réseau ou dépendance transitive. Les listes sont des données de revue. Ni le rôle ni les pouvoirs d’un agent ECC ne sont importés.
+Source [affaan-m/ECC, révision 88e768f](https://github.com/affaan-m/ECC/tree/88e768f5966094ce7ee163d205ce61c0a566ae31), package 2.2.3. [Licence MIT et attribution](https://github.com/r9327/Orchestrator/blob/b154fe1/src/ecc/LICENSE). Sélection depuis la copie déjà vérifiée pour b214b66. Seules trois listes autonomes sont distribuées. La vérification SHA-256 dans [capabilities._CHECKS](../../src/capabilities.py) porte sur les octets transmis, avant décodage. Aucun import, script, lien à suivre, accès réseau ou dépendance transitive. Les listes sont des données de revue. Ni le rôle ni les pouvoirs d’un agent ECC ne sont importés.
 
 | Ressource | Section intégrale | Déclencheur et preuve |
 |---|---|---|
-| [security.md](../../src/ecc/security.md) | rules/common/code-review.md, Common Issues to Catch, Security | Authentification et sécurité. Six contrôles transmis au seul auditeur dans test_selective_review_after_correction. |
-| [queries.md](../../src/ecc/queries.md) | même document, Performance | SQL et pagination. Quatre risques de requêtes. test_exact_review_material_by_risk compare tout le texte. |
-| [architecture.md](../../src/ecc/architecture.md) | agents/architect.md, Red Flags | Architecture ou refactorisation. Huit anti-modèles. Même test d’intégrité et de sélection. |
+| [security.md](https://github.com/r9327/Orchestrator/blob/b154fe1/src/ecc/security.md) | rules/common/code-review.md, Common Issues to Catch, Security | Authentification et sécurité. Six contrôles transmis au seul auditeur dans test_selective_review_after_correction. |
+| [queries.md](https://github.com/r9327/Orchestrator/blob/b154fe1/src/ecc/queries.md) | même document, Performance | SQL et pagination. Quatre risques de requêtes. test_exact_review_material_by_risk compare tout le texte. |
+| [architecture.md](https://github.com/r9327/Orchestrator/blob/b154fe1/src/ecc/architecture.md) | agents/architect.md, Red Flags | Architecture ou refactorisation. Huit anti-modèles. Même test d’intégrité et de sélection. |
 
 Ce sont des listes complètes extraites de sections autonomes, pas des skills complets ni des invocations natives. Les termes reconnus dans l’objectif et les chemins candidats sont explicites, sans reconnaissance sémantique. Les sept axes restent obligatoires même en l’absence de correspondance. Les mesures ne démontrent pas que les recommandations améliorent la qualité d’une réponse réelle.
 

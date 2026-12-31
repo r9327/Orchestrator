@@ -2,16 +2,15 @@
 import json
 import os
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from fixtures import ReviewCase
 from src import cli_events, controller as c, engine, process, settings, store, validation, workspace
-import test_audit_cost
 
 
-class Review(test_audit_cost.Audit):
+class Review(ReviewCase):
     def test_the_review_holds_only_what_it_needs(self):
         self.go()
         [(_, prompt, evidence)] = self.reviews()
@@ -57,12 +56,13 @@ class Review(test_audit_cost.Audit):
         self.assertIn("arrondir à l'unité", c.audit_prompt(dict(tree="t", criteria="arrondir à l'unité")))
 
     def test_the_contract_is_short(self):
-        # The contract is sent with each review. It took 1927 characters before.
+        # The contract is sent with each review. It took 1927 characters before. Two sentences for costs and refusals
+        # that were seen in real reviews came later: about 50 tokens, against 40 000 to 190 000 for each of these reviews.
         contract = c.audit_prompt(dict(tree="t" * 40, diff="", sources={"a": "b"})).split("\n", 1)[0]
-        self.assertLess(len(contract), 1700)
+        self.assertLess(len(contract), 1920)
 
 
-class Context(test_audit_cost.Audit):
+class Context(ReviewCase):
     def developer(self):
         return next(call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement")
 
@@ -111,11 +111,7 @@ class Context(test_audit_cost.Audit):
 
             def ignored(path, folder, level="untrusted"):
                 Path(home, "config.toml").write_text("[projects.%s]\ntrust_level = '%s'\n" % (json.dumps(str(path)), level))
-                sent = "exact test rule" in validation.with_rules("task", folder, "codex")
-                self.assertTrue(validation.with_rules("task", folder, "codex").endswith("task"))
-                self.assertEqual(validation.with_rules("task", folder, "claude"), "task")
-                self.assertEqual(sent, validation.untrusted(folder))
-                return sent
+                return validation.untrusted(folder)
             # What the real Codex 0.179.0 did in each case, against a local listener.
             for path, folder, expected in ((self.repo, self.repo, True), (self.repo, tree, True), (tree, tree, True),
                                            (self.repo.upper() if os.name == "nt" else self.repo, tree, True),
@@ -123,34 +119,10 @@ class Context(test_audit_cost.Audit):
                                            (os.path.join(tree, "sub"), os.path.join(tree, "sub"), True),
                                            (tree, os.path.join(tree, "sub"), False), (home, tree, False), (home / "other", tree, False)):
                 self.assertEqual(ignored(path, folder), expected, (path, folder))
-            Path(home, "AGENTS.md").write_text("exact test rule")
-            Path(home, ".claude").mkdir()
-            Path(home, ".claude/CLAUDE.md").write_text("personal rule")
-            self.assertTrue(ignored(home, home))  # A consultation can run outside any repository.
-            self.assertNotIn("personal rule", validation.with_rules("task", home, "codex"))
             self.assertFalse(ignored(self.repo, self.repo, "trusted"))
             self.assertEqual(validation.preloaded(self.repo, "codex"), {"AGENTS.md"})
             ignored(self.repo, self.repo)
             self.assertEqual(validation.preloaded(tree, "codex"), set())
-
-    def test_a_direct_call_to_codex_gets_the_rules_that_it_would_ignore(self):
-        from src import agent_orchestrator
-        ids = dict(cwd=self.repo, task="What is this?", task_id="direct", session_id="chat")
-        with patch.object(validation, "untrusted", return_value=True), patch.object(settings, "HOME", os.path.realpath(self.repo)), patch.object(
-                settings, "available_agents", return_value=settings.AGENTS), patch.object(engine, "launch_refusal", return_value=None), patch.object(
-                engine, "execute", return_value=(0, "done", False, {}, True)) as execute:
-            agent_orchestrator.call_tool("delegate_agent", dict(ids, agent="codex", mode="research"))
-            agent_orchestrator.call_tool("consult_agents", dict(ids, agents=["codex", "claude"]))
-            sent = [(call.args[0], "exact test rule" in call.args[1]) for call in execute.call_args_list]
-            self.assertEqual(sorted(sent), [("claude", False), ("codex", True), ("codex", True)])
-            Path(self.repo, "AGENTS.md").write_bytes(b"r\xe8gle")  # Not UTF-8: Codex alone is not asked, and nothing is reserved for it.
-            for failure in ({}, dict(side_effect=subprocess.TimeoutExpired("git", 30))):
-                execute.reset_mock()
-                with patch.object(workspace, "ignored_files", **failure or dict(wraps=workspace.ignored_files)):
-                    report = agent_orchestrator.call_tool("consult_agents", dict(ids, task_id="other%d" % len(failure), agents=["codex", "claude"]))
-                self.assertEqual([call.args[0] for call in execute.call_args_list], ["claude"])
-                self.assertIn("rules could not be read", report["content"][0]["text"])
-                self.assertIn("1/4", agent_orchestrator.session_budget_line("other%d" % len(failure)))
 
     def test_the_planner_still_gets_the_rules_that_the_developer_loads(self):
         store.progress("ticket", identity="i")
@@ -159,7 +131,7 @@ class Context(test_audit_cost.Audit):
         self.assertEqual((call.args[0], call.args[1].count("exact test rule")), ("claude", 1))
 
 
-class Criteria(test_audit_cost.Audit):
+class Criteria(ReviewCase):
     def test_a_short_criterion_is_not_lost_inside_another_word(self):
         policy = json.dumps(dict(self.policy, criteria=["no", "Exact line"]))
         text = validation.context(self.repo, json.loads(policy), objective="Write notes\nExact line")
@@ -186,7 +158,7 @@ class Counters(unittest.TestCase):
         self.assertEqual(cli_events.normalized_usage(dict(cached_input_tokens=5, cache=dict(read=9))), dict(cached_input_tokens=9))
 
 
-class Git(test_audit_cost.Audit):
+class Git(ReviewCase):
     def commands(self):
         with patch.object(process, "run_local", wraps=process.run_local) as run:
             self.go()
@@ -199,7 +171,8 @@ class Git(test_audit_cost.Audit):
         self.assertEqual(sum(args[:3] == ["diff", "--raw", "--no-abbrev"] for args in commands), 1)
         # Three of them read the marks that would hide an edit from the reviewer, once for each new index.
         # Two others make Git read the content of every file at the capture, instead of trusting its size and date.
-        self.assertLessEqual(len(commands), 34)
+        # Two more ask which files are ignored, to know the locked paths before any call, then for the developer.
+        self.assertLessEqual(len(commands), 36)
 
     def test_a_checkout_holds_a_tree_only_when_index_and_folder_are_exactly_this_tree(self):
         git = process.git

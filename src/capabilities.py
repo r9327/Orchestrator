@@ -1,5 +1,4 @@
 """Read local configuration without exporting settings, URLs or credentials."""
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -117,48 +116,15 @@ def manifest(root, agents, policy):
     return found
 
 
-# Standalone MIT checklists from affaan-m/ECC 88e768f5966094ce7ee163d205ce61c0a566ae31.
-# They are review data only. Do not load agent instructions or executable hooks.
-_CHECKS = {
-    "security": ("auth|authentication|authorization|login|password|token|security|sécurité|credentials|oauth|jwt|authentification",
-                   "dc3e7839b92ff62aa0b27a7fba78773ff99d43f9870b21e7cda554481dcfd48d"),
-    "queries": ("sql|query|queries|pagination|requête|requêtes|postgres|sqlite|mysql",
-                   "bf9c9e39dfb306f3663e974b43e01751aae9124b8cd347bac744801bacdb3bef"),
-    "architecture": ("architecture|coupling|couplage|refactor|refactoring|modularity|modularité",
-                   "46abba2834b396732ecab16ec36e9bfb1bfb1a8da29da492a02e54c6e55e8610"),
+# Words of the sensitive subjects. They forbid the light audit, and the security card adds its own words to the first list.
+TOPICS = {
+    "security": "auth|authentication|authorization|login|password|token|security|sécurité|credentials|oauth|jwt|authentification",
+    "queries": "sql|query|queries|pagination|requête|requêtes|postgres|sqlite|mysql",
+    "architecture": "architecture|coupling|couplage|refactor|refactoring|modularity|modularité",
 }
 
 
 def topics(objective, paths):
     """Sensitive subjects named by the request or its paths. A lexical hint, not a complete risk assessment."""
     terms = set(re.findall(r"[^\W_]+", (objective + " " + " ".join(paths)).casefold()))
-    return [name for name, (keywords, _) in _CHECKS.items() if terms.intersection(keywords.split("|"))]
-
-
-def review_checks(policy, objective, agents):
-    mode = policy.get("ecc", "off")
-    if mode not in ("auto", "required", "off"):
-        raise ValueError("Invalid ECC policy")
-    denied = any(spec.get("allowed") is False
-                 for agent in agents for name, spec in policy.get("capabilities", {}).get(agent, {}).items()
-                 if name.lower().split(":")[-1].split("@")[0] in
-                 ("ecc", "everything-claude-code", "architect", "code-review", "security-reviewer"))
-    selected = {}
-    status = "DISABLED" if mode == "off" else "DENIED" if denied else "NOT_APPLICABLE"
-    if status == "NOT_APPLICABLE":
-        for name in topics(objective, policy.get("paths", [])):
-            digest = _CHECKS[name][1]
-            path = Path(__file__).with_name("ecc") / (name + ".md")
-            try:
-                raw = path.read_bytes()
-                if hashlib.sha256(raw).hexdigest() != digest:
-                    raise ValueError
-                selected[name] = raw.decode()
-                status = "ADVISORY"
-            except (OSError, ValueError):
-                selected.clear()
-                status = "UNAVAILABLE"
-                break
-    if mode == "required" and not selected:
-        raise RuntimeError("Required ECC checklist unavailable: " + status)
-    return dict(mode=status, selected=list(selected)), "\n".join(selected.values())
+    return [name for name, words in TOPICS.items() if terms.intersection(words.split("|"))]

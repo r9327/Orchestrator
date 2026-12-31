@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from . import capabilities, library_docs, metrics, process, routing, settings, workspace
+from . import capabilities, library_docs, metrics, process, routing, settings, skills, workspace
 
 def inside(root, folder, name):
     """A regular file of the project, reached without any link. Anything else is not read."""
@@ -97,13 +97,27 @@ def rules_for(root, data, paths, ignored=()):
     return found
 
 
-def check_rules(root, data, files):
-    """Refuse a change of a file that the rules of this scope include, even a missing one: it would become a rule."""
+def rule_files(root, data):
+    """The files that the rules of this scope include, even a missing one: it would become a rule."""
     root = Path(root).resolve()
     rules = rules_for(root, data, data.get("paths", []), workspace.ignored_files(str(root)))
     protected = {*rules, *(target for rule in rules if not rule.name.startswith("AGENTS")
                            for _, target, _ in imports(root, rule) if target)}
-    changed = {path.relative_to(root).as_posix().casefold() for path in protected} & {name.casefold() for name in files}
+    return {path.relative_to(root).as_posix() for path in protected}
+
+
+def locked_paths(root, data):
+    """The approved paths, and the known files of the approved folders, that no task can change."""
+    paths, rules = data.get("paths") or [], rule_files(root, data)
+    folded = {name.casefold() for name in rules}
+    known = [name for name in (*rules, *workspace.named_files(data)) if workspace.in_scope(name, paths) and Path(root, name).is_file()]
+    # A command that names a folder protects nothing in it: only the kind of the folder counts.
+    locked = [path for path in paths if workspace.protected_paths([path], {} if path.endswith("/") else data)]
+    return sorted({*known, *locked, *(path for path in paths if path.casefold() in folded)})
+
+
+def check_rules(root, data, files):
+    changed = {name.casefold() for name in rule_files(root, data)} & {name.casefold() for name in files}
     if changed:
         raise RuntimeError("Protected project rule changed: " + ", ".join(sorted(changed)))
 
@@ -120,18 +134,6 @@ def untrusted(root):
     folders = [os.path.realpath(root)] + ([shared.parent] if shared else [])
     return bool({os.path.normcase(os.path.normpath(path.removeprefix("\\\\?\\"))) for path in marked}
                 & {os.path.normcase(os.path.normpath(path)) for path in folders})
-
-
-def with_rules(task, root, agent):
-    """The task of a direct consultation, after the rules that Codex would not load here by itself."""
-    if agent != "codex" or not untrusted(root):
-        return task
-    top, _ = workspace.checkout_of(root)
-    if not top:  # Outside a repository, Codex would read this one file. A CLAUDE.md there can be a personal one.
-        root = Path(root).resolve()
-        path = inside(root, root, "AGENTS.override.md") or inside(root, root, "AGENTS.md")
-        return path.read_bytes().decode("utf-8") + "\n\n" + task if path else task
-    return context(top, dict(paths=[os.path.relpath(root, top).replace("\\", "/")])) + "\n\n" + task
 
 
 def preloaded(root, agent):
@@ -180,7 +182,7 @@ def context(root, data, located=(), agent=None, objective=""):
     return "\n".join(sections)
 
 
-def preflight(root, checks, tree, previous=None, request=None, cancel=None, prior=()):
+def preflight(root, checks, tree, previous=None, cancel=None, prior=()):
     results = []
     key = None
     for check in selected(checks, [], "before"):
@@ -192,7 +194,7 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
                 results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
                 continue
         def execute():
-            return run(root, [check], [], "before", request, cancel, [*prior, *results])
+            return run(root, [check], [], "before", cancel, [*prior, *results])
         if check["name"] == "Graphify":
             results.append(build_graph(root, execute))
             key = graph_key(root, tree, checks) if results[-1]["status"] == "PASS" else None
@@ -245,6 +247,10 @@ def freeze(policy):
     for key in ("complex", "critical", "escalate", "light_audit", "pipeline"):
         if type(data.get(key, False)) is not bool:
             raise ValueError(key + " must be true or false")
+    if data.get("skills", "off") not in skills.MODES:
+        raise ValueError("skills must be one of " + ", ".join(skills.MODES))
+    if data.get("ecc", "off") != "off":
+        raise ValueError('ecc is removed: the skill cards hold its advice. Set "skills": "auto" for them, or remove "ecc"')
     check_lots(data)
     batches = data.get("batches")
     library_docs.check(data.get("docs", []), len(batches) if isinstance(batches, list) else 1)
@@ -253,6 +259,11 @@ def freeze(policy):
         raise ValueError("efforts must be a list among " + ", ".join(settings.EFFORTS))
     if data.get("profile") is not None and data["profile"] not in settings.PROFILES:
         raise ValueError("unknown model profile: " + str(data["profile"]))
+    return check_checks(data)
+
+
+def check_checks(data):
+    """The supplemental checks of a policy: valid commands, and an order in which each one follows what it needs."""
     checks = data.get("checks", [])
     seen = {}
     commands = {tuple(argv) for argv in data.get("commands", [])}
@@ -295,7 +306,7 @@ def selected(checks, files, stage):
     return [c for c in checks if c["name"] in names and (c["stage"] == "before") == (stage == "before")]
 
 
-def run(root, checks, files, stage, request=None, cancel=None, prior=()):
+def run(root, checks, files, stage, cancel=None, prior=()):
     results = []
     statuses = {r["name"]: r["status"] for r in prior}
     chosen = selected(checks, files, stage)
@@ -311,7 +322,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
             try:
                 with metrics.span("graphify" if name == "Graphify" else "tests"):
                     code, output, _ = process.run_local(check["argv"], str(cwd),
-                        check.get("timeout", 900), request, cancel, env=environment)
+                        check.get("timeout", 900), cancel, env=environment)
                 status = "FAIL" if code else "PASS"
                 proven = code or not process.hollow(output)
                 if not code and check.get("json"):
@@ -437,4 +448,4 @@ def receipt_proof(state, receipt):
 def audit_key(state):
     return workspace.fingerprint([
         state["workflow"], state["base"], state["tree"], state.get("index", 0), state["environment"],
-        state["validation"], state.get("checks", []), state.get("authors"), state.get("ecc"), state.get("ecc_review")])
+        state["validation"], state.get("checks", []), state.get("authors"), None, skills.reviewer_receipt(state)])  # None: an old field. The proofs of earlier versions stay valid.

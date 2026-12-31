@@ -43,7 +43,7 @@ def opener():
     class Stay(urllib.request.HTTPRedirectHandler):
         """A redirection would send the question to another address. It is an error instead."""
 
-        def redirect_request(self, *args):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
     return urllib.request.build_opener(Stay)
 
@@ -110,7 +110,8 @@ def fetch(item, until):
                     json.dump(dict(text=text, at=at), target)
                 os.replace(part, path)  # The former copy stays until the new one is whole.
         except (OSError, ValueError, http.client.HTTPException) as exc:
-            reason = "HTTP %d" % exc.code if hasattr(exc, "code") else type(exc).__name__
+            code = getattr(exc, "code", None)
+            reason = type(exc).__name__ if code is None else "HTTP %d" % code
             state = ("fetched, not saved" if state == "fetched" else "old copy" if text else "unavailable") + ": " + reason
     return text, time.strftime("%Y-%m-%d", time.gmtime(at)), state
 

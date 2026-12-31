@@ -62,7 +62,8 @@ LOCAL = dict(validation="Validation", delivery="Livraison")
 COUNTERS = dict(seconds="Durée cumulée (s)", prompt_chars="Texte envoyé (car.)", fresh="Entrée non cachée",
                 cache_read="Cache lu", cache_write="Cache écrit", reasoning="Raisonnement", output="Sortie",
                 tokens="Total des tokens", child_cpu_s="CPU (s)", child_ram_mib="RAM max d'un appel (Mio)",
-                steps="Étapes", files_read="Fichiers lus", files_reread="Relus", first_event_s="Premier signe (s)")
+                steps="Étapes", files_read="Fichiers lus", files_reread="Relus", first_event_s="Premier signe (s)",
+                silence_s="Plus long silence (s)")
 LOCAL_COST = 0.1  # Below this share of the run, a local operation is not worth a recommendation.
 
 
@@ -158,7 +159,7 @@ def phases(info):
     rows = {}
     for (name, agent, model), calls in groups.items():
         sums = {key: total(({**call, **(call.get("activity") or {}), **tokens(call), "tokens": whole(call), "seconds": call.get(
-            "duration_seconds")}.get(key) for call in calls), max if key == "child_ram_mib" else sum) for key in COUNTERS}
+            "duration_seconds")}.get(key) for call in calls), max if key in ("child_ram_mib", "silence_s") else sum) for key in COUNTERS}
         rows[name if names.count(name) == 1 else "%s (%s %s)" % (name, agent, model)] = dict(
             phase=name, agent=agent, model=model, asked=sorted({str(call.get("phase")) for call in calls}), observed=sorted({call["observed_model"] for call in calls if call.get("observed_model")}),
             named=sum(bool(call.get("observed_model")) for call in calls), calls=len(calls), timed=all("duration" in call for call in calls), failed=sum(map(failed, calls)), quota=quota(calls), partial={

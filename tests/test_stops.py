@@ -4,8 +4,8 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from fixtures import CallCase, line, WorkflowCase
 from src import cli_events, controller as c, engine, process, routing, settings, store
-from tests import test_boundaries, test_lot2
 
 SESSION = dict(type="system", subtype="init", session_id="s1")
 
@@ -18,7 +18,7 @@ class Repetition(unittest.TestCase):
     def stuck(self, *events):
         stream = cli_events.EventStream()
         for event in events:
-            stream.feed(test_boundaries.line(**event))
+            stream.feed(line(**event))
         return stream.activity.stuck
 
     def test_the_same_failure_without_a_change_is_sterile(self):
@@ -42,14 +42,12 @@ class Repetition(unittest.TestCase):
     def test_a_declined_codex_command_is_a_refusal(self):
         stream = cli_events.EventStream()
         for event in (command(code=None, status="declined"), command(code=0)):
-            stream.feed(test_boundaries.line(**event))
+            stream.feed(line(**event))
         self.assertEqual(stream.activity.report()["refused"], 1)
 
 
-class StoppedCall(unittest.TestCase):
+class StoppedCall(CallCase):
     """The process itself is stopped, its session is kept and the provider stays usable."""
-    setUp = test_boundaries.CallOutcome.setUp
-    call = test_boundaries.CallOutcome.call
 
     def script(self, *events, then=""):
         return "".join("print(%r, flush=True); " % json.dumps(event) for event in events) + then
@@ -76,7 +74,7 @@ class StoppedCall(unittest.TestCase):
         self.assertIn("without changing a file", self.stopped(self.script(SESSION, *steps, then="import time; time.sleep(25)")))
 
 
-class Workflow(test_lot2.Repository):
+class Workflow(WorkflowCase):
     def stop(self, wanted, value="stopped"):
         execute = engine.execute.side_effect
 
@@ -127,7 +125,12 @@ class CodexSandbox(unittest.TestCase):
         found, argv = self.starts((0, "Python 3", ""))
         self.assertTrue(found)
         self.assertEqual(argv, ["codex.exe", "sandbox", "-P", ":workspace", "-C", "folder", "--", "python", "--version"])
-        self.assertIs(self.starts((1, "windows sandbox: CreateProcessAsUserW failed: 5", ""))[0], False)
+        # What Codex 0.179 says on Windows. The second one stopped a paid trial, because it was not recognized.
+        for said in ("runner failed during SpawnChild: CreateProcessAsUserW failed: 5",
+                     "runtime registration requires a client in the service's installed package family"):
+            self.assertIs(self.starts((1, "windows sandbox failed: " + said, ""))[0], False)
+        self.assertIs(self.starts((1, "CreateProcessAsUserW failed: 5", ""))[0], False)
+        self.assertIsNone(self.starts((128, "fatal: not a git repository", ""))[0])
         self.assertIsNone(self.starts((2, "error: unrecognized subcommand 'sandbox'", ""))[0])
         self.assertIsNone(self.starts(subprocess.TimeoutExpired("codex", 1))[0])
 

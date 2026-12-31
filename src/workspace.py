@@ -38,11 +38,19 @@ def checkout_of(path):
     return None, None
 
 
-def top_folder(path):
-    top, _ = checkout_of(path)
-    if not top:
+def _checkout(path):
+    top, shared = checkout_of(path)
+    if not top or not shared:
         raise RuntimeError("Not a Git checkout: " + str(path))
-    return str(top)
+    return top, shared
+
+
+def top_folder(path):
+    return str(_checkout(path)[0])
+
+
+def shared_folder(path):
+    return _checkout(path)[1]
 
 
 @contextlib.contextmanager
@@ -68,7 +76,7 @@ def file_lock(path, refusal):
 
 @contextlib.contextmanager
 def developer_lock(root):
-    with file_lock(checkout_of(root)[1] / "orchestrator.lock", "Developer lock unavailable for this repository: another run, "
+    with file_lock(shared_folder(root) / "orchestrator.lock", "Developer lock unavailable for this repository: another run, "
                    "or an agent that it left behind, still works there. Wait for its end, or stop it, then resume") as number:
         # Outside Windows, an agent that outlives this program keeps the lock.
         token = process.LOCK_FILE.set(None if os.name == "nt" else number)
@@ -93,21 +101,36 @@ def approved_policy(root, commands):
     return branch, raw
 
 
-def check_paths(paths, policy):
-    protected = {arg.replace("\\", "/").removeprefix("./").casefold()
-                 for argv in settings.approved_commands(policy)
-                 for arg in argv}
-    protected.update(os.path.normpath(p).replace("\\", "/").casefold()
-                     for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
+PROTECTED_FOLDERS = (".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build", ".claude", ".codex")
+PROTECTED_STARTS = (".env", "conftest.", "credentials", "id_rsa", "id_ed25519", "id_ecdsa")
+PROTECTED_ENDS = (".pem", ".key", ".pfx", ".p12", ".pyc")
+PROTECTED_NAMES = ("agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
+                   ".gitmodules", ".netrc", ".npmrc", ".pypirc", ".git-credentials")
+
+
+def named_files(policy):
+    """What the approved commands, checks and rules name. Some of these words are not files."""
+    names = [arg.replace("\\", "/").removeprefix("./") for argv in settings.approved_commands(policy) for arg in argv]
+    names.extend(os.path.normpath(os.path.join(check["cwd"], arg)).replace("\\", "/")
+                 for check in policy.get("checks", []) if check.get("cwd") for arg in check["argv"])
+    names.extend(os.path.normpath(p).replace("\\", "/")
+                 for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
+    return names
+
+
+def protected_paths(paths, policy):
+    named, found = {name.casefold() for name in named_files(policy)}, []
     for path in paths:
         parts = path.casefold().split("/")
-        if (set(parts) & {".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build", ".claude", ".codex"}
-                or parts[-1].startswith((".env", "conftest.", "credentials", "id_rsa", "id_ed25519", "id_ecdsa"))
-                or parts[-1].endswith((".pem", ".key", ".pfx", ".p12", ".pyc"))
-                or path.casefold() in protected
-                or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
-                                 ".gitmodules", ".netrc", ".npmrc", ".pypirc", ".git-credentials"}):
-            raise RuntimeError("Protected validation path, secret or artifact changed")
+        if (set(parts) & set(PROTECTED_FOLDERS) or parts[-1].startswith(PROTECTED_STARTS) or parts[-1].endswith(PROTECTED_ENDS)
+                or path.casefold() in named or parts[-1] in PROTECTED_NAMES):
+            found.append(path)
+    return found
+
+
+def check_paths(paths, policy):
+    for path in protected_paths(paths, policy):
+        raise RuntimeError("Protected validation path, secret or artifact changed: " + path)
 
 
 def scope_paths(policy, objective):
@@ -144,6 +167,23 @@ def scope_paths(policy, objective):
 def in_scope(path, paths):
     """Paths are exact files, or approved folders ending with a slash."""
     return path in paths or path.startswith(tuple(p for p in paths if p.endswith("/")))
+
+
+def is_test(path):
+    parts = path.casefold().split("/")
+    return "test" in parts or "tests" in parts or parts[-1].startswith("test_") or parts[-1].endswith("_test.py")
+
+
+def editable_tests(root, base, policy):
+    """The existing tests that the policy lets a developer edit: a folder is not enough, each one is named exactly."""
+    named = []
+    for path in policy.get("paths") or ():
+        if is_test(path) and not path.endswith("/"):
+            with contextlib.suppress(RuntimeError):  # A test that a command names stays protected.
+                check_paths([path], policy)
+                named.append(path)
+    known = process.git(root, "ls-tree", "-r", "--name-only", "-z", base, "--", *named).split("\0") if named else ()
+    return [path for path in named if path in known]
 
 
 def check_ignored(ignored, paths):
@@ -183,7 +223,7 @@ class Checkout:
 
 def index_entries(root):
     """Name each file of the Git index, and whether Git is told to ignore its edits."""
-    index = Path(git_folder(root), "index")
+    index = Path(git_folder(root) or root, "index")
     return _index_entries(root, file_digest(index)) if index.is_file() else {}
 
 
@@ -224,7 +264,7 @@ def git_entry(mode, content):
 
 def changed_entries(root, base, tree):
     """The entries before and after of each file that differs between two Git objects."""
-    return _changed_entries(str(checkout_of(root)[1]), base, tree)
+    return _changed_entries(str(shared_folder(root)), base, tree)
 
 
 @functools.lru_cache(maxsize=32)
@@ -327,8 +367,11 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
         raise RuntimeError("Integrated tree differs from validated tree")
 
 
-def snapshot(run_git, worktree, base, branch):
-    """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds."""
+def snapshot(run_git, worktree, base, branch, named=()):
+    """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds.
+
+    named are the approved paths: an existing test can be edited when it is one of them, never deleted or renamed.
+    """
     # An index read again from its own tree knows no date and has no mark, so Git reads the content of every file.
     run_git(worktree, "read-tree", run_git(worktree, "write-tree").strip())
     run_git(worktree, "add", "-A", "--", ".")
@@ -340,10 +383,9 @@ def snapshot(run_git, worktree, base, branch):
         if not line.startswith("1 "):
             raise RuntimeError("Unexpected Git status")
         path, kind = line.split(" ", 8)[-1], line[2:4]
-        parts = path.casefold().split("/")
-        if ("test" in parts or "tests" in parts or parts[-1].startswith("test_")
-                or parts[-1].endswith("_test.py")) and "A" not in kind:
-            raise RuntimeError("Existing validation changed")
+        if is_test(path) and "A" not in kind and not (path in named and set(kind) <= {"M", "."}):
+            raise RuntimeError("Existing validation changed: {}. An existing test can be edited only when paths names it exactly, never "
+                               "deleted or renamed. Restore it in {}, then resume".format(path, worktree))
         paths.append(path)
     check_paths(paths, settings.trusted_policy())
     tree = run_git(worktree, "write-tree").strip()
@@ -444,7 +486,7 @@ def python_options(args):
         if arg == "--" or arg == "-" or not arg.startswith("-"):
             return options, next(rest, None) if arg == "--" else arg if arg != "-" else None
         # Letters can share one dash, and the last one can hold its value: "-Im unittest", "-munittest", "-Xutf8".
-        letters, last, value = re.match(r"-([bBdEhiIOPqRsStuvVx?]*)([cmWX]?)(.*)", arg, re.DOTALL).groups()
+        [(letters, last, value)] = re.findall(r"^-([bBdEhiIOPqRsStuvVx?]*)([cmWX]?)(.*)", arg, re.DOTALL)
         if value and not last:  # A long option, or "-V:3.12" and "-3.12", which choose a Python for the launcher of Windows.
             if arg in ("--version", "--help", "--help-all", "--help-env", "--help-xoptions"):
                 return None
@@ -519,7 +561,7 @@ def imports(python, first, folder):
         if first:
             Path(script).write_bytes(first + b"\n" + IMPORTS.encode())
         try:
-            code, output, _ = process.run_local([*python, *([script] if first else ["-c", IMPORTS])], folder, 20, None, None,
+            code, output, _ = process.run_local([*python, *([script] if first else ["-c", IMPORTS])], folder, 20,
                                                 separate=True)
             closed, prefix, paths, packages, others = json.loads(output.splitlines()[-1])
         except (subprocess.TimeoutExpired, ValueError, IndexError) as exc:
@@ -567,7 +609,9 @@ def unredirected(source, python, names=()):
 def editable_folders(folder, commands):
     """The folders of this tree to import from, since these commands would read them in another checkout of it."""
     found, (here, shared) = [], checkout_of(folder)
-    for python, first in dict.fromkeys(filter(None, (interpreter(argv, folder) for argv in commands if shared))):
+    if not here or not shared:
+        return []
+    for python, first in dict.fromkeys(filter(None, (interpreter(argv, folder) for argv in commands))):
         try:
             closed, prefix, paths, packages, others = imports(python, first, folder)
         except process.NotLaunched as exc:
@@ -580,7 +624,7 @@ def editable_folders(folder, commands):
         for name, path in [*((None, path) for path in paths), *packages]:
             source = Path(path).resolve()
             top, common = checkout_of(source) if os.path.isabs(path) and not source.is_relative_to(Path(prefix).resolve()) else (None, None)
-            if not common or common != shared or top == here:
+            if not top or common != shared or top == here:
                 continue
             parts = tuple(name.split(".")) if name else ()
             moved = source.parts[len(source.parts) - len(parts):] != parts
@@ -627,7 +671,7 @@ def python_packages(binary):
     content = content_key(binary)
     if not content:
         return None
-    found = [content]  # Read once for both keys of a proof, so that an update between them cannot leave it out.
+    found: list = [content]  # Read once for both keys of a proof, so that an update between them cannot leave it out.
     for folder in folders:
         for entry in sorted(folder.iterdir()):
             record = entry / "RECORD" if entry.is_dir() else entry
@@ -643,7 +687,7 @@ def tool_version(name, cwd):
     if os.path.realpath(program(name, cwd)) == os.path.realpath(sys.executable):
         return "Python " + sys.version.split()[0]
     try:
-        code, output, _ = process.run_local([name, "--version"], cwd, 10, None, None)
+        code, output, _ = process.run_local([name, "--version"], cwd, 10)
     except (OSError, subprocess.TimeoutExpired):
         return "UNKNOWN"
     return output.strip()[:80] if not code and output.strip() else "UNKNOWN"

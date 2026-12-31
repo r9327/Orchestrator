@@ -13,6 +13,8 @@ import uuid
 
 from . import process
 
+VERSION = "0.5.1"  # The same number as the latest one of CHANGELOG.md.
+
 
 def cause(exc):
     """Give the real reason of a stop, without credentials."""
@@ -41,7 +43,7 @@ def resume_command(task, opts):
 def stopped(task, opts, **details):
     """Report why the work stopped, the saved phase and how to continue."""
     status = summary(task)
-    report = dict(task=task, **details, status=status)
+    report: dict = dict(task=task, **details, status=status)
     if status:
         report["phase"] = status.get("phase", "preflight")
         if report["phase"] not in ("blocked", "abandoned"):
@@ -51,29 +53,23 @@ def stopped(task, opts, **details):
 
 def summary(task):
     """Read the saved state without changing it."""
-    from . import routing, store
+    from . import routing, skills, store
     data = store.progress(task)
     if not data:
         return {}
-    fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "planning",
+    fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "skills", "planning",
               "call_details", "docs", "provider_wait", "provider_issue", "quota_wait_seconds")
     report = {key: data[key] for key in fields if key in data}
+    if received := skills.reviewer_receipt(data):
+        report["review_skills"] = received
     if data.get("history"):  # An old copy used by a delivered batch stays visible.
         report["docs"] = [item for state in (*data["history"], data) for item in state.get("docs") or ()]
+        if data["history"][0].get("skills"):  # The policy is the same for every batch.
+            report["skills_by_batch"] = [dict(skills=state.get("skills"), review_skills=skills.reviewer_receipt(state)) for state in (*data["history"], data)]
     report.update(calls_reserved=store.used_slots(task)[0], quotas=routing.status())
     if data.get("audit"):
         report["audit"] = {key: data["audit"].get(key) for key in ("status", "reviewer", "tree")}
     return report
-
-
-def confirm_quota(target):
-    from . import controller, routing
-    if os.environ.get("ORCHESTRATOR_CHILD"):
-        raise controller.Blocked("Only the operator can confirm a quota")
-    try:
-        print(json.dumps(dict(confirmed=target, still_unverified=routing.confirm(target))))
-    except ValueError as exc:
-        raise controller.Blocked(str(exc)) from exc
 
 
 def read_policy(opts):
@@ -99,19 +95,17 @@ def installed(agent):
 def main(args=None):
     start = time.monotonic()
     parser = argparse.ArgumentParser(description="Run an approved local development task")
-    for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash", "confirm-quota"):
+    for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash"):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--version", action="version", version="Orchestrator " + VERSION)
     opts = parser.parse_args(args)
-    from . import (capabilities, controller, metrics, routing, search, settings, store, tools, validation, workspace)
+    from . import (capabilities, controller, metrics, routing, search, settings, skills, store, tools, validation, workspace)
     metrics.start()
     started = False
     task = opts.status or opts.resume or uuid.uuid4().hex
     try:
         store.required_task_id({"task_id": task})
-        if opts.confirm_quota:
-            confirm_quota(opts.confirm_quota)
-            return 0
         if opts.status:
             info = summary(task)
             print(json.dumps(dict(task=task, status=info or "NOT_RUN")))
@@ -133,11 +127,10 @@ def main(args=None):
         if not policy["commands"] or not policy.get("paths"):
             raise controller.Blocked("Missing approved paths or commands")
         validation.freeze(raw)
-        ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
             validation.context(root, json.loads(raw))
             workspace.check_ignored(checkout.ignored, policy["paths"])
-            ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
+            controller.check_outcome(root, policy)
         found = capabilities.describe(root, routing.AGENTS, policy)
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
         if lacking:  # One provider develops and the other reviews: both are needed.
@@ -146,13 +139,22 @@ def main(args=None):
         if opts.resume and not saved:
             raise controller.Blocked("Unknown task")
         located = saved.get("located") or [] if saved else search.locate(root, policy["paths"], controller.request_text(policy, opts.prompt or ""))
+        cards = [skills.select(policy, "developer", controller.lot_request(opts.prompt or "", batch),
+                               controller.lot_paths(policy, index), root, located=located, batch=index)[0]
+                 for index, batch in enumerate(policy.get("batches") or [""])] if opts.dry_run else "NOT_RUN"
+        # Each lot edits what its own part names, as the engine decides.
+        approved = list(dict.fromkeys(path for index in range(len(policy.get("batches") or [""]))
+                                      for path in controller.lot_paths(policy, index)))
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
-                              cli={agent: installed(agent) for agent in routing.AGENTS}, ecc=ecc,
+                              cli={agent: installed(agent) for agent in routing.AGENTS}, skills=cards,
                               authentication="NOT_RUN", budget=settings.call_limit(),
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,
+                              existing_tests=dict(editable=workspace.editable_tests(root, checkout.head, dict(policy, paths=approved)),
+                                                  others="LOCKED"),
+                              locked_paths=validation.locked_paths(root, dict(policy, paths=approved)),
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
             controller.check_budget(task, policy, located)

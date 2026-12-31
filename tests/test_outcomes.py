@@ -8,10 +8,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fixtures import REAL_EXECUTE, ReviewCase
 from src import controller as c, engine, process, quota_state, search, settings, store, tools, validation, workspace
-import test_audit_cost
-
-REAL_EXECUTE = engine.execute
 
 
 class NoTest(unittest.TestCase):
@@ -40,7 +38,7 @@ class NoTest(unittest.TestCase):
         self.assertEqual((record.get("no_test"), passed), (None, False))
 
 
-class Workflow(test_audit_cost.Audit):
+class Workflow(ReviewCase):
     def test_the_reviewer_learns_that_no_test_ran(self):
         self.sync(commands=[[sys.executable, "-c", "print('Ran 0 tests in 0.0s')"]])
         self.go()
@@ -71,7 +69,7 @@ class Workflow(test_audit_cost.Audit):
         self.assertIn("last words", results[0]["output"])
         rows = [dict(name="types", status="FAIL", required=True, output="short cause\n" + "y" * 2800), *results, dict(name="unit", status="PASS", required=True, output="quiet")]
         with patch.object(validation, "run", return_value=rows):
-            ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
+            ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False)
         self.assertFalse(ok)
         self.assertNotIn("quiet", text)
         for expected in ("types (FAIL):\n", "lint (FAIL, exit code 1):\n", "short cause", "first cause", "last words"):
@@ -281,14 +279,14 @@ class Workflow(test_audit_cost.Audit):
                 patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
             began = time.monotonic()
-            _, call = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
+            _, call = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None)
         self.assertEqual(call["duration"], store.progress("ticket")["attempt_metrics"]["duration"])
         self.assertLess(call["duration"], time.monotonic() - began - .4)
         with patch.object(engine, "run_cli", return_value=(1, "broken", False, None)), patch.object(engine, "launch_refusal", return_value=None), \
                 patch.object(settings, "agent_binary", return_value="claude"), \
                 patch.object(engine.routing, "measure", side_effect=slow), patch.object(engine, "execute", REAL_EXECUTE):
             began = time.monotonic()
-            _, failed = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None, None)
+            _, failed = engine.run_developer("claude", "work", self.repo, None, "ticket", {}, "implement", None)
         self.assertEqual(failed["code"], 1)
         self.assertLess(failed["duration"], time.monotonic() - began - .4)
 
@@ -340,15 +338,28 @@ class Workflow(test_audit_cost.Audit):
             self.assertEqual(search.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
         self.assertEqual(search.related(self.repo, ["answer"], [], graph=None)[1], False)
 
-    def test_a_finished_call_that_was_paid_gives_no_answer(self):
+    def test_a_finished_call_that_was_or_could_be_paid_gives_no_answer(self):
         """The provider can end with a success just before it is stopped."""
-        events = [dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY"), dict(type="result", subtype="success", is_error=False, result="done")]
-        kept = []
-        with patch.object(engine, "run_cli", return_value=(0, "\n".join(map(json.dumps, events)), False, None)), patch.object(engine, "launch_refusal", return_value=None), \
-                patch.object(settings, "agent_binary", return_value="claude"), patch.object(engine.routing, "measure", return_value=[]):
-            code, output, *_ = REAL_EXECUTE("claude", "work", "research", self.repo, 5, task_id="paid", keep=kept.append)
-        self.assertEqual((code, output, kept), (1, "Stopped: Claude reported paid usage", []))
-        self.assertIn("billing", [reason for reason, _ in quota_state.health("claude")])
+        def limit(**info):
+            return dict(type="rate_limit_event", rate_limit_info=dict(info, status="allowed", rateLimitType="five_hour"))
+        credit = dict(method="account/rateLimits/updated", params=dict(rateLimits=dict(credits=dict(hasCredits=True, unlimited=False))))
+        for number, (agent, event) in enumerate((
+                ("claude", dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY")), ("claude", limit(isUsingOverage=True)),
+                ("claude", limit(isUsingOverage=False, overageEnabled=True)), ("claude", limit(isUsingOverage=False, overageStatus="allowed")),
+                ("claude", limit(isUsingOverage=True, overageEnabled=False)), ("claude", limit(overageEnabled=False, overageStatus="allowed")),
+                ("codex", credit))):
+            end = dict(type="result", subtype="success", is_error=False, result="done") if agent == "claude" else dict(type="turn.completed")
+            kept, stops = [], []
+            def run(argv, *args, observe, **kwargs):
+                stops.append(bool(observe((json.dumps(event) + "\n").encode())))
+                return 0, "\n".join(map(json.dumps, (event, end))), ""
+            with self.subTest(event), patch.object(engine.process, "run_local", side_effect=run), \
+                    patch.object(engine, "launch_refusal", return_value=None), patch.object(settings, "agent_binary", return_value=agent), \
+                    patch.object(engine.routing, "measure", return_value=[]):
+                code, output, *_ = REAL_EXECUTE(agent, "work", "research", self.repo, 5, task_id="paid%d" % number, keep=kept.append)
+                self.assertEqual((code, output, kept, stops), (
+                    1, "Stopped: {} reported paid usage, credits or enabled overage".format(agent.capitalize()), [], [True]))
+                self.assertIn("billing", [reason for reason, _ in quota_state.health(agent)])
 
     def test_the_reviewer_reads_what_an_optional_check_found(self):
         self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])
@@ -374,7 +385,7 @@ class Workflow(test_audit_cost.Audit):
     def test_an_optional_failure_does_not_hide_what_passed(self):
         rows = [dict(name="unit", status="PASS", required=True), dict(name="lint", status="FAIL", required=False, output="cause")]
         with patch.object(validation, "run", return_value=rows):
-            ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False, None, None)
+            ok, text = engine.supplemental_checks(self.repo, "t", "t", "ticket", [], [], [], {}, False)
         self.assertTrue(ok)
         self.assertIn("unit: PASS", text)
         self.assertIn("cause", text)
@@ -385,7 +396,7 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(prompt.count("\n" + engine.SIMPLE), 1)
 
     def test_another_rule_starts_another_session(self):
-        hashes = []
+        hashes, self.answers = [], ["yes"] * 3
         for name, rule in (("a", engine.SIMPLE), ("b", engine.SIMPLE), ("c", "Another rule.")):
             with patch.object(engine, "SIMPLE", rule):
                 engine.implement("claude", "write answer", self.repo, task_id=name, session_id="s", acceptance_commands=self.policy["commands"])
@@ -407,7 +418,7 @@ class Workflow(test_audit_cost.Audit):
         self.assertEqual(c.check_statuses(dict(checks=results)), [["unit", "PASS without test"]])
         self.assertIn("it proves nothing", c.audit_prompt(dict(tree="t", checks=results)))
 
-    def test_the_host_never_reads_a_found_secret(self):
+    def test_a_found_secret_is_written_nowhere(self):
         self.sync(commands=[[sys.executable, "-c", "import sys; text = open('answer').read(); print('value', text); sys.exit(text == 'no')"]])
 
         def report(found, answer, name):
@@ -415,34 +426,21 @@ class Workflow(test_audit_cost.Audit):
             with patch.object(tools, "secrets", return_value=found):
                 return engine.implement("claude", "write answer", self.repo, task_id=name, session_id="s",
                                         acceptance_commands=self.policy["commands"])[0]
-        self.assertIn("+no", report([], "no", "clean"))
+        self.assertIn("value no", report([], "no", "clean"))
         for answer in ("yes", "no"):
-            text = report(["answer:1 github-pat"], answer, "host-" + answer)
-            self.assertNotIn("+" + answer, text)
+            text = report(["answer:1 github-pat"], answer, "secret-" + answer)
             self.assertNotIn("value", text)
             self.assertIn("answer:1 github-pat", text)
         with self.assertRaisesRegex(workspace.Unprovable, "Gitleaks failed"):
-            report(None, "no", "host-failed")
+            report(None, "no", "search-failed")
         logs = [path.read_text(encoding="utf-8") for path in Path(self.repo, ".git").rglob("failed-checks.log")]
         self.assertEqual(sum("value" in log for log in logs), 1)  # Only the one of the clean change.
-
-    def test_a_change_too_large_to_show_stays_validated(self):
-        real = process.git
-
-        def git(path, *args, **kwargs):
-            if "--full-index" in args:
-                raise process.TooLong("git diff exceeded the output limit")
-            return real(path, *args, **kwargs)
-        with patch.object(process, "git", side_effect=git):
-            text, ok = engine.implement("claude", "write answer", self.repo, task_id="large", session_id="s", acceptance_commands=self.policy["commands"])
-        self.assertTrue(ok)
-        self.assertIn("[too large to show", text)
 
     def test_a_check_before_the_work_fails_shortly_and_shows_no_secret(self):
         code = "import os, sys; sys.exit('first cause' + 'x' * 90000)"
         rows = validation.run(self.repo, [dict(name="env", stage="before", argv=[sys.executable, "-c", code])], [], "before")
         lot = type("Lot", (), dict(worktree=self.repo, checks=[], base="HEAD", previous={}, results=[]))()
-        request = type("Request", (), dict(task_id="ticket", request_id=None, cancel_event=None))()
+        request = type("Request", (), dict(task_id="ticket", cancel_event=None))()
         head = process.git(self.repo, "rev-parse", "HEAD^{tree}").strip()
         for tree, found, shown in ((head, None, True), ("other", [], True), ("other", ["answer:1 github-pat"], False), ("other", None, False)):
             lot.start_tree = tree
@@ -498,13 +496,6 @@ class Workflow(test_audit_cost.Audit):
             self.go()
         [(_, _, evidence)] = self.reviews()
         self.assertTrue(evidence["incomplete_search"])
-
-    def test_the_report_shows_the_tree_that_was_searched_once(self):
-        with patch.object(tools, "program", side_effect=lambda name: os.path.abspath("gitleaks.exe") if name == "gitleaks" else None), \
-                patch.object(tools, "run", return_value="[]") as searched:
-            text = engine.implement("claude", "write answer", self.repo, task_id="once", session_id="s", acceptance_commands=self.policy["commands"])[0]
-        self.assertIn("+yes", text)
-        self.assertEqual(searched.call_count, 1)
 
     def test_what_blocks_comes_first(self):
         failed = [dict(name="component-%03d-%s" % (number, "x" * 53), status="FAIL", required=number == 29, output="y" * 3000) for number in range(30)]
