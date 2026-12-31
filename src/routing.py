@@ -336,7 +336,7 @@ def hold_turn(agent, model=None):
                 last = now
 
     def beat():
-        while not over.wait(RETRY_SECONDS / 6):
+        while not over.wait(RETRY_SECONDS / 60):  # Often: after a sleep of the computer, the reservation looks old until the next beat.
             date()
     thread = threading.Thread(target=beat, daemon=True)
     thread.start()

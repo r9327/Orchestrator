@@ -252,6 +252,15 @@ Défaut mineur corrigé : quatre cas ajoutés à `tests/skill_cases.json` pour l
 
 **Second audit Codex ici**, sur M3 à M6 et la cohérence de l'ensemble.
 
+**Résultat du second audit** (`d8e2d39`), chaque constat vérifié dans le code :
+
+- Vrai, corrigé : un refus de paiement d'une ancienne version, redaté par une tentative suivante, laissait une trace qui retardait la relance d'une heure au plus. Test ajouté.
+- Vrai, corrigé : le guide ne disait pas qu'un verdict JSON n'est lu qu'avec `"json": true`.
+- Vrai, corrigé : l'exemple de contrôles répétait la commande du README, ce que le moteur refuse.
+- Reclassé mineur : après une veille de l'ordinateur de plus d'une heure, un second essai peut partir avant que le premier renouvelle sa réservation. La conséquence est un appel d'essai en trop, sans perte de travail. Le renouvellement passe de dix minutes à une.
+- Mineurs corrigés : l'exception de `parser` et celle des contrôles facultatifs dans les guides.
+- Mineur noté : `--version` échoue tant que `config.json` contient une IA retirée. Le message nomme ce qu'il faut enlever.
+
 ## Livraison
 
 Un commit cohérent par sujet, dans l'ordre M0, MQ, puis M1 à M6. Tests ciblés pendant le travail. Suite complète, compilation, lanceur et `git diff --check` avant chaque audit et à la fin. Ne pas lancer la CI à chaque petit commit ; CI Windows verte sur le commit final.

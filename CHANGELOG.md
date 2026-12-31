@@ -30,7 +30,7 @@ Orchestrator is now a command that drives Claude Code and Codex by itself. The M
 ### Changed
 
 - Any sign of a paid usage, of credits or of an account that allows them stops the running call of Claude or Codex, and its answer is refused.
-- The `parser` setting of an agent is refused: its answer is always read in the format of its CLI.
+- A `parser` setting that names another format is refused: the answer of an agent is always read in the format of its CLI.
 - The README and the guides are in French, with one guide for the daily use.
 - A refusal without a reset date is tried again once per hour, by one task of the computer at a time. `quota_wait_seconds` is six hours by default.
 - Claude calls declare only the tools that a delegated work uses: 59 % less text at each step before any work. Web tools need explicit `args`.

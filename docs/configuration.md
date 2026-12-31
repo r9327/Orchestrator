@@ -42,7 +42,7 @@ Chaque IA peut avoir son modèle pour `research` (plan et relecture) et `impleme
 
 Un modèle du profil passe avant `preferred_models`. `preferred_model` sert de repli pour les deux rôles. Sans réglage, la CLI prend son propre défaut. `native` et `economical` existent toujours. Sans `profile`, `default_profile` s'applique et doit nommer un profil existant.
 
-Seuls `claude` et `codex` se configurent : un autre nom est refusé au lancement, sauf avec `"enabled": false`. Pour chacun, `command`, `label`, `args`, `task_args`, `model_args` et `effort_args` remplacent les valeurs intégrées, avec les repères `{task}`, `{model}`, `{effort}`, `{agent}` et `{mode}`. Chaque élément d'une liste reste un seul argument, sans shell. `CODEX_BIN` et `CLAUDE_BIN` donnent le chemin absolu d'un exécutable natif : `.cmd`, `.bat` et `.ps1` sont refusés. L'ancien réglage `parser` est refusé, car la réponse est toujours lue au format de la CLI.
+Seuls `claude` et `codex` se configurent : un autre nom est refusé au lancement, sauf avec `"enabled": false`. Pour chacun, `command`, `label`, `args`, `task_args`, `model_args` et `effort_args` remplacent les valeurs intégrées, avec les repères `{task}`, `{model}`, `{effort}`, `{agent}` et `{mode}`. Chaque élément d'une liste reste un seul argument, sans shell. `CODEX_BIN` et `CLAUDE_BIN` donnent le chemin absolu d'un exécutable natif : `.cmd`, `.bat` et `.ps1` sont refusés. L'ancien réglage `parser` est refusé s'il nomme un autre format, car la réponse est toujours lue au format de la CLI.
 
 Les tokens annoncés par les CLI sont gardés dans `~/.local/share/agent-orchestrator/usage.sqlite3` (ou sous `XDG_DATA_HOME`), sans demande ni réponse. Un compteur absent n'est pas un zéro.
 
@@ -124,13 +124,13 @@ Aucune IA ne peut modifier ces fichiers, même inactifs, ni leurs imports, `.cla
 
 ## Contrôles locaux
 
-`commands` reste obligatoire. `checks` ajoute des contrôles. Chacun a un nom unique, une étape (`stage`), des arguments exacts (`argv`), et si besoin un dossier (`cwd`) dans le dépôt, un délai en secondes (`timeout`, 1 à 3600), `required` (vrai par défaut) et `needs`, les noms de contrôles précédents. Un contrôle qui répond en JSON doit donner PASS, ou READY pour `plan`. Choisir un contrôle lance aussi ceux dont il a besoin, dans l'ordre approuvé. Un contrôle `before` ne peut pas dépendre d'un plus tardif : un tel profil est refusé avant toute modification.
+`commands` reste obligatoire. `checks` ajoute des contrôles. Chacun a un nom unique, une étape (`stage`), des arguments exacts (`argv`), et si besoin un dossier (`cwd`) dans le dépôt, un délai en secondes (`timeout`, 1 à 3600), `required` (vrai par défaut) et `needs`, les noms de contrôles précédents. Le code de sortie décide. Si le programme écrit son verdict en JSON, ajouter `"json": true` : `{"status": "PASS"}` est alors exigé en plus du code 0 (READY convient aussi pour un contrôle nommé `plan`). Sans ce champ, le JSON n'est pas lu. Un contrôle ne répète pas une commande de `commands` : la politique serait refusée. Choisir un contrôle lance aussi ceux dont il a besoin, dans l'ordre approuvé. Un contrôle `before` ne peut pas dépendre d'un plus tardif : un tel profil est refusé avant toute modification.
 
 ```json
 {"checks":[
   {"name":"env","stage":"before","argv":["python","-m","pip","check"]},
   {"name":"module","stage":"target","paths":["app/*"],"argv":["python","-m","unittest","tests.test_app"]},
-  {"name":"suite","stage":"final","argv":["python","-m","unittest","discover","-s","tests"]}
+  {"name":"rapport","stage":"final","argv":["python","outils/verifier.py"],"json":true}
 ]}
 ```
 

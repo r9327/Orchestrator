@@ -147,6 +147,10 @@ class Retries(RoutingCase):
         r.forget_billing()
         self.assertEqual(self.claude(1002), ("ready", None))
         self.assertIsNone(r.take_turn("claude", now=1002))
+        r.quota_state.save("claude", [r._rejection(1000)])
+        r.record("claude", "billing", now=1100)  # A later attempt dated only this one again.
+        r.forget_billing()
+        self.assertEqual(self.claude(1102), ("ready", None))
         r.record("claude", "billing", now=1000)
         r.quota_state.save("claude", [r._rejection(1100)])  # A real quota refusal, seen later.
         r.forget_billing()
