@@ -49,7 +49,7 @@ class ProjectTests(unittest.TestCase):
         process.git(repo, "add", ".")
         process.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
                    "-c", "commit.gpgsign=false", "commit", "-qm", "seed")
-        policy = dict(repo=repo, branch=branch, paths=[target], commands=[command], ecc="auto",
+        policy = dict(repo=repo, branch=branch, paths=[target], commands=[command], skills="auto",
                       scoped_rules={"*.py": "python.md", "*.js": "js.md"},
                       checks=[dict(name="optional", stage="before", required=False,
                                    argv=["missing-project-tool-123"])])
@@ -72,7 +72,7 @@ class ProjectTests(unittest.TestCase):
                 evidence = json.loads(prompt.split("\n", 1)[1])
                 self.assertEqual([(t["argv"], t["exit_code"]) for t in evidence["tests"]], [(command, 0)])
                 if "authentication" in objective:
-                    self.assertIn("SQL injection", evidence["advisory"])
+                    self.assertIn("Security of this change", evidence["advisory"])
                 else:
                     self.assertNotIn("advisory", evidence)
                 result = json.dumps(dict(tree=evidence["tree"], status="PASS", findings="",
@@ -91,7 +91,7 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual("Python convention" in prompt, target.endswith(".py"))
             self.assertEqual("JavaScript convention" in prompt, target.endswith(".js"))
         if "authentication" in objective:
-            self.assertIn("security", state["ecc_review"]["selected"])
+            self.assertIn("security", [card["name"] for card in state["review_skills"]["selected"]])
         self.assertEqual(state["checks"][0]["status"], "NOT_RUN")
         self.assertEqual(state["delivery"], "STAGED")
         self.assertEqual(process.git(repo, "branch", "--show-current").strip(), branch)

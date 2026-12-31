@@ -490,11 +490,11 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
             changed = evidence.pop("changed_lines")
             receipt, checklist = review_cards(task, state, policy, objective, files, evidence, changed)
         else:
-            receipt, checklist = capabilities.review_checks(policy, objective, [reviewer, state["agent"]])
+            receipt, checklist = dict(mode="DISABLED", selected=[]), ""
         if checklist:
             evidence["advisory"] = checklist
             receipt["advisory_hash"] = workspace.fingerprint(checklist)
-        state["ecc_review"] = receipt
+        state["review_skills"] = receipt
         refused = state.get("audit_refused") or {}
         repair = refused.get("tree") == tree
         if repair:
@@ -531,7 +531,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
                     *(state.get("reviews") or ()), dict(tree=tree, findings=issues[:4000])]) if issues else dict(findings=None)
                 audit = dict(tree=tree, status=status, reviewer=reviewer, evidence=observations)
                 audit["proof"] = validation.receipt_proof(state, audit)
-                store.progress(task, ecc_review=receipt, audit=audit, audit_kept=None, audit_refused=None, answer=None, review="independent", **outcome)
+                store.progress(task, review_skills=receipt, audit=audit, audit_kept=None, audit_refused=None, answer=None, review="independent", **outcome)
         if message is None:
             return issues
         if tries % 2 == 0:  # One repair for each run.
@@ -925,8 +925,6 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, meanwhile=con
                     return deliver(root, task, delivery, validated_here)
                 detail = ""
             else:
-                if not validating and policy.get("ecc") == "required":
-                    capabilities.review_checks(policy, objective, [roles["lead"], roles["worker"]])
                 valid, detail = develop(root, task, policy, state, roles, objective, detail, validating)
                 validated_here = validated_here or valid
         except (ProviderUnavailable, AuditRefused):
@@ -942,7 +940,8 @@ def advance(root, task, branch, state, index):
         if checkout.head != state["sha"] or checkout.changes:
             raise Blocked("Moved HEAD or uncommitted changes")
         history = state.get("history", []) + [
-            {k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "reviews", "ci", "docs", "skills", "ecc_review")}]
+            dict({k: state.get(k) for k in ("sha", "tree", "worktree", "authors", "review", "reviews", "ci", "docs", "skills")},
+                 review_skills=skills.reviewer_receipt(state))]
         next_state = dict(workflow=state["workflow"], located=state.get("located"), history=history, index=index,
                           roles=state["roles"],
                           quota_wait_seconds=state.get("quota_wait_seconds", 0))

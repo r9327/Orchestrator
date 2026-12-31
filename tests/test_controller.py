@@ -474,14 +474,13 @@ class ControllerTests(Workflow):
 
     def test_selective_review_after_correction(self):
         self.answers = ["no", "yes"]
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, ecc="auto"))
+        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, skills="auto"))
         state = c.run(self.repo, "ticket", "Repair authentication")
         prompts = [call.args[1] for call in engine.execute.call_args_list]
         self.assertEqual(len(prompts), 4)
-        self.assertFalse(any("SQL injection" in p for p in prompts[:-1]))
-        self.assertIn("SQL injection", prompts[-1])
+        self.assertEqual(["Security of this change" in p for p in prompts], [False, True, True, True])  # Not the planner.
         self.assertTrue(validation.audit_passed(state))
-        state["ecc_review"] = {}
+        state["review_skills"] = {}
         self.assertFalse(validation.audit_passed(state))
 
     def test_preflight_sends_status_not_raw_logs(self):
@@ -492,9 +491,3 @@ class ControllerTests(Workflow):
         prompts = [call.args[1] for call in engine.execute.call_args_list]
         self.assertIn('["check", "PASS"]', prompts[0])
         self.assertFalse(any("private-raw-log" in prompt for prompt in prompts))
-
-    def test_required_checklist_blocks_before_work(self):
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, ecc="required"))
-        with self.assertRaisesRegex(RuntimeError, "Required ECC"):
-            self.go()
-        self.assertEqual(self.calls, [])

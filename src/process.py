@@ -80,8 +80,7 @@ def run_local(argv, cwd, timeout, cancel_event=None, separate=False, env=None, o
         if env.get(variable):
             env[variable] = settings.profile_folder(agent, env)
     # git replace shows other objects, here only. Agents and checks must see the ones that are captured and delivered.
-    env.update(GIT_NO_REPLACE_OBJECTS="1", NO_COLOR="1", ORCHESTRATOR_CHILD="1", ECC_HOOKS_ENABLED="false",
-               ECC_SKIP_LLM_SUMMARY="1", ECC_SKIP_OBSERVE="1")
+    env.update(GIT_NO_REPLACE_OBJECTS="1", NO_COLOR="1", ORCHESTRATOR_CHILD="1")
     try:
         with contextlib.nullcontext(subprocess.DEVNULL) if text is None else tempfile.TemporaryFile() as source:
             if text is not None:  # A file, unlike a pipe, never blocks on a child that does not read.

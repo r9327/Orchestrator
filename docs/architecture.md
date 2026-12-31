@@ -17,7 +17,7 @@ configured model. The controller only calls Codex and Claude.
 | search | Lines that use a changed definition, neighbours of a change, and the files that a request is about. Text searches that resolve no module: a renamed definition is told, not followed. Reading hints, never a proof. They cover every tracked file, except the ones that could hold a secret: `paths` limits what a task can write, not what its reviewer must see |
 | tools | Optional local programs, today ast-grep and Gitleaks: run outside the repository, no answer on any failure |
 | library_docs | Public documentation that the policy asks for: the only network access that is not a provider, GitHub or its quota pages |
-| capabilities.inventory / review_checks | Names and flags only, targeted ECC review data |
+| capabilities | Names and flags of the declared tools, never their settings. The words of sensitive subjects |
 | skills | Optional: the choice of at most two verified advice cards for the developer or the reviewer of a lot. Local rules, no call |
 | metrics | Own time of each local operation, CPU and memory of the engine and its commands, activity seen in Claude events. Names and numbers only, one row per run in the same database |
 | quota_sources / quota_state | Reading of the subscription windows, and the only record of windows, accounts and provider refusals |

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from fixtures import seed_repository
 from test_controller import Workflow
-from src import capabilities, cli, controller as c, engine, process, search, skills, store, tools, validation
+from src import capabilities, cli, controller as c, engine, process, search, skills, store, tools, validation, workspace
 
 AUTO = {"skills": "auto"}
 CORPUS = json.loads(Path(__file__).with_name("skill_cases.json").read_text(encoding="utf-8"))
@@ -175,17 +175,22 @@ class Cards(unittest.TestCase):
             with self.subTest(request, path=path), patch.object(search, "mentions", return_value=set()):
                 self.assertEqual(names(skills.select(AUTO, "developer", request, [path], ".")[0]), expected)
 
-    def test_the_security_card_follows_ecc_and_ecc_does_not_move(self):
-        for word in skills.ECC.split("|"):
+    def test_the_security_card_keeps_the_words_of_the_light_audit_and_does_not_widen_them(self):
+        for word in skills.SECURITY.split("|"):
             with self.subTest(word):
                 self.assertIn("security", names(skills.select(AUTO, "reviewer", "Change the " + word, ["a.py"], ".")[0]))
         self.assertEqual(capabilities.topics("Add CSRF protection to the form", ["forms.py", "src/loginHandler.ts"]), [])
 
     def test_wrong_settings_are_refused_before_the_work(self):
-        for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"]), dict(skills="auto", ecc="auto")):
+        for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"])):
             with self.subTest(policy), self.assertRaises((ValueError, TypeError)):
                 validation.freeze(json.dumps(policy))
+
+    def test_the_removed_ecc_option_is_only_accepted_off(self):
         validation.freeze(json.dumps(dict(skills="auto", ecc="off")))
+        for value in ("auto", "required", True):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, "ecc is removed.*skills"):
+                validation.freeze(json.dumps(dict(ecc=value)))
 
 
 class Lot(Workflow):
@@ -206,11 +211,11 @@ class Lot(Workflow):
         advisory = json.loads(reviewer.split("\n", 1)[1])["advisory"]
         self.assertEqual(advisory, skills.HEADER + skills._text("security"))  # The diagnosis is a method to develop, not to review.
         self.assertEqual(names(state["skills"]), ["security", "diagnosis"])
-        self.assertEqual((state["ecc_review"]["role"], names(state["ecc_review"])), ("reviewer", ["security"]))
+        self.assertEqual((state["review_skills"]["role"], names(state["review_skills"])), ("reviewer", ["security"]))
         self.assertEqual(cli.summary("ticket")["skills"], state["skills"])
         # The receipt is a part of what was approved.
         self.assertTrue(validation.audit_passed(state))
-        state["ecc_review"] = dict(state["ecc_review"], selected=[])
+        state["review_skills"] = dict(state["review_skills"], selected=[])
         self.assertFalse(validation.audit_passed(state))
 
     def test_off_sends_exactly_the_same_words(self):
@@ -288,7 +293,7 @@ class Lot(Workflow):
         with tempfile.TemporaryDirectory() as empty, patch.object(skills, "FOLDER", Path(empty)):
             state = self.work(skills="auto")
         self.assertEqual(self.calls, ["implement", "research"])
-        self.assertEqual(names(state["ecc_review"]), ["security"])
+        self.assertEqual(names(state["review_skills"]), ["security"])
 
     def test_a_large_change_and_its_users_count_for_the_reviewer(self):
         state = dict(tree="t", base="b", worktree=self.repo)
@@ -373,7 +378,23 @@ class Lot(Workflow):
     def test_a_missing_card_does_not_stop_the_work(self):
         with tempfile.TemporaryDirectory() as empty, patch.object(skills, "FOLDER", Path(empty)):
             state = self.work(skills="auto")
-        self.assertEqual((state["delivery"], state["skills"]["mode"], state["ecc_review"]["mode"]), ("COMMITTED", "UNAVAILABLE", "UNAVAILABLE"))
+        self.assertEqual((state["delivery"], state["skills"]["mode"], state["review_skills"]["mode"]), ("COMMITTED", "UNAVAILABLE", "UNAVAILABLE"))
+
+    def test_a_task_of_the_version_with_ecc_keeps_its_verdict_and_its_receipts(self):
+        with patch.object(c, "deliver", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.work()  # Audited, then stopped before the delivery.
+        state = store.progress("ticket")
+        receipt = dict(mode="ADVISORY", selected=["security"])  # What an ECC receipt was: names alone.
+        old = {name: value for name, value in state.items() if name != "review_skills"} | dict(ecc_review=receipt, audit=dict(state["audit"]))
+        old["audit"]["proof"] = workspace.fingerprint([workspace.fingerprint([
+            old["workflow"], old["base"], old["tree"], old.get("index", 0), old["environment"], old["validation"],
+            old.get("checks", []), old.get("authors"), old.get("ecc"), old["ecc_review"]]),
+            {name: value for name, value in old["audit"].items() if name != "proof"}])  # As the previous version wrote it.
+        self.assertTrue(store.swap(("ticket", state, old)))
+        self.assertEqual(cli.summary("ticket")["review_skills"], receipt)
+        paid = list(self.calls)
+        self.assertEqual(self.work()["delivery"], "COMMITTED")
+        self.assertEqual(self.calls, paid)
 
     def test_the_dry_run_shows_the_choice_and_its_reason(self):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, skills="auto"))
@@ -386,12 +407,6 @@ class Lot(Workflow):
                          [("security", "request: login"), ("diagnosis", "request: crash")])
         self.assertTrue(all(card["bytes"] and card["version"] for card in receipt["selected"]))
         self.assertEqual(self.calls, [])
-
-    def test_ecc_alone_is_unchanged(self):
-        state = self.work(ecc="auto")
-        self.assertEqual(state["ecc_review"]["selected"], ["security"])
-        self.assertIn(Path(capabilities.__file__).with_name("ecc").joinpath("security.md").read_text(encoding="utf-8").splitlines()[2],
-                      self.prompts()[-1])
 
 
 if __name__ == "__main__":

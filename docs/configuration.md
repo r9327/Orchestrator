@@ -397,7 +397,7 @@ After commit, unchanged temporary worktrees are removed without force. Review
 retained worktrees manually. A failed review or missing final CLI event is never
 accepted. The same subscription checks apply to direct Codex and Claude calls.
 
-## ECC
+## Project guidance
 
 Stack-specific guidance belongs to the project profile. For example, add
 these fields to the trusted policy alongside the authorized branch, exact
@@ -409,8 +409,7 @@ candidate paths and commands.
   "scoped_rules": {
     "*.ts": "docs/typescript.md",
     "db/*.sql": "docs/database.md"
-  },
-  "ecc": "auto"
+  }
 }
 ```
 
@@ -425,18 +424,7 @@ AGENTS.override.md replaces it, or when your own Codex "args" do not set
 commands for a new stack without changing Python. Do not put credentials in
 rule files. There is no global dependency on a particular toolchain.
 
-ECC is `off` by default. The `auto` mode selects standalone ECC checklists for authentication
-and security, database queries or architecture by words in the objective and
-authorized paths. This is a lexical hint, not a complete risk assessment.
-`off` disables the lists. `required` blocks before development if no relevant
-list is available and rechecks at review. This does not satisfy a requirement
-for a native plugin. No remote installation, model change, automatic tool,
-agent, summary or hook is involved.
-
-Dry runs report `ecc`. Completed reviews expose `ecc_review.mode` and
-`selected`. ADVISORY means verified review data. DISABLED, DENIED,
-NOT_APPLICABLE or UNAVAILABLE means no checklist was sent. The seven-axis
-audit and deterministic validation are always required. Do not enable
+The seven-axis audit and deterministic validation are always required. Do not enable
 unrelated automatic services in native profiles. The launcher cannot constrain
 arbitrary third-party code.
 
@@ -447,7 +435,7 @@ diagnosis, simplification, performance, SQLite, Qt, Windows, web interface, hidd
 a partial trial with real providers did not prove a gain. Set it for a trial on one task.
 
 Local rules choose the cards, without any call. They are short lists of words, a hint and not an analysis. `CARDS` in
-`src/skills.py` holds the exact ones, with those of `ecc` for security, this page only sums them up. Some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
+`src/skills.py` holds the exact ones, this page only sums them up. Some useful cards are missed, and the work then goes on as without `skills`. The developer gets those that fit the request and its files. The reviewer
 gets those that fit the request, the changed files, the changed lines and the lines shown to it that use them. SQLite and Qt
 advice needs two things. The subject: a database word in the request, a database call or one of the main SQL statements in capitals in the changed lines, a Qt word, or a Python or Qt file.
 The proof of the technology: the request names it, or a file named in `paths` or changed uses it. A whole folder or a file guessed
@@ -461,12 +449,11 @@ Only a negation right before the word, such as "do not optimize" or "do not re-e
 A card is text checked against a SHA-256 in the code. It opens no tool and no permission, and the request and the project
 rules come first. A changed, linked, online-only or missing card is not sent, and the work goes on.
 
-`ecc` and `skills` are two sources of advice for one reviewer, so a policy sets one of them at most. The security card
-reads the security words of `ecc` and adds its own: it can speak where `ecc` says nothing. `ecc` itself does not change.
+The older `ecc` option is removed: the cards hold its advice. A policy with `"ecc": "off"` is still accepted, any other
+value is refused and points to `skills`.
 
 A dry run reports `skills` for each batch: name, version, size, reason, and the cards left out by the limit. The status
-keeps the same receipt for the developer in `skills`, and for the last review in `ecc_review`, whose `role` is then
-`reviewer`. With several batches, `skills_by_batch` keeps both for each of them. The sources and the decision for each card are in the [roadmap](roadmap/22-intelligent-skills.md#fiches-retenues).
+keeps the same receipt for the developer in `skills`, and for the last review in `review_skills`. With several batches, `skills_by_batch` keeps both for each of them. The sources and the decision for each card are in the [roadmap](roadmap/22-intelligent-skills.md#fiches-retenues).
 
 ## Planning and acceptance criteria
 

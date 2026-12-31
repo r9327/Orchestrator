@@ -235,8 +235,8 @@ def freeze(policy):
             raise ValueError(key + " must be true or false")
     if data.get("skills", "off") not in skills.MODES:
         raise ValueError("skills must be one of " + ", ".join(skills.MODES))
-    if data.get("skills", "off") != "off" and data.get("ecc", "off") != "off":
-        raise ValueError("skills and ecc are two sources of advice for the same reviewer: choose one")
+    if data.get("ecc", "off") != "off":
+        raise ValueError('ecc is removed: the skill cards hold its advice. Set "skills": "auto" for them, or remove "ecc"')
     check_lots(data)
     batches = data.get("batches")
     library_docs.check(data.get("docs", []), len(batches) if isinstance(batches, list) else 1)
@@ -429,4 +429,4 @@ def receipt_proof(state, receipt):
 def audit_key(state):
     return workspace.fingerprint([
         state["workflow"], state["base"], state["tree"], state.get("index", 0), state["environment"],
-        state["validation"], state.get("checks", []), state.get("authors"), state.get("ecc"), state.get("ecc_review")])
+        state["validation"], state.get("checks", []), state.get("authors"), None, skills.reviewer_receipt(state)])  # None: an old field. The proofs of earlier versions stay valid.

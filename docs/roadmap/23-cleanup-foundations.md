@@ -4,7 +4,7 @@
 
 Orchestrator garde un vieux système dont personne ne se sert, deux réserves de conseils pour les IA et une règle de notes qui pousse les audits à tourner en rond. Cette PR les retire. Le moteur doit faire **exactement la même chose** après, avec moins de code.
 
-État : cahier prêt, aucun lot réalisé. Départ après la fusion de #22, depuis `main` à jour. Suite : #24 (coût et vitesse), #25 (audit à l'aveugle), #26 (corrections et certification).
+État : en cours, voir le suivi. #22 est fusionnée (`b154fe1`). Suite : #24 (coût et vitesse), #25 (audit à l'aveugle), #26 (corrections et certification).
 
 ## Décisions du mainteneur (31/12/2026)
 
@@ -135,16 +135,24 @@ Un seul **dossier**, pas un seul gros fichier : tout relire à chaque appel gasp
 | Conseils envoyés par le moteur à Claude ou à Codex | `src/skill_cards/`, deux fiches au plus par appel |
 | Outils (ast-grep, Gitleaks, Context7) | Lancés par le moteur, jamais installés par IA |
 
-- [ ] Supprimer `src/ecc/` et l'option `ecc`. Ses trois listes font 900 octets et les fiches en couvrent l'essentiel. Ajouter seulement ce qui manque : secrets écrits en dur, XSS et CSRF dans `security` ; requêtes N+1 et listes sans limite dans `performance`. La liste d'architecture reste trop générale : ne pas la reprendre.
-- [ ] Reformuler au lieu de copier. Si un texte d'ECC est gardé, garder aussi sa licence.
-- [ ] Politique avec `"ecc": "off"` : acceptée. Avec une autre valeur : refus clair qui indique `skills`.
-- [ ] **Piège** : les listes de mots de `capabilities._CHECKS` servent aussi à choisir l'audit allégé (`light_audit`). Les garder sous un nom neutre, sans changer ce choix. #22 a déjà essayé de les élargir, puis est revenue en arrière.
-- [ ] Adapter `scripts/test-launcher.ps1`, qui utilise `ecc='auto'`, le statut, le dry run et la reprise d'une tâche qui contient un ancien reçu ECC.
-- [ ] Les empreintes des fiches modifiées sont recalculées. `skills` reste `off` par défaut : #24 décidera fiche par fiche.
+- [x] Supprimer `src/ecc/` et l'option `ecc`. Ses trois listes font 900 octets et les fiches en couvrent l'essentiel. Ajouter seulement ce qui manque : secrets écrits en dur, XSS et CSRF dans `security` ; requêtes N+1 et listes sans limite dans `performance`. La liste d'architecture reste trop générale : ne pas la reprendre.
+- [x] Reformuler au lieu de copier. Si un texte d'ECC est gardé, garder aussi sa licence.
+- [x] Politique avec `"ecc": "off"` : acceptée. Avec une autre valeur : refus clair qui indique `skills`.
+- [x] **Piège** : les listes de mots de `capabilities._CHECKS` servent aussi à choisir l'audit allégé (`light_audit`). Les garder sous un nom neutre, sans changer ce choix. #22 a déjà essayé de les élargir, puis est revenue en arrière.
+- [x] Adapter `scripts/test-launcher.ps1`, qui utilise `ecc='auto'`, le statut, le dry run et la reprise d'une tâche qui contient un ancien reçu ECC.
+- [x] Les empreintes des fiches modifiées sont recalculées. `skills` reste `off` par défaut : #24 décidera fiche par fiche.
 
 **Preuves** : prompts identiques à ceux d'avant avec l'option coupée, même fiche pour Claude et Codex à rôle égal, choix de `light_audit` inchangé.
 
 **Premier audit Codex ici**, sur M0 à M2.
+
+**Décisions prises :**
+
+- Le reçu du relecteur s'appelle maintenant `review_skills` dans l'état et le bilan, au lieu de `ecc_review`. Une tâche déjà commencée avec l'ancien nom garde son verdict et ses reçus : `test_a_task_of_the_version_with_ecc_keeps_its_verdict_and_its_receipts`.
+- Une tâche commencée avec `"ecc": "auto"` ne peut pas être reprise : sa politique est refusée avec un message, et la changer demande une nouvelle tâche.
+- Les trois variables `ECC_*` données aux IA sont parties : tous leurs crochets sont déjà coupés par les options des CLI.
+
+**Tests retirés** : `test_exact_review_material_by_risk`, `test_no_read_on_disabled_denied_or_unrelated`, `test_bad_digest_and_missing_or_refused_file`, `test_required_checklist_blocks_before_work` et `test_ecc_alone_is_unchanged`, propres aux listes ECC. `tests/test_skills.py` vérifie déjà la même chose pour les fiches : choix, empreinte, fiche absente, option coupée.
 
 ## M3 — Clarifier le code, sans changer son comportement
 
@@ -203,7 +211,7 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 | M0 — Audits | DONE | Aucun seuil dans `AGENTS.md` ni dans `docs/*.md`. Dix questions gardées sans score. Les deux demandes d'audit sont dans `docs/audit.md`, retirées d'ici pour n'exister qu'à un endroit |
 | MQ — Quota sans validation humaine | DONE | `tests/test_quota_retry.py` (18 tests, sans IA). Décisions ci-dessous |
 | M1 — Pont MCP | DONE | Recherche de preuve vide. 777 tests, contre 810 avant : 47 retirés ou remplacés, 14 nouveaux |
-| M2 — Fiches communes | NON_DONE | |
+| M2 — Fiches communes | DONE | `tests/test_skills.py`, `tests/test_rules.py`. Mots de `light_audit` identiques. Aucune mention d'ECC dans `src/`, sauf le refus de l'option et la lecture des anciens reçus |
 | M3 — Code | NON_DONE | |
 | M4 — CI et tests | NON_DONE | |
 | M5 — Documentation | NON_DONE | |

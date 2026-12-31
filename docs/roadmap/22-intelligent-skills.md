@@ -130,10 +130,10 @@ Les déclencheurs sont résumés ici ; les listes exactes sont dans `CARDS` (`sr
 
 | Fiche | Octets | Rôle | Déclencheur | Apport que le moteur n'a pas | Inspirations |
 |---|---|---|---|---|---|
-| `security` | 1 040 | les deux | authentification, droits, secrets, envoi de fichiers ; `subprocess`, `eval`, `extractall`… dans le diff | Suivre la valeur de l'entrée à l'effet, contrôle retiré, droit sur l'objet | Trail of Bits (differential-review), OWASP, Sentry |
+| `security` | 1 262 | les deux | authentification, droits, secrets, envoi de fichiers ; `subprocess`, `eval`, `extractall`… dans le diff | Suivre la valeur de l'entrée à l'effet, contrôle retiré, droit sur l'objet | Trail of Bits (differential-review), OWASP, Sentry |
 | `diagnosis` | 851 | développeur | bug, crash, régression | Rouge sur le bon symptôme, une cause qui explique tout, retirer une correction ratée | Superpowers, Pocock, Trail of Bits (variant-analysis) |
 | `simplification` | 855 | les deux | refactor, code mort | Consommateurs indirects, test de suppression, comportement gardé | Pocock, Osmani, code-simplifier |
-| `performance` | 730 | développeur | lenteur, mémoire | Mesurer avant et après, retirer un gain nul | Osmani |
+| `performance` | 863 | développeur | lenteur, mémoire | Mesurer avant et après, retirer un gain nul | Osmani |
 | `sqlite` | 882 | les deux | vocabulaire de base de données **et** SQLite, dans la demande ou dans un fichier certain (nommé par la politique, ou modifié) | Transactions, migrations, WAL | Aucun skill amont utile ; documentation Python et SQLite |
 | `qt` | 1 207 | les deux | demande qui nomme Qt, PySide ou PyQt, ou fichier certain qui les utilise | Thread graphique, durée de vie des objets, fermeture | UI/UX Pro Max (données PySide6), documentation Qt |
 | `windows` | 833 | les deux | `.ps1`, `.bat`, PowerShell | Codes de sortie, encodage, jonctions, arbre de processus | Documentation PowerShell ; Awesome Copilot (style seulement) |

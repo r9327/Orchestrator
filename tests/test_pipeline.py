@@ -307,7 +307,7 @@ class TwoLots(unittest.TestCase):
         self.delivered(state)
         self.assertEqual(seen, {("developer", 0): ["security", "diagnosis"], ("reviewer", 0): ["security"],
                                 ("developer", 1): ["performance"], ("reviewer", 1): []})
-        told = [{role: [card["name"] for card in lot[key]["selected"]] for role, key in (("developer", "skills"), ("reviewer", "ecc_review"))}
+        told = [{role: [card["name"] for card in lot[key]["selected"]] for role, key in (("developer", "skills"), ("reviewer", "review_skills"))}
                 for lot in cli.summary("ticket")["skills_by_batch"]]  # The delivery of a batch keeps what it received.
         self.assertEqual(told, [{role: seen[role, lot] for role in ("developer", "reviewer")} for lot in (0, 1)])
 

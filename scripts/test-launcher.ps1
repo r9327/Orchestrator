@@ -17,7 +17,7 @@ $repo = Join-Path $root 'test repo'
 $policy = Join-Path $root 'policy.json'
 git init -q -b work/demo $repo
 git -C $repo -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm seed
-@{ repo=$repo; branch='work/demo'; paths=@('sample.py'); commands=@(,@('python','--version')); ecc='auto' } |
+@{ repo=$repo; branch='work/demo'; paths=@('sample.py'); commands=@(,@('python','--version')); skills='auto' } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $policy -Encoding utf8
 & pwsh -NoProfile -File $launcher -Install -Policy $policy
 if ($LASTEXITCODE -ne 0) { throw 'Profile install failed' }
@@ -88,7 +88,7 @@ $run = @('-NoProfile','-File',$managed,'-Prompt','Create authentication sample.p
 $output = & pwsh @run
 if ($LASTEXITCODE -ne 0) { throw 'Fixture run failed' }
 $result = $output[-1] | ConvertFrom-Json
-if ($result.status.ecc_review.mode -ne 'ADVISORY' -or $result.status.ecc_review.selected -notcontains 'security') { throw 'ECC missing' }
+if ($result.status.review_skills.mode -ne 'ADVISORY' -or $result.status.review_skills.selected.name -notcontains 'security') { throw 'Skill card missing' }
 $quota = $result.status.quotas.codex.windows | Where-Object { $_.window -eq 'primary' }
 if (!$quota -or $quota.used -ne 0 -or $quota.minutes -ne 300) { throw 'Fixture quota missing' }
 if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'pair' -or $result.status.audit.reviewer -ne 'codex') { throw 'Unexpected result' }

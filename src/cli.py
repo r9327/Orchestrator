@@ -51,17 +51,19 @@ def stopped(task, opts, **details):
 
 def summary(task):
     """Read the saved state without changing it."""
-    from . import routing, store
+    from . import routing, skills, store
     data = store.progress(task)
     if not data:
         return {}
-    fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "ecc", "ecc_review", "skills", "planning",
+    fields = ("phase", "roles", "delivery", "sha", "ci", "index", "review", "checks", "repeats", "skills", "planning",
               "call_details", "docs", "provider_wait", "provider_issue", "quota_wait_seconds")
     report = {key: data[key] for key in fields if key in data}
+    if received := skills.reviewer_receipt(data):
+        report["review_skills"] = received
     if data.get("history"):  # An old copy used by a delivered batch stays visible.
         report["docs"] = [item for state in (*data["history"], data) for item in state.get("docs") or ()]
         if data["history"][0].get("skills"):  # The policy is the same for every batch.
-            report["skills_by_batch"] = [{key: state.get(key) for key in ("skills", "ecc_review")} for state in (*data["history"], data)]
+            report["skills_by_batch"] = [dict(skills=state.get("skills"), review_skills=skills.reviewer_receipt(state)) for state in (*data["history"], data)]
     report.update(calls_reserved=store.used_slots(task)[0], quotas=routing.status())
     if data.get("audit"):
         report["audit"] = {key: data["audit"].get(key) for key in ("status", "reviewer", "tree")}
@@ -122,11 +124,9 @@ def main(args=None):
         if not policy["commands"] or not policy.get("paths"):
             raise controller.Blocked("Missing approved paths or commands")
         validation.freeze(raw)
-        ecc = {"mode": "NOT_RUN"}
         if opts.dry_run:
             validation.context(root, json.loads(raw))
             workspace.check_ignored(checkout.ignored, policy["paths"])
-            ecc, _ = capabilities.review_checks(policy, opts.prompt or "", routing.AGENTS)
         found = capabilities.describe(root, routing.AGENTS, policy)
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
         if lacking:  # One provider develops and the other reviews: both are needed.
@@ -141,7 +141,7 @@ def main(args=None):
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
-                              cli={agent: installed(agent) for agent in routing.AGENTS}, ecc=ecc, skills=cards,
+                              cli={agent: installed(agent) for agent in routing.AGENTS}, skills=cards,
                               authentication="NOT_RUN", budget=settings.call_limit(),
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,

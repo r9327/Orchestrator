@@ -3,10 +3,9 @@
 **Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/README.md). The autonomous controller uses Codex and Claude Code only. V1 targets supervised local use on small lots and is not certified; see its proven scope and limits.
 
 Configure the authorized checkout, file scope and validation commands once.
-The controller uses project rules and optional [path-specific guidance](docs/configuration.md#ecc).
+The controller uses project rules and optional [path-specific guidance](docs/configuration.md#project-guidance).
 Optional [skill cards](docs/configuration.md#skill-cards), off by default, give targeted advice chosen by local rules.
-Three [ECC checklists](docs/archive/selective-audit.md) are bundled as text for relevant reviews.
-No ECC download, Node runtime, global plugin, Graphify or Doctor is required.
+No Node runtime, global plugin, Graphify or Doctor is required.
 Keep the approved policy outside the target checkout.
 
 ```powershell

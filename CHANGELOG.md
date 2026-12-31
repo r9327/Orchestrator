@@ -18,6 +18,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Removed
 
+- The `ecc` option and its three lists. The skill cards hold their advice, with `"skills": "auto"`. `"ecc": "off"` is accepted, another value is refused.
 - The MCP bridge of the original project, its plugin, its site and its skills: `cli.py` and the Windows launcher are the only entry points. Its history stays in Git, its license in `LICENSE`.
 - Antigravity, OpenCode and custom agents. Only Claude Code and Codex are called. An entry for another agent in `config.json` is refused with its name, unless it is disabled.
 - `--confirm-quota` and the two variables about paid usage. Nothing about quota waits for a person any more.
@@ -54,7 +55,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - The login, account and sandbox questions no longer receive the keys that can pay.
 - A quota refusal belongs to its account: another account used from the same folder is not blocked by it.
 - A review prompt cut in transit cannot give a verdict: the tree to copy is its last field.
-- Invalid counters, and malformed native events no longer lose a result or a record. A damaged state is refused and kept.
+- Invalid counters and malformed native events no longer lose a result or a record. A damaged state is refused and kept.
 - A late result cannot overwrite the next attempt.
 - The recovery of an interrupted integration cannot overwrite an edit saved while it runs.
 - An interrupted correction or escalation is made again, instead of counting as a failed attempt.

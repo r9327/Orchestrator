@@ -33,19 +33,19 @@ class Card(NamedTuple):
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
 # Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
 NEGATED = r"(?:\bdo not |\bdon't |\bne (?:pas |rien )?|\bn')\w+(?:[-\u2010-\u2015]\w+)*"
-ECC = capabilities._CHECKS["security"][0]  # What ECC calls security is written there alone. The card adds its own words.
+SECURITY = capabilities.TOPICS["security"]  # The words that also forbid the light audit. The card adds its own.
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
 CARDS = {
     "security": Card(
-        "6739c87792dca268f5e592edf8249c16b5100144bdc9354c810197e6f31574dc", BOTH,
-        r"(?:\w*_)?(?:" + ECC + r")(?:_\w*)?"
+        "e1782c4d6196658745f9278f6b340642115c50252ec4870c7287186a232e7548", BOTH,
+        r"(?:\w*_)?(?:" + SECURITY + r")(?:_\w*)?"
         r"|authenti(?!(?:fi)?cation\b)\w*|authoriz(?!ation\b)\w*|autorisations?"
         r"|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
         r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
         r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",
-        r"(?<![a-z])(?:(?:" + ECC + r")(?![a-z])|auth(?!or(?:s|ed|ing)?(?!(?-i:[a-z])))|login|security|permission|crypto)",
+        r"(?<![a-z])(?:(?:" + SECURITY + r")(?![a-z])|auth(?!or(?:s|ed|ing)?(?!(?-i:[a-z])))|login|security|permission|crypto)",
         r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
         r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b"),
     "diagnosis": Card(
@@ -58,7 +58,7 @@ CARDS = {
         r"refactor\w*|restructur\w*|simplif\w*|dedup\w*|dédupli\w*|decoupl\w*|découpl\w*|dead code|code mort|modulari\w*"
         r"|sans changer le comportement|without changing (?:the |its )?behaviou?r"),
     "performance": Card(
-        "5c7d26b300148e0234f57f839ebf53ab1d002f247a7dc01dd51cf308a50b46ab", DEVELOPER,
+        "52a2506ac0d3d3a62901ef12bdf28c7a0123861023e090489cd953a6e3e3540d", DEVELOPER,
         r"performances?|slow(?:er|ly|ness)?(?!-)|lent(?:e|s|es|eurs?)?|latenc\w*|optimi[sz]\w*|speed up|accél[éeè]r\w*|faster"
         r"|plus rapides?|(?:reduce|réduis|réduire|diminue\w*) (?:the |le |la )?(?:time|temps|durée)|bottlenecks?|goulots?|memory usage|consommation mémoire|throughput"),
     "sqlite": Card(
@@ -168,3 +168,8 @@ def select(policy, role, objective, files, root, lines=(), located=(), batch=0):
     if left:
         receipt["left_out"] = left
     return receipt, HEADER + "\n".join(texts.values()) if texts else ""
+
+
+def reviewer_receipt(state):
+    """What the last review received. A task of an earlier version calls it ecc_review."""
+    return state.get("review_skills", state.get("ecc_review"))

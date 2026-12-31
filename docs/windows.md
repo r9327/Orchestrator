@@ -24,7 +24,7 @@ JSON de confiance hors dépôt. Remplacer les chemins et les contrôles par ceux
 
 ## Installation et prompt unique
 
-Aucun téléchargement ECC, plugin ou moteur Node à installer. Les outils de
+Aucun plugin ni moteur Node à installer. Les outils de
 compilation et de test dépendent uniquement du projet. Depuis la copie
 Orchestrator, lier le fichier de confiance une fois.
 
@@ -39,18 +39,11 @@ d’installation. Garder le fichier et les deux copies du lanceur hors du dépô
 cible. Le dépôt et sa branche viennent de la politique. Une option explicite
 reste possible pour une autre politique autorisée.
 
-ECC est désactivé par défaut (`"ecc": "off"`) et reporté en V1.3.
-Les trois listes de revue restent livrées dans `src/ecc`. Le relais utilise
-directement les ressources de la copie source. Pour mettre à jour ou revenir
-en arrière, exécuter `-Install` depuis la révision choisie. La liaison est
-conservée. La nouvelle version ignore l’ancien fichier `ecc.bundle`. Pour
-retirer cette archive de b214b66, utiliser `-Uninstall` depuis cette ancienne
-révision avant la mise à jour, puis réinstaller en précisant `-Policy`.
+Pour mettre à jour ou revenir en arrière, exécuter `-Install` depuis la révision choisie. La liaison est conservée.
 
-`-DryRun -Prompt "Vérifier la pagination"` permet d’inspecter la sélection sans
-écriture ni IA. `-Status ID` expose `ecc_review` après revue. ADVISORY atteste
-la transmission du texte au contrôle de revue, sans prouver son interprétation
-par le modèle. Voir [configuration](configuration.md#ecc) et [audit](archive/selective-audit.md).
+Les fiches de conseils sont coupées par défaut (`"skills": "off"`). `-DryRun -Prompt "Vérifier la pagination"` montre
+celles qui seraient choisies, sans écriture ni IA. `-Status ID` expose `skills` (développeur) et `review_skills`
+(relecteur). ADVISORY atteste l'envoi du texte, pas son effet. Voir [configuration](configuration.md#skill-cards).
 
 ## Outils locaux facultatifs
 
