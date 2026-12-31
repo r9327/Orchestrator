@@ -4,7 +4,7 @@
 
 Le moteur marche avec de fausses IA. Il reste à comprendre pourquoi certaines relectures coûtent très cher, pourquoi Codex est resté six minutes sans répondre, et à vérifier qu'il termine de vraies tâches. **On cherche la cause avant de corriger**, et on ne corrige que ce qui est prouvé.
 
-État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. Aucun lot réalisé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
+État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1 réalisé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
 
 Les mesures détaillées (F1 à F8) sont dans le [diagnostic d'origine](../archive/roadmap/24-diagnostic-initial.md). Lire seulement la section utile au point traité.
 
@@ -26,14 +26,66 @@ Sources sur le PC du mainteneur, en lecture seule : `D:\Claude\orchestrator-camp
 
 | Question | Ce qu'on sait | À établir |
 |---|---|---|
-| **Q1. Relectures très chères** (F6b) | Deux relectures Codex à 223 975 et 212 691 tokens, contre 35 721 à 65 098 pour les sept autres. Ce sont les seules avec des recherches web (6 et 4) | Ce qui remplit le contexte : résultats web, nombre de tours, longueur du code. Ces recherches ont-elles servi au verdict ? |
+| **Q1. Relectures très chères** (F6b) | Deux relectures Codex à 223 975 et 212 691 tokens, contre 35 721 à 65 098 pour les sept autres de la campagne #22. Ce sont les seules de cette campagne avec des recherches web (6 et 4) | Ce qui remplit le contexte : résultats web, nombre de tours, longueur du code. Ces recherches ont-elles servi au verdict ? |
 | **Q2. Accès web inégal** | `CLAUDE_TOOLS` ne donne aucun outil web à Claude. Rien dans `src/` ne règle la recherche web de Codex | Est-ce voulu ? Quelle option de la version installée de Codex la règle ? |
-| **Q3. Refus peut-être trop sévères** (F6c) | Quatre constats de sécurité sur `partage_fichiers`, dont un propre à Linux. La version refusée passe tous les tests cachés | Reproduire chacun sans IA, puis le classer : légitime, disproportionné ou faux |
+| **Q3. Refus peut-être trop sévères** (F6c) | Dix constats sur `partage_fichiers`, en deux refus (quatre, puis six), dont plusieurs propres à Linux ou FreeBSD. La version refusée passe tous les tests cachés | Reproduire chacun sans IA, puis le classer : légitime, disproportionné ou faux |
 | **Q4. Six minutes de silence** (F3) | 358 s sans événement, puis reprise normale. Peu de CPU, peu de tokens | Ce que les journaux permettent de dire. Sinon INCONNUE, sans deviner |
 | **Q5. Budget dépassé** (F6a) | +19 % : l'estimation de 75 000 tokens par appel était trop basse, et le total n'était relu qu'entre deux tâches | Le coût réaliste d'un appel, par rôle, à partir des données existantes |
 | **Q6. Refus tardifs** (#27) | Une vraie tâche a été bloquée après un appel payé, par une règle que personne n'annonçait | Lister les autres règles qui refusent un travail **après** l'appel. Lesquelles peuvent être annoncées ou vérifiées avant ? |
 
 **Preuve** : une réponse courte par question dans ce cahier, avec sa source et son classement.
+
+### Réponses du 31/12/2026
+
+Aucun appel d'IA. Sources : bases de mesure des campagnes #20 et #22 et des essais du 31/12 (74 appels), journaux natifs de Codex, reproductions locales sous Windows.
+
+**Q1. Relectures chères : CONFIRMÉE.** Sur 28 relectures Codex, les quatre avec recherche web sont les quatre plus chères : 73 833, 86 970, 212 691 et 223 975 tokens. Les 24 autres vont de 35 544 à 65 098, médiane 36 243.
+- Chaque tour renvoie tout le contexte. Une relecture sans web fait 3 à 5 tours d'environ 12 000 tokens. Les deux plus chères font 11 tours de 19 000 à 20 000.
+- Les quatre citent le code source de Python, lu sur GitHub. Le bac à sable de Codex sous Windows n'a pas le droit de lire le Python installé pour un seul utilisateur (vérifié avec `codex sandbox`, « Accès refusé ») : le web est sa seule voie vers ce code.
+- Une recherche a servi à un constat vrai et reproduit (Q3, dossiers Unicode). **Le web reste donc ouvert.** D'autres n'ont rien apporté, par exemple sur FreeBSD.
+- INCONNU : la taille exacte des résultats web. Ces relectures ne gardent pas de journal.
+
+**Q2. Accès web inégal : CONFIRMÉE, non voulu.** Codex 0.179 donne un outil web par défaut, avec des consignes qui poussent à vérifier en ligne les affirmations de sécurité et la documentation. Rien dans le code, l'historique ou les guides ne montre un choix, et `docs/configuration.md` laisse croire le contraire. Option de réglage : `web_search` (`disabled`, `cached`, `indexed`, `live`). Claude n'a aucun outil web. INCONNU : le mode exact pris par défaut.
+
+**Q3. Refus trop sévères : CONFIRMÉE pour le second refus.** Chaque constat a été rejoué sur les versions réellement refusées.
+
+| Constat | Reproduit | Classement |
+|---|---|---|
+| 1.1 Deux dossiers Unicode confondus, fichier voisin lu | Oui | Légitime |
+| 1.2 Jonction posée entre le contrôle et l'ouverture | En simulant un autre programme | Disproportionné |
+| 1.3 Lien cassé sortant : mauvaise erreur | Oui | Légitime, critère écrit |
+| 1.4 Nom donné en `Path` ou en octets | Oui | Disproportionné : le nom est un texte |
+| 2.1 Course de renommages sous Linux | NOT_RUN | Disproportionné |
+| 2.2 Type d'erreur pendant une course | En simulation | Disproportionné |
+| 2.3 `C:a.txt` et flux NTFS | Oui | Disproportionné |
+| 2.4 `absent/../a.txt` | Pas de régression sous Windows | Disproportionné |
+| 2.5 Volumes réseau ou sans lettre | NOT_RUN | Disproportionné |
+| 2.6 Comportement de FreeBSD | NOT_RUN | Hors sujet |
+
+Le premier refus était justifié, le second non. La consigne du relecteur n'exclut ni les autres systèmes, ni les modifications simultanées que la demande n'évoque pas.
+
+**Q4. Six minutes de silence : cause INCONNUE.** Le journal de Codex montre une demande acceptée à 17:01:09 UTC, puis rien jusqu'à 17:07:07. L'identifiant de la réponse reçue porte l'heure 17:07:03 : l'attente a eu lieu avant cette réponse, hors du moteur. File d'attente, relance interne ou réseau : rien ne permet de trancher. Aucune autre pause de plus de 30 s dans les neuf sessions gardées. CONFIRMÉ en revanche : le moteur ne montre pas ce silence à l'utilisateur.
+
+**Q5. Budget dépassé : CONFIRMÉE.** Tokens par appel, cache compris :
+
+| Rôle | Appels | Minimum | Médiane | Maximum |
+|---|---|---|---|---|
+| Claude, développement | 18 | 42 989 | 53 515 | 78 178 |
+| Claude, correction | 10 | 31 379 | 38 471 | 82 360 |
+| Claude, relecture | 9 | 16 088 | 32 183 | 40 419 |
+| Codex, développement | 9 | 46 383 | 47 436 | 71 760 |
+| Codex, relecture sans web | 24 | 35 544 | 36 243 | 65 098 |
+| Codex, relecture avec web | 4 | 73 833 | 149 830 | 223 975 |
+
+L'estimation de 75 000 couvrait presque tout, sauf les relectures avec web, jusqu'à trois fois plus chères. Le total n'était relu qu'entre deux tâches.
+
+**Q6. Refus tardifs : CONFIRMÉE.** Reproduits avec de fausses IA. Ces règles refusent un travail déjà payé, sans avoir été annoncées :
+- un fichier toujours protégé : `conftest.py`, `.env*`, `build/`, `dist/`, `pyproject.toml`, `.gitignore`, `.github/`, clés, fichiers nommés par une commande approuvée. Cela vaut **même s'il est nommé dans `paths`** ;
+- un fichier de règles du projet, ou importé par ces règles ;
+- un fichier hors du périmètre ;
+- `publish` sans `checks` ou `base_sha`, ou avec une autre adresse : refusé après tous les appels. Corriger la politique change alors l'identité de la tâche, qui ne peut plus reprendre.
+
+Restent tardives, car invisibles d'avance : dépôt Git imbriqué, lien sortant, hook Git qui modifie le contenu, PR ou base déplacée pendant le travail.
 
 ## S2 — Corriger ce qui est prouvé
 
@@ -83,7 +135,7 @@ La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun déf
 
 | Lot | État | Preuve ou décision |
 |---|---|---|
-| S1 — Comprendre | NON_DONE | |
-| S2 — Corriger | NON_DONE | |
+| S1 — Comprendre | DONE | Q1, Q2, Q3, Q5, Q6 confirmées ; cause de Q4 INCONNUE. Voir « Réponses du 31/12/2026 » |
+| S2 — Corriger | EN_COURS | |
 | S3 — Vraies tâches | NON_DONE | Accord du mainteneur à demander |
 | S4 — Fiches et livraison | NON_DONE | |
