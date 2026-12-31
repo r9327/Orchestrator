@@ -4,7 +4,7 @@
 
 Le moteur marche avec de fausses IA. Il reste à comprendre pourquoi certaines relectures coûtent très cher, pourquoi Codex est resté six minutes sans répondre, et à vérifier qu'il termine de vraies tâches. **On cherche la cause avant de corriger**, et on ne corrige que ce qui est prouvé.
 
-État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1 réalisé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
+État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1 et S2 réalisés, S3 préparé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
 
 Les mesures détaillées (F1 à F8) sont dans le [diagnostic d'origine](../archive/roadmap/24-diagnostic-initial.md). Lire seulement la section utile au point traité.
 
@@ -109,6 +109,15 @@ Chaque correction a un test qui échouait avant. **Premier audit Codex ici.**
 | Q5 | `essai_reel.py` relit le total avant chaque appel, avec une estimation par rôle. Un seul appel peut encore dépasser |
 | Deux refus de suite | Aucune boucle : avec le même constat à chaque relecture, la tâche s'arrête à sa limite d'appels, et une reprise n'en paie pas d'autre. Rien n'a été ajouté |
 
+### Premier audit Codex et son contre-audit
+
+| Audit | Majeurs annoncés | Décision |
+|---|---|---|
+| Premier | 10 | 9 corrigés, chacun avec un test. 1 réfuté : une mise à jour du moteur entre un verdict et sa lecture fait relire, car la réponse gardée est liée à la question exacte. C'est voulu et cela existait déjà |
+| Contre-audit | 5 | 2 corrigés : test caché du lot 4 trop souple, quota hebdomadaire illisible. 3 réfutés : deux visent des dossiers d'essai créés par une version jamais publiée, un vise un silence qui dépasse la minute de 0,25 s |
+
+Le défaut le plus utile : un dossier approuvé et cité tel quel par une commande (`discover -s src/`) était refusé à tort par la nouvelle vérification.
+
 ## S3 — Prouver sur de vraies tâches
 
 Préparer sans appeler d'IA, puis **demander un seul accord**, avec le nombre d'appels, l'estimation en tokens et l'état des quotas.
@@ -183,6 +192,6 @@ La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun déf
 | Lot | État | Preuve ou décision |
 |---|---|---|
 | S1 — Comprendre | DONE | Q1, Q2, Q3, Q5, Q6 confirmées ; cause de Q4 INCONNUE. Voir « Réponses du 31/12/2026 » |
-| S2 — Corriger | EN_COURS | |
+| S2 — Corriger | DONE | Six points traités, premier audit et contre-audit passés. Effet des consignes sur le coût : NOT_RUN |
 | S3 — Vraies tâches | PRÉPARÉ | Accord du mainteneur à demander. Aucun appel fait |
 | S4 — Fiches et livraison | NON_DONE | Tableau des fiches prêt, décision du mainteneur attendue |

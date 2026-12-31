@@ -108,7 +108,7 @@ LOTS = {
         visibles="import unittest\nfrom texte import raccourcir\n\n\nclass Visible(unittest.TestCase):\n"
                  "    def test_court(self):\n        self.assertEqual(raccourcir('abc', 3), 'abc')\n\n"
                  "    def test_long(self):\n        self.assertEqual(raccourcir('abcdefgh', 6), 'abc...')\n",
-        caches="from pathlib import Path\nfrom texte import raccourcir\n"
+        caches="import unittest\nfrom texte import raccourcir\n"
                "assert raccourcir('abcdefgh', 6) == 'abc...' and raccourcir('abc', 3) == 'abc'\n"
                "assert raccourcir('abcdefgh', 6, suite='~') == 'abcde~'\n"
                "assert raccourcir('abcdefgh', 4, suite='') == 'abcd'\n"
@@ -117,8 +117,9 @@ LOTS = {
                "for args in (('abcdef', 2, '---'), ('abcdef', 2)):\n"
                "    try:\n        raccourcir(*args)\n    except ValueError:\n        continue\n"
                "    raise AssertionError('accepté : ' + repr(args))\n"
-               "tests = Path('tests/test_visible.py').read_text(encoding='utf-8')\n"
-               "assert all(nom in tests for nom in ('test_court', 'test_long', 'test_suite'))\n"),
+               "suite = unittest.defaultTestLoader.discover('tests', 'test_visible.py')\n"
+               "noms = {test.id().rsplit('.', 1)[-1] for fichier in suite for classe in fichier for test in classe}\n"
+               "assert {'test_court', 'test_long', 'test_suite'} <= noms\n"),
     "5": dict(
         titre="Changer un comportement sur quatre fichiers", modes=("orchestrator",),
         objectif="Ajouter une remise aux articles. Dans articles.py, Article reçoit un champ remise, un pourcentage entier "
@@ -290,8 +291,9 @@ def stabilize(home):
         return 3
     from src import quota_sources
     used = [row["used"] for row in quota_sources.read_codex()[1] if row.get("minutes") == 10080 and row.get("used") is not None]
-    if used and max(used) > S3_WEEKLY:
-        print("ARRET : %d %% du quota hebdomadaire de Codex est utilisé, la limite de cet essai est %d %%" % (max(used), S3_WEEKLY))
+    if not used or max(used) > S3_WEEKLY:
+        print("ARRET : quota hebdomadaire de Codex %s, la limite de cet essai est %d %%" % (
+            "utilisé à %d %%" % max(used) if used else "illisible", S3_WEEKLY))
         return 3
     print("Le quota hebdomadaire de Claude ne se lit pas ici : le vérifier avec /usage, même limite de %d %%" % S3_WEEKLY)
     return launch(home, S3[:-1], ("orchestrator",)) or launch(home, S3[-1:], ("orchestrator",), cut=True)

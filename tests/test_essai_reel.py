@@ -230,19 +230,28 @@ class RealTrial(unittest.TestCase):
     def test_the_stabilisation_stops_at_the_first_blocked_task(self):
         for first, expected in ((3, 1), (0, 2)):
             with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
-                    patch.object(routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())), \
+                    patch.object(routing.quota_sources, "read_codex", return_value=("account", [dict(minutes=10080, used=1)], ())), \
                     patch.object(essai, "launch", side_effect=[first, 0]) as launch, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(essai.stabilize(self.home), first)
             self.assertEqual(launch.call_count, expected)
         launch.assert_called_with(self.home, ["6"], ("orchestrator",), cut=True)
 
     def test_the_stabilisation_needs_a_weekly_quota_below_80(self):
-        for used, code in ((81, 3), (80, 0)):
+        for used, code in ((81, 3), (None, 3), (80, 0)):  # An unreadable quota is not a low one.
             rows = [dict(window="primary", minutes=300, used=99), dict(window="secondary", minutes=10080, used=used)]
             with patch.object(essai, "verify", return_value=0), patch.object(essai, "allow_calls", return_value=True), \
                     patch.object(routing.quota_sources, "read_codex", return_value=("account", rows, ())), \
                     patch.object(essai, "launch", return_value=0) as launch, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual((essai.stabilize(self.home), launch.called), (code, code == 0))
+
+    def test_a_method_that_nobody_runs_is_not_the_requested_test(self):
+        repo = essai.paths(self.home, "4", "orchestrator")[0]
+        essai.write(repo / "texte.py", SOLUTIONS["texte.py"])
+        visible = repo / TESTS["4"][0]
+        first = visible.read_text(encoding="utf-8")
+        for name, accepted in (("verifier_test_suite", False), ("test_suite", True)):
+            essai.write(visible, first + TESTS["4"][1].replace("test_suite", name))
+            self.assertEqual(essai.judge(self.home, "4", "orchestrator")["caches"], accepted)
 
     def test_no_rule_of_a_lot_forbids_what_it_asks(self):
         for lot, spec in essai.LOTS.items():
