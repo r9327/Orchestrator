@@ -319,7 +319,7 @@ def read_codex():
     env.update(NO_COLOR="1", ORCHESTRATOR_CHILD="1")
     try:
         proc = process.launch([settings.agent_binary("codex"), "app-server"], None, env,
-                             None, separate=True, stdin=subprocess.PIPE)
+                             separate=True, stdin=subprocess.PIPE)
     except (OSError, RuntimeError):
         raise NativeReadError("Codex app-server is unavailable") from None
     inbox = queue.Queue(maxsize=16)
@@ -365,4 +365,4 @@ def read_codex():
                 process.drain_reader(worker, proc.pid)
                 if not worker.is_alive():
                     stream.close()
-            process.unregister_child(None, proc.pid)
+            process.unregister_child(proc.pid)

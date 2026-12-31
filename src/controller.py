@@ -561,7 +561,7 @@ def ci_verdict(pr, sha, branch, base, required):
 
 def pull_request(root, branch, publish):
     def gh(*args):
-        code, out, _ = process.run_local(["gh", *args], root, 30, None, None, separate=True)
+        code, out, _ = process.run_local(["gh", *args], root, 30, separate=True)
         if code:
             raise Blocked("GitHub access failed; check network and permissions")
         return json.loads(out)
@@ -604,7 +604,7 @@ def recheck(root, task, policy):
         named = workspace.outside_key(state["worktree"], raw, ignored=())
         early, key = validation.preflight(state["worktree"], validation.freeze(raw), state["tree"], state.get("graph_key"))
         store.progress(task, graph_key=key)
-        records, results, report, proof = engine.run_checks(process.git, task, state, raw, state["tree"], early, named,
+        records, results, report, proof = engine.run_checks(task, state, raw, state["tree"], early, named,
                                                       state.get("index", 0) + 1 < len(policy.get("batches", [])))
         if not proof:
             raise Blocked("The approved checks no longer pass. Nothing was committed: " + process.excerpt(report, process.MAX_FAILURE))

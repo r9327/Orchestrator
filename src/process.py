@@ -27,9 +27,7 @@ TESTED = re.compile(r"^(?:(?:\t<!--|\S*)[ \t]*pass [1-9]\d*(?: -->)?$|ok[ \t]+(?
                     r"|(?:=*[ \t]*|test result: ok\. |[ \t]*Tests:?[ \t]+)(?:\d+ \w+(?:, | \| ))*[1-9]\d* passed\b"
                     r"|Ran (?!0 )(\d+) tests? in .*\s+OK(?! \(skipped=\1\))|\d+ tests found, (?!0 )(\d+) run, (?!\2 )\d+ skipped,)", re.MULTILINE)
 ACTIVE_CHILD_GROUPS = set()
-ACTIVE_CHILDREN_BY_REQUEST = {}
-MCP_REQUESTS = {}
-MCP_STATE_LOCK = threading.RLock()
+CHILDREN_LOCK = threading.RLock()
 LOCK_FILE = contextvars.ContextVar("lock_file", default=None)  # The open repository lock of this work, outside Windows.
 
 
@@ -69,7 +67,7 @@ REPOSITORY = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "G
               "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
 
 
-def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=None, observe=None, text=None):
+def run_local(argv, cwd, timeout, cancel_event=None, separate=False, env=None, observe=None, text=None):
     """Run one command. text is what it reads on its standard input, which is empty otherwise."""
     if cancel_event and cancel_event.is_set():
         return 130, CANCELLED, ""
@@ -89,7 +87,7 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
             if text is not None:  # A file, unlike a pipe, never blocks on a child that does not read.
                 source.write(text.encode("utf-8"))
                 source.seek(0)
-            proc = launch(argv, cwd, env, request_id, separate, source)
+            proc = launch(argv, cwd, env, separate, source)
     except OSError as exc:
         raise NotLaunched(str(exc)) from exc
     unread = []
@@ -126,7 +124,7 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
             drain_reader(thread, proc.pid)
             if not thread.is_alive():
                 stream.close()
-        unregister_child(request_id, proc.pid)
+        unregister_child(proc.pid)
     if cancel_event and cancel_event.is_set():
         return 130, "", "Cancelled"
     if unread:
@@ -134,7 +132,7 @@ def run_local(argv, cwd, timeout, request_id, cancel_event, separate=False, env=
     return code, readers[0][2](), readers[1][2]() if separate else ""
 
 
-def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_event=None, env=None):
+def run_acceptance_commands(workdir, commands, timeout, env=None):
     """Run the approved commands in order in workdir, until the first failure.
 
     Return (records, passed, output). The records suit the call journal: argv, exit code and duration, without any
@@ -152,7 +150,7 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
         started = time.monotonic()
         try:
             with metrics.span("tests"):
-                code, text, _ = run_local(argv, workdir, timeout, request_id, cancel_event, env=env)
+                code, text, _ = run_local(argv, workdir, timeout, env=env)
         except subprocess.TimeoutExpired as exc:
             code, text = 124, (exc.output or b"").decode("utf-8", errors="replace")
             record["timed_out"] = True
@@ -171,30 +169,20 @@ def run_acceptance_commands(workdir, commands, timeout, request_id=None, cancel_
     return records, passed, output if records and not passed else excerpt(output, MAX_ACCEPTANCE_OUTPUT)
 
 
-def register_child(request_id, pid):
-    with MCP_STATE_LOCK:
-        ACTIVE_CHILD_GROUPS.add(pid)
-        if request_id is not None:
-            ACTIVE_CHILDREN_BY_REQUEST.setdefault(request_id, set()).add(pid)
-
-
-def unregister_child(request_id, pid):
-    with MCP_STATE_LOCK:
+def unregister_child(pid):
+    with CHILDREN_LOCK:
         ACTIVE_CHILD_GROUPS.discard(pid)
         job = WINDOWS_JOBS.pop(pid, None)
         if job:
             metrics.child(*job.usage())
             job.close()
-        children = ACTIVE_CHILDREN_BY_REQUEST.get(request_id, set())
-        children.discard(pid)
-        if not children:
-            ACTIVE_CHILDREN_BY_REQUEST.pop(request_id, None)
+
 
 KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
 WINDOWS_JOBS = {}
 
 
-def launch(argv, cwd, env, request_id, separate=False, stdin=subprocess.DEVNULL):
+def launch(argv, cwd, env, separate=False, stdin=subprocess.DEVNULL):
     options = dict(cwd=cwd, env=env, stdin=stdin,
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT)
     if os.name == "nt":
@@ -211,13 +199,14 @@ def launch(argv, cwd, env, request_id, separate=False, stdin=subprocess.DEVNULL)
         # A child that outlives a killed controller still holds its lock, so nobody works beside it.
         lock = LOCK_FILE.get()
         proc = subprocess.Popen(argv, start_new_session=True, pass_fds=() if lock is None else (lock,), **options)
-    register_child(request_id, proc.pid)
+    with CHILDREN_LOCK:
+        ACTIVE_CHILD_GROUPS.add(proc.pid)
     return proc
 
 
 def signal_child_group(pid, signum):
     if os.name == "nt":
-        with MCP_STATE_LOCK:  # A handle closed meanwhile could already name something else.
+        with CHILDREN_LOCK:  # A handle closed meanwhile could already name something else.
             job = WINDOWS_JOBS.get(pid)
             if job:
                 job.stop()
@@ -226,28 +215,6 @@ def signal_child_group(pid, signum):
         os.killpg(pid, signum)
     except OSError:
         pass
-
-
-def escalate_child_group(pid):
-    with MCP_STATE_LOCK:
-        active = pid in ACTIVE_CHILD_GROUPS
-    if active:
-        signal_child_group(pid, KILL_SIGNAL)
-
-
-def cancel_request(request_id):
-    with MCP_STATE_LOCK:
-        cancel_event = MCP_REQUESTS.get(request_id)
-        if cancel_event is None:
-            return False
-        cancel_event.set()
-        pids = list(ACTIVE_CHILDREN_BY_REQUEST.get(request_id, ()))
-    for pid in pids:
-        signal_child_group(pid, signal.SIGTERM)
-        escalation = threading.Timer(5, escalate_child_group, args=(pid,))
-        escalation.daemon = True
-        escalation.start()
-    return True
 
 
 def read_bounded_stream(stream, max_bytes=MAX_RAW_OUTPUT, observe=None):
@@ -305,10 +272,10 @@ class TooLong(RuntimeError):
 
 
 @metrics.span("git")
-def git(path, *args, request_id=None, cancel_event=None, env=None):
+def git(path, *args, env=None):
     # Reading a checkout must not write in it, and a file monitor could answer in place of the folder.
     code, stdout, stderr = run_local(["git", "--no-optional-locks", *PLAIN, "-C", path, *args], None, 30,
-                                     request_id, cancel_event, env=env, separate=True)
+                                     env=env, separate=True)
     if not code and stdout.startswith("...[earlier output truncated]"):
         raise TooLong("git {} exceeded the output limit".format(args[0]))
     if code:
@@ -318,13 +285,10 @@ def git(path, *args, request_id=None, cancel_event=None, env=None):
 
 def stop_active_children(grace_seconds=SHUTDOWN_GRACE_SECONDS):
     """Stop the running process groups, first gently, then by force."""
-    with MCP_STATE_LOCK:
-        for event in MCP_REQUESTS.values():
-            event.set()
-        signalled = set()
+    signalled = set()
     deadline = time.monotonic() + grace_seconds
     while True:
-        with MCP_STATE_LOCK:
+        with CHILDREN_LOCK:
             current = set(ACTIVE_CHILD_GROUPS)
         if not current:
             return
@@ -334,7 +298,7 @@ def stop_active_children(grace_seconds=SHUTDOWN_GRACE_SECONDS):
         if time.monotonic() >= deadline:
             break
         time.sleep(0.05)
-    with MCP_STATE_LOCK:
+    with CHILDREN_LOCK:
         remaining = list(ACTIVE_CHILD_GROUPS)
     for pid in remaining:
         signal_child_group(pid, KILL_SIGNAL)

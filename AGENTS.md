@@ -18,7 +18,7 @@
 - Pour le développement de ce dépôt, Graphify reste un outil facultatif local, indépendant du moteur. Pour un audit transversal, actualiser si nécessaire avec `graphify extract . --code-only --max-workers 4`, puis cibler les lectures. Vérifier ses conclusions dans les sources et tests ; aucun modèle, cloud, hook, skill ou MCP, aucun graphe commité.
 
 ## Repères techniques
-- `src/` : moteur, contrôleur, espace de travail Git, routage, configuration, stockage. `src/agent_orchestrator.py` : ancien pont MCP JSON-RPC, distinct du moteur CLI ; `agy --print=<texte>` dans ce pont.
+- `src/` : moteur, contrôleur, espace de travail Git, routage, configuration, stockage.
 - Les worktrees partent de HEAD sans copier les changements non commités et ne sont pas un bac à sable OS. Préserver le travail utilisateur et ses branches ; ne pas modifier les permissions ni fusionner automatiquement.
 - Ne pas exposer secrets, réglages personnels, journaux ou données privées ; aucune dépense hors abonnement. La campagne native réelle nécessite un accord explicite.
 - Si `src/ecc/` est modifié, vérifier provenance, licence MIT et SHA-256 ; ne pas installer les plugins ni exécuter les hooks ECC. Une fiche de `src/skill_cards/` est un texte original : mettre à jour son empreinte dans `src/skills.py`, son cas positif et négatif dans `tests/skill_cases.json`, et sa ligne dans le cahier #22. Pas d'emoji dans les fichiers.

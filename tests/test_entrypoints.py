@@ -1,4 +1,4 @@
-"""Exercise the actual executable paths, including the plugin import context."""
+"""Exercise the actual executable path."""
 import json
 import os
 from pathlib import Path
@@ -16,32 +16,21 @@ class EntryTests(unittest.TestCase):
             for payload in ("", "not-json", "{}"):
                 self.assertNotEqual(cli_events.agent_exit_status(agent, 0, cli_events.json_events(payload)), 0)
 
-    def test_implementation_entrypoints(self):
+    def test_the_command_refuses_a_paid_environment_before_any_call(self):
+        """The real program, from its own folder: the start of the launcher."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             repo = str(root / "repo")
             subprocess.run(["git", "init", "-q", "-b", "work/demo", repo], check=True)
             process.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
-                       "commit", "--allow-empty", "-m", "seed")
-            commands = [[sys.executable, "--version"]]
-            policy = dict(repo=repo, branch="work/demo", commands=commands)
+                        "commit", "--allow-empty", "-m", "seed")
+            policy = dict(repo=repo, branch="work/demo", paths=["answer"], commit=True, commands=[[sys.executable, "--version"]])
             env = dict(os.environ, HOME=str(root), USERPROFILE=str(root), XDG_DATA_HOME=tmp,
-                       XDG_CONFIG_HOME=tmp, ANTHROPIC_API_KEY="fixture",
-                       ORCHESTRATOR_POLICY=json.dumps(policy))
-            for i, script in enumerate(("scripts/codex_plugin_mcp.py", "src/agent_orchestrator.py")):
-                args = dict(agent="claude", task="check", mode="implement", task_id=f"task{i}",
-                            session_id="test", cwd=repo, acceptance_commands=commands)
-                request = dict(jsonrpc="2.0", id=1, method="tools/call",
-                               params=dict(name="delegate_agent", arguments=args))
-                with subprocess.Popen([sys.executable, script], env=env, stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, text=True) as server:
-                    server.stdin.write(json.dumps(request) + "\n")
-                    server.stdin.flush()
-                    response = json.loads(server.stdout.readline())["result"]
-                    server.stdin.close()
-                    server.wait(timeout=10)
-                self.assertTrue(response["isError"])
-                self.assertIn("Subscription preflight: billing", response["content"][0]["text"])
+                       XDG_CONFIG_HOME=tmp, ANTHROPIC_API_KEY="fixture", ORCHESTRATOR_POLICY=json.dumps(policy))
+            ran = subprocess.run([sys.executable, "-m", "src.cli", "--prompt", "Write answer", "--repo", repo], env=env,
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 3, ran.stderr)
+        self.assertIn("outside the subscription: paid access in the environment (ANTHROPIC_API_KEY)", ran.stderr)
 
     def test_catalog_cache(self):
         from src import capabilities

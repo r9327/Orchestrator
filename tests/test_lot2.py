@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from src import (
-    agent_orchestrator as bridge, capabilities, cli, controller as c, engine, process, routing, search, settings, store, validation, workspace)
+    capabilities, cli, controller as c, engine, process, routing, search, settings, store, validation, workspace)
 import test_controller
 
 REAL_EXECUTE = engine.execute
@@ -26,7 +26,7 @@ class Repository(unittest.TestCase):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
 
     def used(self, task="ticket"):
-        return bridge.session_budget_line(task).split(": ")[1]
+        return store.used_slots(task)[0]
 
 
 class LaunchBudget(Repository):
@@ -37,101 +37,76 @@ class LaunchBudget(Repository):
         self.gate = {"codex": "ready", "claude": "ready"}
         self.enterContext(patch.object(engine, "cli_command", side_effect=lambda agent, *a: [
             sys.executable, "-c", "print('ok')", "--", agent]))
-        self.enterContext(patch.object(settings, "available_agents", side_effect=lambda: settings.AGENTS))
         self.enterContext(patch.object(routing, "check", side_effect=lambda agent, *a, **k: (self.gate[agent], None)))
         self.enterContext(patch.object(engine, "execute", REAL_EXECUTE))
-        self.args = dict(task="look", cwd=self.repo, task_id="ticket", session_id="chat")
 
-    def consult(self, **extra):
-        return bridge.consult(dict(self.args, agents=["codex", "claude"]), **extra)["content"][0]["text"]
+    def ask(self, agent="codex", **extra):
+        return engine.execute(agent, "look", "research", self.repo, 60, task_id="ticket", reserve=True, **extra)
 
-    def test_consultation_starts_the_model_that_was_admitted(self):
-        offers = iter([("first", "")] * 2 + [("other", "")] * 2)
-        with patch.object(routing, "usable", side_effect=lambda *a: next(offers)), \
+    def write(self, task="ticket", **extra):
+        return engine.implement("codex", "look", self.repo, None, task, "chat", acceptance_commands=self.policy["commands"], **extra)
+
+    def test_a_call_starts_the_model_that_was_checked(self):
+        offers = iter([("first", ""), ("other", "")])
+        with patch.object(settings, "model_options", return_value=[("first", ""), ("other", "")]), patch.object(routing, "usable", side_effect=lambda *a: next(offers)), \
                 patch.object(engine, "cli_command", side_effect=lambda agent, *a: [sys.executable, "-c", "print()"]) as command:
-            self.consult()
-        self.assertEqual([call.args[4] for call in command.call_args_list], [("first", "")] * 2)
-        self.assertIn("2/4", self.used())
-
-    def test_a_consultant_that_cannot_start_does_not_stop_the_other(self):
-        with patch.object(engine, "launch_refusal", side_effect=lambda agent, *a: self.fail("no sandbox") if agent == "codex" else None), \
-                patch.object(engine, "cli_command", side_effect=lambda *a: [sys.executable, "-c", "print('advice')"]):
-            text = self.consult()
-        self.assertIn("The launch check failed: no sandbox", text)
-        self.assertIn("### claude — exit", text)
-        self.assertIn("1/4", self.used())
+            self.ask()
+        self.assertEqual([call.args[4] for call in command.call_args_list], [("first", "")])
+        self.assertEqual(self.used(), 1)
 
     def test_refused_research_and_implementation_cost_nothing(self):
         self.gate["codex"] = "quota"
-        for mode in ("research", "implement"):
-            args = dict(self.args, agent="codex", mode=mode)
-            if mode == "implement":
-                args["acceptance_commands"] = self.policy["commands"]
-            for _ in range(5):
-                text = bridge.call_tool("delegate_agent", args)["content"][0]["text"]
-                self.assertIn("quota", text)
+        for _ in range(5):
+            self.assertIn("quota", self.ask()[1])
+            self.assertIn("quota", self.write()[0])
         self.gate["codex"] = "ready"
         self.sync(capabilities={"codex": {"tool:absent-tool": {"required": True}}})
-        text = bridge.call_tool("delegate_agent", dict(args, task_id="other"))["content"][0]["text"]
+        self.assertIn("tool:absent-tool", self.write("other")[0])
         with store.open_db() as db:
             self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE name='agent_calls'").fetchall(), [])
-        self.assertIn("tool:absent-tool", text)
         self.assertEqual(store.progress("other")["phase"], "quota_wait")
-        self.assertIn("0/4", self.used())
-
-    def test_group_reserves_only_ready_agents_and_stays_atomic(self):
-        self.gate["codex"] = "auth"
-        self.assertIn("codex — not started", self.consult())
-        self.assertEqual(self.used(), "1/4 calls used; 1/3 distinct peer agents.")
-        self.gate["codex"] = "ready"
-        store.reserve_agent_calls("ticket", ["claude", "claude"])
-        with patch.object(process, "run_local") as run, self.assertRaisesRegex(ValueError, "used 3/4"):
-            self.consult()
-        run.assert_not_called()
-        self.assertIn("3/4", self.used())
+        self.assertEqual(self.used(), 0)
 
     def test_required_capability_is_checked_at_every_launch(self):
         self.sync(capabilities={"codex": {"tool:absent-tool": {"required": True}}})
-        text = bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))["content"][0]["text"]
-        self.assertIn("tool:absent-tool", text)
-        self.assertIn("claude", self.consult())
-        self.assertEqual(self.used(), "1/4 calls used; 1/3 distinct peer agents.")
+        self.assertIn("tool:absent-tool", self.ask()[1])
+        self.assertEqual(self.used(), 0)
+        self.ask("claude")
+        self.assertEqual(self.used(), 1)
 
-    def test_cancelled_group_costs_nothing(self):
+    def test_a_cancelled_call_costs_nothing(self):
         event = threading.Event()
         event.set()
-        self.assertIn("Cancelled", self.consult(cancel_event=event))
-        self.assertIn("0/4", self.used())
+        self.assertIn("Cancelled", self.ask(cancel_event=event)[1])
+        self.assertEqual(self.used(), 0)
 
     def test_failed_start_is_returned_but_a_started_call_is_not(self):
-        with patch.object(process, "launch", side_effect=FileNotFoundError("codex")):
-            with self.assertRaises(OSError):
-                bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
-            self.consult()
-        self.assertEqual(self.used(), "0/4 calls used; 0/3 distinct peer agents.")
+        with patch.object(process, "launch", side_effect=FileNotFoundError("codex")), self.assertRaises(OSError):
+            self.ask()
+        self.assertEqual(self.used(), 0)
         with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", "raise SystemExit(1)"]):
-            bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
-        self.assertIn("1/4", self.used())
+            self.ask()
+        self.assertEqual(self.used(), 1)
 
     def test_concurrent_calls_never_exceed_the_limit(self):
         refused = []
         def call():
             try:
-                bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"))
+                self.ask()
             except ValueError:
                 refused.append(1)
         threads = [threading.Thread(target=call) for _ in range(7)]
         for step in ("start", "join"):
             for thread in threads:
                 getattr(thread, step)()
-        self.assertEqual((len(refused), self.used()[:3]), (3, "4/4"))
+        self.assertEqual((len(refused), self.used()), (3, 4))
 
     def test_budget_of_an_older_record_is_kept(self):
         store.reserve_agent_calls("ticket", ["codex"])
         with store.open_db() as db, db:
             db.execute("UPDATE task_agent_budgets SET agents_json='[\"claude\", \"codex\"]', calls_reserved=2")
         store.reserve_agent_calls("ticket", ["codex"])
-        self.assertEqual(self.used(), "3/4 calls used; 2/3 distinct peer agents.")
+        self.assertEqual((self.used(), len(store.used_slots("ticket")[1])), (3, 2))
 
 
 class CheckDependencies(unittest.TestCase):
@@ -238,7 +213,7 @@ class Graph(Repository):
             self.commit(name, "edited")
             report = []
             passed, _ = engine.supplemental_checks(self.repo, self.tree, start, "ticket", [check], report, [name],
-                                              dict(refresh_graph=True), False, None, None)
+                                              dict(refresh_graph=True), False)
             self.assertEqual((passed, len(self.log.read_text())), (True, runs))
 
     def test_missing_generator_stays_optional(self):
@@ -532,7 +507,7 @@ class Scope(Repository):
         found = workspace.scope_paths(self.policy, "See https://site.org/src/z.py and HTTP/1 in src: update setup.cfg, v1.2")
         self.assertEqual(found, ["setup.cfg"])
 
-    def test_bridge_applies_the_perimeter_too(self):
+    def test_the_launch_applies_the_perimeter_too(self):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
         with self.assertRaisesRegex(ValueError, "Outside the approved perimeter"):
             engine.implement("codex", "Fix lib/a.py", self.repo, None, "ticket", "chat",

@@ -137,12 +137,11 @@ Le moteur refuse les fichiers dont le nom annonce un secret, sans lire leur cont
 
 Avant les commandes approuvées, dont la sortie pourrait afficher le secret, avant la relecture par l'autre IA et avant le commit, il lit les seules lignes ajoutées par le lot. Un secret trouvé renvoie le lot au développeur avec le fichier, la ligne et la règle, jamais la valeur. Un secret déjà présent dans le dépôt ne bloque rien, mais il n'est pas masqué : les deux IA lisent le dépôt, et le retirer le montre dans le diff. Le révoquer d'abord.
 
-Gitleaks doit être installé hors du dépôt, sinon la recherche est refusée. Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Quatre cas à distinguer :
+Gitleaks doit être installé hors du dépôt, sinon la recherche est refusée. Le lot ne peut pas changer les règles qui le jugent : `.gitleaks.toml` du dépôt, `GITLEAKS_CONFIG` et les commentaires `gitleaks:allow` sont ignorés. Pour une fausse alerte, écrire l'exception dans `gitleaks.toml`, à côté du programme, avec `[extend]` et `useDefault = true`. Trois cas à distinguer :
 
 - absent ou désactivé : rien ne change, seuls les noms de fichiers sont contrôlés ;
 - demandé dans `config.json` (`"gitleaks": true` ou un chemin) mais absent : le lot s'arrête avant le développement. C'est le réglage à choisir quand Gitleaks sert de porte avant publication ;
-- présent mais en échec : le lot s'arrête avant la relecture et le commit, sans nouvel appel d'IA. Le bilan compte `gitleaks failed`. Réparer l'outil ou le désactiver, puis reprendre : seule la validation est refaite ;
-- secret trouvé, ou échec, avec le pont MCP : ni le diff ni la réponse ne sont montrés.
+- présent mais en échec : le lot s'arrête avant la relecture et le commit, sans nouvel appel d'IA. Le bilan compte `gitleaks failed`. Réparer l'outil ou le désactiver, puis reprendre : seule la validation est refaite.
 
 Un texte UTF-16 avec sa marque de début, comme l'écrit Windows PowerShell, est lu en entier, donc un ancien secret y bloque aussi. Limites : un texte UTF-16 sans cette marque, les vrais fichiers binaires et une partie des secrets sur plusieurs lignes ne sont pas couverts.
 

@@ -91,12 +91,12 @@ But : Orchestrator ne doit plus jamais attendre un humain à cause du quota. Lot
 
 **Code qui n'avait que le pont comme utilisateur** (retrait simulé sur une copie, à confirmer) :
 
-- [ ] `process.cancel_request` et `MCP_REQUESTS`, puis `escalate_child_group`.
-- [ ] Le paramètre `request_id`, transmis dans `engine` et `process`, et `ACTIVE_CHILDREN_BY_REQUEST` : aucun appel du contrôleur ne le remplit.
-- [ ] `store.required_session_id`, `validation.with_rules`.
-- [ ] `engine.cleanup_task` : aucun usage trouvé, même avec le pont.
-- [ ] `AGENT_ORCHESTRATOR_HOST`, `settings.ORCHESTRATOR` et le filtre de `available_agents`.
-- [ ] `agy`, `opencode`, leurs analyseurs dans `cli_events`, et les agents personnalisés : le contrôleur n'appelle que Claude et Codex. Garder la personnalisation de ces deux-là, que le test du lanceur utilise.
+- [x] `process.cancel_request` et `MCP_REQUESTS`, puis `escalate_child_group`.
+- [x] Le paramètre `request_id`, transmis dans `engine` et `process`, et `ACTIVE_CHILDREN_BY_REQUEST` : aucun appel du contrôleur ne le remplit.
+- [x] `store.required_session_id`, `validation.with_rules`.
+- [x] `engine.cleanup_task` : aucun usage trouvé, même avec le pont.
+- [x] `AGENT_ORCHESTRATOR_HOST`, `settings.ORCHESTRATOR` et le filtre de `available_agents`.
+- [x] `agy`, `opencode`, leurs analyseurs dans `cli_events`, et les agents personnalisés : le contrôleur n'appelle que Claude et Codex. Garder la personnalisation de ces deux-là, que le test du lanceur utilise.
 
 **Pièges :**
 
@@ -107,15 +107,22 @@ But : Orchestrator ne doit plus jamais attendre un humain à cause du quota. Lot
 
 **Tests** : retirer le pont casse l'import de onze autres modules, certains seulement par ricochet (`test_audit_cost`, `test_metrics`, `test_outcomes`, `test_tools`, etc. passent par `test_lot2`).
 
-- [ ] Dans `test_agent_orchestrator.py` (56 tests), 24 appellent des fonctions du pont et 32 seulement le moteur ou des alias. Déplacer ceux qui protègent le moteur : arguments des CLI, lecture des réponses, arrêt des processus, contrôles, budget, sessions.
-- [ ] Réécrire sur le moteur la garantie des neuf tests qui appellent directement le pont dans `test_lot2`, `test_lot3` et `test_sobriety`, sauf si elle ne concerne que lui. Adapter les fonctions d'aide de `test_lot2` et de `test_simplification`, le test de `main` dans `test_boundaries` et `test_entrypoints`.
-- [ ] Écrire dans la PR la liste des tests retirés, chacun avec sa raison ou son remplaçant.
+- [x] Dans `test_agent_orchestrator.py` (56 tests), 24 appellent des fonctions du pont et 32 seulement le moteur ou des alias. Déplacer ceux qui protègent le moteur : arguments des CLI, lecture des réponses, arrêt des processus, contrôles, budget, sessions.
+- [x] Réécrire sur le moteur la garantie des neuf tests qui appellent directement le pont dans `test_lot2`, `test_lot3` et `test_sobriety`, sauf si elle ne concerne que lui. Adapter les fonctions d'aide de `test_lot2` et de `test_simplification`, le test de `main` dans `test_boundaries` et `test_entrypoints`.
+- [x] Écrire dans la PR la liste des tests retirés, chacun avec sa raison ou son remplaçant.
 
 **Preuves** : suite complète et lanceur Windows verts. Aucun résultat pour :
 
 ```
 git grep -nIiE 'agent_orchestrator\.py|codex_plugin_mcp|\bagy\b|antigravity|opencode|AGENT_ORCHESTRATOR_HOST' -- src scripts tests '*.ps1' README.md AGENTS.md ':(glob)docs/*.md'
 ```
+
+**Décisions prises :**
+
+- `engine.host_report`, `engine.revalidate` et la colonne `verdict` sont partis aussi : seul le pont les utilisait. Une base existante garde la colonne, que plus rien ne lit.
+- Un agent inconnu dans `config.json` est refusé avec son nom, au lieu d'être ignoré. Avec `"enabled": false`, il est accepté.
+- Une tâche d'une ancienne version reste lisible. Plus aucune livraison ne se passe de l'audit : l'ancien pont pouvait livrer sans.
+- La liste des tests retirés est dans la description de la PR.
 
 ## M2 — Une seule réserve de conseils pour toutes les IA
 
@@ -195,7 +202,7 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 |---|---|---|
 | M0 — Audits | DONE | Aucun seuil dans `AGENTS.md` ni dans `docs/*.md`. Dix questions gardées sans score. Les deux demandes d'audit sont dans `docs/audit.md`, retirées d'ici pour n'exister qu'à un endroit |
 | MQ — Quota sans validation humaine | DONE | `tests/test_quota_retry.py` (18 tests, sans IA). Décisions ci-dessous |
-| M1 — Pont MCP | NON_DONE | |
+| M1 — Pont MCP | DONE | Recherche de preuve vide. 777 tests, contre 810 avant : 47 retirés ou remplacés, 14 nouveaux |
 | M2 — Fiches communes | NON_DONE | |
 | M3 — Code | NON_DONE | |
 | M4 — CI et tests | NON_DONE | |

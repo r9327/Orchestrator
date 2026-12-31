@@ -29,13 +29,6 @@ def required_task_id(args):
     return resolve_task_id(args["task_id"])
 
 
-def required_session_id(args):
-    """Requires the stable caller-supplied identifier for the current chat."""
-    if not isinstance(args, dict) or not isinstance(args.get("session_id"), str) or not args["session_id"].strip():
-        raise ValueError("session_id is required; create one identifier for this chat and reuse it for all agent calls")
-    return resolve_task_id(args["session_id"])
-
-
 @contextlib.contextmanager
 def open_db():
     """A SQLite connection that is always closed at the end of the block."""
@@ -138,7 +131,7 @@ USAGE_COLUMNS = {
     "exit_code": "INTEGER NOT NULL", "timed_out": "INTEGER NOT NULL", "duration_seconds": "REAL NOT NULL",
     "usage_reported": "INTEGER NOT NULL", **dict.fromkeys(USAGE_FIELDS, "INTEGER"),
     **dict.fromkeys(("session_id", "profile", "base_commit", "diff_hash", "acceptance_status", "acceptance_json",
-                     "verdict", "attempt_id", "details_json"), "TEXT"),
+                     "attempt_id", "details_json"), "TEXT"),
 }
 
 
@@ -155,11 +148,11 @@ def ensure_usage_columns(database):
 
 def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usage,
                 session_id=None, profile=None, base_commit=None, diff_hash=None,
-                acceptance_status=None, acceptance=None, verdict=None, attempt_id=None, details=None):
+                acceptance_status=None, acceptance=None, attempt_id=None, details=None):
     """Keep the facts of one call and the counters that the CLI reported, never the text of the task.
 
-    The outcome stands beside the cost: the approved checks (commands and codes, without their output), the hash of
-    the diff and the verdict of the host. A cost alone says nothing about quality.
+    The outcome stands beside the cost: the approved checks (commands and codes, without their output) and the hash of
+    the diff. A cost alone says nothing about quality.
     """
     record = dict(
         task_id=owner(task_id), agent=agent, model=model, mode=mode, created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -167,7 +160,7 @@ def store_usage(task_id, agent, model, mode, exit_code, timed_out, duration, usa
         usage_reported=int(bool(usage)), **{field: (usage or {}).get(field) for field in USAGE_FIELDS},
         session_id=session_id, profile=profile, base_commit=base_commit, diff_hash=diff_hash,
         acceptance_status=acceptance_status, acceptance_json=None if acceptance is None else json.dumps(acceptance),
-        verdict=verdict, attempt_id=attempt_id, details_json=json.dumps(details) if details else None)
+        attempt_id=attempt_id, details_json=json.dumps(details) if details else None)
     with transaction() as database:
         ensure_usage_columns(database)
         database.execute("""INSERT INTO agent_calls ({}) VALUES (:{})

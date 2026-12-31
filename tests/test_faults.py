@@ -151,7 +151,7 @@ class Launch(unittest.TestCase):
             cancel.set()
             return proc
         with patch.object(process, "launch", side_effect=launch):
-            code, _, _ = process.run_local([sys.executable, "-c", "import time; time.sleep(60)"], None, 50, None, cancel)
+            code, _, _ = process.run_local([sys.executable, "-c", "import time; time.sleep(60)"], None, 50, cancel)
         self.assertEqual(code, 130)
         self.assertIsNotNone(started[0].wait(10))
         self.assertEqual(process.ACTIVE_CHILD_GROUPS, set())

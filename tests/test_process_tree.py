@@ -17,19 +17,18 @@ class ProcessTreeTests(unittest.TestCase):
             repo.mkdir()
             with patch.object(settings, "HOME", str(Path(tmp, "home"))), patch.dict(
                     os.environ, ORCHESTRATOR_REPO=str(repo)):
-                _, cwd = engine.validate_args({"cwd": str(repo)}, False)
+                engine.check_folder(str(repo))
                 with self.assertRaises(ValueError):
-                    engine.validate_args({"cwd": str(repo) + "-other"}, False)
+                    engine.check_folder(str(repo) + "-other")
                 arg = "été & | %PATH% !"
                 cmd = [sys.executable, "-X", "utf8", "-c", "import sys; print(sys.argv[1])", arg]
-                _, passed, output = process.run_acceptance_commands(cwd, [cmd], 10)
+                _, passed, output = process.run_acceptance_commands(str(repo), [cmd], 10)
                 self.assertTrue(passed, output)
                 self.assertEqual(output.splitlines()[-1], arg)
 
     def test_descendants(self):
-        for mode in ("cancel", "shutdown", "exit", "timeout"):
+        for mode in ("shutdown", "exit", "timeout"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
-                event = threading.Event()
                 ready = Path(tmp, "ready")
                 child = ("from pathlib import Path; import time; Path('ready').touch(); "
                          "time.sleep(2); Path('leaked').touch()")
@@ -40,21 +39,17 @@ class ProcessTreeTests(unittest.TestCase):
                     parent += "time.sleep(15)"
                 cmd = [sys.executable, "-c", parent]
                 results = []
-                with patch.dict(process.MCP_REQUESTS, {mode: event}):
-                    worker = threading.Thread(target=lambda: results.append(
-                        process.run_acceptance_commands(tmp, [cmd], 1 if mode == "timeout" else 10,
-                                                       mode, event)))
-                    worker.start()
-                    deadline = time.monotonic() + 5
-                    while not ready.exists() and time.monotonic() < deadline:
-                        time.sleep(.01)
-                    self.assertTrue(ready.exists())
-                    if mode == "cancel":
-                        process.cancel_request(mode)
-                    elif mode == "shutdown":
-                        process.stop_active_children()
-                    worker.join(4)
-                    self.assertFalse(worker.is_alive())
-                    self.assertEqual(results[0][1], mode == "exit")
-                    time.sleep(2.2)
-                    self.assertFalse(Path(tmp, "leaked").exists())
+                worker = threading.Thread(target=lambda: results.append(
+                    process.run_acceptance_commands(tmp, [cmd], 1 if mode == "timeout" else 10)))
+                worker.start()
+                deadline = time.monotonic() + 5
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(ready.exists())
+                if mode == "shutdown":
+                    process.stop_active_children()
+                worker.join(4)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(results[0][1], mode == "exit")
+                time.sleep(2.2)
+                self.assertFalse(Path(tmp, "leaked").exists())

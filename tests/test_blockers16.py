@@ -1,6 +1,4 @@
 """Regression tests for the four blocking audit findings and the generic audit receipt."""
-import contextlib
-import io
 import json
 import os
 from pathlib import Path
@@ -8,7 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import cli, engine, process, routing as r, store, validation
+from src import engine, process, routing as r, store, validation
 from tests import test_controller, test_routing
 
 c = test_controller.c

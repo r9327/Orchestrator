@@ -60,33 +60,12 @@ DEFAULT_AGENTS = {
         },
         "task_args": {"research": ["--", "{task}"], "implement": ["--", "{task}"]},
     },
-    "agy": {
-        "env": "AGY_BIN", "command": "agy", "label": "Antigravity CLI",
-        "model_args": ["--model", "{model}"],
-        "args": {
-            "research": ["--mode", "plan", "--output-format", "json"],
-            "implement": ["--mode", "accept-edits", "--output-format", "json"],
-        },
-        "task_args": {"research": ["--print={task}"], "implement": ["--print={task}"]},
-    },
     "claude": {
         "env": "CLAUDE_BIN", "command": "claude", "label": "Claude Code",
         "model_args": ["--model", "{model}"], "effort_args": ["--effort", "{effort}"],
         "args": {
             "research": [*CLAUDE_MINIMAL, "--permission-mode", "plan", "--print", "--output-format", "stream-json", "--verbose", *MAX_TURNS],
             "implement": [*CLAUDE_MINIMAL, "--permission-mode", "acceptEdits", "--print", "--output-format", "stream-json", "--verbose", *MAX_TURNS],
-        },
-        "task_args": {"research": ["--", "{task}"], "implement": ["--", "{task}"]},
-    },
-    "opencode": {
-        "env": "OPENCODE_BIN", "command": "opencode", "label": "OpenCode",
-        "model_args": ["--model", "{model}"],
-        "args": {
-            # The shared OpenCode server can keep the project root from the
-            # lead session and ignore subprocess cwd. A private server makes
-            # each delegated call honor its isolated worktree.
-            "research": ["run", "--standalone", "--format", "json", "--agent", "plan"],
-            "implement": ["run", "--standalone", "--format", "json", "--agent", "build", "--auto"],
         },
         "task_args": {"research": ["--", "{task}"], "implement": ["--", "{task}"]},
     },
@@ -151,9 +130,6 @@ def agent_spec(name, override, spec):
             spec.setdefault(key, {}).update(value)
         elif key != "enabled":
             spec[key] = value
-    for key in ("command", "label", "args", "task_args"):
-        if key not in spec:
-            raise ValueError("agent {!r} needs {!r} in config".format(name, key))
     preferred = spec.get("preferred_models", {})
     problems = (
         (not isinstance(spec["command"], str) or not spec["command"].strip(), "command must be a non-empty string"),
@@ -168,9 +144,7 @@ def agent_spec(name, override, spec):
         (not _texts(spec.get("effort_args", [])), "effort_args must be a list of strings"),
         ((spec.get("preferred_model") or isinstance(preferred, dict) and any(preferred.values()))
          and not spec.get("model_args"), "needs model_args to use preferred models"),
-        (not isinstance(spec["label"], str), "label must be a string"),
-        (spec.get("parser", "plain") not in ("codex", "claude", "agy", "opencode", "plain"),
-         "parser must be one of codex, claude, agy, opencode, plain"))
+        (not isinstance(spec["label"], str), "label must be a string"))
     for wrong, message in problems:
         if wrong:
             raise ValueError("agent {!r} {}".format(name, message))
@@ -201,14 +175,14 @@ def load_config(user):
             raise ValueError("config {!r} must be a positive integer".format(older))
     agents = copy.deepcopy(DEFAULT_AGENTS)
     for name, override in user.get("agents", {}).items():
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name):
-            raise ValueError("invalid agent name {!r}; use lowercase letters, numbers, '_' or '-'".format(name))
         if not isinstance(override, dict):
             raise ValueError("agent {!r} settings must be an object".format(name))
         if override.get("enabled", True) is False:
             agents.pop(name, None)
+        elif name not in DEFAULT_AGENTS:
+            raise ValueError("agent {!r} is not supported: only {} are. Remove it from the settings".format(name, " and ".join(DEFAULT_AGENTS)))
         else:
-            agents[name] = agent_spec(name, override, agents.get(name, {}))
+            agents[name] = agent_spec(name, override, agents[name])
     profiles = {"native": {"description": "Use each CLI's configured default model", "models": {}},
                 "economical": ECONOMICAL, **user.get("profiles", {})}
     for name, profile in profiles.items():
@@ -258,19 +232,11 @@ def load_tools(user):
 AGENTS, PROFILES, DEFAULT_PROFILE, MAX_SESSION_AGENT_CALLS, MAX_SESSION_PEERS = load_config(USER := user_file(CONFIG_PATH))
 TOOLS = load_tools(USER)
 
-# The host that loaded this MCP server is the orchestrator. Excluding it avoids
-# recursive calls while leaving every other installed CLI available.
-ORCHESTRATOR = os.environ.get("AGENT_ORCHESTRATOR_HOST", "generic").strip().lower() or "generic"
-
-
-def available_agents():
-    return {name: spec for name, spec in AGENTS.items() if name != ORCHESTRATOR}
-
 
 def agent_binary(agent):
     """Find a CLI from its override, else from the current PATH."""
     spec = AGENTS[agent]
-    env_name = spec.get("env", "AGENT_ORCHESTRATOR_BIN_" + agent.upper().replace("-", "_"))
+    env_name = spec["env"]
     binary = os.environ.get(env_name) or (spec["command"] if os.path.isfile(spec["command"]) else shutil.which(spec["command"]))
     if not binary or not os.path.isfile(binary):
         raise RuntimeError("{} CLI not found; install it or set {}".format(agent, env_name))

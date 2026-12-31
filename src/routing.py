@@ -83,7 +83,7 @@ def preflight(agent):
             return "ready"
         started = time.time()
         with metrics.span("login"):
-            code, output, _ = process.run_local([binary, *args], None, 10, None, None, env=settings.clean_environment())
+            code, output, _ = process.run_local([binary, *args], None, 10, env=settings.clean_environment())
         if code:
             reason = classify(output)
             return reason if reason != "cli" else "auth"

@@ -1,38 +1,27 @@
 # Configuration
 
-The bridge reads `~/.config/agent-orchestrator/config.json` at startup. Set `XDG_CONFIG_HOME` to use a different configuration directory. The file is shared by all orchestrator hosts on this machine.
+`~/.config/agent-orchestrator/config.json` holds your own preferences. It is optional, and read at each start. Set `XDG_CONFIG_HOME` to use a different configuration directory.
 
 ## Model preferences
 
-Give each agent a separate model for `research` (complex analysis and consultation) and `implement` (making changes). Define named profiles for exceptions, then pass the profile name to `delegate_agent` or `consult_agents` when needed:
+Give an agent its own model for `research` (plan and review) and `implement` (making changes). A named profile can replace them, and the policy chooses it with `profile`:
 
 ```json
 {
   "default_profile": "balanced",
   "profiles": {
-    "balanced": {
-      "description": "Use each agent's preferred model",
-      "models": {}
-    },
-    "strong": {
-      "description": "Use selected models for harder tasks",
-      "models": {
-        "agy": "MODEL_SLUG_FROM_AGY",
-        "claude": "sonnet",
-        "opencode": "provider/model-id"
-      }
-    }
+    "balanced": {"description": "Use the preferred model of each agent", "models": {}},
+    "strong": {"description": "Use selected models for harder tasks", "models": {"claude": "sonnet", "codex": "MODEL_NAME"}}
   },
   "agents": {
-    "claude": {"preferred_models": {"research": "opus", "implement": "sonnet"}},
-    "opencode": {"preferred_models": {"research": "provider/strong-model", "implement": "provider/fast-model"}}
+    "claude": {"preferred_models": {"research": "opus", "implement": "sonnet"}}
   }
 }
 ```
 
-Replace the example identifiers with models available in the corresponding CLI. A model in the selected profile takes precedence over the role-specific `preferred_models`; the legacy `preferred_model` is a fallback for both roles. If neither is set, the bridge leaves model selection to the CLI. Codex CLI, Antigravity, and Claude Code accept their model identifier with `--model`; OpenCode uses its provider-qualified model identifier. Codex runs research in read-only mode and implementation with workspace-write access. See the [Codex CLI reference](https://developers.openai.com/codex/cli/reference), [Antigravity CLI guide](https://antigravity.google/docs/cli/headless/), [Claude Code CLI reference](https://docs.anthropic.com/en/docs/claude-code/cli-usage), and [OpenCode model guide](https://opencode.ai/docs/models/).
+A model of the profile comes before `preferred_models`; `preferred_model` is a fallback for both roles. If nothing is set, the CLI uses its own default. Only `claude` and `codex` can be configured: another name is refused at the start, unless it holds `"enabled": false`. For each of them, `command`, `label`, `args`, `task_args`, `model_args` and `effort_args` replace the built-in values, with the placeholders `{task}`, `{model}`, `{effort}`, `{agent}` and `{mode}`. Each array item stays one command-line argument, without any shell. `CODEX_BIN` and `CLAUDE_BIN` give the absolute path of a native executable: shell wrappers (.cmd, .bat, .ps1) are rejected.
 
-The bridge requests structured output from each CLI and stores the input, output, cache, and reasoning token counts the CLI reports in `~/.local/share/agent-orchestrator/usage.sqlite3` (or `$XDG_DATA_HOME/agent-orchestrator/usage.sqlite3`). It stores call metadata and counters, not prompts or responses. Use the `usage_report` tool to review recent task totals or details for a `task_id`. Reuse a `task_id` across calls to group them. Totals are per agent and requested model: the report never adds counters across different agents or models, because providers account for cache and reasoning tokens differently. Each counter shows its sum and coverage as `(calls reporting it / calls)`; a missing count (`unavailable`) is not treated as zero, while a reported zero is. Cache counters retain the provider's own categories; the report does not infer a shared relationship between cached and ordinary input. The bridge does not estimate counts or money.
+The token counts that a CLI reports are stored in `~/.local/share/agent-orchestrator/usage.sqlite3` (or `$XDG_DATA_HOME/agent-orchestrator/usage.sqlite3`), without prompts or answers. A missing count is not a zero.
 
 ### Models and effort by phase
 
@@ -45,7 +34,7 @@ A profile can also hold `phases`. Each phase lists, for each agent, its approved
 }}}}
 ```
 
-The phases are `plan`, `implement`, `complex`, `correction`, `escalation`, `audit`, `light_audit` and `critical_audit`. The built-in `economical` profile fills them with low and medium efforts. The controller uses it unless the policy sets `profile`, or `config.json` sets a default profile other than `native` or any preferred model. Direct MCP calls keep the default profile.
+The phases are `plan`, `implement`, `complex`, `correction`, `escalation`, `audit`, `light_audit` and `critical_audit`. The built-in `economical` profile fills them with low and medium efforts. The controller uses it unless the policy sets `profile`, or `config.json` sets a default profile other than `native` or any preferred model.
 
 These fields of the trusted policy control the choice. No model classifies the work:
 
@@ -58,7 +47,7 @@ These fields of the trusted policy control the choice. No model classifies the w
 | `escalate` | `true` allows one stronger attempt when a correction leaves the same failure. The task then stops with an explanation. All refused audits count as one failure |
 | `efforts` | Allowed efforts, `["low", "medium"]` by default. Add `"high"` or more to permit it |
 
-A choice is skipped only when its model is refused or out of quota. If no approved choice remains, the call does not start. A refused model is tried again after 24 hours. `CLAUDE_CODE_EFFORT_LEVEL` is removed from calls with an approved effort, because it would replace it. `usage_report` shows the requested effort, and the observed model when the CLI reports it. No CLI confirms the applied effort, so it is shown as unknown.
+A choice is skipped only when its model is refused or out of quota. If no approved choice remains, the call does not start. A refused model is tried again after 24 hours. `CLAUDE_CODE_EFFORT_LEVEL` is removed from calls with an approved effort, because it would replace it. The journal keeps the requested effort, and the observed model when the CLI reports it. No CLI confirms the applied effort.
 
 ### Minimal CLI profiles
 
@@ -68,83 +57,20 @@ A Claude call stops after 80 turns (`--max-turns`). Codex has no such option. Fo
 
 An agent does not receive the variables of the host that hold a billing setting or whose name holds a word such as TOKEN, SECRET, PASSWORD, CREDENTIALS, KEY, PASS or PAT, nor one whose value is an address with a password, such as `DATABASE_URL`. A proxy keeps its address, since the CLI needs it to connect. A secret under another name is not recognized. The approved checks keep the whole environment, and the exact values of these variables, from 8 characters, are masked in what they print before a provider reads it. On Windows, a Codex development is refused before the call when its sandbox cannot start a process.
 
-MCP servers written in your personal Codex `config.toml`, and those of a repository's own `.codex/config.toml`, are turned off by name for each call. If a project is marked `untrusted` in your Codex settings, Codex ignores its `AGENTS.md`: the engine then sends the rules itself, for a consultation as well as for a development or a review. The other projects are not affected.
+MCP servers written in your personal Codex `config.toml`, and those of a repository's own `.codex/config.toml`, are turned off by name for each call. If a project is marked `untrusted` in your Codex settings, Codex ignores its `AGENTS.md`: the engine then sends the rules itself. The other projects are not affected.
 
 A Claude call is stopped when a model other than the approved one answers. Codex does not report which model answered, so a substitution cannot be detected there.
 
-The bridge includes `native` and `economical` profiles when no configuration file exists. If the file exists, its `default_profile` must name one of the configured profiles. An omitted `profile` uses this default.
+`native` and `economical` are built in. An omitted `profile` uses `default_profile`, which must name an existing one.
 
-Each `delegate_agent` and `consult_agents` call requires a `task_id` and a `session_id`. Reuse one `task_id` across all calls for the same task, and create a new `task_id` when moving to a new task in the same chat; reuse `session_id` for the chat. By default, the bridge atomically allows at most four launched agent calls, or three per batch of the policy when that is more, and three distinct peer agents per `task_id` (configurable via top-level `max_task_calls`/`max_task_peers` or `max_session_calls`/`max_session_peers` integers in `config.json`). A limit that you set is never changed. A consultation with two agents uses two call slots. `usage_report` accepts `task_id` to inspect usage and the remaining budget for that task. This is a hard limit per supplied identifier; it cannot authenticate that an identifier corresponds to a particular task.
+A task can launch at most four agent calls, or three per batch of the policy when that is more. `max_task_calls` and `max_task_peers` in `config.json` change the limits of calls and of distinct agents. A limit that you set is never changed. One call lasts at most 7200 seconds.
 
-## MCP call timeout
-
-The maximum runtime for each consultation or implementation agent call is 7200 seconds. Set the host's MCP tool timeout to at least 7200 seconds as well; otherwise the host may stop waiting before the bridge returns. Configure the per-server timeout in each client:
-
-| Client | Configuration |
-| --- | --- |
-| Codex | `~/.codex/config.toml`: `[mcp_servers.local-agents]` → `tool_timeout_sec = 26400` |
-| Antigravity | `~/.gemini/config/mcp_config.json`: `mcpServers.local-agents.timeoutSeconds = 26400` |
-| Claude Code | `~/.claude.json`: `mcpServers.local-agents.timeout = 26400000` (milliseconds) |
-| OpenCode | `~/.config/opencode/opencode.jsonc`: `mcp.servers.local-agents.timeout.execution = 26400000` (milliseconds) |
-
-The Codex plugin's bundled MCP server uses the host's 60-second default. For long calls, keep its skill enabled and use the regular MCP registration with `tool_timeout_sec` above; disable the bundled server to avoid duplicate tools.
-
-## Add a CLI agent
-
-Add an entry under `agents`. The bridge builds a subprocess argument list directly; it does not run the configured command through a shell.
-
-```json
-{
-  "agents": {
-    "my-agent": {
-      "command": "my-agent",
-      "label": "My coding agent",
-      "preferred_model": "model-name",
-      "preferred_models": {
-        "research": "reasoning-model",
-        "implement": "coding-model"
-      },
-      "model_args": ["--model", "{model}"],
-      "args": {
-        "research": ["--plan"],
-        "implement": ["--accept-edits"]
-      },
-      "task_args": {
-        "research": ["--prompt", "{task}"],
-        "implement": ["--prompt", "{task}"]
-      }
-    }
-  }
-}
-```
-
-Required fields are `command`, `label`, `args`, and `task_args`. Both modes are required. `model_args` is optional and is added only when a model is configured, and so is `effort_args` for the effort of a phase, with the placeholder `{effort}`. Optional `parser` (`codex`, `claude`, `agy`, `opencode`, or `plain`) reuses structured output and token-usage parsing from a built-in CLI. Supported placeholders are `{task}`, `{model}`, `{agent}`, and `{mode}`. Each array item becomes one command-line argument, so spaces in a task stay within its argument. To disable a built-in agent without removing its settings, set `"enabled": false`.
-
-For a custom agent named `my-agent`, set `AGENT_ORCHESTRATOR_BIN_MY_AGENT` in the MCP server environment to override its executable path. Built-in path overrides are `CODEX_BIN`, `CLAUDE_BIN`, `AGY_BIN`, and `OPENCODE_BIN`.
-
-After changing the file, restart the host application so it reloads the agent list and profile choices in the MCP tool schemas.
-
-## Windows native
-
-Install Python 3.12 and Git for Windows. Register the absolute path of python.exe
-as the MCP command and the absolute path of src/agent_orchestrator.py as its
-single argument. Use the regular registration above. Set CODEX_BIN and CLAUDE_BIN
-to absolute native executable paths if necessary. Shell wrappers (.cmd, .bat,
-.ps1) are rejected. For npm installations point to the underlying native binary
-or install the native CLI. Pass each argument separately, without shell quoting.
-
-Set ORCHESTRATOR_REPO in the host environment to one absolute repository or
-worktree root outside the home directory. Paths are resolved before comparison.
-This grants access to that tree in addition to the home directory.
-The Windows supervisor requires permission to create a nested Job Object.
-Failure to join the job prevents execution. Git output above 2 MiB is rejected.
-Run python -m unittest discover -s tests from the project directory.
-Authenticated Windows Codex and Claude smoke tests are NOT_RUN.
+Set `ORCHESTRATOR_REPO` to one absolute repository or worktree root outside the home directory: this grants access to that tree in addition to the home directory. The Windows supervisor needs the permission to create a nested Job Object, and nothing runs without it. Git output above 2 MiB is rejected.
 
 ## Task recovery
 
-Reuse the same task_id, session_id, repository and policy when asking for a
-correction. The bridge retains the isolated checkout and resumes a native CLI
+Resume with the same task, request, repository and policy. The engine
+retains the isolated checkout and resumes a native CLI
 session only when its structured response supplied an identifier. A missing
 session error clears that identifier for the next attempt. An agent switch
 starts a fresh conversation in the same checkout. The answer of a provider is saved as soon as its process ends,
@@ -159,11 +85,9 @@ restart. No raw prompt is needed in this table. Cached success requires unchange
 task, tree, validation settings, environment, executable metadata and inputs
 outside Git. See [Inputs outside Git](#inputs-outside-git).
 
-Host functions progress(task_id), finish_task(root, task_id, "abandon") and
-cleanup_task(root, task_id) inspect, preserve or remove temporary checkouts.
-Cleanup requires a clean worktree and a matching committed source tree.
-An interrupted integration can be retried with finish_task(root, task_id,
-"integrate") under the original policy. It stages the validated tree only. If Git was
+A delivered worktree is removed only when it is clean and its tree is the
+committed one. An interrupted integration continues at the next resume, under
+the original policy. It stages the validated tree only. If Git was
 killed while it wrote the files, the retry completes them, unless one of them holds
 something else than its old or its new content: it then names the file and changes nothing.
 A killed Git can also leave `.git/index.lock`. Orchestrator never removes it, since another
@@ -331,7 +255,7 @@ its input, then resume. An input named in a command that changes while the check
 proven either, since nobody knows which version they read. Beyond 5,000
 files or 64 MiB the content is not fingerprinted. The dependencies of a tool other
 than Python are not known either. In these cases the checks run again before reuse,
-for the controller and for the MCP bridge. Name every other external input by an absolute path:
+for every task. Name every other external input by an absolute path:
 nothing else on the machine is inspected.
 
 Files that Git ignores can help a test and are never delivered: the reviewer gets the first 30 names and the number of the others, except caches.

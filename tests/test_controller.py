@@ -356,6 +356,20 @@ class ControllerTests(Workflow):
         self.assertFalse(validation.audit_passed(dict(state, tree="different")))
         self.assertFalse(validation.audit_passed(dict(state, validation=[])))
 
+    def test_a_stop_during_the_integration_is_completed_without_another_call(self):
+        original = workspace.integrate_tree
+
+        def crash(*args, **kwargs):
+            original(*args, **kwargs)
+            raise KeyboardInterrupt
+        with patch.object(workspace, "integrate_tree", side_effect=crash), self.assertRaises(KeyboardInterrupt):
+            self.go()
+        self.assertEqual(store.progress("ticket")["phase"], "integrating")
+        calls = list(self.calls)
+        with patch.object(workspace, "integrate_tree", side_effect=AssertionError):
+            self.assertEqual(self.go()["delivery"], "COMMITTED")
+        self.assertEqual(self.calls, calls)
+
     def test_reject_bare_approval(self):
         with patch.object(c, "research", side_effect=["plan", "ACCEPT", "ACCEPT"]):
             with self.assertRaisesRegex(c.Blocked, "technical audit"):

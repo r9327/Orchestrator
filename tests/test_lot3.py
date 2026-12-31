@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from test_routing import NO_CREDITS
 from src import (
-    agent_orchestrator as bridge, cli_events, controller as c, engine, process, routing, search, settings, store, validation, workspace)
+    cli_events, controller as c, engine, process, routing, search, settings, store, validation, workspace)
 import test_controller
 import test_lot2
 import test_routing
@@ -42,37 +42,40 @@ class Cancelled(test_lot2.LaunchBudget):
         with store.open_db() as db:
             return db.execute("SELECT name FROM sqlite_master WHERE name='agent_calls'").fetchall()
 
-    def test_single_call_and_group(self):
-        args = dict(self.args, agent="codex", mode="research")
-        self.assertIn("Cancelled", bridge.call_tool("delegate_agent", args, cancel_event=self.event)["content"][0]["text"])
-        self.event.clear()
-        self.assertIn("Cancelled", self.consult(cancel_event=self.event))
-        self.assertEqual((self.used(), self.records()), ("0/4 calls used; 0/3 distinct peer agents.", []))
+    def test_a_single_call(self):
+        self.assertIn("Cancelled", self.ask(cancel_event=self.event)[1])
+        self.assertEqual((self.used(), self.records()), (0, []))
 
     def test_implementation_resumes_as_if_never_asked(self):
         def implement():
-            return engine.implement("codex", "write", self.repo, None, "ticket", "chat",
-                               acceptance_commands=self.policy["commands"], cancel_event=self.event)
+            with workspace.developer_lock(self.repo):
+                return engine.implement_locked(engine.Request(
+                    self.repo, "codex", "write", self.repo, "ticket", "chat", self.policy["commands"], 60, cancel_event=self.event))
         for _ in range(4):  # Three identical failures would block the task.
             text, ok = implement()
             self.assertEqual((ok, "Cancelled before agent launch" in text), (False, True))
             self.event.clear()
         state = store.progress("ticket")
         self.assertEqual((state["phase"], state["authors"], self.records()), ("failed", [], []))
-        self.assertIn("0/4", self.used())
+        self.assertEqual(self.used(), 0)
 
     def test_a_started_process_stays_counted(self):
         def reserve(task, agents):
             store._agent_budget(task, agents, reserve=True)
         with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", "import time; time.sleep(30)"]), \
                 patch.object(store, "reserve_agent_calls", reserve):
-            threading.Timer(2, self.event.set).start()
-            bridge.call_tool("delegate_agent", dict(self.args, agent="codex", mode="research"), cancel_event=self.event)
-        self.assertIn("1/4", self.used())
+            def stop():
+                self.event.set()
+                process.stop_active_children()
+            stopper = threading.Timer(2, stop)
+            stopper.start()
+            self.assertEqual(self.ask(cancel_event=self.event)[0], 130)
+            stopper.join()
+        self.assertEqual(self.used(), 1)
 
 
 class SharedProof(test_lot2.Repository):
-    """A08: the bridge and the controller run the same local checks again, never a provider."""
+    """A08: a changed input runs the local checks again, never a provider."""
 
     def setUp(self):
         super().setUp()
@@ -89,33 +92,11 @@ class SharedProof(test_lot2.Repository):
     def runs(self):
         return len(self.count.read_text())
 
-    def test_bridge_checks_again_before_integration(self):
-        self.assertTrue(self.implement()[1])
-        self.data.write_text("two")
-        self.assertEqual(engine.finish_task(self.repo, "ticket", "integrate")["phase"], "integrated")
-        self.assertEqual((self.calls, self.runs()), (["implement"], 2))
-
-    def test_unprovable_tool_is_checked_again_once(self):
-        with patch.object(workspace, "python_packages", return_value=None):
-            self.assertTrue(self.implement()[1])
-            self.assertIsNone(store.progress("ticket")["outside"])
-            engine.finish_task(self.repo, "ticket", "integrate")
-        self.assertEqual((self.calls, self.runs()), (["implement"], 2))
-
     def test_same_request_with_a_changed_input_does_not_call_the_agent(self):
         self.implement()
         self.data.write_text("two")
         self.assertTrue(self.implement()[1])
         self.assertEqual((self.calls, self.runs()), (["implement"], 2))
-
-    def test_broken_input_blocks_integration(self):
-        self.implement()
-        with patch.object(process, "run_acceptance_commands", return_value=([dict(
-                argv=["x"], exit_code=1, duration_seconds=0)], False, "red")), patch.dict(os.environ, LOT3="1"):
-            with self.assertRaisesRegex(RuntimeError, "no longer pass"):
-                engine.finish_task(self.repo, "ticket", "integrate")
-        self.assertEqual(store.progress("ticket")["phase"], "failed")
-        self.assertFalse(Path(self.repo, "answer").exists())
 
     def test_change_during_the_audit_is_checked_before_delivery(self):
         execute = engine.execute.side_effect
@@ -464,7 +445,7 @@ class Models(test_lot2.Repository):
 
     def test_invalid_profiles_are_refused(self):
         for phases in ({"dream": {}}, {"plan": []}, {"plan": {"codex": [["x", "turbo"]]}}, {"plan": {"nobody": [["x", ""]]}},
-                       {"plan": {"agy": [["x", "low"]]}}):
+                       {"plan": {"codex": [["x", "low"], "y"]}}):
             with self.subTest(phases), self.assertRaises(ValueError):
                 settings.check_phases("mine", phases, settings.AGENTS)
 
@@ -532,9 +513,6 @@ class Launch(unittest.TestCase):
         self.assertEqual((details["observed_model"], details["effort"]), ("claude-sonnet-5-6", "medium"))
         self.assertEqual(details["loaded"], dict(tools=2, mcp_servers=0, skills=0, plugins=0))
         self.assertIsNone(details["substitute"])
-        report = bridge.usage_report({"task_id": "t"})
-        self.assertIn("effort medium requested, applied unknown", report)
-        self.assertIn("loaded 2 tools, 0 mcp_servers", report)
 
     def test_forced_effort_variable_does_not_reach_the_cli(self):
         with patch.dict(os.environ, CLAUDE_CODE_EFFORT_LEVEL="max"), \
@@ -625,7 +603,6 @@ class Launch(unittest.TestCase):
         with patch.object(routing, "FRESH_SECONDS", 0):
             _, _, old = self.run_cli("claude", limit_event(0.2, **reset), done)
         self.assertIsNone(old["quota"][0]["change"])
-        self.assertIn("quota seven_day 10% -> 12.5% (+2.5 points)", bridge.usage_report({"task_id": "t"}))
 
     def test_one_codex_reading_serves_the_end_of_a_call_and_the_next_routing(self):
         clock = [time.time()]

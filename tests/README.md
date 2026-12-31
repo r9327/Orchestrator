@@ -17,4 +17,4 @@ The tests use temporary Git repositories, a real SQLite database and simulated p
 | test_outcomes | What the checks prove, and a secret found before the review |
 | test_tools, test_library_docs | Optional tools, the search of the uses, public documentation |
 | test_context14, test_sobriety, test_audit_cost | What each agent receives |
-| test_agent_orchestrator | MCP tools and protocol |
+| test_engine | One agent call: command, answer, budget, process, checks |

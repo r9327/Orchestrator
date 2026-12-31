@@ -13,22 +13,24 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - Agents receive the rules of CLAUDE.md, AGENTS.override.md and their imports inside the project. No agent can change them, nor `.claude` and `.codex`.
 - Each stop has a name: turn limit, repeated failures without progress, Codex sandbox that cannot start, empty change with the refused actions.
 - Added local cost records per run and activity per call, a cost report with recommendations computed without AI (`native_evidence.py ID --bilan`), an opt-in `light_audit` phase, and a four-strategy comparison in `essai_reel.py comparer`.
-- Added a bilingual (English/Russian) GitHub Pages landing in `site/`, with the quick start, mechanism, limits, and links into the repository documentation.
-- Added an evidence section to the Pages landing summarizing the published research behind bridge-run acceptance, the one-implementer default, consultation scope, correlated second opinions, and the per-task call budget.
-- Added `acceptance_commands` and `acceptance_timeout` to implementation delegation. The bridge runs the fixed argv commands itself in the worktree after the agent finishes, stops at the first failure, and marks the call as an error when acceptance fails.
-- Added `record_outcome` for the lead to store its verdict (`accepted`, `rejected`, `needs_rework`) on the latest implementation call of a task.
+- Added `acceptance_commands` and `acceptance_timeout` to implementation delegation. The engine runs the fixed argv commands itself in the worktree after the agent finishes, stops at the first failure, and marks the call as an error when acceptance fails.
 - The usage ledger now stores `session_id`, profile, base commit, diff hash, acceptance status with per-command exit codes and durations, and verdicts alongside token counters. Existing databases gain the columns by migration; prompts, responses, and acceptance output are still not stored.
-- `usage_report` now summarizes acceptance and verdicts per task.
+
+### Removed
+
+- The MCP bridge of the original project, its plugin, its site and its skills: `cli.py` and the Windows launcher are the only entry points. Its history stays in Git, its license in `LICENSE`.
+- Antigravity, OpenCode and custom agents. Only Claude Code and Codex are called. An entry for another agent in `config.json` is refused with its name, unless it is disabled.
+- `--confirm-quota` and the two variables about paid usage. Nothing about quota waits for a person any more.
 
 ### Changed
 
+- A refusal without a reset date is tried again once per hour, by one task of the computer at a time. `quota_wait_seconds` is six hours by default.
+
 - Claude calls declare only the tools that a delegated work uses: 59 % less text at each step before any work. Web tools need explicit `args`.
-- `quota_wait_seconds` can cover a window of five hours (21600). After the known reset of a Claude window, one call is allowed without `--confirm-quota`, under the conditions of the configuration guide.
 - Without `max_task_calls`, the limit of a task follows its number of batches. With `pipeline`, a batch whose files name a module of the current one waits for it.
 - The reviewer is told when a changed definition is imported or exported under another name. The engine no longer follows it from module to module.
-- The MCP tool descriptions are in English, 29 % shorter in bytes. Their names and fields are the same.
 - The review by the other provider is mandatory for every autonomous delivery, over all its batches. The rescue review by the same provider is removed and `"independent": false` is refused.
-- The engine is split into modules without import cycle. `agent_orchestrator.py` keeps the MCP server only, so code that imported its internal functions must use `engine`, `store`, `process`, `workspace` or `settings`.
+- The engine is split into modules without import cycle.
 - Agents no longer receive the variables of the host that look like secrets, by a word of their name such as `SECRET_KEY` or by an address with a password.
 - The review and development prompts hold each fact once: no root rules that the CLI already loads, no empty item, no repeated criterion.
 - The state of a checkout is asked from Git once per step: 35 Git commands on the simulated batch instead of 46, and less time than before on every simulated scenario.
@@ -52,7 +54,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - The login, account and sandbox questions no longer receive the keys that can pay.
 - A quota refusal belongs to its account: another account used from the same folder is not blocked by it.
 - A review prompt cut in transit cannot give a verdict: the tree to copy is its last field.
-- Invalid counters, malformed native events and malformed MCP requests no longer lose a result, a record or the server. A damaged state is refused and kept.
+- Invalid counters, and malformed native events no longer lose a result or a record. A damaged state is refused and kept.
 - A late result cannot overwrite the next attempt.
 - The recovery of an interrupted integration cannot overwrite an edit saved while it runs.
 - An interrupted correction or escalation is made again, instead of counting as a failed attempt.

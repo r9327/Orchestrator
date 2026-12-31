@@ -519,7 +519,7 @@ def imports(python, first, folder):
         if first:
             Path(script).write_bytes(first + b"\n" + IMPORTS.encode())
         try:
-            code, output, _ = process.run_local([*python, *([script] if first else ["-c", IMPORTS])], folder, 20, None, None,
+            code, output, _ = process.run_local([*python, *([script] if first else ["-c", IMPORTS])], folder, 20,
                                                 separate=True)
             closed, prefix, paths, packages, others = json.loads(output.splitlines()[-1])
         except (subprocess.TimeoutExpired, ValueError, IndexError) as exc:
@@ -643,7 +643,7 @@ def tool_version(name, cwd):
     if os.path.realpath(program(name, cwd)) == os.path.realpath(sys.executable):
         return "Python " + sys.version.split()[0]
     try:
-        code, output, _ = process.run_local([name, "--version"], cwd, 10, None, None)
+        code, output, _ = process.run_local([name, "--version"], cwd, 10)
     except (OSError, subprocess.TimeoutExpired):
         return "UNKNOWN"
     return output.strip()[:80] if not code and output.strip() else "UNKNOWN"

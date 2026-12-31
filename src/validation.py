@@ -122,18 +122,6 @@ def untrusted(root):
                 & {os.path.normcase(os.path.normpath(path)) for path in folders})
 
 
-def with_rules(task, root, agent):
-    """The task of a direct consultation, after the rules that Codex would not load here by itself."""
-    if agent != "codex" or not untrusted(root):
-        return task
-    top, _ = workspace.checkout_of(root)
-    if not top:  # Outside a repository, Codex would read this one file. A CLAUDE.md there can be a personal one.
-        root = Path(root).resolve()
-        path = inside(root, root, "AGENTS.override.md") or inside(root, root, "AGENTS.md")
-        return path.read_bytes().decode("utf-8") + "\n\n" + task if path else task
-    return context(top, dict(paths=[os.path.relpath(root, top).replace("\\", "/")])) + "\n\n" + task
-
-
 def preloaded(root, agent):
     """The root rules, when this CLI surely puts them whole in its own context. Claude gives no such certainty."""
     rules = Path(root, "AGENTS.md")
@@ -180,7 +168,7 @@ def context(root, data, located=(), agent=None, objective=""):
     return "\n".join(sections)
 
 
-def preflight(root, checks, tree, previous=None, request=None, cancel=None, prior=()):
+def preflight(root, checks, tree, previous=None, cancel=None, prior=()):
     results = []
     key = None
     for check in selected(checks, [], "before"):
@@ -192,7 +180,7 @@ def preflight(root, checks, tree, previous=None, request=None, cancel=None, prio
                 results.append(dict(name="Graphify", status="PASS", required=True, reused=True))
                 continue
         def execute():
-            return run(root, [check], [], "before", request, cancel, [*prior, *results])
+            return run(root, [check], [], "before", cancel, [*prior, *results])
         if check["name"] == "Graphify":
             results.append(build_graph(root, execute))
             key = graph_key(root, tree, checks) if results[-1]["status"] == "PASS" else None
@@ -299,7 +287,7 @@ def selected(checks, files, stage):
     return [c for c in checks if c["name"] in names and (c["stage"] == "before") == (stage == "before")]
 
 
-def run(root, checks, files, stage, request=None, cancel=None, prior=()):
+def run(root, checks, files, stage, cancel=None, prior=()):
     results = []
     statuses = {r["name"]: r["status"] for r in prior}
     chosen = selected(checks, files, stage)
@@ -315,7 +303,7 @@ def run(root, checks, files, stage, request=None, cancel=None, prior=()):
             try:
                 with metrics.span("graphify" if name == "Graphify" else "tests"):
                     code, output, _ = process.run_local(check["argv"], str(cwd),
-                        check.get("timeout", 900), request, cancel, env=environment)
+                        check.get("timeout", 900), cancel, env=environment)
                 status = "FAIL" if code else "PASS"
                 proven = code or not process.hollow(output)
                 if not code and check.get("json"):

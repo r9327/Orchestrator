@@ -1,7 +1,6 @@
 import io
-import json
 import unittest
-from src import cli_events, process
+from src import process
 
 
 class CoreParityTests(unittest.TestCase):
@@ -15,12 +14,3 @@ class CoreParityTests(unittest.TestCase):
         collect, text = process.read_bounded_stream(io.BytesIO(b"exact"), 5)
         collect()
         self.assertEqual(text(), "exact")
-
-    def test_step_usage_sums_disjoint_counters_and_ignores_malformed_parts(self):
-        events = [dict(type="step_finish", part=None, tokens=dict(input=3)),
-                  dict(type="step_finish", part=dict(tokens=dict(output=5))),
-                  dict(type="text", part=dict(text="result")),
-                  dict(type="text", part=12)]
-        raw = "\n".join(json.dumps(e) for e in events)
-        self.assertEqual(cli_events.extract_usage("opencode", raw, events),
-                         ("result", dict(input_tokens=3, output_tokens=5)))

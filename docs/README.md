@@ -76,7 +76,6 @@ Pour la mémoire intersession, Git et le stockage existant restent maîtres des 
 - Référence #15 : un développeur, puis une relecture par l'autre IA. #16 rend cette relecture obligatoire, sans option pour l'enlever. L'écriture d'un lot pendant la relecture du précédent (`pipeline`) est disponible mais inactive : le mode séquentiel reste le défaut tant qu'un bénéfice réel n'est pas prouvé.
 - Medium par défaut. High seulement avec `efforts` dans la politique.
 - Aucun appel réel sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
-- L'ancien pont MCP et son plugin existent, mais ne sont pas requis.
 
 ## Commandes
 
@@ -122,8 +121,6 @@ L'extraction AST code-only ne fait aucun appel modèle ; elle est incrémentale.
 | [Architecture](architecture.md) | Responsabilités de chaque module, limites |
 | [Configuration](configuration.md) | Politique, modèles, reprise, publication |
 | [Windows](windows.md) | Installation, usage quotidien, essai réel |
-| [Exemple MCP](example-complex-task.ru.md) | Tâche complexe avec le pont, en russe |
-| [Captures](screenshots/README.md) | Pourquoi il n'y en a pas |
 
 ## Archives
 

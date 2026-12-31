@@ -53,7 +53,7 @@ def run(name, args, timeout=20):
         return None
     try:
         with metrics.span(name):  # Started beside its binary: a settings file of the repository is not read.
-            code, output, _ = process.run_local([binary, *args], os.path.dirname(binary), timeout, None, None, separate=True)
+            code, output, _ = process.run_local([binary, *args], os.path.dirname(binary), timeout, separate=True)
         if (not code or code == 1 and name == "ast-grep" and output.strip() == "[]") and not output.startswith("...[earlier output truncated]"):  # 1: nothing found.
             return output
     except (OSError, subprocess.TimeoutExpired):

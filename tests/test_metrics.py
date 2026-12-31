@@ -65,7 +65,7 @@ class Spans(unittest.TestCase):
     def test_child_cpu_and_memory_belong_to_their_operation(self):
         with metrics.span("tests"):
             process.run_local([sys.executable, "-c", "x = bytearray(80 * 2**20)\nfor i in range(3 * 10**6): pass"],
-                        None, 30, None, None)
+                        None, 30)
         row = metrics.report()["spans"]["tests"]
         self.assertGreater(row["child_cpu_s"], 0)
         self.assertGreater(row["child_ram_mib"], 80)

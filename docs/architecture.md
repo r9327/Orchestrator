@@ -1,10 +1,8 @@
 # Architecture
 
-The autonomous CLI and the stdio MCP bridge use the same local Python engine and
-SQLite ledger. Project permissions, branch, candidate paths and validation commands
+One local Python engine and one SQLite ledger. Project permissions, branch, candidate paths and validation commands
 come from a trusted host policy. Native providers keep their authentication and
-configured model. The autonomous controller selects Codex and Claude. The original
-MCP bridge also supports configured providers.
+configured model. The controller only calls Codex and Claude.
 
 | Owner | Shared responsibility |
 |---|---|
@@ -26,18 +24,16 @@ MCP bridge also supports configured providers.
 | routing | Subscription preflight, observed availability, one choice of the writer and the reviewer |
 | controller | Plan when needed, worker, checks, seven-area audit, corrections and authorized publication |
 | cli / Orchestrator.ps1 | Host configuration, prompt, resume, status and installation relay |
-| agent_orchestrator | The stdio MCP server: tools, reports and protocol errors |
 
 The internal dependency graph is acyclic. Keep settings, metrics,
 process and other foundational modules independent of the controller; store / cli_events /
 workspace / quota helpers feed routing and validation, then engine, pipeline, controller,
-and the CLI/MCP entry points. Do not treat this grouping as a complete import list. A decision has one owner:
+and the CLI. Do not treat this grouping as a complete import list. A decision has one owner:
 `validation.audit_passed` for an approval, `routing.choose` for the roles,
 `store.reserve_agent_calls` for the budget, `workspace.require_proof` for a saved validation.
 
 A state has one owner too. `store` alone reads and writes the task state and the call budget, `quota_state` the
-quota windows, the accounts and the refusals of the providers. The MCP server reads and judges the call journal
-inside the transactions of `store`. The phase of a task moves with the work: `engine` during a development, its checks
+quota windows, the accounts and the refusals of the providers. The phase of a task moves with the work: `engine` during a development, its checks
 and its integration, `controller` when a review fails or a proof expires, `pipeline` for the lot written ahead.
 
 For each lot the controller fixes scope, criteria and checks before the worker.
@@ -58,11 +54,6 @@ second one is refused at once. The next lot starts only on the commit that was a
 Outside Windows, an agent that outlives a killed controller still holds the repository lock:
 a resume is refused until it ends or is stopped.
 On Windows it ends with its controller.
-
-The MCP tools call the same execution, budget and worktree functions. They return
-results to their host, which owns the review. The autonomous controller enforces
-the review itself. The MCP outcome ledger and autonomous proof receipts serve
-different contracts. Neither can replace the other.
 
 A resumed native session omits unchanged rules and plan only after a real session
 ID was observed and the context fingerprint matches. A new provider or lost session

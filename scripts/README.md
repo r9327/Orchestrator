@@ -1,6 +1,5 @@
 # Local scripts
 
-- codex_plugin_mcp.py starts the shared stdio MCP engine.
 - test-launcher.ps1 exercises the install, prompt, resume and removal path
   with native processes and simulated provider responses.
 - native_evidence.py reads receipts and reported counters without printing prompts

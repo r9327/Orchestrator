@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import agent_orchestrator as bridge, capabilities, cli_events, engine, process, store, validation, workspace
+from src import capabilities, cli_events, engine, process, store, validation, workspace
 import test_controller
 
 
@@ -51,10 +51,10 @@ class SharedState(unittest.TestCase):
         self.enterContext(patch.object(store, "USAGE_DB", self.path))
 
     def readings(self):
-        return (store.progress("t"), store.used_slots("t")[0], "exit 0" in bridge.usage_report({"task_id": "t"}))
+        return store.progress("t"), store.used_slots("t")[0]
 
     def test_first_reading_creates_nothing(self):
-        self.assertEqual(self.readings(), ({}, 0, False))
+        self.assertEqual(self.readings(), ({}, 0))
         self.assertFalse(os.path.exists(os.path.dirname(self.path)))
 
     def test_reading_during_a_write_gives_the_last_committed_state(self):
@@ -66,7 +66,7 @@ class SharedState(unittest.TestCase):
         with store.open_db() as writer, patch.object(store, "open_db", side_effect=connect):
             writer.execute("BEGIN IMMEDIATE")
             writer.execute("UPDATE progress SET state='{}'")
-            self.assertEqual(self.readings(), (dict(phase="running"), 1, True))
+            self.assertEqual(self.readings(), (dict(phase="running"), 1))
             with self.assertRaises(sqlite3.OperationalError):
                 store.progress("t", phase="lost")
             writer.rollback()
@@ -127,7 +127,7 @@ class ParentDeath(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             child = "from pathlib import Path; import time; Path('ready').touch(); time.sleep(3); Path('leaked').touch()"
             code = ("import sys; from src import process\n"
-                    "process.run_local([sys.executable, '-c', sys.argv[1]], sys.argv[2], 30, None, None)")
+                    "process.run_local([sys.executable, '-c', sys.argv[1]], sys.argv[2], 30)")
             parent = subprocess.Popen([sys.executable, "-c", code, child, folder])
             deadline = time.monotonic() + 20
             while not Path(folder, "ready").exists() and time.monotonic() < deadline:
@@ -140,7 +140,7 @@ class ParentDeath(unittest.TestCase):
 
     def test_unknown_program_leaves_nothing_registered(self):
         with self.assertRaises(process.NotLaunched):
-            process.run_local(["missing-program-123"], None, 5, None, None)
+            process.run_local(["missing-program-123"], None, 5)
         self.assertEqual((process.ACTIVE_CHILD_GROUPS, process.WINDOWS_JOBS), (set(), {}))
 
 

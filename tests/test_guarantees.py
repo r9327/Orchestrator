@@ -74,13 +74,18 @@ class Approval(Workflow):
         self.assertTrue(Path(self.state["worktree"], "answer").exists())
         self.refused("Task is abandoned.*Start a new task", self.go)
 
+    def approve(self):
+        with patch.object(c, "deliver", side_effect=c.Blocked("approved")), self.assertRaisesRegex(c.Blocked, "approved"):
+            self.go()
+        self.calls.clear()
+
     def test_an_integration_needs_the_policy_that_was_approved(self):
-        store.progress("ticket", workflow=None)
+        self.approve()
         with patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(dict(self.policy, commit=False))):
             self.refused("Changed host policy", lambda: engine.finish_task(self.repo, "ticket", "integrate"), ValueError)
 
     def test_an_integrated_task_is_integrated_once(self):
-        store.progress("ticket", workflow=None)
+        self.approve()
         first = engine.finish_task(self.repo, "ticket", "integrate")
         with patch.object(workspace, "integrate_tree", side_effect=AssertionError):
             self.assertEqual(engine.finish_task(self.repo, "ticket", "integrate"), first)
@@ -129,11 +134,11 @@ class Settings(unittest.TestCase):
             for reason, value in (
                     ("JSON object", []), ("'agents' must be an object", dict(agents=[])), ("'profiles' must be", dict(profiles=[])),
                     ("max_session_calls", dict(max_task_calls=0)), ("max_session_peers", dict(max_task_peers=True)),
-                    ("invalid agent name", dict(agents={"Bad name": {}})), ("settings must be an object", dict(agents=dict(codex=1))),
-                    ("needs 'command'", dict(agents=dict(new={}))), ("needs args", dict(agents=dict(codex=dict(args=dict(research="x"))))),
+                    ("agent 'other' is not supported", dict(agents=dict(other={}))), ("settings must be an object", dict(agents=dict(codex=1))),
+                    ("needs args", dict(agents=dict(codex=dict(args=dict(research="x"))))),
                     ("profile names", dict(profiles={"Bad name": {}})), ("models object", dict(profiles=dict(mine=1))),
                     ("unknown agents: absent", profile(models=dict(absent="m"))), ("names must be strings", profile(models=dict(codex=1))),
-                    ("needs model_args to use", dict(profile(models=dict(opencode="m")), agents=dict(opencode=dict(model_args=[])))),
+                    ("needs model_args to use", dict(profiles=dict(economical={}, mine=dict(models=dict(codex="m"))), agents=dict(codex=dict(model_args=[])))),
                     ("phases must be among", profile(phases=dict(other={}))),
                     ("lists of \\[model, effort\\]", profile(phases=dict(audit=dict(codex=[["m", "huge"]])))),
                     ("default_profile", dict(default_profile="absent"))):
