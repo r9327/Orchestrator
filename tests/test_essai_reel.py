@@ -142,6 +142,7 @@ class RealTrial(unittest.TestCase):
 from pathlib import Path
 from unittest.mock import patch
 sys.path[:0] = [{str(essai.SOURCE)!r}, {str(essai.SOURCE / "tests")!r}]
+from fixtures import NO_CREDITS
 from src import cli, engine, routing, settings, store, validation
 settings.HOME, store.USAGE_DB = {str(self.home)!r}, {str(base)!r}
 cut = Path({str(self.home / "cut")!r})

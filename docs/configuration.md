@@ -116,9 +116,9 @@ non-generating read, Claude has no automatic account snapshot after a reset.
 So when a Claude window was refused or full before its known reset, calls are
 allowed again 30 seconds after that reset, one for each task that runs. If it is refused again, the new reset is awaited.
 A refusal without a reset, received after its own reset or of an unknown type is tested again one hour later,
-by a single call at a time for all the tasks of the computer. The call is reserved before it starts, so a program
+by a single call at a time for all the tasks of the computer. The call is reserved before it starts and for as long as it runs, so a program
 killed during the test leaves a normal wait and never a loop. An accepted call ends the refusal. A test refused
-again without any work does not count in the calls of the task. `--status` gives the next date as `retry_at`.
+again without any work, not even one action, does not count in the calls of the task. `--status` gives the next date as `retry_at`.
 Windows saved by an older version follow the same rule.
 
 Quota signals are decoded while the CLI runs, so a long answer cannot hide them.
@@ -133,7 +133,7 @@ from paid credits. Codex becomes `unverified` and stays unavailable until a
 reading succeeds. Reads are retried at intervals of at least 30 seconds. A
 Claude window reported as allowed with a full counter also blocks calls until
 its reset. Claude billing is known from the events of its calls only, because no
-reading is available before the first one. A call that reports a paid usage is stopped at once.
+reading is available before the first one. A call that reports a paid usage, or an account that allows it, is stopped at once and its answer is refused.
 
 Every provider that changed any batch of the delivery is excluded from
 its audit, and a second provider cannot continue the work of the first. The policy

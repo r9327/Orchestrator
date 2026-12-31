@@ -172,16 +172,12 @@ def claude_event(info, observed):
                        used=used * 100 if used is not None else None, reset=reset, minutes=minutes, model=model)
 
 
-def paid(events):
-    """A Claude stream that reports paid usage. An account that merely allows it is blocked before the next call."""
-    for event in events:
-        info = event.get("rate_limit_info")
-        if isinstance(info, dict) and info.get("isUsingOverage") is True:
-            return True
-        source = event.get("apiKeySource") if event.get("subtype") == "init" else None
-        if isinstance(source, str) and source not in ("none", "oauth"):
-            return True
-    return False
+def paid(agent, events_seen):
+    """Whether this stream reports a paid usage, credits, or an account that allows them. Nothing may go on then."""
+    if any(row["window"].startswith("billing") and row["status"] == "rejected" for row in events(agent, events_seen, 0)):
+        return True
+    keys = [event.get("apiKeySource") for event in events_seen if agent == "claude" and event.get("subtype") == "init"]
+    return any(isinstance(source, str) and source not in ("none", "oauth") for source in keys)
 
 
 def written_at(event, earliest):

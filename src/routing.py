@@ -1,11 +1,14 @@
 """Subscription-only routing for the local controller, using independent quota and technical signals."""
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import json
 import math
 import os
 import re
+import sqlite3
 import subprocess
+import threading
 import time
 from typing import NamedTuple
 
@@ -25,6 +28,7 @@ MODEL_RECHECK_SECONDS = 86400
 TECHNICAL = ("auth", "network", "cli", "billing", "rate_limit", "unrecognized_limit")
 NATIVE_DENIALS = ("native_billing", "native_auth", "native_billing_unverified", "native_unverified", "native_pending")
 UNPROVEN = ("billing_unverified", "unverified")
+DATED = (*quota_sources.CLAUDE_WINDOWS, "restriction", "unscoped")  # Windows whose reset can be trusted.
 UNDATED = ("rate_limit", "unrecognized_limit")  # Limits that a text names without any date.
 PENDING_SECONDS = 10
 
@@ -170,7 +174,7 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
     events = cli_events.json_events(output) if events is None else events
     windows: list[dict] = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
                for row in quota_sources.latest(quota_sources.events(agent, events, seen))]
-    if agent == "claude" and quota_sources.paid(events):
+    if quota_sources.paid(agent, events):
         quota_state.save(agent, windows, snapshot_started=started)
         record(agent, "billing", now=now)
         return "billing"
@@ -272,8 +276,11 @@ def _refused(row):
 
 
 def _dated(row):
-    """Whether the reset of this window tells when to call again. One that was past when the refusal came tells nothing."""
-    return bool(row.get("reset")) and row["observed"] < row["reset"] and row["window"] != "unrecognized"
+    """Whether the reset of this window tells when to call again.
+
+    One that was past when the refusal came tells nothing, nor does the one of a kind of window that nobody knows.
+    """
+    return bool(row.get("reset")) and row["observed"] < row["reset"] and row["window"] in DATED
 
 
 def _due(seen, now):
@@ -289,7 +296,7 @@ def _blocks(row, now):
     return now < _next_call(row) if _dated(row) else not _due(row["observed"], now)
 
 
-def _undated(agent, model):
+def _undated(agent, model) -> tuple[list[dict], list[tuple[str, float]]]:
     """The refusals of this model that only another call can lift: the windows of Claude, and the limits read in a text."""
     rows = [row for row in quota_state.read(agent) if agent == "claude" and _refused(row) and not _dated(row)
             and row["group"] != "model" and not row["window"].startswith("billing") and _applies(agent, row["model"], model)]
@@ -307,6 +314,32 @@ def take_turn(agent, model=None, now=None):
         return None
     return all(_due(seen, now) for seen in (*(row["observed"] for row in rows), *(seen for _, seen in limits))) and (
         quota_state.renew(agent, rows, limits, now))
+
+
+@contextlib.contextmanager
+def hold_turn(agent, model=None):
+    """Keep the reservation of take_turn while its call runs: a call can last longer than the interval between two tests."""
+    rows, limits = _undated(agent, model)
+    first, over = max([row["observed"] for row in rows] + [seen for _, seen in limits], default=0), threading.Event()
+
+    def date(now):
+        nonlocal rows, limits
+        with contextlib.suppress(sqlite3.Error, OSError):  # The next beat comes long before the end of the reservation.
+            if quota_state.renew(agent, rows, limits, now):
+                rows, limits = [{**row, "observed": now} for row in rows], [(reason, now) for reason, _ in limits]
+
+    def beat():
+        while not over.wait(RETRY_SECONDS / 6):
+            date(time.time())
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()
+        if first:
+            date(first)  # The answer of this call is newer than the refusal that it tested.
 
 
 def _lift(agent, model, started):

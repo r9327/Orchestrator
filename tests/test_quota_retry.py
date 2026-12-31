@@ -106,6 +106,37 @@ class Retries(RoutingCase):
                 self.assertEqual(self.claude(1004), ("billing", None))
                 r.forget_billing()
 
+    def test_an_unknown_kind_of_window_is_tested_every_hour_whatever_its_date(self):
+        self.observe(1000, 1, limit(status="rejected", rateLimitType="future_window_type", resetsAt=1000 + 170 * HOUR))
+        self.assertEqual(self.claude(1001), ("quota", 1000 + HOUR))
+        self.assertEqual(self.claude(1000 + HOUR), ("ready", None))
+        self.assertTrue(r.take_turn("claude", now=1000 + HOUR))
+
+    def test_a_test_longer_than_the_interval_stays_alone_and_still_lifts_the_refusal(self):
+        with patch.object(r, "RETRY_SECONDS", 2):
+            for output in (limit(status="rejected"), "rate_limit_error"):
+                self.observe(time.time() - 3, 1, output)
+            started = time.time()
+            self.assertTrue(r.take_turn("claude"))
+            with r.hold_turn("claude"):
+                time.sleep(3)
+                self.assertFalse(r.take_turn("claude"))
+                self.assertEqual(r.check("claude")[0], "rate_limit")
+            r.observe("claude", 0, '{"type":"result","subtype":"success"}', started=time.time())
+            self.assertGreater(time.time() - started, 2)
+            self.assertIsNone(r.take_turn("claude"))
+
+    def test_a_payment_refusal_of_the_previous_version_leaves_nothing_after_a_new_launch(self):
+        r.record("claude", "billing", now=1000)  # It saved both, at the same instant.
+        r.quota_state.save("claude", [r._rejection(1000)])
+        r.forget_billing()
+        self.assertEqual(self.claude(1002), ("ready", None))
+        self.assertIsNone(r.take_turn("claude", now=1002))
+        r.record("claude", "billing", now=1000)
+        r.quota_state.save("claude", [r._rejection(1100)])  # A real quota refusal, seen later.
+        r.forget_billing()
+        self.assertEqual(self.claude(1102)[0], "quota")
+
     def test_a_new_launch_reads_the_codex_account_at_once_after_a_payment_refusal(self):
         self.read.return_value = ("account", [window("billing-credits", status="rejected")], ())
         self.assertEqual(self.choose(101)["availability"]["codex"], "billing")
@@ -119,7 +150,7 @@ class Retries(RoutingCase):
         self.assertEqual(self.read.call_count, 2)
 
 
-class Calls(unittest.TestCase):
+class Calls(RoutingCase):
     """The real launch path. Only the program of the provider is simulated."""
     def setUp(self):
         super().setUp()
@@ -139,6 +170,17 @@ class Calls(unittest.TestCase):
             r.record("claude", "quota")
         self.assertEqual(self.call(limit(status="rejected")), (1, 1, 0))
         self.assertEqual(self.call("never launched"), (126, 0, 0))
+
+    def test_a_refused_test_that_worked_is_paid(self):
+        with patch.object(r.time, "time", return_value=time.time() - HOUR):
+            r.record("claude", "quota")
+        edit = dict(type="assistant", message=dict(id="1", content=[dict(type="tool_use", id="a", name="Edit", input={})]))
+        def run(agent, argv, cwd, timeout, model, effort, stream, cancel):
+            stream.feed((json.dumps(edit) + "\n" + limit(status="rejected") + "\n").encode())
+            return 1, "", False, None
+        with patch.object(engine, "run_cli", side_effect=run):
+            code, *_ = engine.execute("claude", "x", "implement", self.root, 10, task_id="ticket", reserve=True)
+        self.assertEqual((code, store.used_slots("ticket")[0]), (1, 1))
 
     def test_a_first_refusal_is_paid_and_an_accepted_test_ends_it(self):
         self.assertEqual(self.call(limit(status="rejected")), (1, 1, 1))

@@ -31,7 +31,7 @@ class RoutingTests(RoutingCase):
         def review(*authors):
             roles = r.choose("claude", 101, authors=authors, reviewing=True)
             return roles["lead"], roles["mode"], roles["retry_at"]
-        r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=150)])
         self.assertEqual(review("claude"), ("codex", "pair", None))  # The author itself is not asked again.
         self.assertEqual(review("codex"), (None, "blocked", 150 + r.RESET_PROBE_SECONDS))
         self.assertEqual(review("claude", "codex"), (None, "blocked", None))

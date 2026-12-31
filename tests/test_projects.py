@@ -98,7 +98,6 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(process.git(repo, "show", ":" + target).strip(), content)
 
     def test_two_prompts_with_one_approved_repository_profile(self):
-        
         case = WorkflowCase()
         self.addCleanup(case.doCleanups)
         case.setUp()

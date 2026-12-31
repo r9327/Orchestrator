@@ -135,7 +135,8 @@ class Settings(unittest.TestCase):
             for reason, value in (
                     ("JSON object", []), ("'agents' must be an object", dict(agents=[])), ("'profiles' must be", dict(profiles=[])),
                     ("max_session_calls", dict(max_task_calls=0)), ("max_session_peers", dict(max_task_peers=True)),
-                    ("agent 'other' is not supported", dict(agents=dict(other={}))), ("settings must be an object", dict(agents=dict(codex=1))),
+                    ("agent 'other' is not supported", dict(agents=dict(other={}))),
+                    ("agent 'claude' cannot use another parser any more. Remove", dict(agents=dict(claude=dict(parser="plain")))), ("settings must be an object", dict(agents=dict(codex=1))),
                     ("needs args", dict(agents=dict(codex=dict(args=dict(research="x"))))),
                     ("profile names", dict(profiles={"Bad name": {}})), ("models object", dict(profiles=dict(mine=1))),
                     ("unknown agents: absent", profile(models=dict(absent="m"))), ("names must be strings", profile(models=dict(codex=1))),

@@ -132,6 +132,7 @@ def agent_spec(name, override, spec):
             spec[key] = value
     preferred = spec.get("preferred_models", {})
     problems = (
+        (spec.get("parser", name) != name, "cannot use another parser any more. Remove \"parser\" from its settings"),
         (not isinstance(spec["command"], str) or not spec["command"].strip(), "command must be a non-empty string"),
         (not isinstance(spec.get("env", ""), str), "env must be a string"),
         (not all(_texts(spec[key].get(mode)) for key in ("args", "task_args") for mode in ("research", "implement")),

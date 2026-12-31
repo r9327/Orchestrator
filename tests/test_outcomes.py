@@ -338,15 +338,27 @@ class Workflow(ReviewCase):
             self.assertEqual(search.related(self.repo, ["answer"], [], graph=graph)[1], True, graph)
         self.assertEqual(search.related(self.repo, ["answer"], [], graph=None)[1], False)
 
-    def test_a_finished_call_that_was_paid_gives_no_answer(self):
+    def test_a_finished_call_that_was_or_could_be_paid_gives_no_answer(self):
         """The provider can end with a success just before it is stopped."""
-        events = [dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY"), dict(type="result", subtype="success", is_error=False, result="done")]
-        kept = []
-        with patch.object(engine, "run_cli", return_value=(0, "\n".join(map(json.dumps, events)), False, None)), patch.object(engine, "launch_refusal", return_value=None), \
-                patch.object(settings, "agent_binary", return_value="claude"), patch.object(engine.routing, "measure", return_value=[]):
-            code, output, *_ = REAL_EXECUTE("claude", "work", "research", self.repo, 5, task_id="paid", keep=kept.append)
-        self.assertEqual((code, output, kept), (1, "Stopped: Claude reported paid usage", []))
-        self.assertIn("billing", [reason for reason, _ in quota_state.health("claude")])
+        def limit(**info):
+            return dict(type="rate_limit_event", rate_limit_info=dict(info, status="allowed", rateLimitType="five_hour"))
+        credit = dict(method="account/rateLimits/updated", params=dict(rateLimits=dict(credits=dict(hasCredits=True, unlimited=False))))
+        for number, (agent, event) in enumerate((
+                ("claude", dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY")), ("claude", limit(isUsingOverage=True)),
+                ("claude", limit(isUsingOverage=False, overageEnabled=True)), ("claude", limit(isUsingOverage=False, overageStatus="allowed")),
+                ("codex", credit))):
+            end = dict(type="result", subtype="success", is_error=False, result="done") if agent == "claude" else dict(type="turn.completed")
+            kept, stops = [], []
+            def run(argv, *args, observe, **kwargs):
+                stops.append(bool(observe((json.dumps(event) + "\n").encode())))
+                return 0, "\n".join(map(json.dumps, (event, end))), ""
+            with self.subTest(event), patch.object(engine.process, "run_local", side_effect=run), \
+                    patch.object(engine, "launch_refusal", return_value=None), patch.object(settings, "agent_binary", return_value=agent), \
+                    patch.object(engine.routing, "measure", return_value=[]):
+                code, output, *_ = REAL_EXECUTE(agent, "work", "research", self.repo, 5, task_id="paid%d" % number, keep=kept.append)
+                self.assertEqual((code, output, kept, stops), (
+                    1, "Stopped: {} reported paid usage, credits or enabled overage".format(agent.capitalize()), [], [True]))
+                self.assertIn("billing", [reason for reason, _ in quota_state.health(agent)])
 
     def test_the_reviewer_reads_what_an_optional_check_found(self):
         self.sync(checks=[dict(name="scan", stage="final", required=False, argv=[sys.executable, "-c", "import sys; sys.exit('unsafe call')"])])

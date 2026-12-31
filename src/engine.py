@@ -1,5 +1,6 @@
 """One agent call, and one implementation in its worktree with its local proof."""
 from collections.abc import Callable
+import contextlib
 from dataclasses import dataclass, field
 import functools
 import hashlib
@@ -161,7 +162,8 @@ def run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event):
     """Run one provider call. Return its exit code, its output, whether it was too long, and why the output has no value."""
     def observe(chunk):
         stream.feed(chunk)
-        return stream.activity.stuck or agent == "claude" and (quota_sources.paid(stream.essentials()) or cli_events.substitute(model, stream.models))
+        return stream.activity.stuck or quota_sources.paid(agent, stream.essentials()) or (
+            agent == "claude" and cli_events.substitute(model, stream.models))
     argv, text = from_stdin(agent, argv)
     try:
         with metrics.span("provider") as stream.child:
@@ -216,11 +218,11 @@ def read_ending(agent, model, stream, started, code, output, failure):
     expired = bool(code) and any(text in output.lower() for text in (
         "session not found", "no conversation found", "thread not found"))
     issue = None
-    paid = agent == "claude" and quota_sources.paid(events)
+    paid = quota_sources.paid(agent, events)
     if code != 130 and not expired and (paid or other or not failure):
         issue = routing.observe(agent, code, output, events, started=started, model=model, substituted=bool(other))
-    if paid and not code:  # It ended before the stop: its answer must not look like one of the subscription.
-        code, failure = 1, "Stopped: Claude reported paid usage"
+    if paid and code != 130:  # Even when it ended before the stop: its answer must not look like one of the subscription.
+        code, failure = code or 1, "Stopped: {} reported paid usage, credits or enabled overage".format(agent.capitalize())
     output, usage = cli_events.extract_usage(agent, output, events)
     return Ended(code, (failure or output)[-MAX_OUTPUT:], usage, events, expired, issue, failure, other)
 
@@ -256,13 +258,15 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         store.reserve_agent_calls(task_id, [agent])
     observation_started = time.time()
     stream = cli_events.EventStream()
-    code, output, timed_out, failure = call_provider(agent, argv, cwd, timeout, option, stream, cancel_event, task_id,
-                                                     reserve, checkpoint is not None)
+    with routing.hold_turn(agent, model) if testing else contextlib.nullcontext():
+        code, output, timed_out, failure = call_provider(agent, argv, cwd, timeout, option, stream, cancel_event, task_id,
+                                                         reserve, checkpoint is not None)
     if (code, output) == (130, process.CANCELLED):
         return code, output, False, {}, False
     ended = read_ending(agent, model, stream, observation_started, code, output, failure)
     code, output, usage = ended.code, ended.output, ended.usage
-    if testing and reserve and code and ended.issue in ("quota", *routing.UNDATED) and not any((usage or {}).values()):
+    if testing and reserve and code and ended.issue in ("quota", *routing.UNDATED) and not (
+            any((usage or {}).values()) or stream.activity.tools or stream.activity.broken):
         store.release_agent_call(task_id, agent)  # Only a test each hour, refused again without any work.
     finished = code == 0 and not timed_out
     if keep and finished:

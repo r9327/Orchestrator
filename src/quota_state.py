@@ -173,6 +173,9 @@ def forget_billing(agent):
     scope = storage_scope(agent)
     with transaction() as db:
         found = db.execute("DELETE FROM quota_windows WHERE agent=? AND window GLOB 'billing*' AND status='rejected'", (scope,)).rowcount
+        # Before 0.5.0, a payment refusal was also saved as a refusal of the quota, at the same instant.
+        found += db.execute("""DELETE FROM quota_windows WHERE agent=? AND window='unscoped' AND source='execution' AND observed IN (
+            SELECT observed FROM provider_health WHERE (agent=? OR agent GLOB ?) AND reason='billing')""", (scope, scope, scope + "@*")).rowcount
         found += db.execute("DELETE FROM provider_health WHERE (agent=? OR agent GLOB ?) AND reason IN ('billing','native_billing')",
                             (scope, scope + "@*")).rowcount
         if found:

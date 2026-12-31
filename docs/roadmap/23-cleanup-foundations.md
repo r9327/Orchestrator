@@ -154,6 +154,19 @@ Un seul **dossier**, pas un seul gros fichier : tout relire à chaque appel gasp
 
 **Tests retirés** : `test_exact_review_material_by_risk`, `test_no_read_on_disabled_denied_or_unrelated`, `test_bad_digest_and_missing_or_refused_file`, `test_required_checklist_blocks_before_work` et `test_ecc_alone_is_unchanged`, propres aux listes ECC. `tests/test_skills.py` vérifie déjà la même chose pour les fiches : choix, empreinte, fiche absente, option coupée.
 
+**Résultat du premier audit** (`8f7d041`) : six défauts majeurs, tous vérifiés dans le code, tous vrais, tous corrigés avec un test qui échouait avant. Aucun n'est réfuté.
+
+| Constat | Correction |
+|---|---|
+| Un compte qui autorise un usage payant n'arrêtait que l'appel suivant | Tout signal payant, de Claude ou de Codex, arrête l'appel en cours. Sa réponse est refusée avec la raison |
+| Un type de fenêtre inconnu avec une date lointaine bloquait jusqu'à cette date | Seules les fenêtres connues sont crues sur leur date. Les autres sont essayées chaque heure |
+| Un essai de plus d'une heure laissait partir un second essai | La réservation est renouvelée tant que l'essai tourne |
+| Un essai refusé après avoir travaillé était remboursé | Le remboursement exige qu'aucune action n'ait eu lieu |
+| Un refus de paiement enregistré avant cette PR bloquait encore jusqu'à une heure | La relance efface aussi la seconde trace que l'ancienne version laissait |
+| Le réglage `parser` était accepté puis ignoré | Il est refusé, avec ce qu'il faut retirer |
+
+Défaut mineur corrigé : quatre cas ajoutés à `tests/skill_cases.json` pour les fiches `security` et `performance`.
+
 ## M3 — Clarifier le code, sans changer son comportement
 
 - [x] Reprendre d'abord `execute` (16 paramètres), souvent plus simple une fois `request_id` parti, puis `choose` et `freeze`.

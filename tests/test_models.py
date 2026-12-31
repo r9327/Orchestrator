@@ -286,7 +286,7 @@ class Launch(unittest.TestCase):
         self.assertEqual((given["disableAllHooks"], given["apiKeyHelper"]), (True, ""))
 
     def test_paid_usage_stops_the_running_call(self):
-        for number, event in enumerate((limit_event(1, isUsingOverage=True),
+        for number, event in enumerate((limit_event(1, isUsingOverage=True), limit_event(1, overageEnabled=True),
                                         dict(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY"))):
             with self.subTest(event["type"]), patch.object(store, "USAGE_DB", os.path.join(self.root, "%d.db" % number)):
                 started = time.monotonic()
@@ -297,7 +297,7 @@ class Launch(unittest.TestCase):
 
     def test_subscription_login_is_not_paid(self):
         for source in ("none", "oauth", None):
-            self.assertFalse(routing.quota_sources.paid([dict(type="system", subtype="init", apiKeySource=source)]))
+            self.assertFalse(routing.quota_sources.paid("claude", [dict(type="system", subtype="init", apiKeySource=source)]))
 
     def test_change_of_a_window_is_known_only_between_two_fresh_readings(self):
         done = dict(type="result", subtype="success", result="ok")
