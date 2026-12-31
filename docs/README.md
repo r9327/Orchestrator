@@ -1,21 +1,35 @@
 # Documentation d'Orchestrator
 
-[AGENTS.md](../AGENTS.md) est l'unique fichier de consignes partagé par les agents. Cet index et les guides sont des références à consulter selon la tâche ; seul le cahier de la PR traitée est nécessaire pour connaître ses critères. Les archives conservent les preuves historiques.
+| Guide | Contenu |
+|---|---|
+| [Installation](windows.md) | Installer, mettre à jour, retirer, ajouter des outils facultatifs |
+| [Usage](usage.md) | Lancer, suivre et reprendre une tâche, contrôles d'un projet, essai réel |
+| [Configuration](configuration.md) | Politique, modèles, contrôles, quota, livraison, fiches |
+| [Architecture](architecture.md) | Rôle de chaque module, limites |
+| [Consignes d'audit](audit.md) | Pour l'auditeur seulement |
 
-## Chantier actif : PR #22 — skills intelligents
+Les règles communes aux IA sont dans [AGENTS.md](../AGENTS.md). Pour travailler sur ce dépôt, lire [CONTRIBUTING](../CONTRIBUTING.md) et le seul cahier de la PR concernée.
 
-[Le cahier #22](roadmap/22-intelligent-skills.md) prépare la V1.2 : compétences locales, ciblées, vérifiées et économes. [#20](roadmap/20-token-efficiency-autonomy.md) est fusionnée : audit PASS, CI Windows verte, économie native observée de 9 % des tokens, sans preuve durable sur le quota. Les objectifs non atteints et limites demeurent dans son rapport. Windows est l'unique plateforme de livraison et de certification.
+## Chantier actif
+
+[Cahier #23](roadmap/23-cleanup-foundations.md) : ménage du socle, version 0.5.0. Le code sans utilité disparaît, le comportement reste. Windows est l'unique plateforme de livraison et de certification.
 
 ## Roadmap des versions
 
+| Version | Périmètre | État |
+|---|---|---|
+| V1 (#16, #17, #19) | Moteur Claude + Codex, qualité, fiabilité, validation, mesures, audit intégral | Fusionné |
+| V1.1 (#18, #20) | ast-grep, Gitleaks et Context7 dans le moteur, statistiques, économie et autonomie | Fusionné. 9 % de tokens en moins mesurés avec de vraies IA, pour un objectif de 20 % |
+| V1.2 (#22) | Dix fiches de conseils choisies localement | Fusionné, coupé par défaut. Bénéfice non démontré, à certifier dans #24 |
+| V1.2.1 (#23) | Ménage : pont MCP, listes ECC, documentation, quota sans question | En cours |
+| V1.2.2 (#24) | Stabilisation, erreurs, coût, vitesse et autonomie, bénéfice des fiches | Préparé, attend #23 |
+| V1.2.3 (#25) | Audit indépendant à l'aveugle | Préparé, attend #24 |
+| V1.2.4 (#26) | Corrections de cet audit et certification du socle | Préparé, attend #25 |
+
+### Versions suivantes
+
 | Version | Périmètre | Condition de livraison |
 |---|---|---|
-| V1 — PR #17 | Moteur normal Claude + Codex, qualité, simplicité, fiabilité, validation et mesures. Aucune nouvelle extension du runtime. | Toutes les portes V1 obligatoires prouvées ; référence native et baseline reproductible. |
-| V1.1 — Outils (#18) | Fait : ast-grep, Gitleaks et Context7 dans le moteur ; les autres outils utiles par les contrôles approuvés du projet. | Gain de contexte mesuré ; gain natif non prouvé. |
-| V1.1.1 — Statistiques (#18) | Fait : temps, tokens, cache, quotas, CPU et mémoire par appel, contre-audits, recommandations calculées sans IA. | Valeurs inconnues affichées comme telles. |
-| V1 — Certification (#19) | Audit intégral, simplification, campagne native. | Portes V1 prouvées, audit Codex, CI Windows. |
-| V1.1 — Économie et autonomie (#20) | Développé, - 9 % de tokens mesurés avec de vraies IA (objectif : - 20 %) : critères partagés, corrections ciblées, contexte Claude réduit, attente de cinq heures, regroupement et pipeline facultatifs ([cahier](roadmap/20-token-efficiency-autonomy.md)). | Comparaison native à qualité égale, aucun recul des protections, gains mesurés. |
-| V1.2 — Skills (#22) | Développé, désactivé par défaut, valeur native non prouvée (essai partiel) ([cahier](roadmap/22-intelligent-skills.md)) : dix fiches, sélection locale déterministe, adaptation et évaluation des compétences sans doublon avec le moteur. | Comparaison avec #20, bénéfice net démontré, analyse des risques, aucun chargement global ni perte de validation indépendante. |
 | V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. Évaluer Mindcorpus pour la mémoire intersession et Obsidian comme consultation facultative du Markdown existant ; aucune seconde source de vérité ni collecte généralisée. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
 | V1.4 — Multi-IA | Étendre les fournisseurs natifs au-delà de Claude/Codex : évaluer Gemini, Qwen et autres ; premier adaptateur de modèles locaux (Ollama ou équivalent), choix manuel ou automatique selon tâche, qualité, disponibilité et budget. Réutiliser les interfaces existantes ; ne pas créer un second moteur. | Prouver l'interchangeabilité et les capacités réelles des fournisseurs ; rôles, reprise, quotas et revue indépendante restent cohérents. Mode de base intact ; aucune API payante activée par défaut. |
 | V1.5 — IA locales personnalisables | Évaluer les modèles à poids ouverts moins restrictifs et utilisables hors ligne, lorsque leurs licences le permettent ; configuration des modèles, confidentialité et liberté de choix du fournisseur. Réutiliser le backend local de V1.4. | Mesurer qualité du code, fiabilité, temps, RAM/VRAM, autonomie hors ligne et équilibre avec Claude/Codex. Les droits système, limites de ressources et contrôles d'intégrité restent indépendants du modèle. |
@@ -25,9 +39,11 @@
 | V1.9 — Maintenance et veille | Surveiller la santé des projets, les nouveaux outils GitHub, modèles et fonctionnalités ; proposer des corrections et des PR testées, y compris pour Orchestrator. | Prioriser les problèmes réels, comparer avant intégration ; pas de modification automatique de la version stable ni d'installation non autorisée. |
 | V2.0 — Assistant technique | Interface de pilotage unifiée et interaction naturelle (voix facultative) avec les mécanismes déjà prouvés. | Un seul moteur, état et contrôles partagés ; interface utile, pas de couche redondante. |
 
-V1.3 à V2.0 sont planifiées, non implémentées. Les extensions sont livrées progressivement avant l'assistant technique V2 ; aucune exigence obligatoire de V1 n'est supprimée ni déclarée satisfaite sans preuve. Les cahiers historiques restent des preuves. Chaque version ultérieure traite son propre besoin, sur la version précédente stabilisée ; préciser les lots et critères détaillés au moment de préparer son développement, sans gonfler le périmètre de la V1 actuelle.
+V1.3 à V2.0 sont planifiées, non implémentées, et attendent #26. Elles arrivent l'une après l'autre, chacune sur la précédente stabilisée. Leurs lots et critères se précisent au moment de les préparer.
 
 Principes communs aux extensions : moteur de base utilisable sans elles, disponibilité permanente après configuration, exécution adaptée au workflow et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
+
+Pour la mémoire intersession, Git et le stockage existant restent maîtres des exigences, décisions, preuves et état. Étudier l'accès local minimal et borné aux seules données du projet autorisé, avec provenance, horodatage, fraîcheur et séparation stricte entre projets et rôles (en particulier audit Goldfish), exclusion de secrets, suppression/révocation et absence de sync/cloud ou d'API payante. Prouver la réduction des relectures/tokens à qualité égale avant toute adoption ; ne pas conserver les conversations complètes dans le stockage d'Orchestrator par défaut. Obsidian doit pouvoir rester une interface facultative sans duplication ; Mindcorpus ne peut bloquer #18 ni devenir obligatoire. Les autres projets déjà inscrits en V1.3 (dont ECC) gardent leur calendrier.
 
 ## Maîtrise de la complexité
 
@@ -48,80 +64,14 @@ Dix questions à se poser avant d'ajouter ou de garder un élément. Elles serve
 
 Les nombres de fichiers, de lignes et de dépendances aident à repérer ce qui est évitable. Ils n'imposent aucune réduction au détriment de la qualité. Les consignes de l'auditeur sont dans [audit.md](audit.md).
 
-## Suites de l'étude des outils
-
-Les 48 outils étudiés, leur statut et leurs mesures sont dans [le cahier #18](roadmap/18-local-tools-context.md#décision-par-outil). Mindcorpus (bêta sur invitation) et Obsidian sont reportés en V1.3.
-
-### V1.2 — Bibliothèque de skills (#22)
-
-[Le cahier #22](roadmap/22-intelligent-skills.md) centralise les sources étudiées, familles de compétences, sélection locale et déterministe par tâche/rôle/phase, sécurité et évaluation comparative. Aucun catalogue chargé globalement, aucun nouveau sous-agent ni seconde revue, aucune réactivation des extensions natives désactivées par #20. Les dix fiches sont gardées comme expérimentales et désactivées, par exception du mainteneur ; leur bénéfice est à certifier dans #23, avant toute activation par défaut ; ECC reste V1.3.
-
-Pour la mémoire intersession, Git et le stockage existant restent maîtres des exigences, décisions, preuves et état. Étudier l'accès local minimal et borné aux seules données du projet autorisé, avec provenance, horodatage, fraîcheur et séparation stricte entre projets et rôles (en particulier audit Goldfish), exclusion de secrets, suppression/révocation et absence de sync/cloud ou d'API payante. Prouver la réduction des relectures/tokens à qualité égale avant toute adoption ; ne pas conserver les conversations complètes dans le stockage d'Orchestrator par défaut. Obsidian doit pouvoir rester une interface facultative sans duplication ; Mindcorpus ne peut bloquer #18 ni devenir obligatoire. Les autres projets déjà inscrits en V1.3 (dont ECC) gardent leur calendrier.
-
-## Référence native historique : PR #15, 27 décembre 2026
-
-**Usage local et supervisé seulement, sur de petits lots. Économie non démontrée.** Les essais ci-dessous sont ceux de #15, pas une preuve native du moteur #16 ou du candidat #17.
-
-| Sujet | État | Preuve |
-|---|---|---|
-| Lots réels depuis la refonte S0 à S3 | Livrés, tests cachés réussis | [Rapport, sections 9 et 10](archive/audit-reprise-pr15.md#9-lots-s0-à-s3--résultats) |
-| Reprise après une coupure pendant la relecture | Vue une fois en réel | Même section |
-| Coût face à Claude seul | 2,5 fois plus long au lot 3, avec une relecture en plus | [Section 10](archive/audit-reprise-pr15.md#10-métrologie-et-comparatif) |
-| Coût face à deux IA avec la même relecture | 8,4 s et 19 093 tokens de plus, un seul passage | Même section |
-| Relecture à effort bas (`light_audit`) | Désactivée : un défaut vu sur un, avec une remarque fausse | Même section |
-| Bascule entre IA, retour après un reset, PR distante, gros projet | Jamais vus en réel | - |
-
 ## Décisions en vigueur
 
-- Référence #15 : un développeur, puis une relecture par l'autre IA. #16 rend cette relecture obligatoire, sans option pour l'enlever. L'écriture d'un lot pendant la relecture du précédent (`pipeline`) est disponible mais inactive : le mode séquentiel reste le défaut tant qu'un bénéfice réel n'est pas prouvé.
-- Medium par défaut. High seulement avec `efforts` dans la politique.
-- Aucun appel réel sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
-
-## Commandes
-
-```powershell
-python scripts/parallel_tests.py
-python scripts/parallel_tests.py test_routing test_quota_state
-python -m compileall -q src scripts
-.\scripts\test-launcher.ps1
-python -B scripts/benchmark.py --bounded
-python -B scripts/benchmark.py --lots pipeline --count 6
-python -B scripts/base_context.py
-python -B scripts/native_evidence.py ID --bilan
-python -B scripts/native_evidence.py ID --avec AUTRE_ID
-python -B scripts/native_evidence.py --toutes
-```
-
-La première lance tous les tests sur tous les cœurs, la deuxième seulement les modules nommés. Les suivantes mesurent un lot simulé, six lots simulés, ce que chaque CLI envoie avant tout travail, un lot déjà exécuté, puis comparent deux lots déjà exécutés phase par phase, et le coût d'un lot accepté selon le développeur. Aucune n'appelle une IA. `scripts/essai_reel.py lancer`, `defaut` et `comparer` en appellent : accord requis.
-
-## Graphify local (développement du dépôt)
-
-Outil facultatif, indépendant du runtime, de la CI et des fournisseurs. Version vérifiée : `graphifyy==0.9.72` (paquet officiel, CLI `graphify`). Installation manuelle si absente, avec `uv` :
-
-```powershell
-uv tool install graphifyy==0.9.72 --python 3.13
-graphify --version
-```
-
-Depuis la racine du worktree :
-
-```powershell
-graphify extract . --code-only --max-workers 4
-graphify query "controller" --budget 800
-graphify affected "run_batch()" --depth 2
-graphify god-nodes --top 15
-```
-
-L'extraction AST code-only ne fait aucun appel modèle ; elle est incrémentale. Un rapport local facultatif peut être généré avec `graphify cluster-only . --no-label --no-viz` (aucun nommage IA). Les exclusions complètent `.gitignore` et les résultats restent dans `graphify-out/`, hors Git. Ne pas utiliser les commandes d'installation de skills, le serveur MCP, les hooks, le cloud ou les options sémantiques. Recalculer après modification des sources si une nouvelle analyse est nécessaire. Le graphe oriente les lectures sans remplacer les fichiers sources, les tests ni l'audit indépendant. Les gains de tokens des agents restent à mesurer séparément. Sur Windows avec 0.9.72, la première extraction a indexé 57 fichiers (1 626 nœuds, 3 543 relations) ; les 57 ont été réutilisés au second passage. Le parseur a signalé une extraction partielle de `src/cli_events.py` (ligne 220), malgré `compileall` réussi avec Python 3.13 : lire directement ce fichier si concerné.
-
-## Guides
-
-| Guide | Contenu |
-|---|---|
-| [Architecture](architecture.md) | Responsabilités de chaque module, limites |
-| [Configuration](configuration.md) | Politique, modèles, reprise, publication |
-| [Windows](windows.md) | Installation, usage quotidien, essai réel |
+- Un développeur, puis une relecture obligatoire par l'autre IA, sans option pour l'enlever. Les étapes se suivent par défaut : `pipeline` reste coupé tant qu'un bénéfice réel n'est pas prouvé.
+- Effort moyen par défaut. Un effort haut seulement avec `efforts` dans la politique.
+- Aucun appel réel de campagne sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
 
 ## Archives
 
-[Rapport de la PR #15](archive/audit-reprise-pr15.md) · [Audit structurel](archive/audit-structurel-v1.md) · [Certification](archive/certification-v1.md) · [Audit #14](archive/core14-audit.md) · [Audit V1](archive/audit-v1.md) · [Corrections](archive/audit-corrections.md) · [ECC](archive/ecc-audit.md) · [Remplacement d'ECC](archive/selective-audit.md) · [Cahiers des PR 3 à 15](archive/roadmap/)
+- Cahiers terminés : [PR 3 à 22](archive/roadmap/). Les 48 outils étudiés sont dans [le cahier #18](archive/roadmap/18-local-tools-context.md#décision-par-outil).
+- Preuves réelles de la PR #15, sur de petits lots : [rapport](archive/audit-reprise-pr15.md#9-lots-s0-à-s3--résultats) et [comparatif](archive/audit-reprise-pr15.md#10-métrologie-et-comparatif). Orchestrator y a pris 2,5 fois plus de temps que Claude seul au lot 3, avec une relecture en plus. Aucune économie démontrée.
+- Anciens audits : [structurel](archive/audit-structurel-v1.md), [certification](archive/certification-v1.md), [#14](archive/core14-audit.md), [V1](archive/audit-v1.md), [corrections](archive/audit-corrections.md), [ECC](archive/ecc-audit.md), [remplacement d'ECC](archive/selective-audit.md).

@@ -4,7 +4,7 @@
 
 Développé, désactivé par défaut : un essai partiel avec de vraies IA ne prouve pas de gain. Voir [les résultats](#résultats-du-développement). Le reste du cahier est la demande d'origine. Succède à #20 fusionnée. L'objectif est d'améliorer la justesse du code, de la relecture et de la maintenance, et le nombre de tâches acceptées par quota, pas de disposer du plus grand catalogue. Orchestrator reste générique (Atlas et autres dépôts), local-first et Windows-only pour sa certification. Claude étudie les sources et développe ; Codex vérifie indépendamment les choix, les preuves et le candidat en lecture seule. Pas de deuxième étude intégrale de chaque dépôt, ni de sous-agent par skill.
 
-Sources internes : [AGENTS.md](../../AGENTS.md), [architecture](../architecture.md), [configuration](../configuration.md#minimal-cli-profiles), [#18](18-local-tools-context.md), [#19](19-full-audit-certification.md), [#20](20-token-efficiency-autonomy.md). #20 : -9 % de tokens totaux, -29 % Claude, +14 % Codex sur dix tâches, 8/10 premiers PASS, surcoût temporel global +71 % (appel aberrant, +3 % sans lui). Ne pas assimiler cache, caractères et quota. Protéger la réduction du contexte fixe de Claude (55 670 à 22 782 caractères), les profils minimaux de chaque CLI, la revue indépendante et les reprises. Le rapport #20 constitue la baseline ; pas de répétition coûteuse sans hypothèse et accord.
+Sources internes : [AGENTS.md](../../../AGENTS.md), [architecture](../../architecture.md), [configuration](../../configuration.md#ce-que-chaque-ia-charge), [#18](18-local-tools-context.md), [#19](19-full-audit-certification.md), [#20](20-token-efficiency-autonomy.md). #20 : -9 % de tokens totaux, -29 % Claude, +14 % Codex sur dix tâches, 8/10 premiers PASS, surcoût temporel global +71 % (appel aberrant, +3 % sans lui). Ne pas assimiler cache, caractères et quota. Protéger la réduction du contexte fixe de Claude (55 670 à 22 782 caractères), les profils minimaux de chaque CLI, la revue indépendante et les reprises. Le rapport #20 constitue la baseline ; pas de répétition coûteuse sans hypothèse et accord.
 
 ## Recherche externe préliminaire et liste à instruire
 
@@ -322,7 +322,7 @@ Suites des derniers audits :
 - **Négation** : une seule expression cherche les mots d'une fiche et saute en entier le mot nié, même composé (« do not re-encrypt »).
 - **Diff** : lu et analysé une fois, pour la recherche des usages et pour les fiches. Un changement sans ligne (image, renommage, fichier vide) est un résultat complet. Seul un diff indisponible, trop long avec son contexte, est redemandé sans contexte. Une fois les fiches choisies pour une version du code, une reprise ne relit rien pour elles. Les preuves envoyées au relecteur sont les mêmes avec ou sans fiches.
 
-**Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #23. Le verdict du candidat final est dans la description de la PR.
+**Exception acceptée par le mainteneur, la seule** : le critère de complexité 9 (« Coût justifié ») reste sans preuve. Les dix fiches sont gardées comme expérimentales et désactivées ; leur bénéfice économique est à certifier dans #24. Le verdict du candidat final est dans la description de la PR.
 
 ## Suivi et hors périmètre
 

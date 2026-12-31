@@ -4,7 +4,7 @@
 
 Développé, audité et mesuré avec de vraies IA : - 9 % de tokens au total, - 29 % pour Claude, qualité égale. L'objectif de - 20 % n'est pas atteint. Suivi et preuves en fin de page. Succède à #19, fusionnée avec audit PASS (9,6/10, complexité 10/10) et CI Windows verte. Réutiliser les mécanismes existants ; aucune refonte. Priorité : maximiser le nombre de tâches acceptées par quota et la durée de travail sans intervention, à qualité égale. La vitesse absolue du moteur local n'est pas prioritaire.
 
-Sources : [mesures et plan P1–P7 de #19](19-full-audit-certification.md), [règles permanentes](../../AGENTS.md), [notes sessions longues](https://github.com/r9327/Orchestrator/pull/19#issuecomment-8195207705). La campagne #19 (3 petites tâches, un passage) donne 321 327 contre 329 117 tokens, 129,5 contre 126,1 secondes ; elle ne prouve ni économie durable ni économie de quota. L'écart local #16/#19 (environ 0,24 s sur un lot simple) ne justifie pas le retrait de contrôles.
+Sources : [mesures et plan P1–P7 de #19](19-full-audit-certification.md), [règles permanentes](../../../AGENTS.md), [notes sessions longues](https://github.com/r9327/Orchestrator/pull/19#issuecomment-8195207705). La campagne #19 (3 petites tâches, un passage) donne 321 327 contre 329 117 tokens, 129,5 contre 126,1 secondes ; elle ne prouve ni économie durable ni économie de quota. L'écart local #16/#19 (environ 0,24 s sur un lot simple) ne justifie pas le retrait de contrôles.
 
 ## Invariants non négociables
 

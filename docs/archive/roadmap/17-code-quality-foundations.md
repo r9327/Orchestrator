@@ -2,7 +2,7 @@
 
 ## Résultat attendu
 
-Une base Orchestrator sûre, lisible, économique et facile à développer, sans régression de la collaboration Claude + Codex. #16 a consolidé le moteur hybride (fusion `920b385`, CI Ubuntu et Windows verte sur `729aa6b`) ; cette fusion ne signifie pas certification. #17 reprend toutes les exigences V1 non prouvées, sans les repousser aux versions ultérieures. Pas de nouvelle fonctionnalité ni d'intégration d'outil au moteur. La [roadmap des versions](../README.md#roadmap-des-versions) organise toutes les extensions après la livraison V1. La V1 reste non certifiée tant que les portes obligatoires ne sont pas prouvées.
+Une base Orchestrator sûre, lisible, économique et facile à développer, sans régression de la collaboration Claude + Codex. #16 a consolidé le moteur hybride (fusion `920b385`, CI Ubuntu et Windows verte sur `729aa6b`) ; cette fusion ne signifie pas certification. #17 reprend toutes les exigences V1 non prouvées, sans les repousser aux versions ultérieures. Pas de nouvelle fonctionnalité ni d'intégration d'outil au moteur. La [roadmap des versions](../../README.md#roadmap-des-versions) organise toutes les extensions après la livraison V1. La V1 reste non certifiée tant que les portes obligatoires ne sont pas prouvées.
 
 Référence technique : [#16, candidat 729aa6b](https://github.com/r9327/Orchestrator/tree/729aa6ba46a4139da453c9d1f169f502204af79f), [contrat et résultats #16](16-v1-performance-simplicity.md). Ne pas recommencer les travaux démontrés ; ouvrir les preuves pertinentes seulement. Développer à partir du candidat #16 intégré, sans réintroduire l'ancienne branche archivée.
 

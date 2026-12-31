@@ -1,6 +1,6 @@
 # 19 — Audit intégral, optimisation maximale et certification d'Orchestrator
 
-Mission donnée par le mainteneur le 29/12/2026. #18 a été une consolidation fonctionnelle ; #19 audite, simplifie, mesure et certifie l'ensemble du dépôt. Les preuves valables de #17 et #18 sont réutilisées. Les seuils et la méthode d'audit permanents sont dans [AGENTS.md](../../AGENTS.md), leur seule source.
+Mission donnée par le mainteneur le 29/12/2026. #18 a été une consolidation fonctionnelle ; #19 audite, simplifie, mesure et certifie l'ensemble du dépôt. Les preuves valables de #17 et #18 sont réutilisées. Les seuils et la méthode d'audit permanents sont dans [AGENTS.md](../../../AGENTS.md), leur seule source.
 
 ## Exigences
 

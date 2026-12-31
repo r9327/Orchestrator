@@ -1,35 +1,59 @@
-# Agent orchestrator
+# Orchestrator
 
-**Local V1 pilot** — [Windows setup and one-command workflow](docs/windows.md) · [Validation evidence and limitations](docs/README.md). The autonomous controller uses Codex and Claude Code only. V1 targets supervised local use on small lots and is not certified; see its proven scope and limits.
+Orchestrator fait travailler deux IA sur votre code, avec les abonnements que vous avez déjà. L'une développe, vos tests tournent, puis l'autre relit. Rien n'est accepté sans cette relecture.
 
-Configure the authorized checkout, file scope and validation commands once.
-The controller uses project rules and optional [path-specific guidance](docs/configuration.md#project-guidance).
-Optional [skill cards](docs/configuration.md#skill-cards), off by default, give targeted advice chosen by local rules.
-No Node runtime, global plugin, Graphify or Doctor is required.
-Keep the approved policy outside the target checkout.
+- **Local** : tout tourne sur votre ordinateur, avec les programmes officiels Claude Code et Codex. Python seul, aucun paquet à ajouter.
+- **Borné** : vous fixez une fois le dépôt, la branche, les fichiers et les contrôles autorisés. Une IA ne peut pas en sortir.
+- **Sans surprise de facture** : aucune clé API n'est transmise. Si une IA signale un usage payant, le travail s'arrête.
+- **Autonome** : quota épuisé, le travail attend et reprend seul. Une tâche interrompue se reprend sans perdre ce qui est fait.
+
+## Installer
+
+Il faut Windows, Python 3.12, Git, PowerShell 7, et les programmes `claude` et `codex` connectés à vos abonnements.
+
+1. Écrire la politique du projet, un fichier JSON gardé hors du dépôt :
+
+   ```json
+   {
+     "repo": "C:\\Projets\\Exemple",
+     "branch": "work/demo",
+     "paths": ["src/calcul.py"],
+     "commands": [["python", "-m", "unittest", "discover", "-s", "tests"]]
+   }
+   ```
+
+2. Depuis la copie d'Orchestrator, lier ce fichier une fois :
+
+   ```powershell
+   .\Orchestrator.ps1 -Install -Policy C:\Profils\demo.json
+   ```
+
+Le détail est dans le [guide d'installation](docs/windows.md).
+
+## Première tâche
+
+Vérifier d'abord sans appeler d'IA, puis lancer :
 
 ```powershell
-.\Orchestrator.ps1 -Install -Policy C:\Profiles\project.json
-& "$HOME\.agent-orchestrator\Orchestrator.ps1" -Prompt "Fix rounding and cover edge cases"
+& "$HOME\.agent-orchestrator\Orchestrator.ps1" -DryRun -Prompt "Corriger le calcul des arrondis"
+& "$HOME\.agent-orchestrator\Orchestrator.ps1" -Prompt "Corriger le calcul des arrondis"
 ```
 
-Optional approved [acceptance criteria](docs/configuration.md#planning-and-acceptance-criteria)
-allow two-call bounded lots with an independent audit. See the [core comparison](docs/archive/core14-audit.md)
-and [native certification gates](docs/README.md) before deployment.
+Le résultat validé est indexé dans Git, sans commit ni envoi, sauf si la politique le permet. La suite est dans [usage](docs/usage.md) : suivre, reprendre, enchaîner plusieurs étapes.
 
-## License and origin
+## Limites connues
 
-[MIT](LICENSE), © Alexander Blinov for the engine imported from [agent-orchestrator](UPSTREAM.md). Its MCP bridge
-was removed: Orchestrator drives Claude Code and Codex itself.
+- Windows est la seule plateforme certifiée.
+- Orchestrator sert à de petites tâches, sous votre surveillance. Aucune économie n'est démontrée face à une IA seule : la relecture coûte du temps et des tokens.
+- Les deux IA sont nécessaires. Si l'une manque, le travail validé attend.
+- La bascule entre IA, le retour après un reset, la livraison d'une PR distante et un gros projet n'ont été vérifiés qu'avec des IA simulées.
+- Un worktree sépare les fichiers, ce n'est pas un bac à sable : vos commandes de test doivent être fiables.
+- Les fiches de conseils sont coupées par défaut : leur bénéfice n'est pas démontré.
 
-## Development
+## Documentation
 
-The engine uses only the Python standard library. Run the checks of the Windows CI, the only certified platform, with:
+[Installation](docs/windows.md) · [Usage](docs/usage.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Roadmap et archives](docs/README.md) · [Contribuer](CONTRIBUTING.md) · [Sécurité](SECURITY.md) · [Changements](CHANGELOG.md)
 
-```powershell
-python scripts/parallel_tests.py
-python -m compileall -q src scripts
-.\scripts\test-launcher.ps1
-```
+## Licence et origine
 
-`python -m unittest discover -s tests -v` runs the same tests one after the other.
+[MIT](LICENSE), © Alexander Blinov pour le moteur importé d'[agent-orchestrator](UPSTREAM.md). Son pont MCP a été retiré : Orchestrator pilote lui-même Claude Code et Codex.

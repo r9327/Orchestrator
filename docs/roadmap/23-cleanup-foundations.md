@@ -165,6 +165,15 @@ Un seul **dossier**, pas un seul gros fichier : tout relire à chaque appel gasp
 | Un refus de paiement enregistré avant cette PR bloquait encore jusqu'à une heure | La relance efface aussi la seconde trace que l'ancienne version laissait |
 | Le réglage `parser` était accepté puis ignoré | Il est refusé, avec ce qu'il faut retirer |
 
+**Contre-audit unique** (`f3ad0d5`), sans troisième passage. Quatre remarques, vérifiées dans le code :
+
+- Vrai, corrigé : `overageEnabled=false` masquait un usage payant annoncé dans le même événement. Un seul signe suffit maintenant, quels que soient les autres champs.
+- Vrai, corrigé : un refus plus récent, vu par un autre appel pendant un long essai, arrêtait le renouvellement de la réservation. Elle relit maintenant l'état à chaque fois et rend sa date à chaque refus.
+- Réfuté : un type de fenêtre nommé `unscoped` garderait sa date. C'est un nom interne du moteur, aucun fournisseur ne l'envoie. Pas d'usage prévu.
+- Réfuté : `"parser": "claude"` pour Claude est accepté sans effet. C'est la valeur déjà appliquée, donc exactement ce qui est demandé.
+
+Ces deux corrections ont leur test. Elles seront relues par le second audit, qui couvre l'ensemble.
+
 Défaut mineur corrigé : quatre cas ajoutés à `tests/skill_cases.json` pour les fiches `security` et `performance`.
 
 ## M3 — Clarifier le code, sans changer son comportement
@@ -201,14 +210,20 @@ Défaut mineur corrigé : quatre cas ajoutés à `tests/skill_cases.json` pour l
 
 ## M5 — Documentation
 
-- [ ] Réécrire `README.md` en français, 150 lignes au maximum : à quoi sert le projet, installation, première tâche, limites connues.
-- [ ] Quatre guides en français dans `docs/` : `windows.md` (installation), `usage.md`, `configuration.md`, `architecture.md`. Déplacer le contenu existant, sans le dupliquer.
-- [ ] Déplacer les cahiers #16 à #20 et #22 dans `docs/archive/roadmap/`, avec leurs liens.
-- [ ] `docs/README.md` : index court, roadmap à jour (#23 à #26), contenu de #21 préservé.
-- [ ] Remplacer par #24 les renvois à #23 pour le bénéfice des fiches (`docs/README.md`, cahier #22).
-- [ ] Mettre à jour `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` et les README de `src/`, `scripts/` et `tests/`.
+- [x] Réécrire `README.md` en français, 150 lignes au maximum : à quoi sert le projet, installation, première tâche, limites connues.
+- [x] Quatre guides en français dans `docs/` : `windows.md` (installation), `usage.md`, `configuration.md`, `architecture.md`. Déplacer le contenu existant, sans le dupliquer.
+- [x] Déplacer les cahiers #16 à #20 et #22 dans `docs/archive/roadmap/`, avec leurs liens.
+- [x] `docs/README.md` : index court, roadmap à jour (#23 à #26), contenu de #21 préservé.
+- [x] Remplacer par #24 les renvois à #23 pour le bénéfice des fiches (`docs/README.md`, cahier #22).
+- [x] Mettre à jour `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` et les README de `src/`, `scripts/` et `tests/`.
 
-**Preuve** : un contrôle local ne trouve aucun lien interne cassé.
+**Preuve** : un contrôle local ne trouve aucun lien interne cassé (55 fichiers, 107 liens et ancres).
+
+**Décisions prises :**
+
+- `configuration.md` passe de 498 lignes en anglais à 279 en français, avec un tableau de tous les champs de la politique. L'attente du quota y était décrite à deux endroits, elle ne l'est plus qu'à un.
+- Le développement de ce dépôt (commandes, Graphify) est dans `CONTRIBUTING.md`, plus dans l'index.
+- Les liens de l'archive vers les listes ECC retirées pointent vers le commit `b154fe1`, qui les contient encore.
 
 ## M6 — Version
 
@@ -242,5 +257,5 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 | M2 — Fiches communes | DONE | `tests/test_skills.py`, `tests/test_rules.py`. Mots de `light_audit` identiques. Aucune mention d'ECC dans `src/`, sauf le refus de l'option et la lecture des anciens reçus |
 | M3 — Code | DONE | Pyright sur `src/` : 0 erreur, contre 48. Aucune attente de test modifiée |
 | M4 — CI et tests | DONE | Ruff 0.17.8 et Pyright 1.1.414 dans la CI Windows, 0 erreur chacun. 774 tests, tous retrouvés |
-| M5 — Documentation | NON_DONE | |
+| M5 — Documentation | DONE | README de 59 lignes, quatre guides en français, 0 lien cassé |
 | M6 — Version | NON_DONE | |
