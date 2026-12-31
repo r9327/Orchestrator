@@ -22,6 +22,7 @@ Pour une autre politique autorisée, tout indiquer :
   à la commande initiale avec le même objectif et le même profil.
   Après un arrêt, le rapport d'erreur donne la phase enregistrée (`phase`) et la
   commande de reprise (`resume`). Y remplacer SAME OBJECTIVE par l'objectif initial.
+- `-Version` affiche le numéro de la version, `-Help` les options.
 - Codes de sortie 0 pour l'étape demandée réussie, 1 pour CI rouge,
   2 pour syntaxe invalide, 3 pour blocage, 130 pour interruption Python.
 - Par défaut, les modifications validées restent indexées. Activer explicitement les

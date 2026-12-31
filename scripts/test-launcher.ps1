@@ -13,6 +13,8 @@ foreach ($i in 1,2) {
 }
 & pwsh -NoProfile -File $managed -Help
 if ($LASTEXITCODE -ne 0) { throw 'Help failed' }
+$version = & pwsh -NoProfile -File $managed -Version
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^Orchestrator \d+\.\d+\.\d+$') { throw 'Version failed' }
 $repo = Join-Path $root 'test repo'
 $policy = Join-Path $root 'policy.json'
 git init -q -b work/demo $repo

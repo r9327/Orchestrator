@@ -41,6 +41,16 @@ class CliTests(unittest.TestCase):
             capabilities.manifest(self.root, ["codex"], policy)
         self.assertEqual(capabilities.inventory(self.root, "claude", {}), {})
 
+    def test_the_version_is_the_latest_one_of_the_changelog(self):
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown), self.assertRaises(SystemExit) as ended:
+            cli.main(["--version"])
+        root = Path(__file__).resolve().parents[1]
+        latest = next(line for line in (root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines() if line.startswith("## [0"))
+        self.assertEqual((ended.exception.code, shown.getvalue()), (0, "Orchestrator {}\n".format(cli.VERSION)))
+        self.assertIn("[{}]".format(cli.VERSION), latest)
+        self.assertIn("| {}.x | Yes |".format(cli.VERSION.rpartition(".")[0]), (root / "SECURITY.md").read_text(encoding="utf-8"))
+
     def test_dry(self):
         repo = self.root / "example folder"
         subprocess.run(["git", "init", "-q", "-b", "work/demo", str(repo)], check=True)

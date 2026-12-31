@@ -2,10 +2,14 @@
 
 All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-31
+
+Orchestrator is now a command that drives Claude Code and Codex by itself. The MCP bridge is gone. To upgrade, run
+`Orchestrator.ps1 -Install` from the new copy: the policy, the settings and the saved tasks are kept.
 
 ### Added
 
+- `--version` and `-Version` show this number.
 - Added `skills`: at most two short advice cards for the developer and the reviewer of a lot, chosen by local rules without any call. Off by default: no gain is proven yet with real providers.
 - The reviewer of a correction gets the earlier refusals and the names of the files changed since, with the complete change. The developer knows from the first call what a reviewer refuses.
 - Added `native_evidence.py --toutes` (cost of an accepted lot for each developer, findings of refused reviews) and `base_context.py` (what each CLI sends before any work, without AI).
@@ -25,8 +29,10 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Changed
 
+- Any sign of a paid usage, of credits or of an account that allows them stops the running call of Claude or Codex, and its answer is refused.
+- The `parser` setting of an agent is refused: its answer is always read in the format of its CLI.
+- The README and the guides are in French, with one guide for the daily use.
 - A refusal without a reset date is tried again once per hour, by one task of the computer at a time. `quota_wait_seconds` is six hours by default.
-
 - Claude calls declare only the tools that a delegated work uses: 59 % less text at each step before any work. Web tools need explicit `args`.
 - Without `max_task_calls`, the limit of a task follows its number of batches. With `pipeline`, a batch whose files name a module of the current one waits for it.
 - The reviewer is told when a changed definition is imported or exported under another name. The engine no longer follows it from module to module.
@@ -67,11 +73,6 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 - Recognize structured Claude error results even when its exit code is zero.
 
 - Documentation described the call budget as per-chat in places; it is enforced per `task_id`, with `session_id` recorded per call for traceability.
-- Polished the GitHub Pages landing copy in both languages after a full reread and removed a dead CSS rule.
-- Re-ran the humanizer check over the full Russian landing text and removed long-dash constructions and remaining bureaucratic markers without changing any facts or figures.
-- Ran Impeccable doctor repairs on the design artifacts: compacted `DESIGN.md` to its map (full text preserved in `.impeccable/design-full.md`), refreshed the `design.json` sidecar, and enabled the design hook.
-- Added a Components section to the compact `DESIGN.md` map from the shipped CSS and full original, closing the last doctor coverage finding.
-- Adjusted the Pages layout after visual review: narrower 920px container with a 72ch text measure on desktop, a compact stacked mechanism on phones, and code commands that wrap instead of clipping.
 
 ## [0.4.5] - 2026-11-27
 

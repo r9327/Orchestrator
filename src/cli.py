@@ -13,6 +13,8 @@ import uuid
 
 from . import process
 
+VERSION = "0.5.0"  # The same number as the latest one of CHANGELOG.md.
+
 
 def cause(exc):
     """Give the real reason of a stop, without credentials."""
@@ -96,6 +98,7 @@ def main(args=None):
     for option in ("repo", "prompt", "branch", "policy", "resume", "status", "policy-hash"):
         parser.add_argument("--" + option)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--version", action="version", version="Orchestrator " + VERSION)
     opts = parser.parse_args(args)
     from . import (capabilities, controller, metrics, routing, search, settings, skills, store, tools, validation, workspace)
     metrics.start()

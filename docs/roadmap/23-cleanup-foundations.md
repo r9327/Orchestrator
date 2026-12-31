@@ -44,6 +44,19 @@ Relevées sur la #22 (`4d57f63`), sous Linux, Python 3.13. À relancer une fois 
 | Complexité (radon) | `execute` 53, `choose` 42, `cli.main` 42, `freeze` 41, `judge_windows` 40, `run_batch` 36 |
 | Modules de test les plus lents | `test_pipeline` 222 s, `test_lot3` 133 s, `test_outcomes` 111 s, `test_controller` 86 s |
 
+Relancées une fois sous Windows, Python 3.15, sur `main` après la fusion de #22 (`b154fe1`), puis à la fin de M6 :
+
+| Sujet | `main` | #23 |
+|---|---|---|
+| Tests, suite complète en parallèle | 797, 0 échec, 179 s | 780, 0 échec |
+| Lignes de `src/` | 7 299 | 6 807 |
+| Lignes de `tests/` | 10 904 | 10 561 |
+| Pyright sur `src/` (cible Windows, 3.12) | 51 erreurs | 0 |
+| Ruff `E4,E7,E9,F` | 5 alertes, aucune dans `src/` | 0 |
+| Complexité (radon) | `execute` 53, `choose` 42, `cli.main` 42, `freeze` 41, `judge_windows` 40 | `execute` 32, `choose` 33, `cli.main` 40, `judge_windows` 41 ; `freeze` 25 |
+
+La couverture et la durée de chaque module n'ont pas été relevées de nouveau.
+
 **Vérifié, donc à ne pas rouvrir sans reproduction :**
 
 - Les 8 alertes B023 de `src/` (`routing`, `search`, `validation`) : la fonction est appelée dans le même tour de boucle, pas de défaut. Les 18 autres sont dans `scripts/stress_tools.py`.
@@ -227,9 +240,15 @@ Défaut mineur corrigé : quatre cas ajoutés à `tests/skill_cases.json` pour l
 
 ## M6 — Version
 
-- [ ] Version 0.5.0, car le pont disparaît : `CHANGELOG.md` et `SECURITY.md` alignés, et numéro affiché par la commande.
-- [ ] Sous Windows, avec un dossier personnel temporaire : installation neuve, mise à jour depuis `main` d'avant #23, retour arrière. État et réglages conservés.
+- [x] Version 0.5.0, car le pont disparaît : `CHANGELOG.md` et `SECURITY.md` alignés, et numéro affiché par la commande.
+- [x] Sous Windows, avec un dossier personnel temporaire : installation neuve, mise à jour depuis `main` d'avant #23, retour arrière. État et réglages conservés.
 - [ ] Tag `v0.5.0` : après la fusion, avec l'accord du mainteneur.
+
+**Preuves et décisions :**
+
+- `--version` et `-Version` affichent `Orchestrator 0.5.0`. Un test vérifie que ce numéro est le dernier de `CHANGELOG.md` et celui de `SECURITY.md`.
+- Essai du 31/12/2026, sous Windows avec PowerShell 5.1, dossier personnel jetable et IA simulées : installation neuve et tâche enregistrée ; retrait ; mise à jour depuis `b154fe1` (politique, réglages et état gardés, ancienne tâche lue et reprise sans appel, nouvelle tâche sans les deux anciennes variables) ; retour à `b154fe1` (les deux états lus, nouvelle tâche enregistrée). Tout passe.
+- `test-launcher.ps1` : NOT_RUN sur cette machine, qui n'a pas PowerShell 7. Prouvé par la CI Windows.
 
 **Second audit Codex ici**, sur M3 à M6 et la cohérence de l'ensemble.
 
@@ -258,4 +277,4 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 | M3 — Code | DONE | Pyright sur `src/` : 0 erreur, contre 48. Aucune attente de test modifiée |
 | M4 — CI et tests | DONE | Ruff 0.17.8 et Pyright 1.1.414 dans la CI Windows, 0 erreur chacun. 774 tests, tous retrouvés |
 | M5 — Documentation | DONE | README de 59 lignes, quatre guides en français, 0 lien cassé |
-| M6 — Version | NON_DONE | |
+| M6 — Version | DONE | Numéro testé, essai d'installation, de mise à jour et de retour arrière réussi. Tag après la fusion, avec l'accord du mainteneur |
