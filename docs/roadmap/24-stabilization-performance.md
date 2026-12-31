@@ -4,7 +4,7 @@
 
 Le moteur marche avec de fausses IA. Il reste à comprendre pourquoi certaines relectures coûtent très cher, pourquoi Codex est resté six minutes sans répondre, et à vérifier qu'il termine de vraies tâches. **On cherche la cause avant de corriger**, et on ne corrige que ce qui est prouvé.
 
-État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1, S2 et S3 réalisés, fiches de S4 triées. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
+État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1 à S4 réalisés, les deux audits Codex passés. La fusion revient au mainteneur. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
 
 Les mesures détaillées (F1 à F8) sont dans le [diagnostic d'origine](../archive/roadmap/24-diagnostic-initial.md). Lire seulement la section utile au point traité.
 
@@ -263,6 +263,8 @@ Quatre défauts majeurs annoncés. Trois confirmés, tous dans l'outil d'essai, 
 | Un appel refusé puis un appel interrompu, sur la même tâche, comptent pour un seul | Confirmé. Le total de S3 n'est pas touché : aucun refus de quota | Le moteur note l'appel qui a rendu sa place, l'outil en tient compte |
 | `stabiliser` finit en succès malgré un test caché raté ou une coupure non exercée | Confirmé. Le résultat de S3 n'est pas touché : relu avec le nouveau contrôle, les quatre tâches passent | L'outil relit la preuve des quatre tâches et finit en erreur |
 
+**Contre-audit unique, sur `a9908fb`** : trois corrections tiennent. La troisième est contestée pour un appel refusé avant la mise à jour et un appel perdu sur la même tâche. **Réfuté** : l'outil recrée toute tâche dont la version du moteur a changé, vérifié en l'exécutant. La base de S3 ne contient aucun appel refusé.
+
 Mineurs, laissés tels quels : `locked_paths` ne liste pas un fichier protégé situé sous un dossier approuvé ; il peut annoncer un verrou calculé sur l'ensemble des étapes ; un silence de 60 à 61 secondes peut ne pas être affiché ; le test caché du lot 6 accepte un fichier de test vide.
 
 **À la livraison.** Suite complète, compilation, lanceur, `git diff --check`, puis CI Windows verte sur le commit final.
@@ -276,4 +278,4 @@ La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun déf
 | S1 — Comprendre | DONE | Q1, Q2, Q3, Q5, Q6 confirmées ; cause de Q4 INCONNUE. Voir « Réponses du 31/12/2026 » |
 | S2 — Corriger | DONE | Six points traités, premier audit et contre-audit passés. Effet des consignes sur le coût : NOT_RUN |
 | S3 — Vraies tâches | DONE | Quatre tâches livrées, 13 appels, un échec corrigé en cours de route. Deux commits différents : voir « Résultat » |
-| S4 — Fiches et livraison | PARTIEL | Fiches et documentation faites. Second audit Codex : NOT_RUN, pour la même raison |
+| S4 — Fiches et livraison | DONE | Fiches, documentation, second audit et contre-audit. 807 tests locaux, 0 échec, 9 ignorés. CI Windows : voir les contrôles du dernier commit de la PR |
