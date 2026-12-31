@@ -11,8 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from test_routing import NO_CREDITS
-from fixtures import seed_repository
+from fixtures import NO_CREDITS, seed_repository
 from src import cli_events, engine, process, settings, store
 
 

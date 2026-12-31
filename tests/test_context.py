@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fixtures import seed_repository
 from src import capabilities, process, validation, workspace
-from tests.fixtures import seed_repository
 
 
 class ContextTests(unittest.TestCase):

@@ -1,22 +1,15 @@
-"""Regression tests for the four blocking audit findings and the generic audit receipt."""
+"""Nobody approves what they helped to write."""
 import json
 import os
 from pathlib import Path
 import time
-import unittest
 from unittest.mock import patch
 
-from src import engine, process, routing as r, store, validation
-from tests import test_controller, test_routing
-
-c = test_controller.c
-window = test_routing.window
+from fixtures import window, WorkflowCase
+from src import controller as c, engine, process, store, validation
 
 
-class Provenance(unittest.TestCase):
-    setUp = test_controller.ControllerTests.setUp
-    go = test_controller.ControllerTests.go
-
+class Provenance(WorkflowCase):
     def test_returning_first_author_is_not_independent(self):
         both = ["claude", "codex"]
         self.assertEqual(c.validation.contributors({"agent": "claude", "authors": both}), both)
@@ -144,54 +137,3 @@ class Provenance(unittest.TestCase):
                                 (dict(evidence=partial), "not demonstrated: duplication")):
             with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
                 read(**changes)
-
-
-class Quotas(unittest.TestCase):
-    setUp = test_routing.RoutingTests.setUp
-    choose = test_routing.RoutingTests.choose
-
-    def claude(self, now):
-        with patch.object(r.time, "time", return_value=now):
-            return r.check("claude")
-
-    def test_a_newer_refusal_survives_what_lifts_the_older_one(self):
-        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
-        rows = r.quota_state.read("claude")
-        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=900, seen=300)])
-        self.assertFalse(r.quota_state.forget("claude", rows))
-        self.assertEqual(self.claude(301)[0], "quota")
-
-    def event(self, now, status, used, reset=600):
-        info = dict(status=status, rateLimitType="seven_day", utilization=used, resetsAt=reset)
-        with patch.object(r.time, "time", return_value=now):
-            r.observe("claude", 0, json.dumps(dict(type="rate_limit_event", rate_limit_info=info)))
-
-    def test_full_counter_never_authorizes_a_call_before_reset(self):
-        self.event(100, "allowed", 0)
-        self.assertEqual(self.claude(101), ("ready", None))
-        self.event(110, "allowed_warning", 0.97)
-        self.assertEqual(self.claude(111), ("ready", None))
-        self.event(120, "allowed", 1)
-        self.assertEqual(self.claude(121), ("quota", 630))
-        self.assertEqual(self.claude(599), ("quota", 630))
-        self.assertEqual(self.claude(601), ("quota", 630))
-        self.event(610, "allowed_warning", 1, 900)
-        self.assertEqual(self.claude(611), ("quota", 930))
-        self.event(620, "allowed", 0.2, 900)
-        self.assertEqual(self.claude(621), ("ready", None))
-        self.event(630, "allowed", None, 900)
-        self.assertEqual(self.claude(631), ("ready", None))
-
-    def test_unreadable_codex_billing_blocks_until_a_reading_succeeds(self):
-        self.read.side_effect = r.quota_sources.NativeReadError("timeout")
-        roles = self.choose(101)
-        self.assertEqual((roles["availability"]["codex"], roles["mode"]), ("unverified", "blocked"))
-        with patch.object(r.time, "time", return_value=102):
-            self.assertEqual(r.check("codex"), ("unverified", None))
-        self.read.side_effect = None
-        self.assertEqual(self.choose(110)["availability"]["codex"], "unverified")
-        self.assertEqual(self.choose(132)["availability"]["codex"], "ready")
-
-
-if __name__ == "__main__":
-    unittest.main()

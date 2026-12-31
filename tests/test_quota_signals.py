@@ -1,22 +1,18 @@
 """Quota signals seen in real streams: wording, long output, order and recheck dates."""
-import os
 import json
+import os
 import sys
-import unittest
 from unittest.mock import patch
 
+from fixtures import RoutingCase, window
 from src import cli_events, engine, quota_sources, routing as r, store
-import test_routing
 
 
 def limit_event(status="allowed", window="five_hour", **extra):
     return dict(type="rate_limit_event", rate_limit_info=dict(status=status, rateLimitType=window, **extra))
 
 
-class Wording(unittest.TestCase):
-    setUp = test_routing.RoutingTests.setUp
-    choose = test_routing.RoutingTests.choose
-
+class Wording(RoutingCase):
     def test_real_refusals_are_named(self):
         for text, reason in (
                 ("You've hit your usage limit. Upgrade to Pro or purchase more credits.", "quota"),
@@ -59,9 +55,7 @@ class Wording(unittest.TestCase):
         self.assertEqual(self.choose(111)["availability"]["codex"], "ready")
 
 
-class LongOutput(unittest.TestCase):
-    setUp = test_routing.RoutingTests.setUp
-
+class LongOutput(RoutingCase):
     def run_cli(self, script, timeout=60):
         argv = [sys.executable, "-c", "import json, sys, time\ndef out(**e): print(json.dumps(e), flush=True)\n" + script]
         with patch.object(engine, "cli_command", return_value=argv), patch.object(engine, "session_command", return_value=argv), \
@@ -95,9 +89,7 @@ class LongOutput(unittest.TestCase):
         self.assertEqual([event["type"] for event in events[-2:]], ["thread.started", "turn.completed"])
 
 
-class Order(unittest.TestCase):
-    setUp = test_routing.RoutingTests.setUp
-
+class Order(RoutingCase):
     def stream(self, *events, start=100, end=200, agent="claude", code=0):
         with patch.object(r.time, "time", return_value=end):
             r.observe(agent, code, "\n".join(map(json.dumps, events)), started=start)
@@ -140,9 +132,53 @@ class Order(unittest.TestCase):
         rows = quota_sources.events("claude", [limit_event(**info)], 100)
         self.assertEqual({row["window"]: (row["status"], row["used"], row["reset"]) for row in rows}, {
             "seven_day": ("allowed", 3, 9000), "five_hour": ("allowed", 17, 900)})
-        for name, window, blocked in (("five_hour", "five_hour", "rejected"), ("seven_day", "unrecognized", "paused")):
+        for name, saved, blocked in (("five_hour", "five_hour", "rejected"), ("seven_day", "unrecognized", "paused")):
             counters = dict(info["unifiedWindows"], **{name: dict(utilization=0.5, resetsAt=900, status=blocked)})
             rows = quota_sources.events("claude", [limit_event(**dict(info, unifiedWindows=counters))], 100)
-            self.assertIn((window, "rejected"), [(row["window"], row["status"]) for row in rows])
+            self.assertIn((saved, "rejected"), [(row["window"], row["status"]) for row in rows])
         paid = quota_sources.events("claude", [limit_event(**dict(info, isUsingOverage=True))], 100)
         self.assertIn(("billing", "rejected"), [(row["window"], row["status"]) for row in paid])
+
+
+class Quotas(RoutingCase):
+    def claude(self, now):
+        with patch.object(r.time, "time", return_value=now):
+            return r.check("claude")
+
+    def test_a_newer_refusal_survives_what_lifts_the_older_one(self):
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=200)])
+        rows = r.quota_state.read("claude")
+        r.quota_state.save("claude", [window("seven_day", status="rejected", reset=900, seen=300)])
+        self.assertFalse(r.quota_state.forget("claude", rows))
+        self.assertEqual(self.claude(301)[0], "quota")
+
+    def event(self, now, status, used, reset=600):
+        info = dict(status=status, rateLimitType="seven_day", utilization=used, resetsAt=reset)
+        with patch.object(r.time, "time", return_value=now):
+            r.observe("claude", 0, json.dumps(dict(type="rate_limit_event", rate_limit_info=info)))
+
+    def test_full_counter_never_authorizes_a_call_before_reset(self):
+        self.event(100, "allowed", 0)
+        self.assertEqual(self.claude(101), ("ready", None))
+        self.event(110, "allowed_warning", 0.97)
+        self.assertEqual(self.claude(111), ("ready", None))
+        self.event(120, "allowed", 1)
+        self.assertEqual(self.claude(121), ("quota", 630))
+        self.assertEqual(self.claude(599), ("quota", 630))
+        self.assertEqual(self.claude(601), ("quota", 630))
+        self.event(610, "allowed_warning", 1, 900)
+        self.assertEqual(self.claude(611), ("quota", 930))
+        self.event(620, "allowed", 0.2, 900)
+        self.assertEqual(self.claude(621), ("ready", None))
+        self.event(630, "allowed", None, 900)
+        self.assertEqual(self.claude(631), ("ready", None))
+
+    def test_unreadable_codex_billing_blocks_until_a_reading_succeeds(self):
+        self.read.side_effect = r.quota_sources.NativeReadError("timeout")
+        roles = self.choose(101)
+        self.assertEqual((roles["availability"]["codex"], roles["mode"]), ("unverified", "blocked"))
+        with patch.object(r.time, "time", return_value=102):
+            self.assertEqual(r.check("codex"), ("unverified", None))
+        self.read.side_effect = None
+        self.assertEqual(self.choose(110)["availability"]["codex"], "unverified")
+        self.assertEqual(self.choose(132)["availability"]["codex"], "ready")

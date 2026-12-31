@@ -8,10 +8,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fixtures import REAL_EXECUTE, ReviewCase
 from src import controller as c, engine, process, quota_state, search, settings, store, tools, validation, workspace
-import test_audit_cost
-
-REAL_EXECUTE = engine.execute
 
 
 class NoTest(unittest.TestCase):
@@ -40,7 +38,7 @@ class NoTest(unittest.TestCase):
         self.assertEqual((record.get("no_test"), passed), (None, False))
 
 
-class Workflow(test_audit_cost.Audit):
+class Workflow(ReviewCase):
     def test_the_reviewer_learns_that_no_test_ran(self):
         self.sync(commands=[[sys.executable, "-c", "print('Ran 0 tests in 0.0s')"]])
         self.go()

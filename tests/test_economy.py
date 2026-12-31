@@ -1,25 +1,20 @@
 """Fewer calls and tokens for the same accepted work: shared criteria, targeted corrections, grouping, long sessions."""
 import json
-import os
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
 
+from fixtures import WorkflowCase
 from scripts import native_evidence
 from src import controller as c, engine, process, routing, settings, store, validation
-from tests import test_controller
 
 
-class Lot(test_controller.Workflow):
+class Lot(WorkflowCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(settings, "MAX_SESSION_AGENT_CALLS", 8))
         self.sync(criteria=["answer says yes"])
-
-    def sync(self, **changes):
-        self.policy.update(changes)
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
 
     def sent(self, mode):
         return [call.args[1] for call in engine.execute.call_args_list if call.args[2] == mode]
@@ -196,8 +191,9 @@ class LongSession(Lot):
 
 class Overview(unittest.TestCase):
     def info(self, agent, corrected=False, **changes):
-        call = lambda who, phase: dict(agent=who, model="m", effort="medium", phase=phase, lot=0, duration_seconds=1, exit_code=0,
-                                       input_tokens=10, output_tokens=5, cached_input_tokens=0)
+        def call(who, phase):
+            return dict(agent=who, model="m", effort="medium", phase=phase, lot=0, duration_seconds=1, exit_code=0,
+                                               input_tokens=10, output_tokens=5, cached_input_tokens=0)
         other = {"claude": "codex", "codex": "claude"}[agent]
         calls = [call(agent, "implement"), call(other, "audit")] + corrected * [call(agent, "correction"), call(other, "audit")]
         return dict(dict(calls=calls, index=0, audit=True, delivery="COMMITTED", ci="NOT_RUN", refusals=corrected * ["missing test"]), **changes)

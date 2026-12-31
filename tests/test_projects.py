@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_routing import NO_CREDITS
+from fixtures import NO_CREDITS, record_launch, WorkflowCase
 from src import cli, controller, engine, process, routing, settings, store, validation
 
 
@@ -98,9 +98,8 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(process.git(repo, "show", ":" + target).strip(), content)
 
     def test_two_prompts_with_one_approved_repository_profile(self):
-        import test_controller as fixture
-
-        case = fixture.ControllerTests()
+        
+        case = WorkflowCase()
         self.addCleanup(case.doCleanups)
         case.setUp()
         case.policy["paths"].append("other.txt")
@@ -112,7 +111,7 @@ class ProjectTests(unittest.TestCase):
                 code, text, *rest = provider(agent, prompt, mode, cwd, *args, **kwargs)
                 return code, text.replace("answer checked", "other.txt checked"), *rest
             self.assertIn("Add the second file", prompt)
-            fixture.record_launch(agent, args, kwargs)
+            record_launch(agent, args, kwargs)
             Path(cwd, "other.txt").write_text("second", encoding="utf-8")
             return 0, "done", False, {}, True
 

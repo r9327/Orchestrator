@@ -10,8 +10,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fixtures import WorkflowCase
 from src import capabilities, cli_events, engine, process, store, validation, workspace
-import test_controller
 
 
 class SimplificationTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class SimplificationTests(unittest.TestCase):
 
 
 class SharedState(unittest.TestCase):
-    """S1.2: reading never waits for a writer and never writes. Updates stay atomic."""
+    """Reading never waits for a writer and never writes. Updates stay atomic."""
 
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
@@ -88,10 +88,8 @@ class SharedState(unittest.TestCase):
         self.assertEqual(store.progress("t"), dict(phase="running"))
 
 
-class OneObservation(unittest.TestCase):
-    """S1.5 and S1.6: one collection for each observation, and no AI context for a local check."""
-    setUp = test_controller.ControllerTests.setUp
-    go = test_controller.ControllerTests.go
+class OneObservation(WorkflowCase):
+    """And S1.6: one collection for each observation, and no AI context for a local check."""
 
     def test_packages_are_listed_once_for_each_executable(self):
         self.policy["commands"] *= 3

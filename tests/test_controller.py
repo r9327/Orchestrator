@@ -3,71 +3,17 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
-import unittest
 from unittest.mock import patch
 
-from fixtures import seed_repository
-from test_routing import NO_CREDITS
-from src import controller as c, engine, process, settings, store, tools, validation, workspace
+from fixtures import record_launch, WorkflowCase
+from src import controller as c, engine, process, settings, store, validation, workspace
 
 
-def record_launch(agent, args, kwargs):
-    if kwargs.get("reserve"):
-        store.reserve_agent_calls(kwargs.get("task_id") or args[2], [agent])
 
 
-class Workflow(unittest.TestCase):
-    """One approved lot on a real repository, with simulated providers."""
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        home = Path(tmp.name).resolve()
-        self.repo = str(home / "project")
-        seed_repository(self.repo, "work/demo", {"AGENTS.md": "exact test rule"})
-        self.base = process.git(self.repo, "rev-parse", "HEAD").strip()
-        self.enterContext(patch.object(settings, "HOME", str(home)))
-        self.enterContext(patch.object(store, "USAGE_DB", str(home / "db")))
-        self.policy = dict(repo=self.repo, branch="work/demo", paths=["answer"], commit=True, quota_wait_seconds=0,
-                           commands=[[sys.executable, "-c", "assert open('answer').read().strip() == 'yes'"]])
-        self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
-        self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
-        self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))  # Never the installed Codex.
-        self.enterContext(patch.dict(settings.TOOLS, dict.fromkeys(tools.NAMES, False)))  # Nor an installed tool.
-        self.enterContext(patch.object(c.routing.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
-        self.calls = []
-        self.answers = ["yes"]
-        self.defects = []
-        def fake(agent, prompt, mode, cwd, *args, **kwargs):
-            record_launch(agent, args, kwargs)
-            self.calls.append(mode)
-            if mode == "research":
-                if prompt.startswith("Plan"):
-                    self.assertEqual("exact test rule" in prompt, agent != "codex")  # Codex loads the root rules itself.
-                    text = "write answer"
-                else:
-                    issue = self.defects.pop(0) if self.defects else ""
-                    given = json.loads(prompt.split("\n", 1)[1])
-                    red = "".join(", %s is not from the change" % row["name"] for row in given.get("checks", []) if row["status"] == "FAIL")
-                    text = json.dumps(dict(tree=given["tree"],
-                        status="FAIL" if issue else "PASS", findings=issue,
-                        evidence={k: "answer checked against test for " + k + red for k in validation.AUDIT_AREAS}))
-            else:
-                value = self.answers.pop(0)
-                if value == "quota":
-                    Path(cwd, "answer").write_text("partial")
-                    c.routing.observe(agent, 1, "quota exceeded")
-                    return 1, "quota exceeded", False, {}, True
-                Path(cwd, "answer").write_text(value)
-                text = "done"
-            return 0, text, False, {}, True
-        self.enterContext(patch.object(engine, "execute", side_effect=fake))
-
-    def go(self):
-        return c.run(self.repo, "ticket", "write answer")
 
 
-class ControllerTests(Workflow):
+class ControllerTests(WorkflowCase):
     def test_correct_then_resume(self):
         self.answers = ["no", "yes"]
         result = self.go()

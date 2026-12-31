@@ -11,8 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from fixtures import seed_repository
-from test_controller import Workflow
+from fixtures import seed_repository, WorkflowCase
 from src import capabilities, cli, controller as c, engine, process, search, skills, store, tools, validation, workspace
 
 AUTO = {"skills": "auto"}
@@ -193,7 +192,7 @@ class Cards(unittest.TestCase):
                 validation.freeze(json.dumps(dict(ecc=value)))
 
 
-class Lot(Workflow):
+class Lot(WorkflowCase):
     ASK = "Repair the login crash"
 
     def work(self, **policy):

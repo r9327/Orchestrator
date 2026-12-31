@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fixtures import NO_CREDITS
 from scripts import essai_reel as essai
 from src import engine, process, routing, settings, store, validation, workspace
 
@@ -108,7 +109,6 @@ class RealTrial(unittest.TestCase):
         asked.assert_not_called()
 
     def test_planted_defect_is_reported_only_when_the_reviewer_finds_it(self):
-        from test_routing import NO_CREDITS
         for strict, code, light in ((True, 0, True), (False, 3, False)):
             seen = []
 
@@ -142,7 +142,6 @@ class RealTrial(unittest.TestCase):
 from pathlib import Path
 from unittest.mock import patch
 sys.path[:0] = [{str(essai.SOURCE)!r}, {str(essai.SOURCE / "tests")!r}]
-from test_routing import NO_CREDITS
 from src import cli, engine, routing, settings, store, validation
 settings.HOME, store.USAGE_DB = {str(self.home)!r}, {str(base)!r}
 cut = Path({str(self.home / "cut")!r})
@@ -237,7 +236,6 @@ with patch.object(engine, "cli_command", side_effect=provider), patch.object(rou
 
     def direct(self, mode, answers, light=False):
         """Run one strategy with scripted providers. Return its entry and the launched commands."""
-        from test_routing import NO_CREDITS
         launched, local = [], process.run_local
 
         def provider(argv, cwd, *args, observe=None, **kwargs):

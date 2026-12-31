@@ -3,19 +3,13 @@ import contextlib
 import io
 import json
 import os
-import unittest
 from unittest.mock import patch
 
+from fixtures import NO_CREDITS, RoutingCase, window, WorkflowCase
 from src import cli, controller as c, engine, routing as r, settings, store
-import test_controller
-import test_routing
-from test_routing import window
 
 
-class Interrupted(unittest.TestCase):
-    setUp = test_controller.ControllerTests.setUp
-    go = test_controller.ControllerTests.go
-
+class Interrupted(WorkflowCase):
     def test_findings_survive_an_interruption_without_a_second_audit(self):
         self.answers, self.defects = ["yes", "yes\n"], ["missing final newline"]
         execute, prompts = engine.execute.side_effect, []
@@ -36,16 +30,13 @@ class Interrupted(unittest.TestCase):
         self.assertIsNone(store.progress("ticket")["findings"])
 
 
-class Recheck(unittest.TestCase):
-    setUp = test_routing.RoutingTests.setUp
-    choose = test_routing.RoutingTests.choose
-
+class Recheck(RoutingCase):
     def test_recent_reading_schedules_the_next_one_after_reset(self):
         r.quota_state.save("codex", [window("week", status="rejected", reset=110)])
         self.assertEqual(self.choose(105)["retry_at"], 110)
         self.assertEqual(self.choose(111)["retry_at"], 135)
         self.assertEqual(self.read.call_count, 1)
-        self.read.return_value = ("account", [window("week", used=0, reset=900, seen=135), test_routing.NO_CREDITS], ("subscription",))
+        self.read.return_value = ("account", [window("week", used=0, reset=900, seen=135), NO_CREDITS], ("subscription",))
         self.assertEqual(self.choose(135)["availability"]["codex"], "ready")
 
     def test_refusal_during_a_failed_reading_is_not_final(self):
@@ -54,10 +45,7 @@ class Recheck(unittest.TestCase):
         self.assertEqual((roles["availability"]["codex"], roles["retry_at"]), ("unverified", 130))
 
 
-class Diagnostics(unittest.TestCase):
-    setUp = test_controller.ControllerTests.setUp
-    go = test_controller.ControllerTests.go
-
+class Diagnostics(WorkflowCase):
     def test_low_limit_is_announced_before_the_first_call(self):
         self.policy["batches"] = ["one", "two"]
         with patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)), \

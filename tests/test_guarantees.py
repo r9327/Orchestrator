@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_controller import Workflow
+from fixtures import WorkflowCase
 from src import controller as c, engine, process, settings, store, workspace
 
 
-class Approval(Workflow):
+class Approval(WorkflowCase):
     """A lot whose checks passed, just before its review."""
     def setUp(self):
         super().setUp()
@@ -115,7 +115,7 @@ class Approval(Workflow):
         self.refused("Another controller", lambda: c.advance(self.repo, "ticket", "work/demo", state, 1))
 
 
-class Preflight(Workflow):
+class Preflight(WorkflowCase):
     def test_a_check_before_the_work_cannot_change_it(self):
         """Its edit would be read as the work of the developer."""
         self.policy["checks"] = [dict(name="env", stage="before", argv=[sys.executable, "-c", "open('answer', 'w').write('yes')"])]
@@ -128,7 +128,8 @@ class Preflight(Workflow):
 class Settings(unittest.TestCase):
     """A wrong setting stops the start and names itself, instead of changing what is launched."""
     def test_each_wrong_setting_is_named(self):
-        profile = lambda **value: dict(profiles=dict(mine=value))
+        def profile(**value):
+            return dict(profiles=dict(mine=value))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "config.json")
             for reason, value in (

@@ -10,8 +10,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fixtures import seed_repository, write_link
 from src import controller, process, store, workspace
-from tests.fixtures import seed_repository, write_link
 
 
 class LockTests(unittest.TestCase):

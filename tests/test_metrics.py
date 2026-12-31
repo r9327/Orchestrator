@@ -7,8 +7,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fixtures import REAL_EXECUTE, WorkflowCase
 from src import cli_events, engine, metrics, process, store
-import test_lot2
 
 
 def claude(blocks, id="m1", **usage):
@@ -109,7 +109,7 @@ class Activity(unittest.TestCase):
         self.assertLessEqual(len(seen.report()["tools"]), metrics.MAX_NAMES + 1)
 
 
-class Recorded(test_lot2.Repository):
+class Recorded(WorkflowCase):
     def test_claude_reasoning_tokens_are_read(self):
         usage = dict(input_tokens=14, output_tokens=2008, output_tokens_details=dict(thinking_tokens=431))
         self.assertEqual(cli_events.normalized_usage(usage)["reasoning_tokens"], 431)
@@ -121,7 +121,7 @@ class Recorded(test_lot2.Repository):
         script = "import json\nfor event in json.loads(%r): print(json.dumps(event), flush=True)" % json.dumps(events)
         with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", script]), \
                 patch.object(engine, "launch_refusal", return_value=None):
-            test_lot2.REAL_EXECUTE("claude", "x" * 50, "research", self.repo, 30, "economical", task_id="t1", phase="audit")
+            REAL_EXECUTE("claude", "x" * 50, "research", self.repo, 30, "economical", task_id="t1", phase="audit")
         with store.open_db() as db:
             raw = db.execute("SELECT details_json FROM agent_calls").fetchone()[0]
         details = json.loads(raw)

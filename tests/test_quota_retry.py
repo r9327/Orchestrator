@@ -7,10 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+from fixtures import NO_CREDITS, RoutingCase, window, WorkflowCase
 from src import controller as c, engine, quota_state, routing as r, settings, store
-import test_routing
-from test_controller import Workflow
-from test_routing import NO_CREDITS, window
 
 HOUR = r.RETRY_SECONDS
 
@@ -19,10 +17,7 @@ def limit(**info):
     return json.dumps(dict(type="rate_limit_event", rate_limit_info=dict(dict(rateLimitType="five_hour"), **info)))
 
 
-class Retries(unittest.TestCase):
-    setUp = test_routing.RoutingTests.setUp
-    choose = test_routing.RoutingTests.choose
-
+class Retries(RoutingCase):
     def claude(self, now, model=None):
         with patch.object(r.time, "time", return_value=now):
             return r.check("claude", model)
@@ -127,7 +122,7 @@ class Retries(unittest.TestCase):
 class Calls(unittest.TestCase):
     """The real launch path. Only the program of the provider is simulated."""
     def setUp(self):
-        test_routing.RoutingTests.setUp(self)
+        super().setUp()
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY="{}"))
         self.enterContext(patch.object(engine, "cli_command", return_value=["cli"]))
         self.enterContext(patch.object(settings, "agent_binary", return_value="cli"))
@@ -153,7 +148,7 @@ class Calls(unittest.TestCase):
         self.assertEqual(quota_state.read("claude"), [])
 
 
-class Tasks(Workflow):
+class Tasks(WorkflowCase):
     """Whole tasks, with a clock that only the sleeps move."""
     def setUp(self):
         super().setUp()

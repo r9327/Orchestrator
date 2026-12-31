@@ -6,11 +6,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from fixtures import ReviewCase
 from src import cli_events, controller as c, engine, process, settings, store, validation, workspace
-import test_audit_cost
 
 
-class Review(test_audit_cost.Audit):
+class Review(ReviewCase):
     def test_the_review_holds_only_what_it_needs(self):
         self.go()
         [(_, prompt, evidence)] = self.reviews()
@@ -61,7 +61,7 @@ class Review(test_audit_cost.Audit):
         self.assertLess(len(contract), 1700)
 
 
-class Context(test_audit_cost.Audit):
+class Context(ReviewCase):
     def developer(self):
         return next(call.args[1] for call in engine.execute.call_args_list if call.args[2] == "implement")
 
@@ -130,7 +130,7 @@ class Context(test_audit_cost.Audit):
         self.assertEqual((call.args[0], call.args[1].count("exact test rule")), ("claude", 1))
 
 
-class Criteria(test_audit_cost.Audit):
+class Criteria(ReviewCase):
     def test_a_short_criterion_is_not_lost_inside_another_word(self):
         policy = json.dumps(dict(self.policy, criteria=["no", "Exact line"]))
         text = validation.context(self.repo, json.loads(policy), objective="Write notes\nExact line")
@@ -157,7 +157,7 @@ class Counters(unittest.TestCase):
         self.assertEqual(cli_events.normalized_usage(dict(cached_input_tokens=5, cache=dict(read=9))), dict(cached_input_tokens=9))
 
 
-class Git(test_audit_cost.Audit):
+class Git(ReviewCase):
     def commands(self):
         with patch.object(process, "run_local", wraps=process.run_local) as run:
             self.go()

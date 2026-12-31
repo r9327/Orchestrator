@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import itertools
+import io
 import json
 import os
 from pathlib import Path
@@ -17,12 +18,10 @@ import unittest
 import venv
 from unittest.mock import patch
 
+from fixtures import CallCase, line, seed_repository, write_link
 from src import cli_events, engine, metrics, process, quota_sources, routing, settings, store, workspace
-from tests.fixtures import seed_repository, write_link
 
 
-def line(**event):
-    return json.dumps(event).encode() + b"\n"
 
 
 class Counters(unittest.TestCase):
@@ -94,21 +93,20 @@ class Stream(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 20)
         self.assertFalse(process.ACTIVE_CHILD_GROUPS)
 
+    def test_bounded_stream_retains_exact_tail_across_chunk_sizes(self):
+        for size in (1, 7, 65536, 100000):
+            with self.subTest(size=size):
+                raw = bytes(range(128)) * 1200
+                collect, text = process.read_bounded_stream(io.BytesIO(raw), size)
+                collect()
+                self.assertEqual(text(), "...[earlier output truncated]\n" + raw[-size:].decode("utf-8"))
+        collect, text = process.read_bounded_stream(io.BytesIO(b"exact"), 5)
+        collect()
+        self.assertEqual(text(), "exact")
 
-class CallOutcome(unittest.TestCase):
+
+class CallOutcome(CallCase):
     """What a provider process did, whatever its text claims."""
-
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.folder = folder.name
-        self.enterContext(patch.object(store, "USAGE_DB", str(Path(folder.name, "u.db"))))
-        self.enterContext(patch.object(engine, "launch_refusal", return_value=None))
-        self.enterContext(patch.object(routing, "measure", return_value=[]))
-
-    def call(self, script, agent="claude", cancel=None, **options):
-        with patch.object(engine, "cli_command", return_value=[sys.executable, "-c", script]):
-            return engine.execute(agent, "work", "research", self.folder, 30, task_id="t", cancel_event=cancel, **options)
 
     def test_a_success_text_never_hides_a_failure(self):
         passed = json.dumps(dict(type="result", subtype="success", result="PASS"))
@@ -832,13 +830,13 @@ class CheckedTree(unittest.TestCase):
 
             def ask(argv):
                 return process.run_local(argv, folder, 20, separate=True)[1].strip()
-            for line in ('"my env\\Scripts\\python.exe" -B', '"./my env/Scripts/python.exe"', '"..\\my env\\Scripts\\python.exe"',
+            for typed in ('"my env\\Scripts\\python.exe" -B', '"./my env/Scripts/python.exe"', '"..\\my env\\Scripts\\python.exe"',
                          '"%s\\my env\\Scripts\\python.exe"' % folder, ".\\env\\Scripts\\python.exe -B", "env/Scripts/python.exe",
                          "..\\my env\\Scripts\\python.exe -B", "my env\\Scripts\\python.exe", "%s\\my env\\Scripts\\python.exe -B" % folder,
                          "..\\env\\Scripts\\python -B", "/usr/bin/env python", "python3", "python3 -X a/b"):
-                script.write_text("#!%s\nimport sys; print(sys.prefix)" % line)
+                script.write_text("#!%s\nimport sys; print(sys.prefix)" % typed)
                 for name in ("sub\\a.py", "sub/a.py", str(script)):
-                    with self.subTest(line, name=name):
+                    with self.subTest(typed, name=name):
                         ran = ask(["py", name])
                         try:
                             asked = workspace.imports(*workspace.interpreter(["py", name], folder), folder)[1]

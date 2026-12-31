@@ -173,10 +173,18 @@ Un seul **dossier**, pas un seul gros fichier : tout relire à chaque appel gasp
 
 ## M4 — CI et tests
 
-- [ ] Ajouter à la CI Windows Ruff (`E4,E7,E9,F`) et Pyright sur `src/`, versions épinglées. Outils de développement seulement : le moteur reste sans dépendance. Si des erreurs Pyright restent, noter leur nombre, qui ne peut que baisser.
-- [ ] Renommer par sujet `test_lot2`, `test_lot3`, `test_core14`, `test_planning14`, `test_context14`, `test_blockers16`, `test_resume17`, `test_signals17`, `test_economy20`. Mettre les aides communes dans `fixtures.py`, pour qu'un module de test n'en importe plus un autre.
-- [ ] Comparer la liste des tests avant et après : aucune disparition non expliquée.
-- [ ] Regarder pourquoi `test_pipeline` prend 222 s. Accélérer les attentes ou les dépôts répétés si c'est simple, jamais en retirant une protection.
+- [x] Ajouter à la CI Windows Ruff (`E4,E7,E9,F`) et Pyright sur `src/`, versions épinglées. Outils de développement seulement : le moteur reste sans dépendance. Si des erreurs Pyright restent, noter leur nombre, qui ne peut que baisser.
+- [x] Renommer par sujet `test_lot2`, `test_lot3`, `test_core14`, `test_planning14`, `test_context14`, `test_blockers16`, `test_resume17`, `test_signals17`, `test_economy20`. Mettre les aides communes dans `fixtures.py`, pour qu'un module de test n'en importe plus un autre.
+- [x] Comparer la liste des tests avant et après : aucune disparition non expliquée.
+- [x] Regarder pourquoi `test_pipeline` prend 222 s. Accélérer les attentes ou les dépôts répétés si c'est simple, jamais en retirant une protection.
+
+**Décisions prises :**
+
+- Les versions sont dans `requirements-dev.txt`, les réglages dans `ruff.toml` et `pyrightconfig.json`. Pas de `pyproject.toml` : le moteur, quand il travaille sur son propre dépôt, en déduirait qu'il faut importer depuis `src/`.
+- Les anciens noms deviennent : `test_audit`, `test_budget`, `test_capabilities`, `test_checks`, `test_context`, `test_economy`, `test_models`, `test_planning`, `test_proof`, `test_provenance`, `test_quota_signals`, `test_resume` et `test_scope`. Le seul test de `test_core14` est dans `test_boundaries`.
+- `fixtures.py` contient les classes de base (`WorkflowCase`, `RoutingCase`, `LaunchCase`, `PerimeterCase`, `ReviewCase`, `CallCase`). Plus aucun module de test n'en importe un autre.
+- Comparaison par nom de test avec le commit de M3 : 774 avant, 774 après, aucun disparu.
+- `test_pipeline` n'attend rien : 14 de ses tests lancent 977 commandes, dont 937 fois Git, soit 32 s sur 39. C'est le vrai travail du moteur sur un vrai dépôt. Le réduire, c'est réduire les commandes du moteur : sujet de #24. La suite complète tourne déjà sur tous les cœurs, en trois minutes environ.
 
 ## M5 — Documentation
 
@@ -220,6 +228,6 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 | M1 — Pont MCP | DONE | Recherche de preuve vide. 777 tests, contre 810 avant : 47 retirés ou remplacés, 14 nouveaux |
 | M2 — Fiches communes | DONE | `tests/test_skills.py`, `tests/test_rules.py`. Mots de `light_audit` identiques. Aucune mention d'ECC dans `src/`, sauf le refus de l'option et la lecture des anciens reçus |
 | M3 — Code | DONE | Pyright sur `src/` : 0 erreur, contre 48. Aucune attente de test modifiée |
-| M4 — CI et tests | NON_DONE | |
+| M4 — CI et tests | DONE | Ruff 0.17.8 et Pyright 1.1.414 dans la CI Windows, 0 erreur chacun. 774 tests, tous retrouvés |
 | M5 — Documentation | NON_DONE | |
 | M6 — Version | NON_DONE | |

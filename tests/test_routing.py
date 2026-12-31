@@ -1,35 +1,15 @@
 import os
-import tempfile
-import unittest
 from unittest.mock import patch
 
-from src import process, routing as r, settings, store
+from fixtures import NO_CREDITS, RoutingCase, window
+from src import process, routing as r, settings
 
 
-def window(name, *, status="allowed", used=None, reset=None, seen=100, model=None):
-    return dict(group="subscription", window=name, status=status, used=used, reset=reset,
-                observed=seen, model=model, source="fixture")
 
 
-# What a real account reading reports when no paid credit can be used.
-NO_CREDITS = window("billing-credits")
 
 
-class RoutingTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = tmp.name
-        process.git(self.root, "init", "-q")
-        self.enterContext(patch.object(store, "USAGE_DB", os.path.join(self.root, "usage.db")))
-        self.read = self.enterContext(patch.object(r.quota_sources, "read_codex", return_value=("account", [NO_CREDITS], ())))
-        self.auth = r.preflight
-        self.probe = self.enterContext(patch.object(r, "preflight", return_value="ready"))
-
-    def choose(self, now=101, authors=()):
-        self.roles = r.choose(getattr(self, "roles", {}).get("last_worker"), now, authors=authors)
-        return self.roles
-
+class RoutingTests(RoutingCase):
     def test_batch_boundaries_and_continuity(self):
         self.assertEqual(self.choose()["worker"], "claude")
         r.quota_state.save("claude", [window("week", status="rejected", reset=150)])
@@ -142,7 +122,7 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(self.auth("claude"), "ready")
 
     def test_codex_counters_without_a_credit_answer_do_not_authorize(self):
-        """A03: included usage and paid credits look the same without an explicit answer."""
+        """Included usage and paid credits look the same without an explicit answer."""
         def answer(**bucket):
             payload = dict(ordinaryUsageAllowed=True, rateLimits=dict(
                 primary=dict(usedPercent=10), secondary=dict(usedPercent=20), **bucket))
@@ -164,7 +144,8 @@ class RoutingTests(unittest.TestCase):
             info = dict(status="allowed", rateLimitType="five_hour", utilization=1, resetsAt=reset)
             r.quota_state.save("claude", r.quota_sources.claude_event(info, seen))
         full(100, 200)
-        state = lambda now: r.judge_windows("claude", "sonnet", now, r.quota_state.read("claude"))[:2]
+        def state(now):
+            return r.judge_windows("claude", "sonnet", now, r.quota_state.read("claude"))[:2]
         self.assertEqual([state(now) for now in (150, 201, 229, 230)], [("quota", 230)] * 3 + [("ready", None)])
         full(231, 200)
         self.assertEqual([state(now) for now in (232, 5000)], [("quota", 231 + r.RETRY_SECONDS), ("ready", None)])

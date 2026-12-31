@@ -1,23 +1,17 @@
 import json
-import os
 from pathlib import Path
 import time
-import unittest
 from unittest.mock import patch
 
-import test_controller as fixture
+from fixtures import record_launch, WorkflowCase
 from src import controller as c, engine, settings, store, validation
 
 
-class PlanningTests(unittest.TestCase):
-    go = fixture.ControllerTests.go
+class PlanningTests(WorkflowCase):
     def setUp(self):
-        fixture.ControllerTests.setUp(self)
+        super().setUp()
         self.policy["criteria"] = ["answer must contain yes and pass the approved assertion"]
         self.sync()
-
-    def sync(self):
-        os.environ["ORCHESTRATOR_POLICY"] = json.dumps(self.policy)
 
     def test_inline_uses_two_calls_and_independent_audit(self):
         state = self.go()
@@ -109,7 +103,7 @@ class PlanningTests(unittest.TestCase):
         execute = engine.execute.side_effect
         def unavailable(agent, prompt, mode, cwd, *args, **kwargs):
             if mode == "research":
-                fixture.record_launch(agent, args, kwargs)
+                record_launch(agent, args, kwargs)
                 c.routing.observe(agent, 1, "quota exceeded", events=[
                     {"type": "error", "error": {"type": "usage_limit_reached"}}])
                 return 1, "quota exceeded", False, {}, True

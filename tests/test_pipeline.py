@@ -10,8 +10,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from fixtures import seed_repository
 from src import cli, controller as c, engine, pipeline, process, routing, settings, skills, store, tools, validation, workspace
-from tests.fixtures import seed_repository
 
 CHECK = ("import os, runpy; ns = [runpy.run_path(name) for name in ('x.py', 'y.py')]; "
          "assert ns[1]['use'](ns[0]['make']) == 'ok'")

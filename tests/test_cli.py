@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_routing import NO_CREDITS
+from fixtures import NO_CREDITS
 from src import capabilities, cli, engine, process, routing, settings, store
 
 
