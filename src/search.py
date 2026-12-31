@@ -72,7 +72,7 @@ def locate(root, paths, objective):
         outlines = tools.definitions([path for path, name in paths.items() if sendable(name)])
         defined = [(name, paths.get(path)) for path, items in outlines.items() for name, _, _ in items]
         if code <= {name for name, _ in defined} and paths.keys() <= outlines.keys():  # A missing file could define it too.
-            using = {path for name, path in defined if name in code}
+            using = {path for name, path in defined if path and name in code}
     found = named | using
     return sorted(found) if len(found) <= SHORT_PLAN_FILES else []
 

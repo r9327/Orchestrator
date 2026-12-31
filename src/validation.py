@@ -245,6 +245,11 @@ def freeze(policy):
         raise ValueError("efforts must be a list among " + ", ".join(settings.EFFORTS))
     if data.get("profile") is not None and data["profile"] not in settings.PROFILES:
         raise ValueError("unknown model profile: " + str(data["profile"]))
+    return check_checks(data)
+
+
+def check_checks(data):
+    """The supplemental checks of a policy: valid commands, and an order in which each one follows what it needs."""
     checks = data.get("checks", [])
     seen = {}
     commands = {tuple(argv) for argv in data.get("commands", [])}

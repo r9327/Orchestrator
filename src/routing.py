@@ -168,7 +168,7 @@ def observe(agent, code, output, events=None, started=None, model=None, substitu
     # refusal from its end. If another stream overlapped, the refusal therefore wins.
     seen = now if started is None else started
     events = cli_events.json_events(output) if events is None else events
-    windows = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
+    windows: list[dict] = [dict(row, observed=now) if row["status"] == "rejected" and row["observed"] == seen else row
                for row in quota_sources.latest(quota_sources.events(agent, events, seen))]
     if agent == "claude" and quota_sources.paid(events):
         quota_state.save(agent, windows, snapshot_started=started)
@@ -422,7 +422,7 @@ def consumption(before, after, started):
                  and abs((old["reset"] or 0) - (row["reset"] or 0)) <= 120)
         result.append(dict(group=row["group"], window=row["window"], model=row["model"], before=old and old["used"], after=row["used"],
                            before_at=old and old["observed"], after_at=row["observed"], reset=row["reset"],
-                           change=round(row["used"] - old["used"], 2) if known else None))
+                           change=round(row["used"] - old["used"], 2) if old and known else None))
     return result
 
 
@@ -451,7 +451,7 @@ def status(now=None):
     for row in quota_state.read():
         entry = report[row["agent"]]
         fresh = _fresh(row, now)
-        detail = {key: row.get(key) for key in fields}
+        detail: dict = {key: row.get(key) for key in fields}
         detail.update(remaining=None if detail["used"] is None else 100 - detail["used"],
                       reset_at=_local_time(row.get("reset")), observed_at=_local_time(row["observed"]),
                       freshness="FRESH" if fresh else "STALE",
@@ -473,20 +473,9 @@ def _keeps_reserve(agent, model, now, rows):
     return not tight, max(tight) if tight and all(tight) else None
 
 
-def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phases=None, audit=None, reviewing=False):
-    """Pick a developer and the other provider to review it, using shared evidence and approved models.
-
-    last_worker keeps its place unless the other one has clearly more quota left.
-    authors already wrote a part of the delivery. Only one of them can continue: a second author
-    would leave nobody to review the change.
-    unable lists the agents that lack a required capability in the current checkout.
-    phases names the work of each mode. audit names the audit phase that must follow this work:
-    its own model must then be usable, with a margin, before anything is written.
-    reviewing: the work is written, so only the reviewer must be ready.
-    """
-    phases, models, signals = phases or {}, {}, {}
-    health = {agent: _probe(agent, time.time() if now is None else now) for agent in AGENTS}
-    now = time.time() if now is None else now
+def _signals(health, now, unable, profile, phases, audit):
+    """What each agent answers for each mode, and the models that would be used."""
+    signals, models = {}, {}
     for agent, (technical, rows) in health.items():
         def ask(mode, phase, label):
             model, effort = usable(agent, settings.model_options(agent, profile, mode, phase), rows, now)
@@ -505,6 +494,24 @@ def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phas
                 if signal.reason == "ready" and not enough:
                     signal = Signal("audit_reserve", reset)
             signals[agent, mode] = signal._replace(retry=signal.retry or _next_try(agent, signal.reason, rows, now))
+    return signals, models
+
+
+def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phases=None, audit=None, reviewing=False):
+    """Pick a developer and the other provider to review it, using shared evidence and approved models.
+
+    last_worker keeps its place unless the other one has clearly more quota left.
+    authors already wrote a part of the delivery. Only one of them can continue: a second author
+    would leave nobody to review the change.
+    unable lists the agents that lack a required capability in the current checkout.
+    phases names the work of each mode. audit names the audit phase that must follow this work:
+    its own model must then be usable, with a margin, before anything is written.
+    reviewing: the work is written, so only the reviewer must be ready.
+    """
+    phases = phases or {}
+    health = {agent: _probe(agent, time.time() if now is None else now) for agent in AGENTS}
+    now = time.time() if now is None else now
+    signals, models = _signals(health, now, unable, profile, phases, audit)
     # For each allowed pair, the signals that must be ready.
     routes = {(a, b): [signals[b, "research"]] + ([] if reviewing else [signals[a, "implement"]])
               for a in AGENTS for b in AGENTS if a != b and (not authors or a in authors and b not in authors)}
@@ -522,6 +529,6 @@ def choose(last_worker=None, now=None, authors=(), unable=(), profile=None, phas
         # A route resumes once all its signals are ready. One without a date prevents a reliable deadline.
         waits = [[signal.retry for signal in needed if signal.reason != "ready"] for needed in routes.values()]
         retry_at = min((max(dates) for dates in waits if all(dates)), default=None)
-    return dict(lead=ready.get(worker), worker=worker, last_worker=worker or last_worker, mode="pair" if ready else "blocked",
+    return dict(lead=ready[worker] if worker else None, worker=worker, last_worker=worker or last_worker, mode="pair" if ready else "blocked",
                 reason=reason, models=models, phases=phases, retry_at=retry_at,
                 availability={agent: signals[agent, "research"].reason for agent in AGENTS})

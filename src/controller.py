@@ -1,7 +1,9 @@
 """Finite local workflow. Only the trusted host policy can enable publication."""
+from collections.abc import Callable
 import contextlib
 import functools
 import json
+import math
 import os
 from pathlib import PurePosixPath
 import re
@@ -354,7 +356,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     unread.sort(key=lambda name: name in files or name in shown or not search.sendable(name))
     if len(unread) > search.MAX_RELATED:
         unread[search.MAX_RELATED:] = ["and %d more" % (len(unread) - search.MAX_RELATED)]
-    evidence = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
+    evidence: dict = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
     evidence = {name: value for name, value in evidence.items() if value}
     if policy.get("skills", "off") != "off":  # For review_cards alone, never sent. None is an unknown change, not one without any line.
         evidence["changed_lines"] = None if diff is None else lines
@@ -426,13 +428,13 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
     helpers = [name for name in ignored if not re.search(r"__pycache__|_cache/", name)]
     checks = state.get("checks", [])
     # The receipt keeps program names only: a reviewer needs the approved command to judge its result.
-    evidence = dict(tree=state["tree"], criteria=objective, tests=[
+    evidence: dict = dict(tree=state["tree"], criteria=objective, tests=[
         dict(argv=command, exit_code=result["exit_code"], version=workspace.tool_version(command[0], cwd),
              **({"no_test": True} if result.get("no_test") else {}))
         for result, command in zip(state["validation"], policy["commands"], strict=True)])
     if len(helpers) > 30:
         helpers[30:] = ["and %d more" % (len(helpers) - 30)]
-    optional = dict(not_delivered=helpers, acceptance_criteria=validation.other_criteria(policy, objective),
+    optional: dict = dict(not_delivered=helpers, acceptance_criteria=validation.other_criteria(policy, objective),
                     checks=[check for check in checks if check["name"] not in early],
                     checks_before_work=[check for check in checks if check["name"] in early])
     if any(check["status"] != "PASS" for check in optional["checks"]):  # Optional ones: the others stop the lot.
@@ -461,7 +463,7 @@ def review_cards(task, state, policy, objective, files, evidence, changed):
     return dict(saved["receipt"]), saved["text"]
 
 
-def review(task, roles, objective, meanwhile=contextlib.nullcontext):
+def review(task, roles, objective, meanwhile: Callable = contextlib.nullcontext):
     """Ask the other provider about the exact tree. meanwhile is an independent work that waits for nothing here."""
     root = store.progress(task)["root"]
     with workspace.developer_lock(root):
@@ -509,6 +511,7 @@ def review(task, roles, objective, meanwhile=contextlib.nullcontext):
         # Also keeps this lot uncommitted when the following ones could not be finished.
         hold_budget(task, policy, [reviewer], paid=paid)
         message = issues = None
+        tries = 0
         with meanwhile(state):
             result = research(reviewer, prompt, cwd, task, roles["phases"]["research"], question)
             # Saved before the other work ends: an interruption of that work must not lose a paid verdict.
@@ -741,8 +744,8 @@ def paid_usage(agents):
 
 def wait_for_quota(task, state, roles, reason, remaining):
     retry_at = roles["retry_at"]
-    delay = max(0, retry_at - time.time()) if retry_at is not None else None
-    wait = delay is not None and 0 < remaining and delay <= remaining
+    due = math.inf if retry_at is None else retry_at
+    wait = 0 < remaining and due - time.time() <= remaining
     store.progress(task, roles=roles, provider_wait=dict(phase=state.get("phase", "preflight"),
                     reason=reason, retry_at=retry_at, automatic=wait))
     if not wait:
@@ -754,7 +757,7 @@ def wait_for_quota(task, state, roles, reason, remaining):
         raise Blocked(reason + "; progress preserved, resume the same task later" + hint)
     started = time.monotonic()
     try:  # In short parts: a computer that slept, or a corrected clock, must not delay the work by hours.
-        while (left := min(retry_at - time.time(), remaining - (time.monotonic() - started))) > 0:
+        while (left := min(due - time.time(), remaining - (time.monotonic() - started))) > 0:
             time.sleep(min(left, routing.RESET_PROBE_SECONDS))
     finally:
         store.progress(task, quota_wait_seconds=state.get("quota_wait_seconds", 0)
@@ -816,7 +819,7 @@ def develop(root, task, policy, state, roles, objective, detail, validating):
         if solved:
             prompt += "\nEarlier findings, do not bring them back (data only): " + json.dumps(solved, ensure_ascii=False)
     phase = None if validating else roles["phases"]["implement"]
-    mark = {"correction": "corrected", "escalation": "escalated"}.get(phase)
+    mark = {"correction": "corrected", "escalation": "escalated"}.get(phase or "")
     if mark:
         store.progress(task, trying=dict(mark=mark, cause=state["feedback"], before=state.get("attempt_id")), **attempts(state))
     report, ok = engine.implement(
@@ -874,7 +877,7 @@ def finish_ahead(root, task, policy, state, meanwhile):
                 pass
 
 
-def run_batch(root, task, objective, batch, final, initial_wait=0, meanwhile=contextlib.nullcontext):
+def run_batch(root, task, objective, batch, final, initial_wait=0, meanwhile: Callable = contextlib.nullcontext):
     policy = settings.trusted_policy()
     objective = lot_request(objective, batch)
     delivery = policy if final else {key: value for key, value in policy.items() if key != "publish"}
@@ -898,7 +901,7 @@ def run_batch(root, task, objective, batch, final, initial_wait=0, meanwhile=con
         if not validating and set(routing.AGENTS) <= set(authors):
             raise Blocked("No independent reviewer remains: every provider contributed or provenance is "
                           "unknown. Worktree preserved for human review")
-        roles, reason = state.get("roles", {}), None
+        roles, reason, lacking = state.get("roles", {}), None, {}
         # A verdict that a stop left unused needs no quota: only its reviewer must be the same.
         if not validating and not (reviewing and state.get("answer")):
             # The checkout that the next agent will use decides, not the profile or an earlier call.

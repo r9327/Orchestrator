@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from typing import IO
 
 from . import metrics, settings
 
@@ -82,17 +83,17 @@ def run_local(argv, cwd, timeout, cancel_event=None, separate=False, env=None, o
     # git replace shows other objects, here only. Agents and checks must see the ones that are captured and delivered.
     env.update(GIT_NO_REPLACE_OBJECTS="1", NO_COLOR="1", ORCHESTRATOR_CHILD="1")
     try:
-        with contextlib.nullcontext(subprocess.DEVNULL) if text is None else tempfile.TemporaryFile() as source:
-            if text is not None:  # A file, unlike a pipe, never blocks on a child that does not read.
+        with contextlib.nullcontext() if text is None else tempfile.TemporaryFile() as source:
+            if source is not None and text is not None:  # A file, unlike a pipe, never blocks on a child that does not read.
                 source.write(text.encode("utf-8"))
                 source.seek(0)
-            proc = launch(argv, cwd, env, separate, source)
+            proc = launch(argv, cwd, env, separate, subprocess.DEVNULL if source is None else source)
     except OSError as exc:
         raise NotLaunched(str(exc)) from exc
     unread = []
 
     def watch(chunk):
-        if unread:
+        if unread or observe is None:
             return  # Keep reading, so that a full pipe never blocks the child.
         try:
             stop = observe(chunk)
@@ -181,7 +182,7 @@ KILL_SIGNAL = getattr(signal, "SIGKILL", 9)
 WINDOWS_JOBS = {}
 
 
-def launch(argv, cwd, env, separate=False, stdin=subprocess.DEVNULL):
+def launch(argv, cwd, env, separate=False, stdin: int | IO = subprocess.DEVNULL):
     options = dict(cwd=cwd, env=env, stdin=stdin,
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE if separate else subprocess.STDOUT)
     if os.name == "nt":

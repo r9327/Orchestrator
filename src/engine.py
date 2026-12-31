@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import tomllib
+from typing import NamedTuple
 import uuid
 
 from . import capabilities, cli_events, library_docs, metrics, process, quota_sources, routing, settings, skills, store, tools, validation, workspace
@@ -173,6 +174,57 @@ def run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event):
         return 1, "", False, str(exc)
 
 
+class Ended(NamedTuple):
+    """What a finished call is worth, once its events are read."""
+    code: int
+    output: str
+    usage: dict | None
+    events: list
+    expired: bool  # The provider no longer knows the session to resume.
+    issue: str | None  # The refusal that the routing saved.
+    failure: str | None  # Why the answer has no value.
+    substitute: str | None  # Another model that answered.
+
+
+def call_provider(agent, argv, cwd, timeout, option, stream, cancel_event, task_id, reserved, resumable):
+    """Start the provider. Give the budget slot back when nothing ran, and keep the session when this program is stopped."""
+    model, effort = option
+    try:
+        code, output, timed_out, failure = run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event)
+    except process.NotLaunched:
+        if reserved:
+            store.release_agent_call(task_id, agent)
+        raise
+    except BaseException:
+        session = resumable and cli_events.observed_session(agent, stream.events())
+        if session:
+            store.progress(task_id, session=session)
+        raise
+    if reserved and (code, output) == (130, process.CANCELLED):
+        store.release_agent_call(task_id, agent)
+    return code, output, timed_out, failure
+
+
+def read_ending(agent, model, stream, started, code, output, failure):
+    """Decide what the answer is worth, and tell the routing what the provider said about its limits."""
+    events = stream.events() or cli_events.json_events(output)
+    code = cli_events.agent_exit_status(agent, code, events)
+    code, stopped, other = stop_reason(agent, code, model, stream, events)
+    failure = stopped or failure
+    if failure:
+        code, output, events = code or 1, failure, [event for event in events if event.get("type") != "result"]
+    expired = bool(code) and any(text in output.lower() for text in (
+        "session not found", "no conversation found", "thread not found"))
+    issue = None
+    paid = agent == "claude" and quota_sources.paid(events)
+    if code != 130 and not expired and (paid or other or not failure):
+        issue = routing.observe(agent, code, output, events, started=started, model=model, substituted=bool(other))
+    if paid and not code:  # It ended before the stop: its answer must not look like one of the subscription.
+        code, failure = 1, "Stopped: Claude reported paid usage"
+    output, usage = cli_events.extract_usage(agent, output, events)
+    return Ended(code, (failure or output)[-MAX_OUTPUT:], usage, events, expired, issue, failure, other)
+
+
 def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
             cancel_event=None, defer_store=False, checkpoint=None, reserve=False, phase=None, keep=None):
     """Launch one provider call in its own process group.
@@ -204,49 +256,25 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         store.reserve_agent_calls(task_id, [agent])
     observation_started = time.time()
     stream = cli_events.EventStream()
-    try:
-        code, output, timed_out, failure = run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event)
-        if (code, output) == (130, process.CANCELLED):
-            if reserve:
-                store.release_agent_call(task_id, agent)
-            return code, output, False, {}, False
-    except process.NotLaunched:
-        if reserve:
-            store.release_agent_call(task_id, agent)
-        raise
-    except BaseException:
-        session = checkpoint is not None and cli_events.observed_session(agent, stream.events())
-        if session:
-            store.progress(task_id, session=session)
-        raise
-    events = stream.events() or cli_events.json_events(output)
-    code = cli_events.agent_exit_status(agent, code, events)
-    code, stopped, other = stop_reason(agent, code, model, stream, events)
-    failure = stopped or failure
-    if failure:
-        code, output, events = code or 1, failure, [event for event in events if event.get("type") != "result"]
-    expired = code and any(m in output.lower() for m in (
-        "session not found", "no conversation found", "thread not found"))
-    provider_issue = None
-    paid = agent == "claude" and quota_sources.paid(events)
-    if code != 130 and not expired and (paid or other or not failure):
-        provider_issue = routing.observe(agent, code, output, events, started=observation_started, model=model,
-                                         substituted=bool(other))
-    if paid and not code:  # It ended before the stop: its answer must not look like one of the subscription.
-        code, failure = 1, "Stopped: Claude reported paid usage"
-    output, usage = cli_events.extract_usage(agent, output, events)
-    output = (failure or output)[-MAX_OUTPUT:]
-    if testing and reserve and code and provider_issue in ("quota", *routing.UNDATED) and not any((usage or {}).values()):
+    code, output, timed_out, failure = call_provider(agent, argv, cwd, timeout, option, stream, cancel_event, task_id,
+                                                     reserve, checkpoint is not None)
+    if (code, output) == (130, process.CANCELLED):
+        return code, output, False, {}, False
+    ended = read_ending(agent, model, stream, observation_started, code, output, failure)
+    code, output, usage = ended.code, ended.output, ended.usage
+    if testing and reserve and code and ended.issue in ("quota", *routing.UNDATED) and not any((usage or {}).values()):
         store.release_agent_call(task_id, agent)  # Only a test each hour, refused again without any work.
     finished = code == 0 and not timed_out
     if keep and finished:
         keep(output)
     duration = time.monotonic() - started  # Without the reading of the quota, for a recovered call too.
-    details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=other, **cli_events.call_facts(events, model, effort),
-                   prompt_chars=len(task), duration=duration, first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
+    details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=ended.substitute,
+                   **cli_events.call_facts(ended.events, model, effort), prompt_chars=len(task), duration=duration,
+                   first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
     if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
-        session = None if expired else cli_events.observed_session(agent, events) or checkpoint.get("session")
-        store.progress(task_id, checkpoint.get("attempt"), call_details=details, session=session, provider_issue=failure if code == STOPPED else provider_issue if code else None,
+        session = None if ended.expired else cli_events.observed_session(agent, ended.events) or checkpoint.get("session")
+        issue = ended.failure if code == STOPPED else ended.issue if code else None
+        store.progress(task_id, checkpoint.get("attempt"), call_details=details, session=session, provider_issue=issue,
                  attempt_metrics=dict(usage=usage, duration=duration) if finished else None)
     details["quota"] = routing.consumption(before, routing.measure(agent), observation_started)
     if checkpoint is not None:
@@ -373,7 +401,7 @@ def prepare_checkout(root, task_id, agent, base, policy, identity, previous, ori
         process.git(root, "worktree", "add", "-b", branch, worktree, base)
     top, common, tree = process.git(worktree, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir",
                                 base + "^{tree}").splitlines()
-    if os.path.realpath(top) != worktree or not os.path.samefile(common, workspace.checkout_of(root)[1]):
+    if os.path.realpath(top) != worktree or not os.path.samefile(common, workspace.shared_folder(root)):
         raise RuntimeError("Saved checkout changed")
     return branch, worktree, tree
 
@@ -473,7 +501,7 @@ def run_checks(task_id, state, policy, start_tree, prior, named, intermediate):
     after = workspace.observe(process.git, worktree, state["branch"], ignored=True)
     if not after.holds(base, tree):
         raise RuntimeError("Validation changed the developer tree")
-    proof = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(worktree, policy))
+    proof: dict = workspace.proof_inputs(worktree, policy, after.ignored) if passed else dict(environment=workspace.environment_key(worktree, policy))
     if proof["environment"] != environment:
         raise RuntimeError("Environment changed during validation")
     if passed and workspace.outside_key(worktree, policy, ignored=()) != named:  # The checks may write ignored files.
@@ -726,14 +754,14 @@ def check_lot(request, lot, state):
                    key=lot.key(request, proof) if valid and not lot.checks else None,
                    validation=[dict(command=r["argv"][0], exit_code=r["exit_code"],
                                     seconds=r["duration_seconds"], **{k: r[k] for k in ("no_test",) if k in r}) for r in records],
-                   profile=request.profile, attempt_metrics=None, **(proof if valid else {}))
+                   profile=request.profile, attempt_metrics=None, **(proof if valid and proof else {}))
     return process.excerpt(report, process.MAX_FAILURE), valid
 
 
 def implement_locked(request):
     """Develop then check one lot in its worktree. The caller holds the developer lock."""
     lot = open_lot(request)
-    previous = lot.previous
+    previous, context, request_hash = lot.previous, "", None
     try:
         if previous:
             lot.start_tree = lot.tree = lot.snapshot(request)

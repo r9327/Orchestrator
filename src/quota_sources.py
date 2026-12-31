@@ -355,7 +355,8 @@ def read_codex():
         raise NativeReadError("Codex app-server disconnected during the account read") from None
     finally:
         try:
-            proc.stdin.close()
+            if proc.stdin:
+                proc.stdin.close()
             proc.wait(timeout=1)
         except (OSError, subprocess.TimeoutExpired):
             process.signal_child_group(proc.pid, process.KILL_SIGNAL)
@@ -363,6 +364,6 @@ def read_codex():
         finally:
             for worker, stream in ((stdout, proc.stdout), (stderr, proc.stderr)):
                 process.drain_reader(worker, proc.pid)
-                if not worker.is_alive():
+                if stream and not worker.is_alive():
                     stream.close()
             process.unregister_child(proc.pid)

@@ -38,11 +38,19 @@ def checkout_of(path):
     return None, None
 
 
-def top_folder(path):
-    top, _ = checkout_of(path)
-    if not top:
+def _checkout(path):
+    top, shared = checkout_of(path)
+    if not top or not shared:
         raise RuntimeError("Not a Git checkout: " + str(path))
-    return str(top)
+    return top, shared
+
+
+def top_folder(path):
+    return str(_checkout(path)[0])
+
+
+def shared_folder(path):
+    return _checkout(path)[1]
 
 
 @contextlib.contextmanager
@@ -68,7 +76,7 @@ def file_lock(path, refusal):
 
 @contextlib.contextmanager
 def developer_lock(root):
-    with file_lock(checkout_of(root)[1] / "orchestrator.lock", "Developer lock unavailable for this repository: another run, "
+    with file_lock(shared_folder(root) / "orchestrator.lock", "Developer lock unavailable for this repository: another run, "
                    "or an agent that it left behind, still works there. Wait for its end, or stop it, then resume") as number:
         # Outside Windows, an agent that outlives this program keeps the lock.
         token = process.LOCK_FILE.set(None if os.name == "nt" else number)
@@ -183,7 +191,7 @@ class Checkout:
 
 def index_entries(root):
     """Name each file of the Git index, and whether Git is told to ignore its edits."""
-    index = Path(git_folder(root), "index")
+    index = Path(git_folder(root) or root, "index")
     return _index_entries(root, file_digest(index)) if index.is_file() else {}
 
 
@@ -224,7 +232,7 @@ def git_entry(mode, content):
 
 def changed_entries(root, base, tree):
     """The entries before and after of each file that differs between two Git objects."""
-    return _changed_entries(str(checkout_of(root)[1]), base, tree)
+    return _changed_entries(str(shared_folder(root)), base, tree)
 
 
 @functools.lru_cache(maxsize=32)
@@ -444,7 +452,7 @@ def python_options(args):
         if arg == "--" or arg == "-" or not arg.startswith("-"):
             return options, next(rest, None) if arg == "--" else arg if arg != "-" else None
         # Letters can share one dash, and the last one can hold its value: "-Im unittest", "-munittest", "-Xutf8".
-        letters, last, value = re.match(r"-([bBdEhiIOPqRsStuvVx?]*)([cmWX]?)(.*)", arg, re.DOTALL).groups()
+        [(letters, last, value)] = re.findall(r"^-([bBdEhiIOPqRsStuvVx?]*)([cmWX]?)(.*)", arg, re.DOTALL)
         if value and not last:  # A long option, or "-V:3.12" and "-3.12", which choose a Python for the launcher of Windows.
             if arg in ("--version", "--help", "--help-all", "--help-env", "--help-xoptions"):
                 return None
@@ -567,7 +575,9 @@ def unredirected(source, python, names=()):
 def editable_folders(folder, commands):
     """The folders of this tree to import from, since these commands would read them in another checkout of it."""
     found, (here, shared) = [], checkout_of(folder)
-    for python, first in dict.fromkeys(filter(None, (interpreter(argv, folder) for argv in commands if shared))):
+    if not here or not shared:
+        return []
+    for python, first in dict.fromkeys(filter(None, (interpreter(argv, folder) for argv in commands))):
         try:
             closed, prefix, paths, packages, others = imports(python, first, folder)
         except process.NotLaunched as exc:
@@ -580,7 +590,7 @@ def editable_folders(folder, commands):
         for name, path in [*((None, path) for path in paths), *packages]:
             source = Path(path).resolve()
             top, common = checkout_of(source) if os.path.isabs(path) and not source.is_relative_to(Path(prefix).resolve()) else (None, None)
-            if not common or common != shared or top == here:
+            if not top or common != shared or top == here:
                 continue
             parts = tuple(name.split(".")) if name else ()
             moved = source.parts[len(source.parts) - len(parts):] != parts
@@ -627,7 +637,7 @@ def python_packages(binary):
     content = content_key(binary)
     if not content:
         return None
-    found = [content]  # Read once for both keys of a proof, so that an update between them cannot leave it out.
+    found: list = [content]  # Read once for both keys of a proof, so that an update between them cannot leave it out.
     for folder in folders:
         for entry in sorted(folder.iterdir()):
             record = entry / "RECORD" if entry.is_dir() else entry

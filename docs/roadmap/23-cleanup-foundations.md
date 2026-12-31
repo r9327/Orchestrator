@@ -156,13 +156,20 @@ Un seul **dossier**, pas un seul gros fichier : tout relire à chaque appel gasp
 
 ## M3 — Clarifier le code, sans changer son comportement
 
-- [ ] Reprendre d'abord `execute` (16 paramètres), souvent plus simple une fois `request_id` parti, puis `choose` et `freeze`.
-- [ ] Reprendre `cli.main`, `judge_windows` et `run_batch` seulement si une responsabilité claire s'en détache. Sinon, l'écrire et passer.
-- [ ] Corriger les erreurs Pyright de `src/`, en annotant d'abord les fonctions appelées d'un module à l'autre. Pas de `# type: ignore` sans raison écrite.
+- [x] Reprendre d'abord `execute` (16 paramètres), souvent plus simple une fois `request_id` parti, puis `choose` et `freeze`.
+- [x] Reprendre `cli.main`, `judge_windows` et `run_batch` seulement si une responsabilité claire s'en détache. Sinon, l'écrire et passer.
+- [x] Corriger les erreurs Pyright de `src/`, en annotant d'abord les fonctions appelées d'un module à l'autre. Pas de `# type: ignore` sans raison écrite.
 
 **Interdit** : nouvelle couche, nouveau framework, découpage pour faire baisser un chiffre, changement de comportement caché dans un remaniement.
 
 **Preuve** : les tests du comportement passent sans modification de leurs attentes.
+
+**Décisions prises :**
+
+- `execute` perd deux responsabilités qui se nomment : `call_provider` lance le CLI et rend la place dans le budget si rien n'a tourné ; `read_ending` dit ce que vaut la réponse. Il lui reste 13 paramètres : chacun a un appelant qui s'en sert.
+- `choose` sépare la question (`_signals` : que répond chaque IA pour chaque rôle) du choix. `freeze` confie la liste des contrôles à `check_checks`.
+- `cli.main`, `judge_windows` et `run_batch` restent entiers. `cli.main` est une suite d'étapes, `judge_windows` une seule décision, et `run_batch` une boucle dont chaque tour dépend du même état : les couper ferait passer six à huit valeurs d'un morceau à l'autre.
+- Pyright trouvait 48 erreurs dans `src/` après M2, il n'en trouve plus. Une seule exception écrite, avec sa raison : `Popen._handle`, que Windows ne donne sous aucun nom public. Aucune erreur ne cachait un défaut observable. Hors d'un dépôt Git, le verrou répond maintenant « Not a Git checkout » au lieu d'une erreur Python.
 
 ## M4 — CI et tests
 
@@ -212,7 +219,7 @@ La PR est prête quand toutes les preuves sont là ou marquées NOT_RUN avec la 
 | MQ — Quota sans validation humaine | DONE | `tests/test_quota_retry.py` (18 tests, sans IA). Décisions ci-dessous |
 | M1 — Pont MCP | DONE | Recherche de preuve vide. 777 tests, contre 810 avant : 47 retirés ou remplacés, 14 nouveaux |
 | M2 — Fiches communes | DONE | `tests/test_skills.py`, `tests/test_rules.py`. Mots de `light_audit` identiques. Aucune mention d'ECC dans `src/`, sauf le refus de l'option et la lecture des anciens reçus |
-| M3 — Code | NON_DONE | |
+| M3 — Code | DONE | Pyright sur `src/` : 0 erreur, contre 48. Aucune attente de test modifiée |
 | M4 — CI et tests | NON_DONE | |
 | M5 — Documentation | NON_DONE | |
 | M6 — Version | NON_DONE | |

@@ -41,7 +41,7 @@ def resume_command(task, opts):
 def stopped(task, opts, **details):
     """Report why the work stopped, the saved phase and how to continue."""
     status = summary(task)
-    report = dict(task=task, **details, status=status)
+    report: dict = dict(task=task, **details, status=status)
     if status:
         report["phase"] = status.get("phase", "preflight")
         if report["phase"] not in ("blocked", "abandoned"):

@@ -118,7 +118,7 @@ def _agent_budget(task_id, agents, *, reserve):
         if len(combined) > settings.MAX_SESSION_PEERS:
             raise ValueError("task {!r} already involves {} distinct peer agents; the limit is {}. No agents were started.".format(
                 task_id, len(names), settings.MAX_SESSION_PEERS))
-        if reserve:
+        if database is not None:
             database.execute("""CREATE TABLE IF NOT EXISTS task_agent_budgets (
                 task_id TEXT PRIMARY KEY, calls_reserved INTEGER NOT NULL, agents_json TEXT NOT NULL)""")
             database.execute("INSERT OR REPLACE INTO task_agent_budgets(task_id, calls_reserved, agents_json) VALUES (?, ?, ?)",

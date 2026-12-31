@@ -43,7 +43,7 @@ def _number(value, maximum):
         return value
 
 
-def _normalized(observation):
+def _normalized(observation) -> dict | None:
     group, window = observation.get("group"), observation.get("window")
     model, source = observation.get("model"), observation.get("source")
     seen = _number(observation.get("observed"), _MAX_EPOCH)
