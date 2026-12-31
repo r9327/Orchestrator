@@ -101,23 +101,36 @@ def approved_policy(root, commands):
     return branch, raw
 
 
-def check_paths(paths, policy):
-    protected = {arg.replace("\\", "/").removeprefix("./").casefold()
-                 for argv in settings.approved_commands(policy)
-                 for arg in argv}
-    protected.update(os.path.normpath(os.path.join(check["cwd"], arg)).replace("\\", "/").casefold()
-                     for check in policy.get("checks", []) if check.get("cwd") for arg in check["argv"])
-    protected.update(os.path.normpath(p).replace("\\", "/").casefold()
-                     for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
+PROTECTED_FOLDERS = (".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build", ".claude", ".codex")
+PROTECTED_STARTS = (".env", "conftest.", "credentials", "id_rsa", "id_ed25519", "id_ecdsa")
+PROTECTED_ENDS = (".pem", ".key", ".pfx", ".p12", ".pyc")
+PROTECTED_NAMES = ("agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
+                   ".gitmodules", ".netrc", ".npmrc", ".pypirc", ".git-credentials")
+
+
+def named_files(policy):
+    """What the approved commands, checks and rules name. Some of these words are not files."""
+    names = [arg.replace("\\", "/").removeprefix("./") for argv in settings.approved_commands(policy) for arg in argv]
+    names.extend(os.path.normpath(os.path.join(check["cwd"], arg)).replace("\\", "/")
+                 for check in policy.get("checks", []) if check.get("cwd") for arg in check["argv"])
+    names.extend(os.path.normpath(p).replace("\\", "/")
+                 for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
+    return names
+
+
+def protected_paths(paths, policy):
+    named, found = {name.casefold() for name in named_files(policy)}, []
     for path in paths:
         parts = path.casefold().split("/")
-        if (set(parts) & {".github", ".ssh", "node_modules", ".venv", "__pycache__", "dist", "build", ".claude", ".codex"}
-                or parts[-1].startswith((".env", "conftest.", "credentials", "id_rsa", "id_ed25519", "id_ecdsa"))
-                or parts[-1].endswith((".pem", ".key", ".pfx", ".p12", ".pyc"))
-                or path.casefold() in protected
-                or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
-                                 ".gitmodules", ".netrc", ".npmrc", ".pypirc", ".git-credentials"}):
-            raise RuntimeError("Protected validation path, secret or artifact changed: " + path)
+        if (set(parts) & set(PROTECTED_FOLDERS) or parts[-1].startswith(PROTECTED_STARTS) or parts[-1].endswith(PROTECTED_ENDS)
+                or path.casefold() in named or parts[-1] in PROTECTED_NAMES):
+            found.append(path)
+    return found
+
+
+def check_paths(paths, policy):
+    for path in protected_paths(paths, policy):
+        raise RuntimeError("Protected validation path, secret or artifact changed: " + path)
 
 
 def scope_paths(policy, objective):

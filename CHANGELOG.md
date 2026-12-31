@@ -2,6 +2,25 @@
 
 All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
+## [Unreleased]
+
+## [0.5.1] - 2026-12-31
+
+### Changed
+
+- The developer is told which files are always refused: project rules, files named by an approved command, settings, secrets and build output. The dry run shows the approved ones in `locked_paths`.
+- A policy whose approved paths are all protected, or whose `publish` lacks `checks`, `base_sha` or the address of `origin`, is refused before any call instead of after the paid ones.
+- The reviewer no longer refuses a change for another operating system, or for files that another program changes at the same time, unless the request, a criterion or the repository provides for it.
+- The reviewer uses the web only for a fact that its verdict depends on. The effect on the cost is not measured yet.
+- An agent that sends nothing for a minute is shown on the terminal, and the longest silence is saved with the call. Nothing is stopped or launched again.
+- `essai_reel.py` reads the total of tokens again before each call and stops before its ceiling (`--tokens`, `--appels`), with an estimate for each role taken from real calls. `stabiliser` runs the four tasks of #24, reads the weekly quota again before each call, and fails when a hidden check failed or the cut was not exercised.
+- Codex started from its desktop app can run commands again: its Windows sandbox no longer inherits a setting that only the app can use. Any sandbox that cannot start now stops the task before the call, not only a program refused by Windows.
+- Seven skill cards instead of ten. `limits` now also covers failures and `diagnosis` covers slowness, for the developer only. The reviewer no longer gets a card for an `except` or a `catch`.
+
+### Removed
+
+- The cards `failures`, `performance` and `simplification`. The common instructions already ask for the smallest complete change, without duplicates, with callers and tests updated.
+
 ## [0.5.0] - 2026-12-31
 
 Orchestrator is now a command that drives Claude Code and Codex by itself. The MCP bridge is gone. To upgrade, run

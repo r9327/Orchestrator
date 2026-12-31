@@ -306,7 +306,7 @@ class TwoLots(unittest.TestCase):
             state = c.run(self.repo, "ticket", "Repair login crash and speed up")
         self.delivered(state)
         self.assertEqual(seen, {("developer", 0): ["security", "diagnosis"], ("reviewer", 0): ["security"],
-                                ("developer", 1): ["performance"], ("reviewer", 1): []})
+                                ("developer", 1): ["diagnosis"], ("reviewer", 1): []})
         told = [{role: [card["name"] for card in lot[key]["selected"]] for role, key in (("developer", "skills"), ("reviewer", "review_skills"))}
                 for lot in cli.summary("ticket")["skills_by_batch"]]  # The delivery of a batch keeps what it received.
         self.assertEqual(told, [{role: seen[role, lot] for role in ("developer", "reviewer")} for lot in (0, 1)])
@@ -546,6 +546,7 @@ class TwoLots(unittest.TestCase):
         self.assertEqual(state["worktree"], stopped["worktree"])
 
     def test_the_budget_of_a_stopped_lot_counts_the_plan_of_the_published_one(self):
+        process.git(self.repo, "remote", "add", "origin", "x")
         self.sync(batches=["change x", "change y", "change z"], batch_paths=[["x.py"], ["y.py"], ["z.py"]],
                   paths=["x.py", "y.py", "z.py"], publish=dict(url="x", checks=["test"], base_sha=self.base))
         with patch.object(settings, "MAX_SESSION_AGENT_CALLS", 7):

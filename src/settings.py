@@ -95,9 +95,13 @@ SECRET = re.compile(r"(?:TOKEN|SECRETS?|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|
 SECRET_ADDRESS = re.compile(r"\w://[^/\s@]*:[^/\s@]+@")
 
 
+# The desktop app of Codex sets it for its own copy. Any other Codex that inherits it cannot start its Windows sandbox.
+DESKTOP_ONLY = "CODEX_WINDOWS_REGISTERED_CORE"
+
+
 def clean_environment():
     """The environment of every provider program: no secret, nor any key that could pay, even for another provider."""
-    return {name: value for name, value in os.environ.items() if name not in BILLING and not SECRET.search(name)
+    return {name: value for name, value in os.environ.items() if name not in (*BILLING, DESKTOP_ONLY) and not SECRET.search(name)
             and (name.upper().endswith("_PROXY") or not SECRET_ADDRESS.search(value))}
 
 

@@ -25,6 +25,7 @@ DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
 # Exit code of a call that was stopped on purpose: nothing starts again by itself.
 STOPPED = 125
+SILENCE = 60  # Seconds without anything from an agent before it is said, then between two messages.
 
 
 def check_folder(path):
@@ -104,7 +105,7 @@ def sandbox_starts(mode, folder, argv):
              "-C", folder, "--", *argv], None, 20, env=settings.clean_environment())
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         return None
-    return True if not code else False if "CreateProcess" in output else None
+    return True if not code else False if "windows sandbox failed" in output or "CreateProcess" in output else None
 
 
 def test_advice(agent, folder, commands):
@@ -113,6 +114,15 @@ def test_advice(agent, folder, commands):
         sandbox_starts("implement", folder, (program, "--version")) is False for program in {argv[0] for argv in commands}))
     return "The orchestrator runs the approved checks after you" + (
         ": " + json.dumps(commands, ensure_ascii=False) if able else ": do not run them.")
+
+
+def file_rights(root, policy):
+    """What the capture of the work always refuses, so that no call is spent on it."""
+    locked = validation.locked_paths(root, policy)
+    return ("A change outside the scope is refused. So is, even inside it, a change of a project rule, of a file that an approved "
+            "command names, of anything in a folder {}, and of a file named {}, or starting with {}, or ending with {}. ".format(*map(
+                ", ".join, (workspace.PROTECTED_FOLDERS, workspace.PROTECTED_NAMES, workspace.PROTECTED_STARTS, workspace.PROTECTED_ENDS)))
+            + ("Locked in this scope: " + json.dumps(locked, ensure_ascii=False) + ". " if locked else ""))
 
 
 def test_rights(root, base, policy):
@@ -166,6 +176,29 @@ def from_stdin(agent, argv):
     return argv[:-2] + ["-"] * (agent == "codex"), argv[-1]
 
 
+@contextlib.contextmanager
+def silence_shown(agent, stream, timeout):
+    """Say how long the agent has sent nothing. It is not a failure, and the answer can already be paid: nothing is stopped."""
+    ended = threading.Event()
+
+    def watch():
+        said = 0
+        while not ended.wait(SILENCE / 60):
+            silent = stream.silence()
+            if silent // SILENCE > said:
+                print("agent-orchestrator: {} has sent nothing for {:.0f} s. The call goes on, for {} s at most".format(
+                    agent, silent, timeout), file=sys.stderr, flush=True)
+            said = silent // SILENCE
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        ended.set()
+        thread.join()
+        stream.longest = max(stream.longest, stream.silence())
+
+
 def run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event):
     """Run one provider call. Return its exit code, its output, whether it was too long, and why the output has no value."""
     def observe(chunk):
@@ -174,7 +207,7 @@ def run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event):
             agent == "claude" and cli_events.substitute(model, stream.models))
     argv, text = from_stdin(agent, argv)
     try:
-        with metrics.span("provider") as stream.child:
+        with metrics.span("provider") as stream.child, silence_shown(agent, stream, timeout):
             code, output, _ = process.run_local(argv, cwd, timeout, cancel_event, observe=observe,
                                                env=agent_environment(effort), text=text)
         return code, output, False, None
@@ -273,8 +306,9 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
         return code, output, False, {}, False
     ended = read_ending(agent, model, stream, observation_started, code, output, failure)
     code, output, usage = ended.code, ended.output, ended.usage
-    if testing and reserve and code and ended.issue in ("quota", *routing.UNDATED) and not (
-            any((usage or {}).values()) or stream.activity.tools or stream.activity.broken):
+    released = bool(testing and reserve and code and ended.issue in ("quota", *routing.UNDATED) and not (
+        any((usage or {}).values()) or stream.activity.tools or stream.activity.broken))
+    if released:
         store.release_agent_call(task_id, agent)  # Only a test each hour, refused again without any work.
     finished = code == 0 and not timed_out
     if keep and finished:
@@ -282,7 +316,8 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     duration = time.monotonic() - started  # Without the reading of the quota, for a recovered call too.
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=ended.substitute,
                    **cli_events.call_facts(ended.events, model, effort), prompt_chars=len(task), duration=duration,
-                   first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
+                   first_event_s=stream.first_event_s, silence_s=round(stream.longest, 3), activity=stream.activity.report(), **stream.child, quota=[],
+                   **dict(released=True) if released else {})
     if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
         session = None if ended.expired else cli_events.observed_session(agent, ended.events) or checkpoint.get("session")
         issue = ended.failure if code == STOPPED else ended.issue if code else None
@@ -679,7 +714,8 @@ def develop(request, lot, context, request_hash):
     """Send the work to the developer. Return False when the cancellation came before any process started."""
     previous, context_hash = lot.previous, workspace.fingerprint(SIMPLE + context)
     prompt = request.task + ("\n\nThis worktree only. No commit, merge, push or delegation. Leave changes for review. "
-                             "Summarize edits. ") + test_rights(lot.worktree, lot.base, lot.config) + test_advice(request.agent, request.root, request.commands)
+                             "Summarize edits. ") + file_rights(lot.worktree, lot.config) + test_rights(
+                                 lot.worktree, lot.base, lot.config) + test_advice(request.agent, request.root, request.commands)
     if previous and previous["agent"] != request.agent:
         previous["session"] = None
         prompt += " Previous developer stopped at tree " + str(previous.get("tree"))

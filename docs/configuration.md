@@ -81,8 +81,11 @@ Les appels ne chargent pas les extensions facultatives. Les règles du dépôt e
 
 - **Codex** reçoit des options `-c` qui coupent plugins, applications, skills, hooks, mémoires et sous-agents.
 - **Claude** reçoit `--tools` avec les seuls outils pour lire, modifier, chercher et lancer des commandes, `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands`, `--disallowedTools Agent`, et des réglages qui coupent tous les hooks et `apiKeyHelper` : un programme déclaré par le dépôt ne démarre pas avec une IA. Les définitions des autres outils faisaient 59 % de ce que chaque étape envoie avant tout travail (`python scripts/base_context.py` le mesure sans IA).
-- Pour recharger quelque chose, un outil web par exemple, écrire les listes `args` complètes de cette IA dans `config.json`.
+- **Web.** Claude n'a aucun outil web. Codex garde le sien, car son bac à sable ne peut pas toujours lire les bibliothèques installées sur le PC : une relecture a trouvé ainsi un vrai défaut. Les relectures avec recherche web ont coûté deux à six fois plus que la relecture médiane. Le relecteur a donc pour consigne de n'y recourir que pour un fait dont dépend son verdict. L'option `-c web_search="disabled"` dans ses `args` le coupe.
+- Pour recharger ou couper quelque chose, écrire les listes `args` complètes de cette IA dans `config.json`.
 - Les serveurs MCP de votre `config.toml` de Codex et ceux du `.codex/config.toml` d'un dépôt sont coupés par leur nom à chaque appel. Si un projet est marqué `untrusted` dans Codex, celui-ci ignore son `AGENTS.md` : le moteur envoie alors les règles lui-même.
+
+Quand une IA n'envoie rien pendant une minute, un message dit depuis combien de temps, puis se répète chaque minute. L'appel n'est ni coupé ni relancé : un silence n'est pas une panne, et la réponse peut déjà être payée. Le plus long silence est gardé avec les mesures de l'appel.
 
 Un appel de Claude s'arrête après 80 tours (`--max-turns`). Codex n'a pas cette option. Pour les deux, la même action qui échoue six fois sans changement de fichier arrête l'appel. Un arrêt a un nom, garde la session et le worktree, et ne relance jamais un appel seul. Un appel de Claude est aussi arrêté si un autre modèle que celui approuvé répond. Codex ne dit pas quel modèle a répondu : une substitution n'y est pas visible.
 
@@ -107,6 +110,14 @@ Une IA ne reçoit pas les variables de l'ordinateur qui portent un réglage de f
 - Aucun ne peut être supprimé ni renommé. Un test dont une commande ou un contrôle donne le chemin, et `conftest.py`, restent protégés dans tous les cas.
 - La simulation montre dans `existing_tests` ceux qui sont modifiables, et le développeur reçoit la même liste. La relecture nomme chaque test existant modifié et doit vérifier qu'aucune vérification n'a été retirée ou affaiblie. C'est alors la protection principale : ne nommer que les tests à changer.
 - Un travail qui touche un test verrouillé est refusé avant les contrôles. Le message nomme le fichier, et l'appel reste compté. Remettre ce fichier dans son état d'origine puis reprendre la tâche : le développement n'est pas payé une seconde fois. Exception : une étape écrite en avance avec `pipeline` est alors développée de nouveau à son tour.
+
+**Fichiers toujours protégés.** Aucune tâche ne peut les changer, même si `paths` les nomme :
+
+- les règles du projet et ce qu'elles importent, et tout fichier nommé par une commande ou un contrôle approuvé ;
+- `conftest.py`, `pytest.ini`, `pyproject.toml`, `.gitignore`, `.gitattributes`, `.gitmodules`, les fichiers `.env*`, les clés et les identifiants ;
+- le contenu de `.github`, `.claude`, `.codex`, `.venv`, `node_modules`, `build` et `dist`.
+
+Le développeur reçoit cette liste. La simulation montre dans `locked_paths` les chemins approuvés qui sont protégés. Si tous le sont, la tâche est refusée avant tout appel.
 
 Un objectif peut aussi nommer son sujet sans chemin. Un mot qui est le nom d'un fichier (`prices` pour src/prices.py), ou écrit comme du code (`total_price`, `TotalPrice`, `total()`), est cherché localement dans les dossiers ouverts. S'il donne un à trois fichiers, la demande est tenue pour étroite ([plan](#plan-et-critères)). Les règles de ces fichiers sont envoyées en entier, et les autres règles du périmètre sont nommées, avec l'ordre de lire chacune avant de modifier ce qu'elle régit. Si rien ou trop est trouvé, toutes les règles sont envoyées. Cette recherche ne coûte aucun appel et ne change jamais ce qui peut être écrit. La simulation la montre dans `located`.
 
@@ -230,7 +241,7 @@ Le reçu est lié à l'arbre, aux contrôles, au relecteur appelé et à son ind
 
 Par défaut, le résultat est STAGED : modifications indexées, sans commit. `commit: true` permet les commits locaux et il est obligatoire avec plusieurs étapes.
 
-`publish` est facultatif. Il demande `url` (adresse exacte de push de `origin`), `checks` (noms exigés) et `base_sha` (base de la PR, figée). `base_branch` vaut `main` par défaut. `head_sha` ne sert que si la branche distante part d'un autre commit que la première étape. Seules une branche de travail existante et une PR du même dépôt sont acceptées. Le dépôt distant doit être celui de la CLI GitHub et permettre le push. Une information de PR absente ou périmée bloque le push.
+`publish` est facultatif. Il demande `url` (adresse exacte de push de `origin`), `checks` (noms exigés) et `base_sha` (base de la PR, figée). `base_branch` vaut `main` par défaut. `head_sha` ne sert que si la branche distante part d'un autre commit que la première étape. Sans `checks` ni `base_sha`, ou avec une autre adresse, la tâche est refusée avant tout appel, et par la simulation aussi. Seules une branche de travail existante et une PR du même dépôt sont acceptées. Le dépôt distant doit être celui de la CLI GitHub et permettre le push. Une information de PR absente ou périmée bloque le push.
 
 Plusieurs étapes font un seul push, du dernier commit, sans jamais forcer, et refusé si la branche a bougé. Aucune PR n'est fusionnée. Seuls comptent un SHA et une base identiques, avec des contrôles réussis. `ci_wait_seconds`, de 0 à 3600, règle l'attente de la CI (165 par défaut, 0 lit le dernier résultat). Le verrou du dépôt est libéré entre deux lectures. Un contrôle en attente se relit en reprenant la même tâche. Un contrôle exigé en échec termine la livraison par `FAIL`, et une correction demande une autre tâche approuvée.
 
@@ -270,7 +281,7 @@ L'essai est réservé avant de partir et tant qu'il tourne : un programme tué p
 
 ## Fiches de conseils
 
-`"skills": "auto"` envoie de courtes fiches de ce dépôt (`src/skill_cards/`) avec le travail qui leur correspond : sécurité, diagnostic, simplification, performance, SQLite, Qt, Windows, interface web, échecs cachés, limites. Coupé par défaut (`off`) : un essai partiel avec de vraies IA n'a pas prouvé de gain. À activer pour l'essai d'une tâche. Les fiches s'adressent de la même façon à Claude et à Codex.
+`"skills": "auto"` envoie de courtes fiches de ce dépôt (`src/skill_cards/`) avec le travail qui leur correspond : sécurité, diagnostic et lenteur, limites et erreurs, et quatre fiches propres à une technologie : SQLite, Qt, Windows, interface web. Coupé par défaut (`off`) : un essai partiel avec de vraies IA n'a pas prouvé de gain. À activer pour l'essai d'une tâche. Les fiches s'adressent de la même façon à Claude et à Codex.
 
 Des règles locales choisissent, sans appel : de courtes listes de mots français et anglais, un indice et non une analyse. `CARDS` dans `src/skills.py` contient les listes exactes. Une fiche utile peut être manquée, et le travail continue comme sans `skills`. Seule une négation juste avant le mot, comme « ne pas optimiser », est comprise.
 

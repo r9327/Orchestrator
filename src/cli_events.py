@@ -140,9 +140,15 @@ class EventStream:
         self.activity = metrics.Activity()
         self.child = {}  # What the program of this call cost.
         self.started, self.first_event_s = time.monotonic(), None
+        self.heard, self.longest = self.started, 0.0
+
+    def silence(self):
+        """Seconds since the program last sent anything."""
+        return time.monotonic() - self.heard
 
     def feed(self, chunk):
         with self.lock:
+            self.longest, self.heard = max(self.longest, self.silence()), time.monotonic()
             *lines, rest = chunk.split(b"\n")
             for line in lines:
                 self._extend(line)

@@ -188,6 +188,8 @@ class Calls(RoutingCase):
         with patch.object(r.time, "time", return_value=now - HOUR):
             r.record("claude", "quota")
         self.assertEqual(self.call(limit(status="rejected")), (1, 1, 0))
+        [details] = store.select("agent_calls", "SELECT details_json FROM agent_calls")
+        self.assertTrue(json.loads(details[0])["released"])  # The count of a real trial needs it.
         self.assertEqual(self.call("never launched"), (126, 0, 0))
 
     def test_a_refused_test_that_worked_is_paid(self):

@@ -125,7 +125,12 @@ class CodexSandbox(unittest.TestCase):
         found, argv = self.starts((0, "Python 3", ""))
         self.assertTrue(found)
         self.assertEqual(argv, ["codex.exe", "sandbox", "-P", ":workspace", "-C", "folder", "--", "python", "--version"])
-        self.assertIs(self.starts((1, "windows sandbox: CreateProcessAsUserW failed: 5", ""))[0], False)
+        # What Codex 0.179 says on Windows. The second one stopped a paid trial, because it was not recognized.
+        for said in ("runner failed during SpawnChild: CreateProcessAsUserW failed: 5",
+                     "runtime registration requires a client in the service's installed package family"):
+            self.assertIs(self.starts((1, "windows sandbox failed: " + said, ""))[0], False)
+        self.assertIs(self.starts((1, "CreateProcessAsUserW failed: 5", ""))[0], False)
+        self.assertIsNone(self.starts((128, "fatal: not a git repository", ""))[0])
         self.assertIsNone(self.starts((2, "error: unrecognized subcommand 'sandbox'", ""))[0])
         self.assertIsNone(self.starts(subprocess.TimeoutExpired("codex", 1))[0])
 

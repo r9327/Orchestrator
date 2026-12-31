@@ -13,7 +13,7 @@ import uuid
 
 from . import process
 
-VERSION = "0.5.0"  # The same number as the latest one of CHANGELOG.md.
+VERSION = "0.5.1"  # The same number as the latest one of CHANGELOG.md.
 
 
 def cause(exc):
@@ -130,6 +130,7 @@ def main(args=None):
         if opts.dry_run:
             validation.context(root, json.loads(raw))
             workspace.check_ignored(checkout.ignored, policy["paths"])
+            controller.check_outcome(root, policy)
         found = capabilities.describe(root, routing.AGENTS, policy)
         lacking = capabilities.missing(root, routing.AGENTS, policy, found)
         if lacking:  # One provider develops and the other reviews: both are needed.
@@ -153,6 +154,7 @@ def main(args=None):
                               capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,
                               existing_tests=dict(editable=workspace.editable_tests(root, checkout.head, dict(policy, paths=approved)),
                                                   others="LOCKED"),
+                              locked_paths=validation.locked_paths(root, dict(policy, paths=approved)),
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
             controller.check_budget(task, policy, located)

@@ -55,14 +55,21 @@ class Cards(unittest.TestCase):
         self.assertGreaterEqual(right / chosen, .95)
 
     def test_at_most_two_cards_and_never_a_part_of_one(self):
-        receipt, text = skills.select(AUTO, "developer", "Refactor the slow login to fix a crash", ["a.py"], ".")
-        self.assertEqual((names(receipt), receipt["left_out"]), (["security", "diagnosis"], ["simplification", "performance"]))
+        receipt, text = skills.select(AUTO, "developer", "Fix the login crash when the list is empty", ["a.py"], ".")
+        self.assertEqual((names(receipt), receipt["left_out"]), (["security", "diagnosis"], ["limits"]))
         self.assertEqual(text, skills.HEADER + "\n".join(skills._text(name) for name in names(receipt)))
         self.assertLessEqual(len(text.encode()), skills.MAX_BYTES)
         with patch.object(skills, "MAX_BYTES", 1500):
-            receipt, text = skills.select(AUTO, "developer", "Refactor the slow login to fix a crash", ["a.py"], ".")
+            receipt, text = skills.select(AUTO, "developer", "Fix the login crash when the list is empty", ["a.py"], ".")
         self.assertEqual(text, skills.HEADER + skills._text("security"))
-        self.assertEqual(receipt["left_out"], ["diagnosis", "simplification", "performance"])
+        self.assertEqual(receipt["left_out"], ["diagnosis", "limits"])
+
+    def test_a_specialised_card_never_leaves_its_technology(self):
+        special = {"sqlite", "qt", "windows", "web_ui"}
+        for request in ("Add an option to the command", "Fix the crash when the list is empty", "Speed up the export", "Retry the download"):
+            for role in ("developer", "reviewer"):
+                with self.subTest(request, role=role), patch.object(search, "mentions", return_value=set()):
+                    self.assertFalse(special & set(names(skills.select(AUTO, role, request, ["tool.py"], ".")[0])))
 
     def test_nothing_is_read_when_off(self):
         with patch.object(Path, "read_bytes", side_effect=AssertionError), patch.object(process, "run_local", side_effect=AssertionError):
@@ -94,8 +101,8 @@ class Cards(unittest.TestCase):
 
     def test_a_missing_third_card_costs_nothing(self):
         read = skills._text
-        with patch.object(skills, "_text", side_effect=lambda name: read(name if name != "simplification" else "absent")):
-            receipt, _ = skills.select(AUTO, "developer", "Refactor the slow login to fix a crash", ["a.py"], ".")
+        with patch.object(skills, "_text", side_effect=lambda name: read(name if name != "limits" else "absent")):
+            receipt, _ = skills.select(AUTO, "developer", "Fix the login crash when the list is empty", ["a.py"], ".")
         self.assertEqual(names(receipt), ["security", "diagnosis"])
 
     def test_the_expected_files_keep_those_that_the_policy_names(self):
@@ -169,7 +176,7 @@ class Cards(unittest.TestCase):
                 ("Verify the authenticity of incoming callbacks", "handlers.py", ["security"]), ("Allow access without authentication", "a.py", ["security"]), ("Do not store passwords in clear", "a.py", ["security"]),
                 ("Fix the crash when the list is empty", "authors.py", ["diagnosis", "limits"]), ("Rename a label", "src/authorList.ts", []),
                 ("Do not password-protect the export. Fix the crash when the result is empty", "report.py", ["diagnosis", "limits"]),
-                ("Speed up the export for at least 500 rows. Do not encrypt it.", "export.py", ["performance", "limits"]),
+                ("Speed up the export for at least 500 rows. Do not encrypt it.", "export.py", ["diagnosis", "limits"]),
                 ("Don\u2019t change the login", "a.py", ["security"]), ("Document the password reset", "docs/reset.md", [])):
             with self.subTest(request, path=path), patch.object(search, "mentions", return_value=set()):
                 self.assertEqual(names(skills.select(AUTO, "developer", request, [path], ".")[0]), expected)

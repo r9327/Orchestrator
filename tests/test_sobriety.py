@@ -56,9 +56,10 @@ class Review(ReviewCase):
         self.assertIn("arrondir à l'unité", c.audit_prompt(dict(tree="t", criteria="arrondir à l'unité")))
 
     def test_the_contract_is_short(self):
-        # The contract is sent with each review. It took 1927 characters before.
+        # The contract is sent with each review. It took 1927 characters before. Two sentences for costs and refusals
+        # that were seen in real reviews came later: about 50 tokens, against 40 000 to 190 000 for each of these reviews.
         contract = c.audit_prompt(dict(tree="t" * 40, diff="", sources={"a": "b"})).split("\n", 1)[0]
-        self.assertLess(len(contract), 1700)
+        self.assertLess(len(contract), 1920)
 
 
 class Context(ReviewCase):
@@ -170,7 +171,8 @@ class Git(ReviewCase):
         self.assertEqual(sum(args[:3] == ["diff", "--raw", "--no-abbrev"] for args in commands), 1)
         # Three of them read the marks that would hide an edit from the reviewer, once for each new index.
         # Two others make Git read the content of every file at the capture, instead of trusting its size and date.
-        self.assertLessEqual(len(commands), 34)
+        # Two more ask which files are ignored, to know the locked paths before any call, then for the developer.
+        self.assertLessEqual(len(commands), 36)
 
     def test_a_checkout_holds_a_tree_only_when_index_and_folder_are_exactly_this_tree(self):
         git = process.git

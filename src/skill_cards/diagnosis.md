@@ -5,3 +5,4 @@ Finding the cause
 - Correct the place where the value or the state first becomes wrong, not where it shows. Then search the same mistake in the rest of the scope.
 - The new test fails without the correction, for the reported reason, and enters by the interface that callers use.
 - When a correction did not work, take it out before the next one. After two failures, doubt the supposed cause before the place of the edit.
+- For slowness, measure the reported case before and after, at a size close to the real one, with the same results. Correct only what dominates: repeated reads, queries or processes in a loop, work that grows with the square of the input. If the gain is within the noise, take the change out.

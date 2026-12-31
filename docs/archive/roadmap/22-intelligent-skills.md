@@ -124,6 +124,8 @@ Le format est celui du moteur (texte court et table dans le code), pas `SKILL.md
 
 ### Fiches retenues
 
+**Depuis #24, il en reste sept.** `failures` est fusionnée dans `limits` (1 159 octets), `performance` dans `diagnosis` (1 144 octets), toutes deux pour le développeur seul. `simplification` est supprimée. Le tableau et les mesures ci-dessous décrivent les dix fiches d'origine.
+
 Toutes sont écrites pour ce dépôt, en anglais, sans texte copié. Les sources sont des inspirations. Décision commune : **ADAPT**, à confirmer par un essai natif plus large avant toute activation par défaut.
 
 Les déclencheurs sont résumés ici ; les listes exactes sont dans `CARDS` (`src/skills.py`) et, pour les mots de sécurité communs avec ECC, dans `src/capabilities.py`.

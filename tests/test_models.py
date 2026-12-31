@@ -1,4 +1,6 @@
 """The model, the effort and the login of each call, checked until its launch."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -183,6 +185,25 @@ class Launch(unittest.TestCase):
         with store.open_db() as db:
             rows = db.execute("SELECT model, details_json FROM agent_calls ORDER BY id").fetchall()
         return result, rows[-1][0], json.loads(rows[-1][1])
+
+    def test_a_long_silence_is_shown_and_recorded_but_never_stops_the_call(self):
+        done = dict(type="result", subtype="success", result="ok")
+        with patch.object(engine, "SILENCE", 0.3), contextlib.redirect_stderr(io.StringIO()) as said:
+            result, _, details = self.run_cli("claude", done, pause=2)
+        self.assertEqual(result[:2], (0, "ok"))
+        self.assertRegex(said.getvalue(), r"claude has sent nothing for \d+ s\. The call goes on, for 60 s at most")
+        self.assertGreater(details["silence_s"], 1.5)
+        # Something arrives just after the minute: the silence was said before.
+        stream, said = cli_events.EventStream(), io.StringIO()
+        with patch.object(engine, "SILENCE", 1), contextlib.redirect_stderr(said), engine.silence_shown("claude", stream, 60):
+            time.sleep(.2)
+            stream.feed(b"x")
+            time.sleep(1.12)
+            stream.feed(b"x")
+        self.assertIn("sent nothing", said.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.run_cli("claude", done)
+        self.assertNotIn("sent nothing", said.getvalue())
 
     def test_command_carries_the_choice_and_a_minimal_profile(self):
         with patch.object(settings, "agent_binary", return_value="cli"):
