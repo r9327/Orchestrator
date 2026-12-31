@@ -204,6 +204,15 @@ class AuditContext(WorkflowCase):
         self.assertIn("values built to reach a technical limit", prompt)
         self.assertIn("are not findings: state them in evidence", prompt)
 
+    def test_a_finding_stays_on_what_was_asked_and_the_web_serves_only_the_verdict(self):
+        self.go()
+        prompt, _ = self.evidence()
+        # A real change was refused twice, the second time only for Linux, FreeBSD and files moved by another program.
+        self.assertIn("Another operating system, or another program that changes the files at the same time, counts only when "
+                      "the request, an approved criterion or the repo provides for it", prompt)
+        # The four reviews that searched the web were the four most expensive ones, up to six times the usual cost.
+        self.assertIn("Use the web only for a fact that a finding or the verdict depends on and that the repo and the checks cannot show", prompt)
+
     def test_long_change_is_left_to_the_reviewer(self):
         with patch.object(c, "MAX_AUDIT_DIFF", 10):
             self.go()

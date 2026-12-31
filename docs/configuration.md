@@ -81,8 +81,11 @@ Les appels ne chargent pas les extensions facultatives. Les règles du dépôt e
 
 - **Codex** reçoit des options `-c` qui coupent plugins, applications, skills, hooks, mémoires et sous-agents.
 - **Claude** reçoit `--tools` avec les seuls outils pour lire, modifier, chercher et lancer des commandes, `--strict-mcp-config`, `--setting-sources project,local`, `--disable-slash-commands`, `--disallowedTools Agent`, et des réglages qui coupent tous les hooks et `apiKeyHelper` : un programme déclaré par le dépôt ne démarre pas avec une IA. Les définitions des autres outils faisaient 59 % de ce que chaque étape envoie avant tout travail (`python scripts/base_context.py` le mesure sans IA).
-- Pour recharger quelque chose, un outil web par exemple, écrire les listes `args` complètes de cette IA dans `config.json`.
+- **Web.** Claude n'a aucun outil web. Codex garde le sien, car son bac à sable ne peut pas toujours lire les bibliothèques installées sur le PC : une relecture a trouvé ainsi un vrai défaut. Ses recherches peuvent multiplier par six le coût d'une relecture. Le relecteur a donc pour consigne de n'y recourir que pour un fait dont dépend son verdict. L'option `-c web_search="disabled"` dans ses `args` le coupe.
+- Pour recharger ou couper quelque chose, écrire les listes `args` complètes de cette IA dans `config.json`.
 - Les serveurs MCP de votre `config.toml` de Codex et ceux du `.codex/config.toml` d'un dépôt sont coupés par leur nom à chaque appel. Si un projet est marqué `untrusted` dans Codex, celui-ci ignore son `AGENTS.md` : le moteur envoie alors les règles lui-même.
+
+Quand une IA n'envoie rien pendant une minute, un message dit depuis combien de temps, puis se répète chaque minute. L'appel n'est ni coupé ni relancé : un silence n'est pas une panne, et la réponse peut déjà être payée. Le plus long silence est gardé avec les mesures de l'appel.
 
 Un appel de Claude s'arrête après 80 tours (`--max-turns`). Codex n'a pas cette option. Pour les deux, la même action qui échoue six fois sans changement de fichier arrête l'appel. Un arrêt a un nom, garde la session et le worktree, et ne relance jamais un appel seul. Un appel de Claude est aussi arrêté si un autre modèle que celui approuvé répond. Codex ne dit pas quel modèle a répondu : une substitution n'y est pas visible.
 

@@ -8,6 +8,9 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 - The developer is told which files are always refused: project rules, files named by an approved command, settings, secrets and build output. The dry run shows the approved ones in `locked_paths`.
 - A policy whose approved paths are all protected, or whose `publish` lacks `checks`, `base_sha` or the address of `origin`, is refused before any call instead of after the paid ones.
+- The reviewer no longer refuses a change for another operating system, or for files that another program changes at the same time, unless the request, a criterion or the repository provides for it.
+- The reviewer uses the web only for a fact that its verdict depends on. The effect on the cost is not measured yet.
+- An agent that sends nothing for a minute is shown on the terminal, and the longest silence is saved with the call. Nothing is stopped or launched again.
 
 ## [0.5.0] - 2026-12-31
 

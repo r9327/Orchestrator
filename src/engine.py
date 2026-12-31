@@ -25,6 +25,7 @@ DELEGATE_TIMEOUT = 7200
 CONSULT_TIMEOUT = 7200
 # Exit code of a call that was stopped on purpose: nothing starts again by itself.
 STOPPED = 125
+SILENCE = 60  # Seconds without anything from an agent before it is said, then between two messages.
 
 
 def check_folder(path):
@@ -175,6 +176,29 @@ def from_stdin(agent, argv):
     return argv[:-2] + ["-"] * (agent == "codex"), argv[-1]
 
 
+@contextlib.contextmanager
+def silence_shown(agent, stream, timeout):
+    """Say how long the agent has sent nothing. It is not a failure, and the answer can already be paid: nothing is stopped."""
+    ended = threading.Event()
+
+    def watch():
+        said = 0
+        while not ended.wait(SILENCE / 4):
+            silent = stream.silence()
+            if silent // SILENCE > said:
+                print("agent-orchestrator: {} has sent nothing for {:.0f} s. The call goes on, for {} s at most".format(
+                    agent, silent, timeout), file=sys.stderr, flush=True)
+            said = silent // SILENCE
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        ended.set()
+        thread.join()
+        stream.longest = max(stream.longest, stream.silence())
+
+
 def run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event):
     """Run one provider call. Return its exit code, its output, whether it was too long, and why the output has no value."""
     def observe(chunk):
@@ -183,7 +207,7 @@ def run_cli(agent, argv, cwd, timeout, model, effort, stream, cancel_event):
             agent == "claude" and cli_events.substitute(model, stream.models))
     argv, text = from_stdin(agent, argv)
     try:
-        with metrics.span("provider") as stream.child:
+        with metrics.span("provider") as stream.child, silence_shown(agent, stream, timeout):
             code, output, _ = process.run_local(argv, cwd, timeout, cancel_event, observe=observe,
                                                env=agent_environment(effort), text=text)
         return code, output, False, None
@@ -291,7 +315,7 @@ def execute(agent, task, mode, cwd, timeout, profile=None, task_id=None,
     duration = time.monotonic() - started  # Without the reading of the quota, for a recovered call too.
     details = dict(phase=phase or mode, lot=lot, choice=options.index(option) + 1, substitute=ended.substitute,
                    **cli_events.call_facts(ended.events, model, effort), prompt_chars=len(task), duration=duration,
-                   first_event_s=stream.first_event_s, activity=stream.activity.report(), **stream.child, quota=[])
+                   first_event_s=stream.first_event_s, silence_s=round(stream.longest, 3), activity=stream.activity.report(), **stream.child, quota=[])
     if checkpoint is not None:  # One write: a stop during the reading of the quota loses nothing else.
         session = None if ended.expired else cli_events.observed_session(agent, ended.events) or checkpoint.get("session")
         issue = ended.failure if code == STOPPED else ended.issue if code else None
