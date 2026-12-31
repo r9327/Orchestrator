@@ -180,8 +180,21 @@ Commande : `python scripts/essai_reel.py --dossier DOSSIER stabiliser`. Elle pr�
 - Reprise après coupure : la relecture a été relancée, le code n'a été demandé qu'une fois par étape.
 - Plus long silence : 13 s. Les six minutes de Q4 ne se sont pas reproduites.
 - Aucune recherche web dans les deux relectures de Codex, à 49 323 et 50 878 tokens. C'est cohérent avec Q1, mais deux petites tâches ne prouvent pas l'effet de la nouvelle consigne.
-- **Limite du lot 4** : le bac à sable était déjà en panne. Codex a relu sur le diff fourni, sans pouvoir ouvrir de fichier, et l'a écrit dans son verdict.
+- **Limite du lot 4** : le bac à sable était déjà en panne. Codex a relu sur le diff fourni, sans pouvoir ouvrir de fichier, et l'a écrit dans son verdict. Cette relecture ne suffisait pas : elle a été refaite, voir ci-dessous.
 - Reprise après un vrai reset de quota : NOT_RUN.
+
+### Lot 4 relu avec le bac à sable réparé : PASS
+
+Le mainteneur a refusé de clore S3 sur la première relecture du lot 4 et a autorisé un appel de plus. Aucun développement n'a été refait : le moteur, au commit `8dedef3`, a reçu les fichiers déjà livrés, a relancé les tests, puis a demandé une nouvelle relecture à Codex. Le code relu est identique, arbre Git `5a81431`.
+
+- **Ce que Codex a pu faire** : ouvrir `texte.py`, `tests/test_visible.py` et `AGENTS.md`, chercher tous les appels de `raccourcir`, comparer les tests existants à leur version d'origine, vérifier le périmètre. Six commandes réussies.
+- **Verdict** : aucun défaut. Les huit points du critère sont vérifiés un par un avec des valeurs.
+- **Ce qu'il n'a pas pu faire** : lancer Python, installé pour un seul utilisateur et donc interdit au compte du bac à sable. C'est une limite connue, sans rapport avec la panne. Le moteur a lancé les tests visibles, l'outil d'essai les tests cachés : réussis.
+- **Vérification locale, sans IA** : 784 combinaisons de texte, limite et suite respectent les critères, et rien ne change sans le paramètre. Les tests livrés détectent six erreurs volontaires sur six.
+- **Différence avec une relecture ordinaire** : une consigne ajoutée demandait d'ouvrir les fichiers et de vérifier chaque point du critère. Cette relecture ne mesure donc pas le coût habituel.
+- **Coût en plus** : 1 appel, 40 274 tokens (38 889 en entrée, dont 35 295 relus en cache, et 1 385 en sortie), 35 s.
+
+**Nouveau total de S3 : 14 appels sur 16, 665 926 tokens mesurés**, soit 750 926 sur 800 000 avec l'estimation de l'appel coupé. Le tableau ci-dessus garde les 13 premiers appels.
 
 ### Cause du blocage du lot 1 : CONFIRMÉE
 
@@ -277,5 +290,5 @@ La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun déf
 |---|---|---|
 | S1 — Comprendre | DONE | Q1, Q2, Q3, Q5, Q6 confirmées ; cause de Q4 INCONNUE. Voir « Réponses du 31/12/2026 » |
 | S2 — Corriger | DONE | Six points traités, premier audit et contre-audit passés. Effet des consignes sur le coût : NOT_RUN |
-| S3 — Vraies tâches | DONE | Quatre tâches livrées, 13 appels, un échec corrigé en cours de route. Deux commits différents : voir « Résultat » |
+| S3 — Vraies tâches | DONE | Quatre tâches livrées et relues, 14 appels, un échec corrigé en cours de route, lot 4 relu une seconde fois. Plusieurs commits : voir « Résultat » |
 | S4 — Fiches et livraison | DONE | Fiches, documentation, second audit et contre-audit. 807 tests locaux, 0 échec, 9 ignorés. CI Windows : voir les contrôles du dernier commit de la PR |
