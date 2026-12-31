@@ -141,6 +141,9 @@ def main(args=None):
         cards = [skills.select(policy, "developer", controller.lot_request(opts.prompt or "", batch),
                                controller.lot_paths(policy, index), root, located=located, batch=index)[0]
                  for index, batch in enumerate(policy.get("batches") or [""])] if opts.dry_run else "NOT_RUN"
+        # Each lot edits what its own part names, as the engine decides.
+        approved = list(dict.fromkeys(path for index in range(len(policy.get("batches") or [""]))
+                                      for path in controller.lot_paths(policy, index)))
         dirty = bool(checkout.changes)
         print(json.dumps(dict(task=task, head=checkout.head, branch=branch, dirty=dirty,
                               python=sys.version.split()[0], git=shutil.which("git") is not None,
@@ -148,6 +151,8 @@ def main(args=None):
                               authentication="NOT_RUN", budget=settings.call_limit(),
                               budget_needed=dict(zip(("minimum", "with_one_correction"), controller.call_needs(policy, located))),
                               capabilities=found, tools=tools.describe(), paths=policy["paths"], located=located,
+                              existing_tests=dict(editable=workspace.editable_tests(root, checkout.head, dict(policy, paths=approved)),
+                                                  others="LOCKED"),
                               preflight_ms=round(1000 * (time.monotonic() - start)))), flush=True)
         if opts.dry_run:
             controller.check_budget(task, policy, located)

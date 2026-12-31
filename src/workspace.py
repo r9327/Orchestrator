@@ -105,6 +105,8 @@ def check_paths(paths, policy):
     protected = {arg.replace("\\", "/").removeprefix("./").casefold()
                  for argv in settings.approved_commands(policy)
                  for arg in argv}
+    protected.update(os.path.normpath(os.path.join(check["cwd"], arg)).replace("\\", "/").casefold()
+                     for check in policy.get("checks", []) if check.get("cwd") for arg in check["argv"])
     protected.update(os.path.normpath(p).replace("\\", "/").casefold()
                      for p in [*policy.get("rules", []), *policy.get("scoped_rules", {}).values()])
     for path in paths:
@@ -115,7 +117,7 @@ def check_paths(paths, policy):
                 or path.casefold() in protected
                 or parts[-1] in {"agents.md", "agents.override.md", "claude.md", "pytest.ini", "pyproject.toml", ".gitattributes", ".gitignore",
                                  ".gitmodules", ".netrc", ".npmrc", ".pypirc", ".git-credentials"}):
-            raise RuntimeError("Protected validation path, secret or artifact changed")
+            raise RuntimeError("Protected validation path, secret or artifact changed: " + path)
 
 
 def scope_paths(policy, objective):
@@ -152,6 +154,23 @@ def scope_paths(policy, objective):
 def in_scope(path, paths):
     """Paths are exact files, or approved folders ending with a slash."""
     return path in paths or path.startswith(tuple(p for p in paths if p.endswith("/")))
+
+
+def is_test(path):
+    parts = path.casefold().split("/")
+    return "test" in parts or "tests" in parts or parts[-1].startswith("test_") or parts[-1].endswith("_test.py")
+
+
+def editable_tests(root, base, policy):
+    """The existing tests that the policy lets a developer edit: a folder is not enough, each one is named exactly."""
+    named = []
+    for path in policy.get("paths") or ():
+        if is_test(path) and not path.endswith("/"):
+            with contextlib.suppress(RuntimeError):  # A test that a command names stays protected.
+                check_paths([path], policy)
+                named.append(path)
+    known = process.git(root, "ls-tree", "-r", "--name-only", "-z", base, "--", *named).split("\0") if named else ()
+    return [path for path in named if path in known]
 
 
 def check_ignored(ignored, paths):
@@ -335,8 +354,11 @@ def integrate_tree(root, branch, base, tree, interrupted=False):
         raise RuntimeError("Integrated tree differs from validated tree")
 
 
-def snapshot(run_git, worktree, base, branch):
-    """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds."""
+def snapshot(run_git, worktree, base, branch, named=()):
+    """Stage what the developer left, and return its tree. A tree already known is compared with Checkout.holds.
+
+    named are the approved paths: an existing test can be edited when it is one of them, never deleted or renamed.
+    """
     # An index read again from its own tree knows no date and has no mark, so Git reads the content of every file.
     run_git(worktree, "read-tree", run_git(worktree, "write-tree").strip())
     run_git(worktree, "add", "-A", "--", ".")
@@ -348,10 +370,9 @@ def snapshot(run_git, worktree, base, branch):
         if not line.startswith("1 "):
             raise RuntimeError("Unexpected Git status")
         path, kind = line.split(" ", 8)[-1], line[2:4]
-        parts = path.casefold().split("/")
-        if ("test" in parts or "tests" in parts or parts[-1].startswith("test_")
-                or parts[-1].endswith("_test.py")) and "A" not in kind:
-            raise RuntimeError("Existing validation changed")
+        if is_test(path) and "A" not in kind and not (path in named and set(kind) <= {"M", "."}):
+            raise RuntimeError("Existing validation changed: {}. An existing test can be edited only when paths names it exactly, never "
+                               "deleted or renamed. Restore it in {}, then resume".format(path, worktree))
         paths.append(path)
     check_paths(paths, settings.trusted_policy())
     tree = run_git(worktree, "write-tree").strip()
