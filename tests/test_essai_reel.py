@@ -206,7 +206,7 @@ class RealTrial(unittest.TestCase):
             self.assertEqual(essai.consumed(), (2, 225_000))
 
     def test_a_ceiling_of_zero_is_a_ceiling(self):
-        for options, expected in ((["--tokens", "0", "--appels", "0"], dict(tokens=0, appels=0)), ([], dict(tokens=essai.TOKENS, appels=None))):
+        for options, expected in ((["--tokens", "0", "--appels", "0"], dict(tokens=0, appels=0, semaine=None)), ([], dict(tokens=essai.TOKENS, appels=None, semaine=None))):
             seen = []
             with patch.object(essai, "isolate"), patch.dict(essai.os.environ), contextlib.redirect_stdout(io.StringIO()), \
                     patch.object(essai, "start", side_effect=lambda *_: seen.append(json.loads(essai.os.environ[essai.CEILING])) or 0):
@@ -243,6 +243,22 @@ class RealTrial(unittest.TestCase):
                     patch.object(routing.quota_sources, "read_codex", return_value=("account", rows, ())), \
                     patch.object(essai, "launch", return_value=0) as launch, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual((essai.stabilize(self.home), launch.called), (code, code == 0))
+
+    def test_the_weekly_quota_is_read_again_before_each_call(self):
+        limits = dict(tokens=10**6, appels=16, semaine=80)
+        for agent, used, passes in (("codex", 80, True), ("codex", 81, False), ("codex", None, False),
+                                    ("claude", 80, True), ("claude", 81, False), ("claude", None, True)):  # Claude says nothing before its first call.
+            rows = [dict(minutes=300, used=99), dict(minutes=10080, used=used)]
+            with self.subTest(agent, used=used), patch.object(essai, "consumed", return_value=(0, 0)), \
+                    patch.object(routing.quota_sources, "read_codex", return_value=("account", rows, ())), \
+                    patch.object(routing.quota_state, "read", return_value=rows), \
+                    patch.dict(essai.os.environ, {essai.CEILING: json.dumps(limits)}):
+                run = essai.bounded(lambda *args: "answered")
+                if passes:
+                    self.assertEqual(run(agent, "x", "implement"), "answered")
+                else:
+                    with self.assertRaisesRegex(ValueError, "quota hebdomadaire de " + agent + ".*Aucun appel"):
+                        run(agent, "x", "implement")
 
     def test_a_method_that_nobody_runs_is_not_the_requested_test(self):
         repo = essai.paths(self.home, "4", "orchestrator")[0]

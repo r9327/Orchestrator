@@ -242,8 +242,15 @@ def estimate(agent, mode):
     return ESTIMATES[agent, "implement" if mode == "implement" else "research"]
 
 
+def weekly(agent):
+    """The part of the weekly quota already used, in percent, or None. Codex answers without a call, Claude only says it during one."""
+    from src import quota_sources, quota_state
+    rows = quota_sources.read_codex()[1] if agent == "codex" else quota_state.read(agent)
+    return max((row["used"] for row in rows if row.get("minutes") == 10080 and row.get("used") is not None), default=None)
+
+
 def bounded(execute):
-    """Read the total again before each call, and refuse the one that would pass the ceiling of the trial."""
+    """Read the total and the weekly quota again before each call, and refuse the one that would pass a ceiling of the trial."""
     limits = json.loads(os.environ[CEILING])
 
     def run(agent, task, mode, *args, **kwargs):
@@ -253,19 +260,24 @@ def bounded(execute):
         if tokens + estimate(agent, mode) > limits["tokens"]:
             raise ValueError("Plafond de l'essai : environ %d tokens sur %d, et l'appel suivant en demande environ %d. Aucun appel lancé"
                              % (tokens, limits["tokens"], estimate(agent, mode)))
+        if limits.get("semaine") is not None:
+            used = weekly(agent)
+            if used is None and agent == "codex" or used is not None and used > limits["semaine"]:
+                raise ValueError("Plafond de l'essai : quota hebdomadaire de %s %s, limite %d %%. Aucun appel lancé" % (
+                    agent, "illisible" if used is None else "utilisé à %d %%" % used, limits["semaine"]))
         return execute(agent, task, mode, *args, **kwargs)
     return run
 
 
 @contextlib.contextmanager
-def ceiling(home, tokens, calls=None):
+def ceiling(home, tokens, calls=None, week=None):
     """The same ceiling for the calls of this program and for those of the engine that it starts."""
     isolate(home)
     from src import engine
     print("Plafond de l'essai : %d tokens%s, total relu avant chaque appel. Un seul appel peut encore le dépasser : une "
           "relecture de Codex avec recherche web a déjà coûté 224 000 tokens." % (
               tokens, "" if calls is None else " et %d appels" % calls))
-    os.environ[CEILING] = json.dumps(dict(tokens=tokens, appels=calls))
+    os.environ[CEILING] = json.dumps(dict(tokens=tokens, appels=calls, semaine=week))
     execute = engine.execute
     engine.execute = bounded(execute)
     try:
@@ -289,13 +301,12 @@ def stabilize(home):
     prepare(home, None, S3_TASK_CALLS)
     if verify(home) or not allow_calls():
         return 3
-    from src import quota_sources
-    used = [row["used"] for row in quota_sources.read_codex()[1] if row.get("minutes") == 10080 and row.get("used") is not None]
-    if not used or max(used) > S3_WEEKLY:
+    used = weekly("codex")
+    if used is None or used > S3_WEEKLY:
         print("ARRET : quota hebdomadaire de Codex %s, la limite de cet essai est %d %%" % (
-            "utilisé à %d %%" % max(used) if used else "illisible", S3_WEEKLY))
+            "illisible" if used is None else "utilisé à %d %%" % used, S3_WEEKLY))
         return 3
-    print("Le quota hebdomadaire de Claude ne se lit pas ici : le vérifier avec /usage, même limite de %d %%" % S3_WEEKLY)
+    print("Le quota hebdomadaire de Claude ne se lit qu'après son premier appel : le vérifier avant avec /usage, même limite de %d %%" % S3_WEEKLY)
     return launch(home, S3[:-1], ("orchestrator",)) or launch(home, S3[-1:], ("orchestrator",), cut=True)
 
 
@@ -861,7 +872,7 @@ def main(args=None):
         return summary(home)
     s3 = opts.action == "stabiliser"
     tokens, calls = (S3_TOKENS, S3_CALLS) if s3 else (TOKENS, None)
-    with ceiling(home, tokens if opts.tokens is None else opts.tokens, calls if opts.appels is None else opts.appels):
+    with ceiling(home, tokens if opts.tokens is None else opts.tokens, calls if opts.appels is None else opts.appels, S3_WEEKLY if s3 else None):
         return stabilize(home) if s3 else start(home, opts)
 
 

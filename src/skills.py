@@ -49,17 +49,11 @@ CARDS = {
         r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
         r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b"),
     "diagnosis": Card(
-        "e94ba4b0d472e0f2e5d6ba0ca11ee835b43a47098868bc504961bd8228e6764e", DEVELOPER,
+        "bddf47b3b391abe112b6184058578eb7428f487a065eee78639174f072a9f6a2", DEVELOPER,
         r"bugs?|crash\w*|plant(?:e|ent|ages?)|r[eé]gressions?|traceback|stack trace|flaky|intermittent\w*|root cause|cause racine"
         r"|diagnos\w*|hangs?|deadlocks?|se bloque|ne (?:marche|fonctionne|s'affiche) (?:pas|plus)|no longer|does(?:n't| not) work"
-        r"|not working|fails? (?:when|with|on|if)|échoue (?:quand|avec|si|sur|lorsqu\w*)"),
-    "simplification": Card(
-        "3e5c1dfddbbc3609ac463ff1b9e42fe0ebfca6a11b93cb828c5847f9d5519f2f", BOTH,
-        r"refactor\w*|restructur\w*|simplif\w*|dedup\w*|dédupli\w*|decoupl\w*|découpl\w*|dead code|code mort|modulari\w*"
-        r"|sans changer le comportement|without changing (?:the |its )?behaviou?r"),
-    "performance": Card(
-        "52a2506ac0d3d3a62901ef12bdf28c7a0123861023e090489cd953a6e3e3540d", DEVELOPER,
-        r"performances?|slow(?:er|ly|ness)?(?!-)|lent(?:e|s|es|eurs?)?|latenc\w*|optimi[sz]\w*|speed up|accél[éeè]r\w*|faster"
+        r"|not working|fails? (?:when|with|on|if)|échoue (?:quand|avec|si|sur|lorsqu\w*)"
+        r"|performances?|slow(?:er|ly|ness)?(?!-)|lent(?:e|s|es|eurs?)?|latenc\w*|optimi[sz]\w*|speed up|accél[éeè]r\w*|faster"
         r"|plus rapides?|(?:reduce|réduis|réduire|diminue\w*) (?:the |le |la )?(?:time|temps|durée)|bottlenecks?|goulots?|memory usage|consommation mémoire|throughput"),
     "sqlite": Card(
         "2c499060a1c6b695d38709ba421beeb86d3b72200807ca1c6ba3faf210db6291", BOTH,
@@ -73,14 +67,11 @@ CARDS = {
         "a7095b9f422a3e40e4b6c2487f51cdefa2a3cb7b9d9df309ff1ad23c3bb39704", BOTH, r"powershell|pwsh|cmd\.exe", r"\.(?:ps1|psm1|psd1|bat|cmd)$"),
     "web_ui": Card(
         "123e0df61e1db4e9a0b1c8a4fe1aa282f4716c224a937e572dccba140960f81f", BOTH, r"react|svelte|css|wcag|aria", r"\.(?:tsx|jsx|vue|svelte|html?|css|scss)$"),
-    "failures": Card(
-        "fdbea36ac82f4d8a3ffbfc14becedd622af7615176208fed6d8d15a4fcd4a2ed", BOTH,
-        r"retr(?:y|ies)|fallbacks?|timeouts?|swallow\w*|silently|silencieu\w*|error handling|gestion des erreurs",
-        change=r"\bexcept\b|\bcatch\b|suppress\(|ignore_errors|SilentlyContinue|\bretr(?:y|ies)\b|\bfallback\b"),
     "limits": Card(
-        "552e82eb1354ccc64cb09b31cdb09d38c1cb4282a64f868c79e65535d24d3a84", DEVELOPER,
+        "63196ad32332fb07dbd6d5fa54294c5f44126f1df2edbe01ee8d3c6d0c72c0c0", DEVELOPER,
         r"raises?|lève(?:nt)?|valueerror|typeerror|negative|négati\w*|empty|boundar\w*|rounded|rounding|arrondi\w*|inclusive"
-        r"|exclusive|at least|at most|au moins|au plus|overlap\w*|pagination"),
+        r"|exclusive|at least|at most|au moins|au plus|overlap\w*|pagination"
+        r"|retr(?:y|ies)|fallbacks?|timeouts?|swallow\w*|silently|silencieu\w*|error handling|gestion des erreurs"),
 }
 
 

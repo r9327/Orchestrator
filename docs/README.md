@@ -12,7 +12,7 @@ Les règles communes aux IA sont dans [AGENTS.md](../AGENTS.md). Pour travailler
 
 ## Chantier actif
 
-[Cahier #23](roadmap/23-cleanup-foundations.md) : ménage du socle, version 0.5.0. Le code sans utilité disparaît, le comportement reste. Windows est l'unique plateforme de livraison et de certification.
+[Cahier #24](roadmap/24-stabilization-performance.md) : stabilisation. Comprendre les gros coûts et les attentes, corriger ce qui est prouvé, puis vérifier le moteur sur quatre vraies tâches. Windows est l'unique plateforme de livraison et de certification.
 
 ## Roadmap des versions
 
@@ -20,9 +20,9 @@ Les règles communes aux IA sont dans [AGENTS.md](../AGENTS.md). Pour travailler
 |---|---|---|
 | V1 (#16, #17, #19) | Moteur Claude + Codex, qualité, fiabilité, validation, mesures, audit intégral | Fusionné |
 | V1.1 (#18, #20) | ast-grep, Gitleaks et Context7 dans le moteur, statistiques, économie et autonomie | Fusionné. 9 % de tokens en moins mesurés avec de vraies IA, pour un objectif de 20 % |
-| V1.2 (#22) | Dix fiches de conseils choisies localement | Fusionné, coupé par défaut. Bénéfice non démontré, à certifier dans #24 |
-| V1.2.1 (#23) | Ménage : pont MCP, listes ECC, documentation, quota sans question | En cours |
-| V1.2.2 (#24) | Stabilisation, erreurs, coût, vitesse et autonomie, bénéfice des fiches | Préparé, attend #23 |
+| V1.2 (#22) | Fiches de conseils choisies localement. Dix à l'origine, sept depuis #24 | Fusionné, coupé par défaut. Bénéfice non démontré |
+| V1.2.1 (#23) | Ménage : pont MCP, listes ECC, documentation, quota sans question. #27 : un test existant nommé peut changer | Fusionné |
+| V1.2.2 (#24) | Stabilisation : causes des gros coûts, refus annoncés avant l'appel, tri des fiches, essai réel | En cours. Restent l'essai réel et le second audit Codex |
 | V1.2.3 (#25) | Audit indépendant à l'aveugle | Préparé, attend #24 |
 | V1.2.4 (#26) | Corrections de cet audit et certification du socle | Préparé, attend #25 |
 

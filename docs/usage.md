@@ -118,7 +118,9 @@ locales et des recommandations calculées sans IA. `UNKNOWN` : aucun appel ne do
 
 `stabiliser` lance une fois les quatre tâches de l'étape S3 de la #24 : un ajout avec un test existant à compléter,
 un bug avec cas limites, un changement sur quatre fichiers, puis deux étapes coupées et reprises.
-Plafond : 16 appels et 800 000 tokens. Le premier blocage arrête l'essai.
+Plafond : 16 appels et 800 000 tokens. Un appel ne part pas si son IA a dépassé 80 % de son quota hebdomadaire, ou si celui
+de Codex est illisible. Celui de Claude n'est connu qu'après son premier appel : le vérifier avant avec `/usage`.
+Le premier blocage arrête l'essai.
 
 Tout essai a un plafond de tokens pour son dossier, un million par défaut (`--tokens`, et `--appels` pour les appels,
 à écrire avant la commande). Le total est relu avant chaque appel, qui ne part pas s'il risque de dépasser. L'estimation

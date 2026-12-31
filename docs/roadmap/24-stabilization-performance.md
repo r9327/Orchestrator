@@ -4,7 +4,7 @@
 
 Le moteur marche avec de fausses IA. Il reste à comprendre pourquoi certaines relectures coûtent très cher, pourquoi Codex est resté six minutes sans répondre, et à vérifier qu'il termine de vraies tâches. **On cherche la cause avant de corriger**, et on ne corrige que ce qui est prouvé.
 
-État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1 et S2 réalisés, S3 préparé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
+État : cahier réécrit le 31/12/2026, après la fusion de #22, #23 et #27. S1 et S2 réalisés, fiches de S4 triées, S3 autorisé mais pas lancé. Suite : #25 (audit à l'aveugle), #26 (corrections et certification).
 
 Les mesures détaillées (F1 à F8) sont dans le [diagnostic d'origine](../archive/roadmap/24-diagnostic-initial.md). Lire seulement la section utile au point traité.
 
@@ -137,7 +137,11 @@ Essai proposé, une seule passe, dans des dépôts temporaires :
 - Un blocage du moteur arrête l'essai : reproduire avec de fausses IA et corriger. Un nouvel essai demande un nouvel accord.
 - La reprise après un **vrai** reset de quota se note si elle arrive naturellement. Ne pas vider un quota exprès ; sinon NOT_RUN.
 
-### Préparé le 31/12/2026, en attente d'accord
+### Autorisé le 31/12/2026, NOT_RUN
+
+Le mainteneur autorise une seule passe : 16 appels, 800 000 tokens prévus, quotas vérifiés avant chaque appel, 80 % au plus du quota hebdomadaire, aucune dépense hors abonnement. **Aucun appel n'a été fait** : la session qui a repris la PR tourne sur une machine Linux distante, sans Codex ni accès aux deux abonnements. L'essai se lance sur le PC Windows du mainteneur.
+
+L'outil ne lisait le quota hebdomadaire qu'au départ. Il le relit maintenant avant chaque appel. Limite : Claude ne donne le sien que pendant un appel, donc vérifier `/usage` avant de lancer.
 
 Commande : `python scripts/essai_reel.py --dossier DOSSIER stabiliser`. Elle prépare les dépôts, les vérifie sans IA, puis lance les quatre tâches une fois.
 
@@ -159,9 +163,10 @@ Commande : `python scripts/essai_reel.py --dossier DOSSIER stabiliser`. Elle pr�
 Seule `limits` a un signal favorable, sur une seule tâche. Les neuf autres n'ont aucune mesure.
 
 - [x] Relire les dix fiches face aux défauts réellement vus dans les essais : laquelle aurait évité quoi ?
-- [ ] Présenter au mainteneur un tableau court : garder et tester, fusionner, ou supprimer, avec une recommandation. **Il décide.** Une fiche jamais utile reste du code à entretenir.
-- [ ] Sans preuve, tout reste coupé par défaut. Un essai avec et sans fiche demande un accord séparé.
-- [ ] Mettre à jour `docs/README.md` (état de #23, #24 et #27), `CHANGELOG.md`, les guides et la version si le comportement change.
+- [x] Présenter au mainteneur un tableau court : garder et tester, fusionner, ou supprimer, avec une recommandation. **Il décide.** Une fiche jamais utile reste du code à entretenir.
+- [x] Sans preuve, tout reste coupé par défaut. Un essai avec et sans fiche demande un accord séparé.
+- [x] Mettre à jour `docs/README.md` (état de #23, #24 et #27), `CHANGELOG.md` et les guides.
+- [ ] Changer la version avec le candidat final, après S3 et le second audit.
 - [ ] Retirer les notes à atteindre des cahiers #25 et #26 quand chacun commencera, sur sa branche.
 
 ### Les dix fiches face aux huit refus réels
@@ -181,7 +186,35 @@ Refus relevés dans les campagnes #20 et #22 : `taille` (1), `journal` (3), `pla
 | `sqlite` | Rien | **Supprimer**, sauf projet SQLite prévu avec Orchestrator |
 | `windows` | Rien | **Supprimer**, sauf projet PowerShell prévu avec Orchestrator |
 
-Il resterait trois fiches. L'historique Git garde les autres.
+### Décision du mainteneur, appliquée le 31/12/2026
+
+Garder `qt`, `sqlite`, `windows` et `web_ui`, car Orchestrator servira sur plusieurs technologies, dont Dofus Atlas. Le reste suit la recommandation. **Il reste sept fiches**, toujours coupées par défaut.
+
+| Fiche | Ce qui a été fait |
+|---|---|
+| `limits` | Reçoit de `failures` ses mots et deux lignes : erreur attendue seulement, état après un échec au milieu. 1 159 octets |
+| `diagnosis` | Reçoit de `performance` ses mots et une ligne : mesurer avant et après, corriger ce qui domine. 1 144 octets |
+| `simplification` | Supprimée. La consigne commune demande déjà le plus petit changement complet, la réutilisation, les appelants et les tests à jour. Le relecteur juge déjà code mort, doublons, complexité, régressions et tests modifiés. Perdu : le rappel qu'une recherche sans résultat ne prouve pas qu'un nom public est inutilisé |
+| `qt`, `sqlite`, `windows`, `web_ui` | Inchangées. Un test vérifie qu'elles ne partent jamais sur une tâche sans rapport |
+
+**Changement à connaître** : `limits` et `diagnosis` vont au développeur seul. Le relecteur ne reçoit donc plus de conseil quand le diff contient `except` ou `catch`. L'élargir au relecteur aurait envoyé `limits` à chaque demande qui parle de limite, sans preuve d'utilité.
+
+Le sélecteur est le même, avec trois entrées de moins. Coût d'une fiche, valeur ou économie : **aucune mesure réelle**.
+
+### Cohérence de #25 et #26
+
+Vérifiée, sans modifier leurs branches. Passages contraires à la livraison sans note, à retirer quand chacun commencera :
+
+| Cahier | Passage |
+|---|---|
+| #25, A3 ter | « score global et axes, critères de complexité 10/10 » |
+| #25, A4 | « Noter global et axes, grille de complexité binaire » et « si seuils permanents » |
+| #26, C1 | « baisser les seuils […] pour un meilleur score » |
+| #26, C2 | « seuils AGENTS.md : au moins 9,5/10, aucun axe sous 9 […] complexité 10/10 ». AGENTS.md ne contient plus ces seuils |
+| #26, C3 | « scores des axes et complexité » |
+| #26, description de la PR | « complexité 10/10, note globale >=9,5/10, aucun axe sous 9 » |
+
+#25 cite aussi l'option ECC, retirée par #23. Le reste est cohérent : audit en lecture seule, contre-audit limité aux défauts majeurs, aucun appel réel sans accord. La #21 se fusionne sans conflit avec cette branche.
 
 **Second audit Codex ici.** Suite complète, compilation, lanceur, `git diff --check`, puis CI Windows verte sur le commit final.
 
@@ -193,5 +226,5 @@ La PR est prête quand chaque question a une réponse ou INCONNUE, qu'aucun déf
 |---|---|---|
 | S1 — Comprendre | DONE | Q1, Q2, Q3, Q5, Q6 confirmées ; cause de Q4 INCONNUE. Voir « Réponses du 31/12/2026 » |
 | S2 — Corriger | DONE | Six points traités, premier audit et contre-audit passés. Effet des consignes sur le coût : NOT_RUN |
-| S3 — Vraies tâches | PRÉPARÉ | Accord du mainteneur à demander. Aucun appel fait |
-| S4 — Fiches et livraison | NON_DONE | Tableau des fiches prêt, décision du mainteneur attendue |
+| S3 — Vraies tâches | NOT_RUN | Autorisé. À lancer sur le PC du mainteneur, seul endroit où les deux IA sont connectées |
+| S4 — Fiches et livraison | PARTIEL | Fiches et documentation faites. Second audit Codex : NOT_RUN, pour la même raison |
