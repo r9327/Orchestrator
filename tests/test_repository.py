@@ -69,6 +69,14 @@ class Code(unittest.TestCase):
                 if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
                     self.assertTrue(node.name in used, "%s: nothing uses %s" % (path.name, node.name))
 
+    def test_the_protected_files_are_decided_in_one_place(self):
+        """In a trial, six of nine corrections written by an AI restated this rule elsewhere. The prompt of the developer only lists it."""
+        for path in (ROOT / "src").glob("*.py"):
+            names = [node.attr for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                     if isinstance(node, ast.Attribute) and node.attr.startswith("PROTECTED_")]
+            self.assertEqual(len(names), len(set(names)) if path.name == "engine.py" else 0,
+                             path.name + ": ask workspace.protected_paths, do not match PROTECTED_* again")
+
     def test_code_and_changelog_are_in_english(self):
         """The guides are in French. Strings are data: a request can be in any language."""
         for name in FILES:
