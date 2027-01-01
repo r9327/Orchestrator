@@ -293,6 +293,6 @@ Des règles locales choisissent, sans appel : de courtes listes de mots françai
 
 Une fiche est un texte vérifié par une empreinte dans le code. Elle n'ouvre ni outil ni permission, et la demande et les règles du projet passent avant. Une fiche modifiée, absente, en ligne seulement ou qui est un lien n'est pas envoyée, et le travail continue.
 
-`-DryRun` montre `skills` pour chaque étape : nom, version, taille, raison et fiches écartées. `-Status ID` garde le reçu du développeur dans `skills` et celui de la dernière relecture dans `review_skills`. Avec plusieurs étapes, `skills_by_batch` garde les deux pour chacune. ADVISORY atteste l'envoi du texte, pas son effet.
+`-DryRun` montre `skills` pour chaque étape : nom, version, taille, raison et fiches écartées. `-Status ID` garde le reçu du développeur dans `skills` et celui de la dernière relecture dans `review_skills`. Avec plusieurs étapes, `skills_by_batch` garde les deux pour chacune. ADVISORY atteste l'envoi du texte, pas son effet. Les sources des fiches sont dans le [cahier #22](archive/roadmap/22-intelligent-skills.md).
 
 L'ancienne option `ecc` est retirée : les fiches contiennent ses conseils. `"ecc": "off"` reste accepté, une autre valeur est refusée et renvoie à `skills`.

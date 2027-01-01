@@ -52,7 +52,7 @@ Le résultat validé est indexé dans Git, sans commit ni envoi, sauf si la poli
 
 ## Documentation
 
-[Installation](docs/windows.md) · [Usage](docs/usage.md) · [Configuration](docs/configuration.md) · [Roadmap](docs/roadmap.md) · [Sécurité](SECURITY.md) · [Changements](CHANGELOG.md)
+[Installation](docs/windows.md) · [Usage](docs/usage.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Roadmap et archives](docs/README.md) · [Contribuer](CONTRIBUTING.md) · [Sécurité](SECURITY.md) · [Changements](CHANGELOG.md)
 
 ## Licence et origine
 

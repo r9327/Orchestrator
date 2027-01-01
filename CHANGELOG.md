@@ -6,11 +6,11 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Changed
 
-- `python scripts/check.py` runs every check of the repository, the same as CI. The rules that a program can check are now lints and tests.
+- `python scripts/check.py` runs every check of the repository, the same as CI. The rules that a program can check are now lints and tests, and `AGENTS.md` holds only ten short rules.
 
 ### Removed
 
-- The contributor documents, the plans of finished versions and the former audits: they brought no gain to an AI that works on this repository, and cost it more tokens. `AGENTS.md` keeps six rules. The former texts stay in the history of Git.
+- The plans of #3 to #8 and #12 to #14, and the lists of files in `src/README.md` and `tests/README.md`. They stay in the history of Git.
 - The skill cards `limits`, `security` and `sqlite`. In three runs with and three without, on one task each, they brought no gain; `diagnosis` did and stays. `qt`, `windows` and `web_ui` were not measured. The cards no longer read the changed lines.
 
 ## [0.5.1] - 2026-12-31
