@@ -292,7 +292,7 @@ class TwoLots(unittest.TestCase):
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
 
     def test_each_lot_gets_only_its_own_skill_cards(self, pipeline=True):
-        self.sync(skills="auto", pipeline=pipeline, batches=["change x after the login crash", "change y to speed up"])
+        self.sync(skills="auto", pipeline=pipeline, batches=["change x after the PowerShell crash", "change y to speed up"])
         seen = {}
         select = skills.select
 
@@ -303,9 +303,9 @@ class TwoLots(unittest.TestCase):
             return receipt, text
 
         with patch.object(skills, "select", side_effect=observe):
-            state = c.run(self.repo, "ticket", "Repair login crash and speed up")
+            state = c.run(self.repo, "ticket", "Repair PowerShell crash and speed up")
         self.delivered(state)
-        self.assertEqual(seen, {("developer", 0): ["security", "diagnosis"], ("reviewer", 0): ["security"],
+        self.assertEqual(seen, {("developer", 0): ["diagnosis", "windows"], ("reviewer", 0): ["windows"],
                                 ("developer", 1): ["diagnosis"], ("reviewer", 1): []})
         told = [{role: [card["name"] for card in lot[key]["selected"]] for role, key in (("developer", "skills"), ("reviewer", "review_skills"))}
                 for lot in cli.summary("ticket")["skills_by_batch"]]  # The delivery of a batch keeps what it received.
@@ -315,7 +315,7 @@ class TwoLots(unittest.TestCase):
         self.test_each_lot_gets_only_its_own_skill_cards(pipeline=False)
 
     def test_a_paid_lot_written_ahead_is_recovered_without_its_skill_card(self):
-        self.sync(skills="auto", batches=["change x", "change y after the login crash"])
+        self.sync(skills="auto", batches=["change x", "change y after the PowerShell crash"])
         original = store.progress
 
         def killed(task, *args, **changes):
@@ -328,7 +328,7 @@ class TwoLots(unittest.TestCase):
             state = self.go()
         self.delivered(state)
         self.assertEqual(self.names(), ["review x", "review y", "write x", "write y"])
-        self.assertEqual([card["name"] for card in state["skills"]["selected"]], ["security", "diagnosis"])
+        self.assertEqual([card["name"] for card in state["skills"]["selected"]], ["diagnosis", "windows"])
 
     def test_a_stop_while_the_quota_is_read_loses_no_answer(self):
         """The answer is paid once its process ends. Reading the quota then takes seconds."""

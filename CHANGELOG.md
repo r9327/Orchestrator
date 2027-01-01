@@ -4,6 +4,10 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ## [Unreleased]
 
+### Removed
+
+- The skill cards `limits`, `security` and `sqlite`. In three runs with and three without, on one task each, they brought no gain; `diagnosis` did and stays. `qt`, `windows` and `web_ui` were not measured. The cards no longer read the changed lines.
+
 ## [0.5.1] - 2026-12-31
 
 ### Changed

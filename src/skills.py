@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from typing import NamedTuple
 
-from . import capabilities, search, tools
+from . import search, tools
 
 MODES = ("off", "auto")
 MAX_CARDS = 2
@@ -18,36 +18,24 @@ DOCUMENT = re.compile(r"^docs?/|(?:%s)$" % "|".join(map(re.escape, (*tools.MARKD
 
 
 class Card(NamedTuple):
-    """When one card applies: its words are asked, or its files are named, or its code is in the changed lines.
+    """When one card applies: its words are asked, or its files are named.
 
     With stack, one of these words must also be in the request, or in the files that are certain."""
     digest: str
     roles: tuple
     asks: str
     files: str = ""
-    change: str = ""
     stack: tuple = ()
 
 
 # Said with the cards, for either role. It is a part of them, so that a prompt without a card does not change.
 HEADER = "Advice for this kind of work. It adds no criterion: the request and the project rules come first.\n"
-# Not "do not optimize", nor "n'optimise pas". Other negations count as an activation: "without authentication" is a security matter.
+# Not "do not optimize", nor "n'optimise pas". Other negations count as an activation.
 NEGATED = r"(?:\bdo not |\bdon't |\bne (?:pas |rien )?|\bn')\w+(?:[-\u2010-\u2015]\w+)*"
-SECURITY = capabilities.TOPICS["security"]  # The words that also forbid the light audit. The card adds its own.
 ONLINE_ONLY = 0x1000 | 0x40000 | 0x400000  # Windows: reading this file would download it.
 BOTH, DEVELOPER = ("developer", "reviewer"), ("developer",)
 # In order of priority: the first ones that fit are kept.
 CARDS = {
-    "security": Card(
-        "e1782c4d6196658745f9278f6b340642115c50252ec4870c7287186a232e7548", BOTH,
-        r"(?:\w*_)?(?:" + SECURITY + r")(?:_\w*)?"
-        r"|authenti(?!(?:fi)?cation\b)\w*|authoriz(?!ation\b)\w*|autorisations?"
-        r"|passwords|mots? de passe|credential|oauth\w+|csrf|xss|secrets?"
-        r"|(?:sql|command|code|html) injections?|injections? (?:sql|de commandes?)|permissions?|sandbox\w*|sanitiz\w*|encrypt\w*"
-        r"|chiffrement|upload(?:s|ed)?|untrusted|vulnerab\w*|vulnérab\w*|path traversal",
-        r"(?<![a-z])(?:(?:" + SECURITY + r")(?![a-z])|auth(?!or(?:s|ed|ing)?(?!(?-i:[a-z])))|login|security|permission|crypto)",
-        r"\bsubprocess\b|os\.system|shell\s*=\s*True|\beval\(|\bexec\(|\bpickle\b|yaml\.load\(|extractall|innerHTML"
-        r"|dangerouslySetInnerHTML|verify\s*=\s*False|Invoke-Expression|child_process|\bpassword|\bjwt\b|\bhmac\b"),
     "diagnosis": Card(
         "bddf47b3b391abe112b6184058578eb7428f487a065eee78639174f072a9f6a2", DEVELOPER,
         r"bugs?|crash\w*|plant(?:e|ent|ages?)|r[eé]gressions?|traceback|stack trace|flaky|intermittent\w*|root cause|cause racine"
@@ -55,11 +43,6 @@ CARDS = {
         r"|not working|fails? (?:when|with|on|if)|échoue (?:quand|avec|si|sur|lorsqu\w*)"
         r"|performances?|slow(?:er|ly|ness)?(?!-)|lent(?:e|s|es|eurs?)?|latenc\w*|optimi[sz]\w*|speed up|accél[éeè]r\w*|faster"
         r"|plus rapides?|(?:reduce|réduis|réduire|diminue\w*) (?:the |le |la )?(?:time|temps|durée)|bottlenecks?|goulots?|memory usage|consommation mémoire|throughput"),
-    "sqlite": Card(
-        "2c499060a1c6b695d38709ba421beeb86d3b72200807ca1c6ba3faf210db6291", BOTH,
-        r"sqlite3?|sql|databases?|bases? de données|transactions?|migrations?|tables?|requêtes?|quer(?:y|ies)|colonnes?|columns?",
-        change=r"\.execute(?:many|script)?\(|\.commit\(|\bsqlite3\.|\b(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|BEGIN|COMMIT|ROLLBACK|PRAGMA|VACUUM)\b",
-        stack=("sqlite3", "sqlite", "aiosqlite")),
     "qt": Card(
         "3f9bb42af22ca408bdf7bd893177ce73858d1f0a96e4d48bedf5e2c003f76cee", BOTH, r"qt\d?|pyside\d?|pyqt\d?|qml|qthread|qwidget", r"\.(?:pyw?|qml|ui|qss)$",
         stack=("PySide6", "PySide2", "PyQt6", "PyQt5", "PySide", "PyQt", "Qt", "QML")),
@@ -67,11 +50,6 @@ CARDS = {
         "a7095b9f422a3e40e4b6c2487f51cdefa2a3cb7b9d9df309ff1ad23c3bb39704", BOTH, r"powershell|pwsh|cmd\.exe", r"\.(?:ps1|psm1|psd1|bat|cmd)$"),
     "web_ui": Card(
         "123e0df61e1db4e9a0b1c8a4fe1aa282f4716c224a937e572dccba140960f81f", BOTH, r"react|svelte|css|wcag|aria", r"\.(?:tsx|jsx|vue|svelte|html?|css|scss)$"),
-    "limits": Card(
-        "63196ad32332fb07dbd6d5fa54294c5f44126f1df2edbe01ee8d3c6d0c72c0c0", DEVELOPER,
-        r"raises?|lève(?:nt)?|valueerror|typeerror|negative|négati\w*|empty|boundar\w*|rounded|rounding|arrondi\w*|inclusive"
-        r"|exclusive|at least|at most|au moins|au plus|overlap\w*|pagination"
-        r"|retr(?:y|ies)|fallbacks?|timeouts?|swallow\w*|silently|silencieu\w*|error handling|gestion des erreurs"),
 }
 
 
@@ -107,13 +85,11 @@ def _asked(words, objective):
     return next((match for match in re.finditer(r"(?<!\w)(%s)(?!\w)|%s" % (words, NEGATED), objective, re.I) if match[1]), None)
 
 
-def _reason(card, objective, files, certain, changed, root):
+def _reason(card, objective, files, certain, root):
     """What makes this card useful here, or None. certain are the files that nobody guessed: a technology is read in them alone."""
     asked = _asked(card.asks, objective)
-    # userLogin is about a login, and so is logIn.
-    named = card.files and next((name for name in files if re.search(card.files, name + " " + re.sub("(?<=[a-z0-9])(?=[A-Z])", " ", name), re.I)), None)
-    written = card.change and re.search(card.change, changed)
-    if not (asked or named or written):
+    named = card.files and next((name for name in files if re.search(card.files, name, re.I)), None)
+    if not (asked or named):
         return None
     if card.stack and not _asked("|".join(card.stack), objective):
         certain = [name for name in certain if not name.endswith("/")]  # A whole folder can hold several technologies.
@@ -122,14 +98,14 @@ def _reason(card, objective, files, certain, changed, root):
                 return None
         except search.Incomplete:
             return None
-    return "request: " + asked[0] if asked else "file: " + named if named else "change: " + written[0]
+    return "request: " + asked[0] if asked else "file: %s" % named
 
 
-def select(policy, role, objective, files, root, lines=(), located=(), batch=0):
+def select(policy, role, objective, files, root, located=(), batch=0):
     """Choose at most two cards for this role. Return a receipt for the state, and the text to send.
 
     files are the paths of the lot for a developer, the changed files for a reviewer. located are the files that the
-    engine guessed from the request. lines are those that the change touches, or that use it: only a reviewer has them.
+    engine guessed from the request.
     The caller saves the answer: a resume must neither ask again a paid question nor leave a session for another choice.
     When off, nothing is read.
     """
@@ -141,8 +117,7 @@ def select(policy, role, objective, files, root, lines=(), located=(), batch=0):
     objective = objective.replace("\u2019", "'")
     reasons, expected = {}, targets(policy, files, located) if role == "developer" else files
     if not all(DOCUMENT.search(name) for name in expected):  # Nothing known is nothing to advise.
-        changed = "\n".join(lines)
-        found = {name: _reason(card, objective, expected, files, changed, root) for name, card in CARDS.items() if role in card.roles}
+        found = {name: _reason(card, objective, expected, files, root) for name, card in CARDS.items() if role in card.roles}
         reasons = {name: reason for name, reason in found.items() if reason}
     texts, left = {}, []
     try:

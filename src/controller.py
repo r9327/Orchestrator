@@ -339,8 +339,7 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
     whole = whole and diff is not None and all("\n@@ " in part for part in ("\n" + diff).split("\ndiff --git ")[1:])
     change = dict(diff=diff, whole_files=whole) if diff is not None and len(diff) <= MAX_AUDIT_DIFF else dict(files=files)
     given = files if "diff" in change and whole else []  # A part of a changed file can hide a use of another change.
-    lines = tools.changed_lines(diff or "")
-    changed, explained = tools.changed_definitions(diff or "", before, cwd, lines)
+    changed, explained = tools.changed_definitions(diff or "", before, cwd)
     shown, unread, incomplete = {}, [], False
     try:
         found, leads, incomplete = search.uses(cwd, changed, given)
@@ -358,8 +357,6 @@ def change_evidence(cwd, base, tree, files, policy, reviewer, ignored=(), graph=
         unread[search.MAX_RELATED:] = ["and %d more" % (len(unread) - search.MAX_RELATED)]
     evidence: dict = dict(rules=rules, uses=shown, sources=texts, unread=unread, incomplete_search=incomplete or cut or diff is None, **change)
     evidence = {name: value for name, value in evidence.items() if value}
-    if policy.get("skills", "off") != "off":  # For review_cards alone, never sent. None is an unknown change, not one without any line.
-        evidence["changed_lines"] = None if diff is None else lines
     return evidence
 
 
@@ -455,16 +452,11 @@ def audit_evidence(state, policy, objective, reviewer, files, ignored):
     return evidence
 
 
-def review_cards(task, state, policy, objective, files, evidence, changed):
+def review_cards(task, state, policy, objective, files):
     """The skill cards for the review of this tree. Chosen once: the question of a paid verdict must stay the same."""
     saved = state.get("review_cards") or {}
     if saved.get("tree") != state["tree"]:
-        if changed is None:  # Too long with its context: the changed lines alone can still fit.
-            with contextlib.suppress(process.TooLong, subprocess.TimeoutExpired):
-                changed = tools.changed_lines(process.git(state["worktree"], "diff", "--no-ext-diff", "-U0", state["base"], state["tree"]))
-        lines = [text for sides in (changed or {}).values() for side in sides for text in side.values()]
-        lines.extend(line for found in (evidence.get("uses") or {}).values() for line in found)
-        receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], lines, batch=state.get("index", 0))
+        receipt, text = skills.select(policy, "reviewer", objective, files, state["worktree"], batch=state.get("index", 0))
         saved = dict(tree=state["tree"], receipt=receipt, text=text)
         store.progress(task, review_cards=saved)
     return dict(saved["receipt"]), saved["text"]
@@ -496,8 +488,7 @@ def review(task, roles, objective, meanwhile: Callable = contextlib.nullcontext)
             raise Blocked("Empty change")
         evidence = audit_evidence(state, policy, objective, reviewer, files, checkout.ignored)
         if policy.get("skills", "off") != "off":
-            changed = evidence.pop("changed_lines")
-            receipt, checklist = review_cards(task, state, policy, objective, files, evidence, changed)
+            receipt, checklist = review_cards(task, state, policy, objective, files)
         else:
             receipt, checklist = dict(mode="DISABLED", selected=[]), ""
         if checklist:
