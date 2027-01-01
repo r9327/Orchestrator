@@ -1,112 +1,147 @@
-# Pilotage à distance depuis un iPhone
+# Serveur local et app iPhone
 
-Étude du 01/01/2027. Rien n'est codé ni essayé sur le PC. Construction seulement après le moteur certifié (#26).
+Étude du 01/01/2027, mise à jour le même jour selon le plan définitif du mainteneur. Rien n'est codé ni essayé sur le PC. Construction seulement après le moteur certifié (#26).
 
 ## En bref
 
-- **Recommandation : Remote Control de Claude Code.** Il est inclus dans l'abonnement, et il permet déjà, d'après sa documentation, de lancer, suivre, arrêter, reprendre, répondre et être prévenu.
-- **Première étape : un essai sans code** (lot 0). Il dira si quelque chose manque vraiment.
-- **Première version, si l'essai le confirme** : trois petites commandes, pour qu'une mission ne dépende plus de la session qui l'a lancée, se retrouve sans son numéro et s'arrête proprement.
-- **Pas de bot Telegram ni d'application web** pour l'instant.
+Un seul produit, livré dans Orchestrator :
 
-## Ce qui est prouvé, ce qui est supposé
+- **Étape 2, le serveur.** Il démarre avec Windows, tourne en arrière-plan, garde les missions en marche et reçoit les commandes.
+- **Étape 3, l'app iPhone.** Une page servie par ce serveur, ajoutée à l'écran d'accueil : lancer, suivre, arrêter, reprendre, répondre, être prévenu. Elle remplace l'étape 5.
+- **Étape 4, les PR automatiques.** Elles sont lancées par ce même serveur et décrites dans [la V1.6](v1.6-automatisation-github.md).
 
-« Prouvé » veut dire lu dans le code ou dans une documentation officielle. Cela ne remplace pas un essai sur votre PC.
+Un seul moteur et un seul état, partagés avec la ligne de commande.
+
+## Source unique
+
+Ce cahier est la seule source pour le serveur et l'app. La PR #21 ne contient pas de cahier : elle change deux lignes de la feuille de route. Ses principes sont solides et repris ici :
+
+- serveur facultatif : le moteur fonctionne sans lui ;
+- accès réservé aux appareils autorisés, sur le PC ou un réseau privé ;
+- lancer, suivre, arrêter et reprendre les tâches ;
+- une interface pour le PC et l'iPhone, branchée sur ce serveur.
+
+Deux points changent :
+
+| PR #21 | Plan définitif |
+|---|---|
+| Serveur en V1.7, interface en V2.0 | Étapes 2 et 3, avant les PR automatiques |
+| Éteint par défaut | Rien n'est installé d'office. Une fois activé par vous, il démarre avec Windows |
+
+La feuille de route ([docs/README.md](../README.md)) montre encore l'ancien ordre. Elle sera mise à jour quand ce plan sera fusionné, et la PR #21 n'aura alors plus d'utilité.
+
+« Séparé du moteur » garde un sens précis : le serveur appelle le moteur, jamais l'inverse. Ce n'est pas un projet séparé.
+
+## Ce qui existe et ce qui manque
+
+« Prouvé » veut dire lu dans le code ou une documentation officielle, pas essayé sur votre PC.
 
 **Prouvé dans Orchestrator**
 
-- Une mission tourne sur le PC, dans le programme qui l'a lancée. Le téléphone n'y participe pas.
-- Si ce programme est fermé, les IA s'arrêtent avec lui. Le travail reste dans son dossier et `-Resume ID` continue. Seule la réponse en cours d'écriture est perdue.
-- Reprendre demande le même objectif, mot pour mot, et la même politique (le fichier qui fixe ce que la mission a le droit de faire).
-- Le moteur ne pose aucune question. Il s'arrête et dit pourquoi.
-- Il manque une liste des missions, une commande d'arrêt et un message de fin. Rien ne redémarre seul après un redémarrage du PC.
+- L'état des missions est déjà dans une base locale, lisible pendant le travail.
+- Un verrou empêche deux missions sur le même dépôt.
+- Une mission coupée garde son travail. `-Resume ID` continue sans repayer une réponse enregistrée ; seule une réponse en cours d'écriture est perdue.
+- Une mission s'arrête avec le programme qui l'a lancée, et rien ne redémarre seul.
+- Seule l'empreinte de l'objectif est gardée, et un objectif changé est refusé. Il faut donc enregistrer l'objectif, et prévoir comment « répondre ».
+- Le moteur ne pose pas de question : il s'arrête avec une raison.
 
 **Prouvé dans les documentations**
 
-- Remote Control montre sur l'iPhone une session qui tourne sur le PC. Le PC doit rester allumé et la session ouverte. Aucun port n'est ouvert sur le PC ([documentation](https://code.claude.com/docs/en/remote-control)).
-- Il envoie une notification quand une longue tâche finit ou quand Claude attend une décision. C'est Claude qui juge du moment : ce n'est pas une garantie.
-- Dans une session ouverte au terminal, une commande lancée en arrière-plan n'a pas de limite de durée ([documentation](https://code.claude.com/docs/en/tools-reference)).
-- Après une veille ou une coupure, la session se reconnecte seule. Exception : le mode serveur (`claude remote-control`) s'arrête après environ dix minutes sans réseau.
+- Windows permet à un programme [d'empêcher la veille automatique](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate) pendant un travail. Fermer le capot ou choisir « Veille » l'emporte toujours.
+- [Tailscale](https://tailscale.com/docs/features/tailscale-serve) donne une adresse privée et chiffrée à un programme local. Il peut [rester connecté](https://tailscale.com/docs/how-to/run-unattended) après un redémarrage de Windows.
+- L'iPhone accepte les notifications d'une page [ajoutée à l'écran d'accueil](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados), sans compte développeur Apple.
+- Le petit serveur web fourni avec Python [n'est pas conçu pour un usage en production](https://docs.python.org/3.12/library/security_warnings.html).
 
-**Supposé, à essayer au lot 0**
+**Supposé, à essayer**
 
-- Orchestrator, qui lance lui-même Claude, fonctionne quand il est démarré depuis une session Claude.
-- Fermer la session arrête la mission. La documentation dit seulement que ses commandes ne sont pas relancées à la reprise.
-- Le coût en quota d'une journée de pilotage. Il n'a pas été mesuré.
+- Claude et Codex fonctionnent quand la mission est lancée par le serveur, y compris avant l'ouverture de votre session Windows.
+- Signer une notification demande une bibliothèque de chiffrement, absente de Python seul. Ce serait la première dépendance d'Orchestrator, limitée au serveur.
 
-## Comparaison
+## Étape 2 : le serveur
 
-| | Remote Control | Telegram | Application web intégrée |
-|---|---|---|---|
-| Ce que c'est | L'application Claude affiche la session du PC | Un bot transmet vos messages à une session Claude du PC | Un petit site servi par Orchestrator |
-| Sécurité | Compte Claude, et appareils de confiance avec Face ID en option. La conversation est gardée chez Anthropic | Un intermédiaire de plus et une clé de bot à protéger. Les [discussions ordinaires](https://telegram.org/faq) ne sont pas chiffrées de bout en bout | Tout est à construire : connexion, droits, mises à jour. Accès privé possible par un outil comme [Tailscale](https://tailscale.com/docs/features/tailscale-serve) |
-| Coût | Inclus dans l'abonnement ; les échanges consomment du quota | Le même quota, plus un bot à gérer | Aucun quota pour suivre, mais un vrai développement à entretenir |
-| Complexité | Aucun code | Installer Bun et une extension. Fonction encore en [aperçu](https://code.claude.com/docs/en/channels) | La plus forte : serveur, pages, et notifications qui exigent [l'ajout à l'écran d'accueil](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados) |
-| PC en veille | Rien n'avance ; reconnexion au réveil | Rien n'avance, session injoignable | Rien n'avance, site injoignable |
-| PC redémarré | Session à rouvrir sur le PC | Session à rouvrir sur le PC | Site à relancer, sauf démarrage automatique à construire |
-| Téléphone coupé | Mission intacte | Mission intacte | Mission intacte |
-| Réseau du PC coupé | Reconnexion seule, sauf mode serveur | Messages non reçus | Site injoignable |
+- **Démarrage.** Le Planificateur de tâches de Windows le lance. Première version : à l'ouverture de votre session, car les connexions de Claude et Codex sont liées à votre compte. Après une mise à jour de Windows, il faut donc ouvrir la session. Le démarrage avant l'ouverture sera ajouté seulement si l'essai le prouve.
+- **Missions.** Chacune tourne dans son propre programme, avec la commande existante. Si le serveur tombe, la mission continue.
+- **Un seul état.** Le serveur lit et écrit dans la base actuelle. Une mission lancée au clavier apparaît dans l'app, et l'inverse. L'objectif y est ajouté et reste sur le PC.
+- **Reprise.** Après une coupure, le serveur reprend les missions qui étaient en marche. Une perte de réseau ou un redémarrage compte comme une coupure. Il ne reprend ni une mission arrêtée par vous, ni une mission qui attend votre réponse. Deux reprises sans progrès : il arrête et vous prévient.
+- **Veille.** Il empêche la veille automatique tant qu'une mission travaille, jamais en dehors.
+- **Une mission à la fois** dans la première version. Une seconde demande est refusée avec une explication. Les priorités entre projets restent en V1.7.
+- **Ligne de commande.** Elle fonctionne sans le serveur. Elle gagne la liste des missions et l'arrêt, que l'app utilise aussi.
 
-Aucune solution ne garde une mission en marche pendant la veille, un redémarrage ou une longue coupure du réseau du PC, car les IA elles-mêmes ont besoin d'Internet. Le bon objectif est donc de ne rien perdre et de reprendre.
+## Étape 3 : l'app iPhone
 
-Telegram n'enlève aucune de ces limites : il demande la même session ouverte. Une solution de secours existe chez OpenAI : l'application ChatGPT pilote aussi un [PC Windows](https://learn.chatgpt.com/docs/remote-connections). Ne pas entretenir les deux.
-
-## Ce qui marche déjà, sans rien coder
-
-À faire une fois sur le PC :
-
-1. Dans les réglages d'alimentation de Windows, mettre la veille sur « Jamais » quand le PC est branché. Régler les heures d'activité de Windows Update pour éviter un redémarrage en pleine mission.
-2. Dans le dossier du projet, ouvrir un terminal et lancer `claude --remote-control "Orchestrator"`. Accepter la confirmation. Ne pas utiliser `claude remote-control`, qui s'arrête après une longue coupure.
-3. Dans cette session, taper `/config` et activer les deux notifications : « Push when Claude decides » et « Push when actions required ».
-4. Sur l'iPhone, installer l'application Claude, se connecter au même compte et autoriser les notifications.
-5. Dans les réglages du compte Claude, activer « Require trusted devices ».
-6. Laisser le terminal ouvert. Verrouiller l'écran est possible ; fermer la fenêtre ne l'est pas.
-
-Ensuite, depuis l'iPhone, onglet Code, ouvrir « Orchestrator » et écrire en français :
-
-| Besoin | Message à envoyer |
+| Besoin | Dans l'app |
 |---|---|
-| Lancer | « Lance Orchestrator en arrière-plan avec cet objectif : … Donne-moi le numéro de la mission et préviens-moi à la fin. » |
-| Suivre | « Où en est la mission ? » (Claude lit `-Status ID`) |
-| Arrêter | « Arrête la mission » |
-| Reprendre | « Reprends la mission avec le même objectif » |
-| Répondre | Le moteur s'arrête avec sa raison : donner la correction, puis demander la reprise |
+| Lancer | Choisir un projet approuvé, écrire l'objectif, confirmer. Plus tard, choisir une PR |
+| Suivre | Étape en cours, appels utilisés, attente de quota, résultat |
+| Arrêter | Un bouton. Le travail est gardé |
+| Reprendre | Un bouton, sans retaper l'objectif |
+| Répondre | La raison de l'arrêt s'affiche ; écrire une précision, puis reprendre |
+| Être prévenu | Fin, blocage ou réponse attendue |
 
-**Deux règles de sécurité.** Garder les demandes d'autorisation de Claude actives, sans mode qui les contourne. Ne jamais accepter depuis le téléphone un changement de politique sans l'avoir lu : c'est elle qui protège le projet.
+**Répondre demande un petit ajout au moteur.** La précision est ajoutée à l'objectif, gardée dans l'historique et montrée à l'auditeur. Elle ne change jamais les droits, les fichiers, les contrôles ou le nombre d'audits.
 
-**Limite.** La politique fixe la branche et les fichiers. Depuis l'iPhone, on lance donc facilement une mission déjà préparée. Préparer une mission depuis une PR relève de la [V1.6](../README.md).
+Les notifications passent par Apple. Elles disent seulement « Mission terminée » ou « Réponse attendue », sans code, nom de projet ni détail.
+
+La même page s'ouvre sur le PC. Il n'y a pas d'application App Store.
+
+## Coupures
+
+| Situation | Effet attendu |
+|---|---|
+| iPhone éteint ou sans réseau | Aucun : la mission continue. L'état s'affiche au retour |
+| Réseau du PC coupé | Les IA ne répondent plus. La mission s'arrête au pire, puis reprend au retour du réseau |
+| Veille choisie ou capot fermé | Tout est en pause, et l'app est injoignable. Reprise au réveil |
+| PC redémarré | Reprise à l'ouverture de la session |
+| Serveur tombé | La mission continue ; Windows relance le serveur |
+
+## Sécurité
+
+- Le serveur écoute seulement sur le PC. L'iPhone passe par un réseau privé, jamais par une adresse publique. Avec Tailscale, désactiver sa fonction d'accès public, « Funnel ».
+- Un iPhone s'associe avec un code à usage unique affiché sur le PC. Chaque appareil peut être retiré depuis le PC.
+- L'app propose des actions fixes. Elle n'exécute jamais une commande libre.
+- Elle utilise seulement des projets dont la politique a été approuvée sur le PC. Elle ne peut ni la voir en entier ni la modifier.
+- Le serveur refuse les demandes venant d'un autre site web, et une action répétée ne part qu'une fois.
+- Aucun secret, journal complet ni code source dans l'app.
 
 ## Décisions
 
-1. Un seul canal : Remote Control.
-2. Le moteur reste local, sans serveur ni port ouvert.
-3. Les commandes ajoutées servent aussi bien au clavier qu'à distance. Aucune ne dépend de Claude ou d'un téléphone.
-4. La notification reste celle de l'application Claude. Orchestrator n'en construit pas.
-5. Après un redémarrage du PC, la reprise est demandée par vous. La reprise automatique appartient à la V1.8.
+1. Serveur et app sont livrés avec Orchestrator, dans le même dépôt et la même version.
+2. Une page web ajoutée à l'écran d'accueil, pas d'application App Store.
+3. Pas de Telegram : un intermédiaire et une clé de plus pour le même service.
+4. Remote Control de Claude Code sert seulement en attendant. Il est retiré des habitudes quand l'app est prouvée.
+5. Le serveur n'appelle aucune IA lui-même. Suivre une mission ne coûte aucun quota.
+
+## En attendant l'app, sans rien coder
+
+[Remote Control](https://code.claude.com/docs/en/remote-control) permet déjà de piloter une session Claude du PC :
+
+1. Régler la veille du PC branché sur « Jamais ».
+2. Dans le dossier du projet, lancer `claude --remote-control "Orchestrator"` et laisser la fenêtre ouverte.
+3. Avec `/config`, activer les deux notifications. Activer « Require trusted devices » dans les réglages du compte Claude.
+4. Dans l'application Claude de l'iPhone, onglet Code, ouvrir la session et demander en français de lancer, suivre, arrêter ou reprendre.
+
+Garder les demandes d'autorisation actives. Limites : fermer la fenêtre peut arrêter la mission, et les échanges consomment du quota.
 
 ## Lots
 
 | Lot | Contenu | Preuve attendue |
 |---|---|---|
-| 0. Essai sans code | Une vraie petite mission pilotée par l'iPhone, avec votre accord. Mode avion pendant dix minutes, puis arrêt, reprise et notification. À part, sans mission payée : fermeture de la session | Un tableau « marche / ne marche pas » pour chacun des six besoins, et le quota consommé |
-| 1. Mission indépendante | Un lancement détaché de la session, et `-Status` sans numéro qui liste les missions récentes. Piste la plus simple : le Planificateur de tâches de Windows | Fermer la session ne change rien à la mission ; un second lancement sur le même dépôt est refusé ; la liste ne montre aucun secret |
-| 2. Arrêt propre | `-Stop ID`, nécessaire dès que la mission est détachée | Les IA sont arrêtées, le travail est gardé, `-Resume ID` reprend sans repayer une réponse enregistrée |
+| 2A. Missions | Objectif enregistré, liste, arrêt propre, mission indépendante de la fenêtre | Fenêtre fermée : la mission continue. Arrêt puis reprise sans repayer une réponse. Un second lancement est refusé |
+| 2B. Serveur | Démarrage avec Windows, réception des commandes, reprise, veille | Serveur tué, PC redémarré, réseau coupé : rien n'est perdu ni lancé deux fois. Ligne de commande inchangée sans serveur |
+| 3A. App | Association de l'iPhone, lancer, suivre, arrêter, reprendre | Les actions réussissent depuis l'iPhone en 4G. Un appareil inconnu ou retiré et un site étranger sont refusés |
+| 3B. Répondre et prévenir | Précision ajoutée à la mission, notifications | Une précision ne peut élargir aucun droit. Notification reçue écran verrouillé, sans détail privé |
 
-Les lots 1 et 2 forment la première version et se livrent ensemble. Leurs tests utilisent de fausses IA, sans consommer de quota.
-
-**Arrêt possible après le lot 0.** Si laisser la session ouverte suffit en pratique, ne pas construire les lots 1 et 2.
+Ordre : 2A, 2B, 3A, 3B, puis l'étape 4. Les tests utilisent de fausses IA. Un seul essai réel à la fin de chaque étape, avec votre accord.
 
 ## Risques
 
-- **Téléphone volé.** Il donne accès à une session qui agit sur le PC. Réponse : appareils de confiance, code de l'iPhone, et « Log out of all devices » dans le compte Claude.
-- **Quota partagé.** La session de pilotage puise dans le même abonnement que les missions. Réponse : demander l'état quand on en a besoin, sans surveillance continue.
-- **Service extérieur.** Si Remote Control change ou tombe, la mission continue et les commandes restent utilisables sur le PC.
-- **Mission détachée oubliée.** Réponse : la liste des missions et les limites d'appels existantes.
+- **Accès au PC.** Un serveur permanent est une porte de plus. C'est pourquoi le lot 3A n'est livré qu'après ses essais de refus.
+- **Service extérieur.** Sans Tailscale ou Apple, l'iPhone perd l'accès ou les alertes, mais les missions continuent.
+- **Reprises en boucle.** Réponse : la limite de deux reprises sans progrès et le nombre d'appels déjà plafonné.
+- **Mise à jour d'Orchestrator.** Elle attend la fin de la mission en cours.
 
 ## Hors périmètre
 
-- Bot Telegram, application web, serveur local, accès par Internet.
-- Réveil du PC à distance et redémarrage automatique des missions.
-- Lecture des PR et correction de la CI (V1.6), gestion de plusieurs projets (V1.7), interface unique (V2.0).
-
-La PR #21, encore ouverte, prévoit un serveur local en V1.7. Cette étude n'en montre pas le besoin : attendre le résultat du lot 0 avant de la fusionner.
+- Accès public par Internet, plusieurs utilisateurs, commande vocale.
+- Réveil du PC à distance.
+- Lecture des PR et CI rouge ([V1.6](v1.6-automatisation-github.md)), priorités entre projets (V1.7), diagnostic des échecs (V1.8).
