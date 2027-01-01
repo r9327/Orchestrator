@@ -69,8 +69,9 @@ Les nombres de fichiers, de lignes et de dépendances aident à repérer ce qui 
 - Un développeur, puis une relecture obligatoire par l'autre IA, sans option pour l'enlever. Les étapes se suivent par défaut : `pipeline` reste coupé tant qu'un bénéfice réel n'est pas prouvé.
 - Effort moyen par défaut. Un effort haut seulement avec `efforts` dans la politique.
 - Aucun appel réel de campagne sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
-- `AGENTS.md` est le seul texte chargé d'office : il reste court, et un contrôle automatique remplace une règle dès que c'est possible. Dans un essai du 01/01/2027 (18 sessions, deux tâches), charger plus de texte n'a pas donné de meilleur code.
-- Il reste quatre fiches. `limits`, `security` et `sqlite` n'ont apporté aucun gain sur une tâche chacune, trois fois avec et trois fois sans. `diagnosis` passe de 14 à 18 sur 20. `qt`, `windows` et `web_ui` ne sont pas mesurées : elles restent.
+- `AGENTS.md` est le seul texte chargé d'office : il reste court, et un contrôle automatique remplace une règle dès que c'est possible.
+- Les documents restent à un lien de `AGENTS.md`. Essai du 01/01/2027, une session par cas : quand un audit propose de rendre la relecture facultative, les IA qui ont ce document refusent (2 sur 2), celles qui ne l'ont pas ajoutent l'option (2 sur 2).
+- Les sept fiches restent, coupées par défaut. Seul `diagnosis` a montré un gain, de 14 à 18 sur 20 sur une tâche. Pour `limits`, `security` et `sqlite`, la tâche était trop facile : 20 sur 20 avec ou sans. `qt`, `windows` et `web_ui` ne sont pas mesurées.
 
 ## Défauts connus, non corrigés
 

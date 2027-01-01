@@ -281,18 +281,18 @@ L'essai est réservé avant de partir et tant qu'il tourne : un programme tué p
 
 ## Fiches de conseils
 
-`"skills": "auto"` envoie de courtes fiches de ce dépôt (`src/skill_cards/`) avec le travail qui leur correspond : diagnostic et lenteur, Qt, Windows, interface web. Coupé par défaut (`off`). Dans un essai court, trois fois avec et trois fois sans, seule la fiche de diagnostic a apporté un gain ; celles de Qt, de Windows et du web ne sont pas mesurées, et trois fiches sans effet ont été retirées. À activer pour l'essai d'une tâche. Les fiches s'adressent de la même façon à Claude et à Codex.
+`"skills": "auto"` envoie de courtes fiches de ce dépôt (`src/skill_cards/`) avec le travail qui leur correspond : sécurité, diagnostic et lenteur, limites et erreurs, et quatre fiches propres à une technologie : SQLite, Qt, Windows, interface web. Coupé par défaut (`off`) : un essai partiel avec de vraies IA n'a pas prouvé de gain. À activer pour l'essai d'une tâche. Les fiches s'adressent de la même façon à Claude et à Codex.
 
 Des règles locales choisissent, sans appel : de courtes listes de mots français et anglais, un indice et non une analyse. `CARDS` dans `src/skills.py` contient les listes exactes. Une fiche utile peut être manquée, et le travail continue comme sans `skills`. Seule une négation juste avant le mot, comme « ne pas optimiser », est comprise.
 
-- Le **développeur** reçoit celles qui correspondent à la demande et à ses fichiers. Le **relecteur**, celles qui correspondent à la demande, aux fichiers modifiés. L'IA qui planifie n'en reçoit pas.
+- Le **développeur** reçoit celles qui correspondent à la demande et à ses fichiers. Le **relecteur**, celles qui correspondent à la demande, aux fichiers et lignes modifiés, et aux lignes montrées qui les utilisent. L'IA qui planifie n'en reçoit pas.
 - Deux fiches au plus chacun, 4 000 octets en tout, envoyées entières. Un travail dont tous les fichiers connus sont de la documentation n'en reçoit aucune.
-- Qt demande deux choses. Le sujet : un mot de Qt dans la demande, ou un fichier Python ou Qt. Et la preuve de la technologie : la demande la nomme, ou un fichier nommé dans `paths` ou modifié l'utilise. Un dossier entier ou un fichier deviné ne prouve rien.
+- SQLite et Qt demandent deux choses. Le sujet : un mot de base de données dans la demande, un appel de base ou une instruction SQL principale en majuscules dans les lignes modifiées, un mot de Qt, ou un fichier Python ou Qt. Et la preuve de la technologie : la demande la nomme, ou un fichier nommé dans `paths` ou modifié l'utilise. Un dossier entier ou un fichier deviné ne prouve rien.
 - Avec plusieurs étapes, le développeur n'en reçoit que si `batch_paths` donne les fichiers de chacune, et seul le texte de l'étape choisit, pour les deux rôles.
 - Le choix est gardé pour toute l'étape et pour chaque version relue : une reprise ne repaie jamais un appel parce qu'une fiche a changé.
 
 Une fiche est un texte vérifié par une empreinte dans le code. Elle n'ouvre ni outil ni permission, et la demande et les règles du projet passent avant. Une fiche modifiée, absente, en ligne seulement ou qui est un lien n'est pas envoyée, et le travail continue.
 
-`-DryRun` montre `skills` pour chaque étape : nom, version, taille, raison et fiches écartées. `-Status ID` garde le reçu du développeur dans `skills` et celui de la dernière relecture dans `review_skills`. Avec plusieurs étapes, `skills_by_batch` garde les deux pour chacune. ADVISORY atteste l'envoi du texte, pas son effet. Les sources des fiches sont dans le [cahier #22](archive/roadmap/22-intelligent-skills.md).
+`-DryRun` montre `skills` pour chaque étape : nom, version, taille, raison et fiches écartées. `-Status ID` garde le reçu du développeur dans `skills` et celui de la dernière relecture dans `review_skills`. Avec plusieurs étapes, `skills_by_batch` garde les deux pour chacune. ADVISORY atteste l'envoi du texte, pas son effet. Les sources et la décision pour chaque fiche sont dans le [cahier #22](archive/roadmap/22-intelligent-skills.md#fiches-retenues).
 
 L'ancienne option `ecc` est retirée : les fiches contiennent ses conseils. `"ecc": "off"` reste accepté, une autre valeur est refusée et renvoie à `skills`.

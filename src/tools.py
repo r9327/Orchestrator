@@ -116,13 +116,14 @@ def changed_lines(diff):
     return found
 
 
-def changed_definitions(diff, before, after):
+def changed_definitions(diff, before, after, lines=None):
     """{file: names} that the change adds, edits or removes, and the files that these names explain whole.
 
     before and after are folders with both versions. A file is not explained when it also changed outside its
     definitions, or when no tool understands one side of it. A document is, without any name: nothing uses its titles.
+    lines are the changed_lines of this diff, when the caller has them.
     """
-    lines, found, moved = changed_lines(diff), {}, set()
+    lines, found, moved = changed_lines(diff) if lines is None else lines, {}, set()
     for old, new in RENAME.findall(diff):  # Its users name its module, then all that it defines.
         if Path(old).suffix in IMPORTED_BY_NAME:
             found[old], found[new] = {module(old)}, set()

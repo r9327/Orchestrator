@@ -18,7 +18,7 @@ from src import cli, controller, engine, process, routing, settings, store, vali
 class ProjectTests(unittest.TestCase):
     def test_python(self):
         self.project("value.py", "answer = 42", [sys.executable, "-B", "-c",
-                     "import value; assert value.answer == 42"], "Add PowerShell constant 42")
+                     "import value; assert value.answer == 42"], "Add authentication constant 42")
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript fixture requires Node")
     def test_javascript(self):
@@ -27,7 +27,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_python_bounded(self):
         self.project("value.py", "answer = 42", [sys.executable, "-B", "-c",
-                     "import value; assert value.answer == 42"], "Add PowerShell constant 42", bounded=True)
+                     "import value; assert value.answer == 42"], "Add authentication constant 42", bounded=True)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript fixture requires Node")
     def test_javascript_bounded(self):
@@ -71,8 +71,8 @@ class ProjectTests(unittest.TestCase):
             elif prompt.startswith("Read-only technical audit"):
                 evidence = json.loads(prompt.split("\n", 1)[1])
                 self.assertEqual([(t["argv"], t["exit_code"]) for t in evidence["tests"]], [(command, 0)])
-                if "PowerShell" in objective:
-                    self.assertIn("Windows and PowerShell", evidence["advisory"])
+                if "authentication" in objective:
+                    self.assertIn("Security of this change", evidence["advisory"])
                 else:
                     self.assertNotIn("advisory", evidence)
                 result = json.dumps(dict(tree=evidence["tree"], status="PASS", findings="",
@@ -90,8 +90,8 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual("Mandatory convention" in prompt, call.args[0] != "codex")  # Codex loads the root rules.
             self.assertEqual("Python convention" in prompt, target.endswith(".py"))
             self.assertEqual("JavaScript convention" in prompt, target.endswith(".js"))
-        if "PowerShell" in objective:
-            self.assertIn("windows", [card["name"] for card in state["review_skills"]["selected"]])
+        if "authentication" in objective:
+            self.assertIn("security", [card["name"] for card in state["review_skills"]["selected"]])
         self.assertEqual(state["checks"][0]["status"], "NOT_RUN")
         self.assertEqual(state["delivery"], "STAGED")
         self.assertEqual(process.git(repo, "branch", "--show-current").strip(), branch)

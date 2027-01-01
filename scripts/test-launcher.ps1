@@ -23,7 +23,7 @@ git -C $repo -c user.name=Test -c user.email=test@example.invalid commit --allow
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $policy -Encoding utf8
 & pwsh -NoProfile -File $launcher -Install -Policy $policy
 if ($LASTEXITCODE -ne 0) { throw 'Profile install failed' }
-& pwsh -NoProfile -File $managed -Prompt 'Create PowerShell sample.py' -DryRun
+& pwsh -NoProfile -File $managed -Prompt 'Create authentication sample.py' -DryRun
 if ($LASTEXITCODE -ne 0) { throw 'Dry run failed' }
 # Keep fixture scripts and their database entirely inside the disposable checkout.
 $copy = Join-Path $root 'pilot'
@@ -68,7 +68,7 @@ for line in sys.stdin:
 import json, os, sys
 with open(os.environ["FIXTURE_COUNT"], "a") as log:
     print("call", file=log)
-result = "Create PowerShell sample.py"
+result = "Create authentication sample.py"
 prompt = sys.argv[-1]
 if prompt.startswith("Read-only technical audit"):
     import subprocess
@@ -86,11 +86,11 @@ $pilot = Join-Path $copy 'Orchestrator.ps1'
 if ($LASTEXITCODE -ne 0) { throw 'Pilot install failed' }
 & pwsh -NoProfile -File $pilot -Install
 if ($LASTEXITCODE -ne 0) { throw 'Profile update failed' }
-$run = @('-NoProfile','-File',$managed,'-Prompt','Create PowerShell sample.py')
+$run = @('-NoProfile','-File',$managed,'-Prompt','Create authentication sample.py')
 $output = & pwsh @run
 if ($LASTEXITCODE -ne 0) { throw 'Fixture run failed' }
 $result = $output[-1] | ConvertFrom-Json
-if ($result.status.review_skills.mode -ne 'ADVISORY' -or $result.status.review_skills.selected.name -notcontains 'windows') { throw 'Skill card missing' }
+if ($result.status.review_skills.mode -ne 'ADVISORY' -or $result.status.review_skills.selected.name -notcontains 'security') { throw 'Skill card missing' }
 $quota = $result.status.quotas.codex.windows | Where-Object { $_.window -eq 'primary' }
 if (!$quota -or $quota.used -ne 0 -or $quota.minutes -ne 300) { throw 'Fixture quota missing' }
 if ($result.status.audit.status -ne 'PASS' -or $result.status.delivery -ne 'STAGED' -or $result.status.roles.mode -ne 'pair' -or $result.status.audit.reviewer -ne 'codex') { throw 'Unexpected result' }

@@ -422,10 +422,10 @@ class ControllerTests(WorkflowCase):
     def test_selective_review_after_correction(self):
         self.answers = ["no", "yes"]
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, skills="auto"))
-        state = c.run(self.repo, "ticket", "Repair the PowerShell launcher")
+        state = c.run(self.repo, "ticket", "Repair authentication")
         prompts = [call.args[1] for call in engine.execute.call_args_list]
         self.assertEqual(len(prompts), 4)
-        self.assertEqual(["Windows and PowerShell" in p for p in prompts], [False, True, True, True])  # Not the planner.
+        self.assertEqual(["Security of this change" in p for p in prompts], [False, True, True, True])  # Not the planner.
         self.assertTrue(validation.audit_passed(state))
         state["review_skills"] = {}
         self.assertFalse(validation.audit_passed(state))

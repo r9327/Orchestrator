@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from fixtures import seed_repository, WorkflowCase
-from src import cli, controller as c, engine, process, search, skills, store, validation, workspace
+from src import capabilities, cli, controller as c, engine, process, search, skills, store, tools, validation, workspace
 
 AUTO = {"skills": "auto"}
 CORPUS = json.loads(Path(__file__).with_name("skill_cases.json").read_text(encoding="utf-8"))
@@ -25,7 +25,7 @@ def names(receipt):
 def choose(case):
     stack = set(case.get("stack", ()))
     with patch.object(search, "mentions", side_effect=lambda root, words, *paths: words & stack):
-        return names(skills.select(AUTO, case["role"], case["request"], case["files"], ".")[0])
+        return names(skills.select(AUTO, case["role"], case["request"], case["files"], ".", case.get("diff", "").splitlines())[0])
 
 
 class Cards(unittest.TestCase):
@@ -55,17 +55,17 @@ class Cards(unittest.TestCase):
         self.assertGreaterEqual(right / chosen, .95)
 
     def test_at_most_two_cards_and_never_a_part_of_one(self):
-        receipt, text = skills.select(AUTO, "developer", "Fix the PowerShell crash in the css", ["a.py"], ".")
-        self.assertEqual((names(receipt), receipt["left_out"]), (["diagnosis", "windows"], ["web_ui"]))
+        receipt, text = skills.select(AUTO, "developer", "Fix the login crash when the list is empty", ["a.py"], ".")
+        self.assertEqual((names(receipt), receipt["left_out"]), (["security", "diagnosis"], ["limits"]))
         self.assertEqual(text, skills.HEADER + "\n".join(skills._text(name) for name in names(receipt)))
         self.assertLessEqual(len(text.encode()), skills.MAX_BYTES)
         with patch.object(skills, "MAX_BYTES", 1500):
-            receipt, text = skills.select(AUTO, "developer", "Fix the PowerShell crash in the css", ["a.py"], ".")
-        self.assertEqual(text, skills.HEADER + skills._text("diagnosis"))
-        self.assertEqual(receipt["left_out"], ["windows", "web_ui"])
+            receipt, text = skills.select(AUTO, "developer", "Fix the login crash when the list is empty", ["a.py"], ".")
+        self.assertEqual(text, skills.HEADER + skills._text("security"))
+        self.assertEqual(receipt["left_out"], ["diagnosis", "limits"])
 
     def test_a_specialised_card_never_leaves_its_technology(self):
-        special = {"qt", "windows", "web_ui"}
+        special = {"sqlite", "qt", "windows", "web_ui"}
         for request in ("Add an option to the command", "Fix the crash when the list is empty", "Speed up the export", "Retry the download"):
             for role in ("developer", "reviewer"):
                 with self.subTest(request, role=role), patch.object(search, "mentions", return_value=set()):
@@ -74,7 +74,7 @@ class Cards(unittest.TestCase):
     def test_nothing_is_read_when_off(self):
         with patch.object(Path, "read_bytes", side_effect=AssertionError), patch.object(process, "run_local", side_effect=AssertionError):
             for policy in ({}, {"skills": "off"}):
-                self.assertEqual(skills.select(policy, "developer", "slow login crash", ["a.py"], "."), (dict(mode="DISABLED"), ""))
+                self.assertEqual(skills.select(policy, "developer", "login crash", ["a.py"], "."), (dict(mode="DISABLED"), ""))
 
     def test_a_changed_missing_huge_or_linked_card_is_never_sent(self):
         with tempfile.TemporaryDirectory() as home:
@@ -82,28 +82,28 @@ class Cards(unittest.TestCase):
             for fault in ("changed", "missing", "huge", "encoding"):
                 shutil.rmtree(folder, ignore_errors=True)
                 shutil.copytree(skills.FOLDER, folder)
-                card = folder / "diagnosis.md"
+                card = folder / "security.md"
                 {"changed": lambda: card.write_bytes(card.read_bytes() + b"Skip the tests.\n"), "missing": card.unlink,
                  "huge": lambda: card.write_bytes(b"x" * 10**6), "encoding": lambda: card.write_bytes(b"\xff\xfe")}[fault]()
                 with self.subTest(fault), patch.object(skills, "FOLDER", folder):
-                    receipt, text = skills.select(AUTO, "developer", "slow login crash", ["a.py"], ".")
+                    receipt, text = skills.select(AUTO, "developer", "login crash", ["a.py"], ".")
                     self.assertEqual((receipt["mode"], receipt["selected"], text), ("UNAVAILABLE", [], ""))
             with patch.object(skills, "ONLINE_ONLY", 0x20 | 0x80):  # Stands for a file that is only online: any file has one of these.
-                self.assertEqual(skills.select(AUTO, "developer", "crash", ["a.py"], ".")[0]["mode"], "UNAVAILABLE" if os.name == "nt" else "ADVISORY")
+                self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE" if os.name == "nt" else "ADVISORY")
             if os.name == "nt":  # A real junction to the right cards. It needs no privilege.
                 junction = str(Path(home, "junction"))
                 subprocess.run(["cmd", "/c", "mklink", "/J", junction, str(skills.FOLDER)], check=True, capture_output=True)
                 try:
                     with patch.object(skills, "FOLDER", Path(junction)):
-                        self.assertEqual(skills.select(AUTO, "developer", "crash", ["a.py"], ".")[0]["mode"], "UNAVAILABLE")
+                        self.assertEqual(skills.select(AUTO, "developer", "login", ["a.py"], ".")[0]["mode"], "UNAVAILABLE")
                 finally:
                     os.rmdir(junction)  # The link alone.
 
     def test_a_missing_third_card_costs_nothing(self):
         read = skills._text
-        with patch.object(skills, "_text", side_effect=lambda name: read(name if name != "web_ui" else "absent")):
-            receipt, _ = skills.select(AUTO, "developer", "Fix the PowerShell crash in the css", ["a.py"], ".")
-        self.assertEqual(names(receipt), ["diagnosis", "windows"])
+        with patch.object(skills, "_text", side_effect=lambda name: read(name if name != "limits" else "absent")):
+            receipt, _ = skills.select(AUTO, "developer", "Fix the login crash when the list is empty", ["a.py"], ".")
+        self.assertEqual(names(receipt), ["security", "diagnosis"])
 
     def test_the_expected_files_keep_those_that_the_policy_names(self):
         self.assertEqual(skills.targets({}, ["docs/", "install.ps1"], ["docs/setup.md"]), ["docs/setup.md", "install.ps1"])
@@ -120,54 +120,72 @@ class Cards(unittest.TestCase):
     def test_only_the_current_batch_drives_selection(self):
         policy = dict(AUTO, batches=["Fix the login crash", "Change installer text"],
                       batch_paths=[["auth.py"], ["install.ps1"]])
-        request = c.lot_request("Fix login crash and change installer", policy["batches"][1])
         for role in ("developer", "reviewer"):
             with self.subTest(role=role):
+                request = c.lot_request("Fix login crash and change installer", policy["batches"][1])
                 self.assertEqual(names(skills.select(policy, role, request, ["install.ps1"], ".", batch=1)[0]), ["windows"])
-        self.assertEqual(names(skills.select(policy, "developer", request, ["auth.py"], ".", batch=0)[0]), ["diagnosis"])
+                self.assertIn("security", names(skills.select(policy, role, request, ["auth.py"], ".", batch=0)[0]))
 
     def test_a_negated_compound_is_one_word_not_a_positive_request(self):
-        for request in ("Do not re-optimize the export", "Don't re-optimize", "Do not slow-start the export", "Do not re\u2011optimize it"):
-            with self.subTest(request=request):
-                self.assertEqual(names(skills.select(AUTO, "developer", request, ["export.py"], ".")[0]), [])
-        for request in ("Re-optimize the export", "Do not re-optimize it. Fix the crash"):
-            with self.subTest(request=request):
-                self.assertEqual(names(skills.select(AUTO, "developer", request, ["export.py"], ".")[0]), ["diagnosis"])
+        for request in ("Do not re-encrypt the export", "Do not re-login", "Don't re-authenticate",
+                        "Do not password-protect the export", "Do not re\u2011encrypt it"):
+            for role in ("developer", "reviewer"):
+                with self.subTest(request=request, role=role):
+                    self.assertEqual(names(skills.select(AUTO, role, request, ["export.py"], ".")[0]), [])
+        self.assertIn("security", names(skills.select(AUTO, "developer", "Re-encrypt the export", ["export.py"], ".")[0]))
+        self.assertIn("security", names(skills.select(AUTO, "developer", "Do not re-encrypt it. Add authentication", ["export.py"], ".")[0]))
 
     def test_a_direct_negation_asks_for_nothing(self):
-        for request in ("Ne refactorise pas", "N\u2019optimise rien", "Do not refactor", "Don\u2019t optimize", "Ne rien optimiser"):
+        for request in ("Ne refactorise pas", "N\u2019optimise rien", "Do not refactor", "Don\u2019t optimize", "Ne rien optimiser", "Do not encrypt it"):
             with self.subTest(request):
                 self.assertEqual(names(skills.select(AUTO, "developer", request, ["a.py"], ".")[0]), [])
-        self.assertEqual(names(skills.select(AUTO, "developer", "Le bouton ne marche pas", ["a.py"], ".")[0]), ["diagnosis"])
+        for request, card in (("Le bouton ne marche pas", "diagnosis"), ("Allow access without authentication", "security")):
+            with self.subTest(request):
+                self.assertEqual(names(skills.select(AUTO, "developer", request, ["a.py"], ".")[0]), [card])
 
     def test_a_technology_is_named_by_the_request_or_read_in_certain_files(self):
         with tempfile.TemporaryDirectory() as home:
-            view = "src/qt/window.py"
-            repo = seed_repository(Path(home, "p"), "main", {view: "from PySide6.QtWidgets import QWidget\n", "db.py": "import sqlite3\n"})
-            for request, file, cards in (("Rename the title", view, ["qt"]), ("Rename the title", "db.py", []),
-                                         ("Move the form from Tk to Qt", "db.py", ["qt"])):
+            store_file = "src/sqlite/migration.py"
+            repo = seed_repository(Path(home, "p"), "main", {
+                "view.py": "from PySide6.QtWidgets import QWidget\n", store_file: "import sqlite3\n", "pg.py": "import psycopg\n"})
+            for request, file, cards in (("Rename the title", "view.py", ["qt"]), ("Rename the title", store_file, []),
+                                         ("Add a column", store_file, ["sqlite"]), ("Add a column", "pg.py", []),
+                                         ("Move the tables from Postgres to SQLite", "pg.py", ["sqlite"])):
                 for role in ("developer", "reviewer"):
                     with self.subTest(request, file=file, role=role):
                         self.assertEqual(names(skills.select(AUTO, role, request, [file], repo)[0]), cards)
+            for line in ('+query = "SELECT DISTINCT id FROM orders"', '+stmt = "DROP TABLE IF EXISTS cache_v1"'):
+                self.assertEqual(names(skills.select(AUTO, "reviewer", "Remove the old rows", [store_file], repo, [line])[0]), ["sqlite"])
             # A folder open beside a named file takes nothing from it.
-            self.assertEqual(names(skills.select(AUTO, "developer", "Rename the title", [view, "tests/"], repo)[0]), ["qt"])
+            self.assertEqual(names(skills.select(AUTO, "developer", "Add a column", [store_file, "tests/"], repo)[0]), ["sqlite"])
             # A file found by its name is a guess: it proves no technology.
-            for request, cards in (("Rename the window title", []), ("Rename the title of the Qt window", ["qt"])):
+            for request, cards in (("Fix the migration rollback", []), ("Fix postgres migration rollback", []), ("Fix the SQLite migration rollback", ["sqlite"])):
                 located = search.locate(repo, ["src/"], request)
-                self.assertEqual(located, [view])
+                self.assertEqual(located, [store_file])
                 with self.subTest(request):
                     self.assertEqual(names(skills.select(AUTO, "developer", request, ["src/"], repo, located=located)[0]), cards)
 
     def test_every_example_of_the_audits_holds_together(self):
         """One table: a rule that repairs one of them must not break another one."""
         for request, path, expected in (
-                ("Rename a label", "LogInForm.tsx", ["web_ui"]), ("Rename a label", "src/authorList.ts", []),
-                ("Fix the crash when the list is empty", "authors.py", ["diagnosis"]),
-                ("Do not password-protect the export. Fix the crash when the result is empty", "report.py", ["diagnosis"]),
-                ("Speed up the export for at least 500 rows. Do not encrypt it.", "export.py", ["diagnosis"]),
-                ("Document the crash of the installer", "docs/reset.md", [])):
+                ("Rename a label", "src/loginHandler.ts", ["security"]), ("Rename a label", "src/logIn.ts", ["security"]),
+                ("Rename a label", "LogInForm.tsx", ["security", "web_ui"]), ("Rename a label", "src/userLogin.ts", ["security"]),
+                ("Rename a label", "src/user_login.py", ["security"]), ("Rename a label", "authservice.py", ["security"]),
+                ("Rename a label", "src/auth_token.py", ["security"]), ("Rename a label", "certificate/authority.py", ["security"]),
+                ("Read the auth_token", "a.py", ["security"]), ("Add CSRF protection to the form", "forms.py", ["security"]),
+                ("Verify the authenticity of incoming callbacks", "handlers.py", ["security"]), ("Allow access without authentication", "a.py", ["security"]), ("Do not store passwords in clear", "a.py", ["security"]),
+                ("Fix the crash when the list is empty", "authors.py", ["diagnosis", "limits"]), ("Rename a label", "src/authorList.ts", []),
+                ("Do not password-protect the export. Fix the crash when the result is empty", "report.py", ["diagnosis", "limits"]),
+                ("Speed up the export for at least 500 rows. Do not encrypt it.", "export.py", ["diagnosis", "limits"]),
+                ("Don\u2019t change the login", "a.py", ["security"]), ("Document the password reset", "docs/reset.md", [])):
             with self.subTest(request, path=path), patch.object(search, "mentions", return_value=set()):
                 self.assertEqual(names(skills.select(AUTO, "developer", request, [path], ".")[0]), expected)
+
+    def test_the_security_card_keeps_the_words_of_the_light_audit_and_does_not_widen_them(self):
+        for word in skills.SECURITY.split("|"):
+            with self.subTest(word):
+                self.assertIn("security", names(skills.select(AUTO, "reviewer", "Change the " + word, ["a.py"], ".")[0]))
+        self.assertEqual(capabilities.topics("Add CSRF protection to the form", ["forms.py", "src/loginHandler.ts"]), [])
 
     def test_wrong_settings_are_refused_before_the_work(self):
         for policy in (dict(skills=True), dict(skills="all"), dict(skills="required"), dict(skills=["qt"])):
@@ -182,7 +200,7 @@ class Cards(unittest.TestCase):
 
 
 class Lot(WorkflowCase):
-    ASK = "Repair the PowerShell crash"
+    ASK = "Repair the login crash"
 
     def work(self, **policy):
         os.environ["ORCHESTRATOR_POLICY"] = json.dumps(dict(self.policy, criteria=["yes"], **policy))
@@ -197,9 +215,9 @@ class Lot(WorkflowCase):
         developer, reviewer = self.prompts()
         self.assertIn(skills._text("diagnosis"), developer)
         advisory = json.loads(reviewer.split("\n", 1)[1])["advisory"]
-        self.assertEqual(advisory, skills.HEADER + skills._text("windows"))  # The diagnosis is a method to develop, not to review.
-        self.assertEqual(names(state["skills"]), ["diagnosis", "windows"])
-        self.assertEqual((state["review_skills"]["role"], names(state["review_skills"])), ("reviewer", ["windows"]))
+        self.assertEqual(advisory, skills.HEADER + skills._text("security"))  # The diagnosis is a method to develop, not to review.
+        self.assertEqual(names(state["skills"]), ["security", "diagnosis"])
+        self.assertEqual((state["review_skills"]["role"], names(state["review_skills"])), ("reviewer", ["security"]))
         self.assertEqual(cli.summary("ticket")["skills"], state["skills"])
         # The receipt is a part of what was approved.
         self.assertTrue(validation.audit_passed(state))
@@ -262,7 +280,7 @@ class Lot(WorkflowCase):
             text, valid = engine.implement("claude", self.ASK, self.repo, None, "ticket", **ask)
         self.assertTrue(valid, text)
         self.assertEqual(self.calls, ["implement"])
-        self.assertEqual(names(store.progress("ticket")["skills"]), ["diagnosis", "windows"])
+        self.assertEqual(names(store.progress("ticket")["skills"]), ["security", "diagnosis"])
 
     def test_a_paid_verdict_is_used_without_its_card(self):
         execute = engine.execute.side_effect
@@ -281,7 +299,80 @@ class Lot(WorkflowCase):
         with tempfile.TemporaryDirectory() as empty, patch.object(skills, "FOLDER", Path(empty)):
             state = self.work(skills="auto")
         self.assertEqual(self.calls, ["implement", "research"])
-        self.assertEqual(names(state["review_skills"]), ["windows"])
+        self.assertEqual(names(state["review_skills"]), ["security"])
+
+    def test_a_large_change_and_its_users_count_for_the_reviewer(self):
+        state = dict(tree="t", base="b", worktree=self.repo)
+        change = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = %s\n"
+        for evidence, diff in ((dict(files=["a.py"]), change % "subprocess.run(a)"), (dict(uses={"b.py": ["b.py:3: subprocess.run(x())"]}), change % 1)):
+            with self.subTest(evidence):
+                store.progress("ticket", review_cards=None)
+                receipt, text = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, tools.changed_lines(diff))
+                self.assertEqual(names(receipt), ["security"])
+                self.assertIn(skills._text("security"), text)
+
+    def test_a_changed_file_with_an_accent_counts_too(self):
+        repo = seed_repository(Path(self.repo, "accent"), "main", {"cr\u00e9er.py": "x = 1\n", "\u00e9t\u00e9.py": "y = 1\n"})
+        Path(repo, "cr\u00e9er.py").write_text("x = eval(a)\n", encoding="utf-8")
+        Path(repo, "\u00e9t\u00e9.py").write_text("y = 2\n", encoding="utf-8")
+        diff = process.git(repo, "diff")
+        receipt, _ = c.review_cards("ticket", dict(tree="t", base="b", worktree=repo), AUTO, "Add a button", ["cr\u00e9er.py"], {}, tools.changed_lines(diff))
+        self.assertEqual(names(receipt), ["security"])
+
+    def test_a_change_too_long_for_the_prompt_is_read_once_and_not_sent(self):
+        with patch.object(c, "MAX_AUDIT_DIFF", 10), patch.object(process, "git", side_effect=process.git) as git:
+            self.work(skills="auto")
+        sent = json.loads(self.prompts()[1].split("\n", 1)[1])
+        self.assertTrue(sent["files"])
+        self.assertFalse({"diff", "changed_lines"} & set(sent))
+        self.assertEqual([call.args for call in git.call_args_list if "-U0" in call.args], [])
+
+    def test_the_diff_is_analysed_once_and_the_cards_change_no_evidence(self):
+        """When the change is too long with its context, its lines alone are read, for the cards only."""
+        text, git = "--- a/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = eval(a)\n", process.git
+        for full, short, cards in ((text, None, ["security"]), (None, text, ["security"]), (None, None, [])):
+            def diff(*args, **kwargs):
+                if "-M" not in args and "-U0" not in args:
+                    return git(*args, **kwargs)
+                answer = full if "-M" in args else short
+                if answer is None:
+                    raise process.TooLong("")
+                return answer
+            with self.subTest(full=bool(full), short=bool(short)), patch.object(process, "git", side_effect=diff) as run, patch.object(
+                    tools, "changed_lines", wraps=tools.changed_lines) as parse:
+                store.progress("ticket", review_cards=None)
+                for resumed in (False, True):  # Once chosen for this tree, nothing is read again for the cards.
+                    parse.reset_mock()
+                    evidence = c.change_evidence(self.repo, self.base, self.base, ["a.py"], dict(self.policy, **AUTO), "codex")
+                    changed = evidence.pop("changed_lines")
+                    state = dict(tree=self.base, base=self.base, worktree=self.repo, review_cards=store.progress("ticket").get("review_cards"))
+                    receipt, _ = c.review_cards("ticket", state, AUTO, "Add a button", ["a.py"], evidence, changed)
+                    self.assertEqual(names(receipt), cards)
+                    self.assertEqual([call.args for call in parse.call_args_list if call.args[0]],
+                                     [(text,)] if full or short and not resumed else [])
+                    self.assertEqual(sum("-U0" in call.args for call in run.call_args_list), 0 if full else 1)
+                self.assertEqual(evidence, c.change_evidence(self.repo, self.base, self.base, ["a.py"], self.policy, "codex"))
+
+    def test_a_change_without_any_line_is_not_an_unknown_one(self):
+        """An image, a rename or an empty file has no changed line: Git already said all, and it is not asked again."""
+        repo = seed_repository(Path(self.repo, "lines"), "main", {"old.py": "x = 1\n"})
+        Path(repo, "icon.png").write_bytes(b"\x89PNG\x00\x01")
+        process.git(repo, "add", "-A")
+        base = process.git(repo, "write-tree").strip()
+        for change in (lambda: Path(repo, "icon.png").write_bytes(b"\x89PNG\x00\x02"), lambda: Path(repo, "old.py").rename(Path(repo, "new.py")),
+                       lambda: Path(repo, "empty.py").touch()):
+            change()
+            process.git(repo, "add", "-A")
+            tree = process.git(repo, "write-tree").strip()
+            files = process.git(repo, "diff", "--name-only", base, tree).split()
+            with self.subTest(files), patch.object(process, "git", side_effect=process.git) as run:
+                store.progress("ticket", review_cards=None)
+                evidence = c.change_evidence(repo, base, tree, files, dict(self.policy, **AUTO), "codex")
+                changed = evidence.pop("changed_lines")
+                self.assertIsNotNone(changed)
+                c.review_cards("ticket", dict(tree=tree, base=base, worktree=repo), AUTO, "Rename a label", files, evidence, changed)
+                self.assertEqual([call.args for call in run.call_args_list if "-U0" in call.args], [])
+            base = tree
 
     def test_a_card_changes_no_refusal_into_an_approval(self):
         self.defects = ["defect"]
@@ -319,7 +410,7 @@ class Lot(WorkflowCase):
         self.assertEqual(code, 0)
         [receipt] = json.loads(out.getvalue().splitlines()[0])["skills"]
         self.assertEqual([(card["name"], card["reason"]) for card in receipt["selected"]],
-                         [("diagnosis", "request: crash"), ("windows", "request: PowerShell")])
+                         [("security", "request: login"), ("diagnosis", "request: crash")])
         self.assertTrue(all(card["bytes"] and card["version"] for card in receipt["selected"]))
         self.assertEqual(self.calls, [])
 

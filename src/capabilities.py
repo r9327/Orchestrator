@@ -116,7 +116,7 @@ def manifest(root, agents, policy):
     return found
 
 
-# Words of the sensitive subjects. They forbid the light audit.
+# Words of the sensitive subjects. They forbid the light audit, and the security card adds its own words to the first list.
 TOPICS = {
     "security": "auth|authentication|authorization|login|password|token|security|sécurité|credentials|oauth|jwt|authentification",
     "queries": "sql|query|queries|pagination|requête|requêtes|postgres|sqlite|mysql",
