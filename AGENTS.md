@@ -8,7 +8,7 @@ Moteur Python local, bibliothèque standard seule : une IA développe, l'autre r
 - Un changement visible met à jour le guide concerné de `docs/`, en français, et `CHANGELOG.md` sous `[Unreleased]`, en anglais.
 - Demander un accord explicite avant un appel réel aux IA (`scripts/essai_reel.py`), une dépense hors abonnement, une fusion ou un changement de permissions.
 - Dire ce qui n'a pas été exécuté. Une simulation ne prouve pas une exécution réelle, et seul Windows est certifié.
-- Claude développe. Codex audite en lecture seule le candidat exact, avec [ses consignes](docs/audit.md). Vérifier chaque constat dans le code : le corriger, ou le réfuter avec une preuve. Un contre-audit ne porte que sur les défauts majeurs corrigés.
-- N'exposer aucun secret, réglage personnel, journal ou donnée privée, y compris dans un commit, un rapport ou un appel externe.
-- Préserver le travail non commité et les branches de l'utilisateur : ne rien écraser, supprimer ni réécrire sans son accord.
-- Une PR suit son cahier de `docs/roadmap/`. [L'architecture](docs/architecture.md) se lit au besoin, `docs/archive/` seulement si la tâche la cite.
+- Claude développe, Codex audite le candidat exact en lecture seule ([consignes](docs/audit.md)). Vérifier chaque constat dans le code, puis le corriger ou le réfuter, preuve à l'appui. Contre-audit des seuls défauts majeurs corrigés.
+- N'exposer aucun secret, réglage personnel, journal ou donnée privée : ni commit, ni rapport, ni appel externe.
+- Préserver le travail non commité et les branches de l'utilisateur : ne rien écraser, supprimer ni réécrire sans accord.
+- Une PR suit son cahier de `docs/roadmap/`. Au besoin, lire [l'architecture](docs/architecture.md) ; `docs/archive/` seulement si la tâche le cite.

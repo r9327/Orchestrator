@@ -25,19 +25,13 @@ Thanks for looking at Agent Orchestrator.
 ## Running the checks
 
 ```powershell
-python scripts/parallel_tests.py
-python -m compileall -q src scripts
 pip install -r requirements-dev.txt
-ruff check .
-pyright
-.\scripts\test-launcher.ps1
+python scripts/check.py
 ```
 
-`parallel_tests.py` runs every test on every core, or only the modules that you name.
-`python -m unittest discover -s tests -v` runs the same tests one after the other.
+It runs every control of CI: lint, types, tests, launcher. The launcher test needs PowerShell 7 on Windows, the only
+certified target. `python scripts/parallel_tests.py test_routing` runs only the modules that you name.
 Ruff and Pyright are development tools only: the engine needs the standard library alone.
-The launcher test needs PowerShell 7. CI runs the same checks on Windows for every pull
-request. Windows is the only certified target.
 
 The [scripts](scripts/README.md) that measure the engine call no AI, except `lancer`, `defaut`, `comparer`
 and `stabiliser` of `essai_reel.py`: these need an explicit agreement.

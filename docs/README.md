@@ -83,6 +83,6 @@ Reproduits sans IA le 01/01/2027. Aucun ne laisse passer un fichier protégé ni
 
 ## Archives
 
-- Cahiers terminés : [PR 9 à 22](archive/roadmap/). Ceux des PR 3 à 8 et 12 à 14 sont dans Git, au commit `ca452e6` ; leur état est repris dans [ce tableau](archive/audit-reprise-pr15.md#état-par-pr-mis-à-jour-au-lot-4). Les 48 outils étudiés sont dans [le cahier #18](archive/roadmap/18-local-tools-context.md#décision-par-outil).
+- Cahiers terminés : [PR 3 à 22](archive/roadmap/). Les 48 outils étudiés sont dans [le cahier #18](archive/roadmap/18-local-tools-context.md#décision-par-outil).
 - Preuves réelles de la PR #15, sur de petits lots : [rapport](archive/audit-reprise-pr15.md#9-lots-s0-à-s3--résultats) et [comparatif](archive/audit-reprise-pr15.md#10-métrologie-et-comparatif). Orchestrator y a pris 2,5 fois plus de temps que Claude seul au lot 3, avec une relecture en plus. Aucune économie démontrée.
 - Anciens audits : [structurel](archive/audit-structurel-v1.md), [certification](archive/certification-v1.md), [#14](archive/core14-audit.md), [V1](archive/audit-v1.md), [corrections](archive/audit-corrections.md), [ECC](archive/ecc-audit.md), [remplacement d'ECC](archive/selective-audit.md).

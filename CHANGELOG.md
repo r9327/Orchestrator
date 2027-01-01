@@ -10,7 +10,7 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ### Removed
 
-- The plans of #3 to #8 and #12 to #14, and the lists of files in `src/README.md` and `tests/README.md`. They stay in the history of Git.
+- `src/README.md` and `tests/README.md`: they repeated the architecture, CONTRIBUTING and a test.
 - The skill cards `limits`, `security` and `sqlite`. In three runs with and three without, on one task each, they brought no gain; `diagnosis` did and stays. `qt`, `windows` and `web_ui` were not measured. The cards no longer read the changed lines.
 
 ## [0.5.1] - 2026-12-31
