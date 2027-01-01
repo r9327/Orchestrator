@@ -26,6 +26,18 @@ Les règles communes aux IA sont dans [AGENTS.md](../AGENTS.md). Pour travailler
 | V1.2.3 (#25) | Audit indépendant à l'aveugle | Préparé, attend #24 |
 | V1.2.4 (#26) | Corrections de cet audit et certification du socle | Préparé, attend #25 |
 
+### Ordre validé
+
+| Étape | Contenu | Cahier |
+|---|---|---|
+| 1 | Stabilisation et optimisation du moteur : V1.2.4 (#26), puis V1.3 | Celui de la PR concernée |
+| 2 | Serveur local Windows, facultatif | [Serveur et interface](roadmap/pilotage-distance.md) |
+| 3 | Interface iPhone, servie par ce serveur | Le même |
+| 4 | Automatisation des PR GitHub : V1.6 | [V1.6](roadmap/v1.6-automatisation-github.md) |
+| 5 | Interface graphique complète : V2.0 | À écrire |
+
+Le serveur passe avant la V1.6, car l'iPhone et les PR automatiques en ont besoin. V1.4, V1.5, V1.7, V1.8 et V1.9 gardent leur contenu et restent avant la V2.0. Elles ne bloquent pas les étapes 2 à 4.
+
 ### Versions suivantes
 
 | Version | Périmètre | Condition de livraison |
@@ -33,13 +45,13 @@ Les règles communes aux IA sont dans [AGENTS.md](../AGENTS.md). Pour travailler
 | V1.3 — Projets externes | Audit ECC (Everything Claude Code) et autres projets (Doctor, TokenEconomizer, Aider, RTK, Testmon, ReviewBench, etc.) ; récupérer ce qui manque réellement. Évaluer Mindcorpus pour la mémoire intersession et Obsidian comme consultation facultative du Markdown existant ; aucune seconde source de vérité ni collecte généralisée. | Tester et comparer les briques utiles, remplacer les mécanismes moins efficaces, supprimer les doublons, vérifier licences et provenance. |
 | V1.4 — Multi-IA | Étendre les fournisseurs natifs au-delà de Claude/Codex : évaluer Gemini, Qwen et autres ; premier adaptateur de modèles locaux (Ollama ou équivalent), choix manuel ou automatique selon tâche, qualité, disponibilité et budget. Réutiliser les interfaces existantes ; ne pas créer un second moteur. | Prouver l'interchangeabilité et les capacités réelles des fournisseurs ; rôles, reprise, quotas et revue indépendante restent cohérents. Mode de base intact ; aucune API payante activée par défaut. |
 | V1.5 — IA locales personnalisables | Évaluer les modèles à poids ouverts moins restrictifs et utilisables hors ligne, lorsque leurs licences le permettent ; configuration des modèles, confidentialité et liberté de choix du fournisseur. Réutiliser le backend local de V1.4. | Mesurer qualité du code, fiabilité, temps, RAM/VRAM, autonomie hors ligne et équilibre avec Claude/Codex. Les droits système, limites de ressources et contrôles d'intégrité restent indépendants du modèle. |
-| V1.6 — Automatisation GitHub | Développer depuis une PR et son cahier, sans prompt manuel quand les critères sont suffisants ; préserver les instructions et les autorisations du dépôt. | Reprise et livraison sur la PR exacte sans relance de routine ; clarification uniquement pour blocage réel. |
+| V1.6 — Automatisation GitHub | Développer depuis une PR et son cahier, sans prompt manuel quand les critères sont suffisants ; préserver les instructions et les autorisations du dépôt. | Reprise et livraison sur la PR exacte sans relance de routine ; clarification uniquement pour blocage réel. Lancement automatique désactivé par défaut. |
 | V1.7 — Gestion multiprojets | Organiser les PR et projets par priorités et dépendances, réutiliser les worktrees et contrôles existants. | Aucun conflit d'écriture ni mélange de contexte ; budget partagé et progression vérifiables. |
 | V1.8 — Supervision autonome | Exploiter les statistiques, diagnostiquer les échecs et relances stériles, surveiller la progression et reprendre le travail selon les limites et autorisations. | Reprises utiles prouvées, pas de boucle ni de polling IA inutile ; recommandations factuelles. |
 | V1.9 — Maintenance et veille | Surveiller la santé des projets, les nouveaux outils GitHub, modèles et fonctionnalités ; proposer des corrections et des PR testées, y compris pour Orchestrator. | Prioriser les problèmes réels, comparer avant intégration ; pas de modification automatique de la version stable ni d'installation non autorisée. |
-| V2.0 — Assistant technique | Interface de pilotage unifiée et interaction naturelle (voix facultative) avec les mécanismes déjà prouvés. | Un seul moteur, état et contrôles partagés ; interface utile, pas de couche redondante. |
+| V2.0 — Assistant technique | Interface de pilotage unifiée sur PC et iPhone, qui étend celle de l'étape 3 et reste branchée sur le serveur local, et interaction naturelle (voix facultative) avec les mécanismes déjà prouvés. | Un seul moteur, état et contrôles partagés ; interface utile, pas de couche redondante. |
 
-V1.3 à V2.0 sont planifiées, non implémentées, et attendent #26. Elles arrivent l'une après l'autre, chacune sur la précédente stabilisée. Leurs lots et critères se précisent au moment de les préparer.
+V1.3 à V2.0 sont planifiées, non implémentées, et attendent #26. Elles arrivent l'une après l'autre, selon l'ordre validé, chacune sur la précédente stabilisée. Leurs lots et critères se précisent au moment de les préparer.
 
 Principes communs aux extensions : moteur de base utilisable sans elles, disponibilité permanente après configuration, exécution adaptée au workflow et désactivable, intégrations natives/locales quand adaptées, interfaces simples et partagées, pas de double chargement dans Claude et Codex. Graphify reste code-only local ; Unlazy : tester les validations et la décomposition sans imposer de récursion systématique ; Context7 : documentation de bibliothèques selon le besoin, distinguer son accès réseau et vérifier les limites gratuites avant activation. Aucune dépense hors abonnement ni transfert de code privé non autorisé. Mesurer temps mural, CPU/RAM, appels, tokens d'entrée/cache/sortie, qualité réelle, régressions et reprises sur les mêmes scénarios ; conserver une extension seulement si sa valeur justifie son coût et sa maintenance.
 
