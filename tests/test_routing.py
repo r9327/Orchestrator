@@ -1,3 +1,4 @@
+"""Roles of the providers, their availability and their logins."""
 import os
 from unittest.mock import patch
 

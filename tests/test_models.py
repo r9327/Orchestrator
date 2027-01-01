@@ -291,7 +291,7 @@ class Launch(unittest.TestCase):
         self.assertEqual(config.read_bytes(), before)
 
     def test_nothing_that_a_repository_declares_starts_with_an_agent(self):
-        """Its servers and hooks run outside the sandbox. Observed with the real programs: docs/archive/roadmap/18-local-tools-context.md."""
+        """Its servers and hooks run outside the sandbox. Observed with the real programs in #18."""
         inner = Path(self.root, "repo", "app")
         for folder, text in ((inner, '[mcp_servers.near]\ncommand = "a"\n'), (inner.parent, '[mcp_servers.far]\nurl = "http://a"\n'),
                              (inner.parent.parent, '[mcp_servers.outside]\ncommand = "a"\n')):

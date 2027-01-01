@@ -1,3 +1,4 @@
+"""One writer at a time, and the exact tree that was validated."""
 import itertools
 import os
 from pathlib import Path

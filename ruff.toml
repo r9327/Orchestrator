@@ -1,4 +1,21 @@
 target-version = "py312"
 
 [lint]
-select = ["E4", "E7", "E9", "F"]
+# D100: the docstring of a module says what it owns. ERA: no code left in a comment. S60x: no shell. RUF100: no stale exception.
+select = ["E4", "E7", "E9", "F", "D100", "ERA", "S602", "S604", "S605", "TID251", "RUF100"]
+
+[lint.per-file-ignores]
+"{scripts,tests}/**" = ["TID251"]
+"src/library_docs.py" = ["TID251"]
+
+# One owner per decision. Its own file holds the only exception.
+[lint.flake8-tidy-imports.banned-api]
+"sqlite3.connect".msg = "Only src/store.py opens the database: use store.open_db()."
+"subprocess.Popen".msg = "Only src/process.py starts a program: use process.run_local() or process.git()."
+"subprocess.run".msg = "Only src/process.py starts a program: use process.run_local() or process.git()."
+"subprocess.call".msg = "Only src/process.py starts a program: use process.run_local() or process.git()."
+"subprocess.check_call".msg = "Only src/process.py starts a program: use process.run_local() or process.git()."
+"subprocess.check_output".msg = "Only src/process.py starts a program: use process.run_local() or process.git()."
+"socket".msg = "Only src/library_docs.py reaches the network, when the policy asks."
+"http.client".msg = "Only src/library_docs.py reaches the network, when the policy asks."
+"urllib.request".msg = "Only src/library_docs.py reaches the network, when the policy asks."

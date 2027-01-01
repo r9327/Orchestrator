@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from src import cli_events, process
+from src import cli_events, process, settings
 
 
 class EntryTests(unittest.TestCase):
@@ -25,8 +25,8 @@ class EntryTests(unittest.TestCase):
             process.git(repo, "-c", "user.name=Test", "-c", "user.email=t@example.org",
                         "commit", "--allow-empty", "-m", "seed")
             policy = dict(repo=repo, branch="work/demo", paths=["answer"], commit=True, commands=[[sys.executable, "--version"]])
-            env = dict(os.environ, HOME=str(root), USERPROFILE=str(root), XDG_DATA_HOME=tmp,
-                       XDG_CONFIG_HOME=tmp, ANTHROPIC_API_KEY="fixture", ORCHESTRATOR_POLICY=json.dumps(policy))
+            env = dict({name: value for name, value in os.environ.items() if name not in settings.BILLING}, HOME=str(root), USERPROFILE=str(root),
+                       XDG_DATA_HOME=tmp, XDG_CONFIG_HOME=tmp, ANTHROPIC_API_KEY="fixture", ORCHESTRATOR_POLICY=json.dumps(policy))
             ran = subprocess.run([sys.executable, "-m", "src.cli", "--prompt", "Write answer", "--repo", repo], env=env,
                                  capture_output=True, text=True, timeout=60)
         self.assertEqual(ran.returncode, 3, ran.stderr)

@@ -1,3 +1,4 @@
+"""Whole runs, from the prompt to the commit."""
 import json
 import os
 from pathlib import Path

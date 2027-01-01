@@ -32,7 +32,7 @@ def required_task_id(args):
 @contextlib.contextmanager
 def open_db():
     """A SQLite connection that is always closed at the end of the block."""
-    with metrics.span("sqlite"), contextlib.closing(sqlite3.connect(USAGE_DB, timeout=10)) as database:
+    with metrics.span("sqlite"), contextlib.closing(sqlite3.connect(USAGE_DB, timeout=10)) as database:  # noqa: TID251
         yield database
 
 

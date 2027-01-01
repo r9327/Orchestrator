@@ -1,3 +1,4 @@
+"""When a plan is asked, and what it may contain."""
 import json
 from pathlib import Path
 import time

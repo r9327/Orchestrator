@@ -1,3 +1,4 @@
+"""Decoding of the quota protocols of each CLI."""
 import os
 from pathlib import Path
 import sys

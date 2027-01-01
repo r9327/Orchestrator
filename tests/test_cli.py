@@ -1,3 +1,4 @@
+"""The command line: options, dry run, status, version and messages."""
 import contextlib
 import io
 import json
