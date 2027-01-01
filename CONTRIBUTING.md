@@ -19,8 +19,9 @@ Thanks for looking at Agent Orchestrator.
   change alters it, they change in the same pull request. They are in French, code and messages in English.
 - `CHANGELOG.md` has an entry, if the change is visible to a user.
 - New behaviour comes with a test.
+- A card of `src/skill_cards/` is an original text. A change updates its digest in `src/skills.py`, its cases in
+  `tests/skill_cases.json` and its line in [the plan of #22](docs/archive/roadmap/22-intelligent-skills.md).
 - No new dependency without a reason written down next to it.
-- No emojis, in any file.
 
 ## Running the checks
 

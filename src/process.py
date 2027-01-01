@@ -198,7 +198,7 @@ def launch(argv, cwd, env, separate=False, stdin: int | IO = subprocess.DEVNULL)
     else:
         # A child that outlives a killed controller still holds its lock, so nobody works beside it.
         lock = LOCK_FILE.get()
-        proc = subprocess.Popen(argv, start_new_session=True, pass_fds=() if lock is None else (lock,), **options)  # noqa: TID251
+        proc = subprocess.Popen(argv, start_new_session=True, pass_fds=() if lock is None else (lock,), **options)
     with CHILDREN_LOCK:
         ACTIVE_CHILD_GROUPS.add(proc.pid)
     return proc

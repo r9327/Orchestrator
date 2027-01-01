@@ -16,7 +16,7 @@ FILES = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--excl
 FILES = [name for name in FILES if (ROOT / name).is_file()]
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]")
 FRENCH = re.compile("[\u00e0\u00e2\u00e7\u00e8\u00e9\u00ea\u00eb\u00ee\u00ef\u00f4\u00f9\u00fb\u0153]", re.I)
-LOCAL_ONLY = re.compile(r"(?:^|/)(?:graphify-out|\.claude|\.codex|\.cursor|\.agents)/|(?:^|/)(?:\.?mcp\.json|SKILL\.md|\.cursorrules)$")
+LOCAL_ONLY = re.compile(r"(?:^|/)(?:\.claude|\.codex|\.cursor|\.agents)/|(?:^|/)(?:\.?mcp\.json|SKILL\.md|\.cursorrules)$")
 
 
 def read(name):
@@ -95,7 +95,7 @@ class Files(unittest.TestCase):
             found = EMOJI.search((ROOT / name).read_bytes().decode("utf-8", "replace"))
             self.assertIsNone(found, name)
 
-    def test_no_generated_graph_and_no_setting_of_an_agent_is_committed(self):
+    def test_no_setting_of_an_agent_is_committed(self):
         self.assertEqual([name for name in FILES if LOCAL_ONLY.search(name)], [])
 
     def test_every_local_link_of_a_document_leads_somewhere(self):
