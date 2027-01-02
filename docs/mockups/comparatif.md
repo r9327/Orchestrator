@@ -1,6 +1,6 @@
 # Comparatif des maquettes iPhone : GPT et Claude
 
-Comparaison du 02/01/2027 entre [gpt.html](gpt.html) (commit `3ff5cd7`) et [claude.html](claude.html), quatrième version.
+Comparaison du 02/01/2027 entre [gpt.html](gpt.html) (commit `3ff5cd7`) et [claude.html](claude.html), cinquième version.
 
 **À lire d'abord.** Ce comparatif est écrit par Claude, auteur d'une des deux maquettes. La version Claude a été commitée avant l'ouverture de la version GPT : l'ordre des commits le montre. Les notes restent un jugement.
 
@@ -68,6 +68,8 @@ Le mainteneur juge la troisième version bien meilleure. La quatrième étend la
 | Ajout : première connexion | Écran d'accueil, code à usage unique, alertes, comme le prévoit la #29 |
 | Ajout : alertes coupées | Signalées dans les réglages, avec l'aide à suivre |
 | Ajout : mission en attente | Modifiable sans perdre sa place, sauf si elle a déjà commencé |
+
+La cinquième version ajoute, à la demande du mainteneur, une page « PC et serveur » : processeur, mémoire, disque, veille, réseau, coupures et état du serveur. L'accueil n'en garde qu'une ligne, à la place de la phrase sur les quotas, déjà visibles plus bas. Le cahier #29 ne prévoit pas ces mesures : elles seraient à ajouter au serveur.
 
 Les notes et le détail ci-dessous portent sur la deuxième version, commit `269990f`.
 
