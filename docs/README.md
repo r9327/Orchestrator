@@ -71,18 +71,46 @@ Les nombres de fichiers, de lignes et de dépendances aident à repérer ce qui 
 - Aucun appel réel de campagne sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
 - Livraison d'une PR : aucun défaut majeur ouvert, chaque défaut prouvé, contrôles verts. Une dégradation confirmée de la qualité, de la durée ou des tokens se corrige avant la fusion. Une seule CI Windows finale, sur le candidat exact.
 - Audit : un par lot cohérent si le risque le justifie, puis un audit transversal du candidat final. Codex le fait sans passer par Orchestrator et sans extension. Les défauts mineurs sont regroupés, sans nouvelle relecture. Si deux contre-audits de suite trouvent des défauts dans le même mécanisme, le simplifier ou le retirer.
-- `AGENTS.md` est le seul texte chargé d'office : il reste court, et un contrôle automatique remplace une règle dès que c'est possible. Essais des 01 et 02/01/2027, ancien texte contre texte court, 8 paires sur 3 tâches : 22 % de tokens et 15 % de coût au prix catalogue en moins. Le coût baisse dans 6 paires sur 8 seulement : l'économie est probable, pas confirmée (p = 0,145). Qualité équivalente : 19,25 contre 19,125 sur 20.
+- `AGENTS.md` est le seul texte chargé d'office : il reste court, et un contrôle automatique remplace une règle dès que c'est possible. Essais des 01 et 02/01/2027, ancien texte contre texte court, 8 paires sur 3 tâches : 22 % de tokens, 17 % de temps et 15 % de coût au prix catalogue en moins. Le coût baisse dans 6 paires sur 8 seulement : l'économie est probable, pas confirmée (p = 0,145). Qualité équivalente : 19,25 contre 19,125 sur 20.
 - Les documents restent à un lien de `AGENTS.md`. Essai du 01/01/2027, une session par cas : quand un audit propose de rendre la relecture facultative, les IA qui ont ce document refusent (2 sur 2), celles qui ne l'ont pas ajoutent l'option (2 sur 2).
-- Les sept fiches restent, coupées par défaut. Seul `diagnosis` a montré un gain, de 14 à 18 sur 20 sur une tâche. `security` passe de 15,7 à 20 sur une seule paire : encourageant, pas prouvé. Pour `limits`, `sqlite`, `qt`, `windows` et `web_ui`, l'IA réussit la tâche sans la fiche : aucun gain visible, ce qui ne prouve pas qu'elles sont inutiles. Les mots déclencheurs de `security` manquent une demande qui parle d'un site web et d'un identifiant venu du navigateur.
+- Les sept fiches restent, coupées par défaut. `diagnosis` et `security` ont donné des résultats encourageants ; l'utilité des cinq autres reste à démontrer. Résultats et cas d'usage : [configuration](configuration.md#quand-les-activer).
 
 ## Défauts connus, non corrigés
 
-Reproduits sans IA le 01/01/2027. Aucun ne laisse passer un fichier protégé ni une politique invalide : ils se découvrent seulement trop tard.
+Reproduits sans IA le 01/01/2027. Aucun ne laisse passer un fichier protégé ni une politique invalide. À traiter dans la V1.2.4 (#26), après les défauts majeurs de l'audit #25.
 
 | Défaut | Reproduction | Conséquence | Correction attendue |
 |---|---|---|---|
 | `validation.locked_paths` ne liste pas un fichier protégé situé sous un dossier approuvé. Vu et laissé comme mineur dans #24 | `paths: ["src/"]` avec `src/conftest.py` : liste vide. Avec `src/conftest.py` nommé dans `paths` : il est listé | Ni la simulation ni la consigne du développeur ne nomment ce fichier. S'il le modifie, le travail est refusé après un appel payé | Lister les fichiers suivis par Git sous ces dossiers, avec `workspace.protected_paths`, sans recopier la règle |
 | `--dry-run` accepte des politiques que le lancement refuse | `quota_wait_seconds: -1`, `ci_wait_seconds: 99999`, `batches: []`, ou deux étapes sans `commit` : code 0 en simulation, code 3 au lancement | Une simulation réussie ne garantit pas le départ. Aucun appel n'est payé | Sortir ces vérifications de `controller.run_task` dans une seule fonction, appelée aussi par la simulation |
+| Les mots déclencheurs de la fiche `security` manquent des demandes exposées au web | « Appelée par le site web avec le `document_id` reçu du navigateur » : aucune fiche. À l'inverse, « lentes » et « lève » envoient `diagnosis` et `limits` sans besoin | Un conseil utile n'est pas envoyé, ou un conseil inutile l'est. Aucune protection n'en dépend | Revoir les mots de `CARDS`, avec ces demandes dans `tests/skill_cases.json` |
+
+## Validation en usage réel
+
+L'allègement des documents vaut 8,5 sur 10, pour un objectif de 9,5. Plus d'essai artificiel : la suite se mesure sur les prochaines missions utiles de ce dépôt, sans nouvel outil ni appel ajouté pour la mesure.
+
+| À suivre | Où le lire |
+|---|---|
+| Tokens, temps, appels, corrections, relectures, quota du compte | `python -B scripts/native_evidence.py ID --bilan` |
+| Deux missions de même nature | `python -B scripts/native_evidence.py ID --avec AUTRE_ID` |
+| Lots acceptés, et acceptés sans correction | `python -B scripts/native_evidence.py --toutes` |
+| Fiches envoyées | `-Status ID`, champs `skills` et `review_skills` |
+| Utilité d'une fiche, règles respectées, défaut vu après livraison | Relecture humaine de la PR : aucun compteur ne le donne |
+
+- Comparer des missions de même nature, avec les mêmes modèles et efforts, avant et après la fusion. Au moins dix lots acceptés de chaque côté. Garder aussi les échecs.
+- Un écart peut venir du modèle, du moteur, de la tâche ou du cache. Ne pas l'attribuer à la documentation si l'un d'eux a changé, et ne pas comparer avant et après #26 : son moteur change aussi.
+- Les bilans comptent en trop les tokens de Codex après une reprise de session (M5 du rapport #25). Jusqu'à sa correction, ne pas s'en servir pour les missions corrigées par Codex.
+- Une mission faite directement dans Claude ou Codex, sans Orchestrator, n'est pas dans ces bilans.
+
+Pour atteindre 9,5 : une économie confirmée sans perte de qualité, une décision prouvée pour chaque fiche activée, aucune règle du propriétaire enfreinte, et la compatibilité vérifiée avec le code réel de #26.
+
+Si un essai comparatif redevient nécessaire, corriger d'abord le banc, gardé hors du dépôt :
+
+- fournir une signature Git qui marche, ou la couper : une session qui a refusé de la contourner a perdu 7 points ;
+- partir de versions dont tous les contrôles passent : un lien déjà cassé a coûté 3 points à deux sessions ;
+- additionner tous les résultats d'une session reprise : ne lire que le dernier oublie des tokens ;
+- juger l'effet et non le journal : une erreur bien traitée puis notée dans le journal a été comptée comme un échec ;
+- vérifier sans IA que la tâche choisie déclenche la fiche, et qu'elle n'est pas réussie d'avance sans elle.
 
 ## Archives
 
