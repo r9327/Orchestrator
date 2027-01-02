@@ -223,6 +223,8 @@ td{font-variant-numeric:tabular-nums}
 .lock{border-radius:18px;padding:14px;background:var(--sunk);display:flex;gap:12px;align-items:center}
 .lock .app{width:40px;height:40px;border-radius:10px;background:var(--hero);color:#fff;display:grid;place-items:center;flex:none}
 
+.pairing header.top,.pairing nav.tabs{display:none}.pairing .layout{display:block}.pairing main{max-width:520px}
+
 /* Sheets */
 dialog{border:0;padding:0;color:inherit;background:var(--surface);width:100%;max-width:none;margin:auto 0 0;max-height:min(88vh,88dvh);border-radius:20px 20px 0 0;overflow:auto;overscroll-behavior:contain}
 dialog::backdrop{background:rgba(8,14,24,.55)}
@@ -452,11 +454,12 @@ const SCN = {
   pcOff: ["PC déconnecté", null, 0, 0, () => { link = "pc"; }],
   serverOff: ["Serveur indisponible", null, 0, 0, () => { link = "server"; }],
   noStats: ["Statistiques indisponibles", null, 0, 0, () => { statsDown = true; }],
+  pair: ["Première connexion", null, 0, 0, () => { link = "pair"; UI.pair = 1; UI.notif = false; }],
   idle: ["Aucune mission", null, 0, 0, () => { cur = null; queue = []; }],
 };
 let scene = "normal";
 function setScene(name) {
-  scene = name; buildLedger(); seed = 4242; skew = BASE - now() + skew; link = "ok"; statsDown = false; auto = 0; Q = freshQuota();
+  scene = name; UI.notif = true; buildLedger(); seed = 4242; skew = BASE - now() + skew; link = "ok"; statsDown = false; auto = 0; Q = freshQuota();
   const s = SCN[name], src = s[1] ? s : SCN.normal, toks = src[1].split(" "), n = toks.indexOf("*"), plain = toks.filter(x => x !== "*").join(" ");
   cur = mission({...CUR}, plain, n < 0 ? undefined : n + 1);
   if (n >= 0) openNext(cur, cur.ev.at(-1).end);
@@ -523,14 +526,14 @@ function begin(q, script) {
   cur.start = now(); openNext(cur, now()); auto = Date.now();
 }
 const polOf = m => POL[m.proj].find(p => p.id === m.policy) || POL[m.proj][0];
-function scriptFor(p) { return ["P" + (p.prof === "eco" ? "" : " L"), ...Array(p.lots).fill("D T R+")].join(" ").replace(/R\+ D/g, "R+ | D") + (p.publish ? " A+ I+ V" : " V"); }
+function scriptFor(q) { const p = polOf(q); return ["P" + (p.prof === "eco" ? "" : " L"), ...Array(p.lots).fill("D T R+")].join(" ").replace(/R\+ D/g, "R+ | D") + (p.publish && q.pr ? " A+ I+ V" : " V"); }
 function startQueued() {
   const q = queue.shift(); if (!q) return false;
   if (cur && !ledger.includes(cur)) ledger.push(cur);
-  begin(q, scriptFor(polOf(q))); toast("La mission suivante a démarré."); return true;
+  begin(q, scriptFor(q)); toast("La mission suivante a démarré."); return true;
 }
 /* Orders. Each one returns the reason why it is impossible, or an empty string. */
-const offline = () => link === "pc" ? "Le PC est déconnecté." : link === "server" ? "Le serveur ne répond pas." : "";
+const offline = () => link === "pc" ? "Le PC est déconnecté." : link === "server" ? "Le serveur ne répond pas." : link === "pair" ? "Cet iPhone n'est pas associé." : "";
 const why = {
   pause: m => offline() || (m.wantPause ? "Suspension déjà demandée." : ["running", "quota"].includes(m.state) ? "" : m.state === "suspended" ? "La mission est déjà suspendue." : "La mission n'est pas en cours."),
   stop: m => offline() || (["running", "quota", "suspended", "question", "quota_stop"].includes(m.state) ? "" : "La mission ne tourne plus."),
@@ -730,7 +733,7 @@ const tick = (k, t) => `<span class="num" data-t="${k}">${t}</span>`;
 
 const F0 = () => ({period: "d30", from: iso(BASE - 13 * DAY), to: iso(BASE), mission: "", pr: "", ai: "", model: "", effort: "", role: "", step: "", result: ""});
 const store = (k, v) => { try { return v === undefined ? localStorage.getItem("orc-mock-" + k) : localStorage.setItem("orc-mock-" + k, v); } catch { return null; } };
-const UI = {proj: "all", open: {}, f: F0(), view: "tokens", by: "model", callSort: "last", callN: 6, col: null, mTab: "steps", lg: {step: "", level: "", ai: ""}, mres: "", prTab: "list", prst: "",
+const UI = {proj: "all", open: {}, f: F0(), view: "tokens", by: "model", callSort: "last", callN: 6, col: null, mTab: "steps", lg: {step: "", level: "", ai: ""}, pair: 1, notif: true, prTab: "list", prst: "",
   hist: "missions", hq: "", theme: store("theme") || "auto", push: {done: true, blocked: true, question: true}, draft: null, exp: "pr30", ans: {}, al: "all"};
 const inProj = x => UI.proj === "all" || x.proj === UI.proj;
 
@@ -777,7 +780,7 @@ function story(m) {
 }
 function actions(m) {
   const id = m.id;
-  if (queue.includes(m)) return btn("Retirer de la file", "unqueue", {v: id, dis: offline(), d: 1});
+  if (queue.includes(m)) return `<div class="acts">${btn("Modifier", "editq", {v: id, dis: offline()})}${btn("Retirer", "unqueue", {v: id, dis: offline(), d: 1})}</div>${offline() ? `<p class="note">${offline()}</p>` : ""}`;
   const p = why.pause(m), s = why.stop(m), r = why.resume(m), out = [], reasons = [];
   if (["running", "quota"].includes(m.state)) out.push(btn("Suspendre", "pause", {v: id, dis: p, icon: "pause"}));
   if (["suspended", "stopped", "blocked", "ci_failed", "quota_stop"].includes(m.state)) out.push(btn("Reprendre", "resume", {v: id, dis: r, p: 1}));
@@ -793,7 +796,8 @@ function situation(m) {
   return {question: `<p class="q">${esc(m.ask?.text)}</p>`, quota: m.state === "quota" ? `<p>Session de ${AI[m.ai]} pleine. Reprise automatique à <b>${back}</b>, sans repayer les réponses enregistrées.</p>` : "",
     quota_stop: m.ai ? `<p>Fenêtre hebdomadaire de ${AI[m.ai]} pleine. L'attente dépasse six heures : arrêt propre. Le serveur relancera la mission le <b>${back}</b>.</p>` : "",
     suspended: "<p>La dernière réponse est enregistrée. Rien ne sera repayé à la reprise.</p>", stopped: `<p>${esc(m.why || "Le travail est gardé.")} ${m === cur && m.ev.some(e => e.lost) ? "L'appel coupé est perdu et sera refait." : ""}</p>`,
-    blocked: `<p>${esc(m.why)}</p>`, ci_failed: `<p>${esc(m.why)}</p>`, abandoned: `<p>${esc(m.why)}</p>`}[m.state] || (m.wantPause ? "<p>L'appel en cours se termine et sa réponse est gardée, puis la mission attend.</p>" : "");
+    blocked: `<p>${esc(m.why)}</p>`, ci_failed: `<p>${esc(m.why)}</p>`, abandoned: `<p>${esc(m.why)}</p>`,
+    delivered: `<p class="say">C'est terminé</p><p>${m.ev.some(e => e.step === "ci") ? "Le code est sur la PR, relu et testé. La fusion vous revient, sur GitHub." : "Le code est prêt sur le PC, relu et testé. Rien n'a été envoyé."}</p>${m === cur && queue.length ? `<p class="note">La mission suivante part toute seule : ${esc(queue[0].title)}.</p>` : ""}`}[m.state] || (m.wantPause ? "<p>L'appel en cours se termine et sa réponse est gardée, puis la mission attend.</p>" : "");
 }
 function hero(m, full) {
   const e = m.ev.at(-1), tk = tokens(m.ev), run = !isOver(m), who = e.ai ? e : lastOf(m, x => x.ai), tt = times(m.ev), pr = prOf(m);
@@ -801,8 +805,8 @@ function hero(m, full) {
     <div class="head">${mst(m)}<span class="mut sm">Lot ${m.lot} sur ${m.lots.length}, ${m === cur && run && link === "ok" ? tick("cur", D(tt.total)) : D(tt.total)}</span></div>
     ${full ? `<h1>${esc(m.title)}</h1>` : `<h2><a href="#/missions/${m.id}" style="color:inherit;text-decoration:none;display:flex;align-items:center;min-height:44px">${esc(m.title)}</a></h2>`}
     ${link !== "ok" && m === cur ? `<p class="note">Dernier état connu à ${hm(BASE - MIN)}. ${link === "server" ? "La mission peut continuer seule sur le PC." : "Si le PC est en veille, la mission reprendra au réveil."}</p>` : ""}
-    ${situation(m)}${story(m)}
-    ${actions(m)}
+    ${situation(m)}${m.state === "delivered" ? "" : story(m)}
+    ${actions(m)}${!full && isOver(m) ? btn("Voir le résultat", "result", {v: m.id, w: 1, p: m.state === "delivered"}) : ""}
     ${fold("tech" + m.id, "Détails techniques", "", `<div class="tech">${kv([["Projet", PROJ[m.proj].name], ["PR", pr ? prL(pr) : "Aucune"], pr && ["Branche", `<span style="overflow-wrap:anywhere">${pr.branch}</span>`], ["Étape", stepNow(m)], who && [e.ai && run ? "IA au travail" : "Dernière IA", AI[who.ai]], who && ["Modèle", who.model], who && ["Effort", EFF[who.effort]], ["Tokens", statsDown ? "Inconnu" : (tk.partial ? "Au moins " : "") + K(tk.total)], ...checks(m).map(([n, c]) => [n, st(...c)])])}${tk.open && !statsDown ? '<p class="note">L\'appel en cours n\'est pas encore compté.</p>' : ""}</div>`)}
   </section>`;
 }
@@ -844,13 +848,11 @@ const mRow = m => go("missions/" + m.id, esc(m.title), meta(queue.includes(m) ? 
 const byDate = a => [...a].sort((x, y) => y.start - x.start);
 
 P.missions = () => {
-  const all = byDate(missions().filter(inProj)), q = queue.filter(inProj), live = cur && inProj(cur) && !isOver(cur) ? [cur] : [], past = all.filter(m => !live.includes(m));
-  const kinds = [...new Set(past.map(resOf))], shown = past.filter(m => !UI.mres || resOf(m) === UI.mres);
+  const q = queue.filter(inProj), live = cur && inProj(cur) && !isOver(cur) ? [cur] : [], past = byDate(missions().filter(m => inProj(m) && !live.includes(m)));
   return `<div class="head"><h1 tabindex="-1">Missions</h1>${btn("Nouvelle", "new", {p: 1, icon: "plus", dis: offline()})}</div>${offline() ? `<p class="note">${offline()} Aucune mission ne peut être créée.</p>` : ""}
   ${sec("En cours", live.length ? grp(live.map(mRow)) : empty("Aucune mission en cours", "Le moteur est libre."))}
-  ${sec("En attente", q.length ? grp(q.map(mRow)) : empty("File vide", "Les missions suivantes s'ajoutent ici."))}
-  ${sec("Finies", `${kinds.length > 1 ? sel("mres", "Résultat", [["", `Tous (${past.length})`], ...kinds.map(k => [k, `${RES[k] || "En cours"} (${past.filter(m => resOf(m) === k).length})`])], UI.mres, "mres", UI.mres) : ""}<div style="margin-top:10px">${shown.length ? grp(shown.map(mRow)) : empty("Aucune mission finie", "Ce projet n'a pas encore d'historique.")}</div>`)}
-  <p>${`<a class="lnk" href="#/plus/historique" style="display:inline-flex;align-items:center">Historique complet : audits, erreurs, corrections</a>`}</p>`;
+  ${q.length ? sec("En attente", grp(q.map(mRow))) : ""}
+  ${past.length ? sec("Dernières finies", grp(past.slice(0, 3).map(mRow), go("plus/historique", "Tout l'historique", plur(past.length, "mission finie", "missions finies")))) : ""}`;
 };
 const back = (href, t) => `<a class="back" style="text-decoration:none" href="#/${href}">${ic("back", "s")}${t}</a>`;
 function callFacts(e) {
@@ -895,11 +897,11 @@ function logView(m) {
 function resultView(m) {
   const rev = m.ev.filter(e => e.done && e.verdict), t = lastOf(m, e => e.tests), c = lastOf(m, e => e.step === "ci"), a = lastOf(m, e => e.role === "audit"), ok = m.state === "delivered", tk = tokens(m.ev), q = quality(m.ev);
   const h = (m.id * 7919 + 1048583).toString(16).slice(-5) + (m.id * 104729).toString(16).slice(-2);
-  const pol = polOf(m), pub = !pol || pol.publish || m.ev.some(e => e.step === "ci");
-  return `${isOver(m) ? msg(ok ? "good" : m.state === "stopped" ? "idle" : "crit", ok ? "ok" : "warn", `<p><b>${ok ? "Mission livrée" : MST[m.state][2]}</b></p><p>${ok ? pub ? "Le travail est poussé sur la branche de la PR. La fusion vous revient." : "Les modifications sont validées sur le PC. Cette politique ne publie rien." : esc(m.why || "Le travail est gardé.")}</p>`) : msg("idle", "run", "<p><b>Pas encore de résultat</b></p><p>Les preuves ci-dessous sont celles déjà enregistrées.</p>")}
+  const pol = polOf(m), pub = !!m.pr && (!pol || pol.publish);
+  return `${isOver(m) ? msg(ok ? "good" : m.state === "stopped" ? "idle" : "crit", ok ? "ok" : "warn", `<p><b>${ok ? "Mission livrée" : MST[m.state][2]}</b></p><p>${ok ? pub ? "Le travail est poussé sur la branche de la PR. La fusion vous revient." : "Les modifications sont prêtes sur le PC. Rien n'a été envoyé." : esc(m.why || "Le travail est gardé.")}</p>`) : msg("idle", "run", "<p><b>Pas encore de résultat</b></p><p>Les preuves ci-dessous sont celles déjà enregistrées.</p>")}
   ${sec("Preuves de livraison", grp(
     info("Commit relu", "Arbre exact soumis à l'audit", a ? `<code>${h}</code>` : "Aucun"), info("Tests locaux", t ? `${N(t.tests.s)} ignorés` : "", t ? t.tests.f ? st("crit", "x", t.tests.f + " échecs") : st("good", "ok", N(t.tests.p) + " réussis") : st("idle", "na", "Pas lancés")),
-    info("Audit final", a ? `Par ${AI[a.ai]}, qui n'a rien écrit` : "", a ? a.verdict === "PASS" ? st("good", "ok", "Accepté") : st("crit", "x", "Refusé") : st("idle", "na", "Absent")), info("CI", pub ? "Tests Windows, Lanceur" : "Cette politique ne publie pas", c ? c.ok ? st("good", "ok", "Réussie") : st("crit", "x", "Échouée") : st("idle", "na", pub ? "Pas lancée" : "Sans objet"))))}
+    info("Audit final", a ? `Par ${AI[a.ai]}, qui n'a rien écrit` : "", a ? a.verdict === "PASS" ? st("good", "ok", "Accepté") : st("crit", "x", "Refusé") : st("idle", "na", "Absent")), info("CI", pub ? "Tests Windows, Lanceur" : "Rien n'est envoyé sur GitHub", c ? c.ok ? st("good", "ok", "Réussie") : st("crit", "x", "Échouée") : st("idle", "na", pub ? "Pas lancée" : "Sans objet"))))}
   ${sec("Bilan", `<div class="grp"><div class="pad">${kv([["Lots acceptés", `${q.ok} sur ${m.lots.length}`], ["Acceptés au premier passage", q.first], ["Corrections", q.fixes], ["Défauts relevés", defs(q)], ["Appels d'IA", tk.calls], ["Tokens", statsDown ? "Inconnu" : (tk.partial ? "Au moins " : "") + N(tk.total)], ["Durée totale", D(times(m.ev).total)]])}</div></div>`)}
   ${rev.length ? sec("Relectures et audits", grp(rev.map(e => fold("v-" + e.id, `${ROLE[e.role]}, lot ${e.lot}`, `${AI[e.ai]}, ${when(e.end)}`, `<div class="pad">${e.why ? `<p>${esc(e.why)}.</p>` : "<p>Les sept sujets sont acceptés : objectif, conformité, régressions, code mort, doublons, complexité, performance.</p>"}${kv([["Critiques", e.def.crit], ["Majeurs", e.def.maj], ["Mineurs", e.def.min], ["Note", "Aucune, l'audit rend un verdict"]])}</div>`, st(e.verdict === "PASS" ? "good" : "crit", e.verdict === "PASS" ? "ok" : "x", e.verdict === "PASS" ? "Accepté" : "Refusé"))))) : ""}`;
 }
@@ -922,33 +924,43 @@ const draft0 = () => ({step: 1, proj: UI.proj !== "all" && POL[UI.proj].length ?
 function dryRun(d) {
   const p = POL[d.proj].find(x => x.id === d.policy) || POL[d.proj][0], named = [...new Set((d.goal.match(/[\w.\-]+(?:\/[\w.\-]+)+\/?|\b[\w\-]+\.(?:py|md|toml|yml|json|ps1|js|ts)\b|\.github\b|\.env\b/g) || []))];
   const locked = named.filter(f => /^(\.github|\.claude|\.codex|\.env)|(^|\/)(conftest\.py|pyproject\.toml|pytest\.ini|AGENTS\.md|CLAUDE\.md)$/.test(f)), outside = named.filter(f => !locked.includes(f) && f.includes("/") && !p.paths.some(x => f.startsWith(x)));
-  return {p, named, locked, outside, ok: !locked.length && !outside.length, need: p.lots * 2 + (p.prof === "eco" ? 0 : 1) + (p.publish ? 1 : 0)};
+  return {p, named, locked, outside, ok: !locked.length && !outside.length, need: p.lots * 2 + (p.prof === "eco" ? 0 : 1) + (p.publish && d.pr ? 1 : 0)};
 }
 P.new = () => {
   const d = UI.draft ||= draft0(), pols = POL[d.proj], p = pols.find(x => x.id === d.policy) || pols[0]; d.policy = p.id;
-  const head = `${back("home", "Accueil")}<div class="head"><h1 tabindex="-1">${["", "Nouvelle mission", "Simulation sans IA"][d.step]}</h1><span class="mut sm">Étape ${d.step} sur 2</span></div>`;
+  const head = `${d.edit ? back("missions/" + d.edit, "Mission " + d.edit) : back("missions", "Missions")}<h1 tabindex="-1">${d.step === 2 ? "Vérification" : d.edit ? "Modifier la mission" : "Nouvelle mission"}</h1>`;
   if (d.step === 1) return `${head}<div class="two"><div class="col">
-    ${sel("d-proj", "Projet approuvé", Object.keys(PROJ).filter(k => POL[k].length).map(k => [k, PROJ[k].name]), d.proj, "draft")}
-    <p class="note">Atlas-Holding n'apparaît pas : aucune politique n'est approuvée pour lui sur le PC.</p>
-    ${pols.length > 1 ? sel("d-policy", "Mode de développement autorisé", pols.map(x => [x.id, `${x.name}, profil ${PROF[x.prof].toLowerCase()}`]), d.policy, "draft") : ""}
-    ${sel("d-pr", "PR de destination", [["", p.publish ? "Aucune, rester sur le PC" : "Aucune"], ...Object.values(PR).filter(x => x.proj === d.proj && ["open", "draft", "blocked", "dev"].includes(x.st)).map(x => [x.n, `#${x.n} ${x.title}`])], d.pr, "draft")}
-    <label class="fld"><span>Résultat attendu</span><textarea class="in" id="d-goal" data-i="goal" placeholder="Exemple : corriger le calcul des arrondis dans src/prix.py">${esc(d.goal)}</textarea></label>
-    <p class="note">Nommer un fichier limite la mission à ce fichier. L'objectif ne peut jamais élargir les droits.</p>
-    ${btn("Simuler sans IA", "dry", {p: 1, w: 1})}<p class="note" id="d-err" role="alert"></p></div>
-    <div class="col">${grp(fold("dpol", "Configuration autorisée", p.name, `<div class="pad">${policyKv(p)}</div>`), fold("dmod", "Modèles utilisés", "Choisis par le profil", `<div class="pad">${modelKv(p)}</div>`))}</div></div>`;
+    <label class="fld"><span>Que faut-il faire ?</span><textarea class="in" id="d-goal" data-i="goal" placeholder="Exemple : corriger le calcul des arrondis dans src/prix.py">${esc(d.goal)}</textarea></label>
+    ${sel("d-proj", "Dans quel projet ?", Object.keys(PROJ).filter(k => POL[k].length).map(k => [k, PROJ[k].name]), d.proj, "draft")}
+    ${btn("Vérifier sans IA", "dry", {p: 1, w: 1})}<p class="note" id="d-err" role="alert"></p></div>
+    <div class="col">${grp(fold("dopt", "Options", `${p.name}, ${d.pr ? "PR #" + d.pr : "sans PR"}`, `<div class="pad">
+      ${pols.length > 1 ? sel("d-policy", "Partie du projet", pols.map(x => [x.id, `${x.name} : ${x.paths.join(", ")}`]), d.policy, "draft") : ""}
+      ${sel("d-pr", "Envoyer le résultat sur", [["", "Le PC seulement"], ...Object.values(PR).filter(x => x.proj === d.proj && ["open", "draft", "blocked", "dev"].includes(x.st)).map(x => [x.n, `PR #${x.n} ${x.title}`])], d.pr, "draft")}</div>`),
+      fold("dpol", "Ce que la mission a le droit de faire", "Fixé sur le PC", `<div class="pad">${policyKv(p)}${modelKv(p)}<p class="note">Atlas-Holding n'est pas proposé : rien n'est autorisé pour lui sur le PC.</p></div>`))}</div></div>`;
   const r = dryRun(d), busy = cur && !isOver(cur), rows = [["Dépôt Git", "Propre, branche disponible", 1], ["Politique", `${r.p.name}, valide`, 1], ["Fichiers nommés", r.named.length ? r.named.map(esc).join(", ") : "Aucun : tout le périmètre est ouvert", 1],
     ...(r.locked.length ? [["Fichiers protégés", `${r.locked.map(esc).join(", ")} : aucune mission ne peut les modifier`, 0]] : []), ...(r.outside.length ? [["Hors du périmètre", `${r.outside.map(esc).join(", ")} n'est pas dans ${r.p.paths.join(" ou ")}`, 0]] : []),
     ["Budget d'appels", `${r.need} nécessaires sans correction, ${r.p.calls} au plus`, 1], ["Connexion aux IA", "Non vérifiée pendant la simulation", 2]];
   return `${head}<div class="two"><div class="col">${r.ok ? msg("good", "ok", "<p><b>La mission peut partir</b></p><p>Aucune IA n'a été appelée, rien n'a été écrit.</p>") : msg("crit", "x", "<p><b>Mission refusée avant tout appel</b></p><p>Corrigez l'objectif, ou changez la politique sur le PC.</p>")}
     ${grp(rows.map(([a, b, s]) => `<div class="row"><span class="g"><b>${a}</b><span class="mut">${b}</span></span>${s === 2 ? st("idle", "na", "Non testé") : s ? st("good", "ok", "Bon") : st("crit", "x", "Refusé")}</div>`))}</div>
     <div class="col">${sec("Objectif", `<div class="grp"><div class="pad"><p>${esc(d.goal)}</p>${meta(PROJ[d.proj].name, d.pr ? "PR #" + d.pr : "Sans PR")}</div></div>`)}
-    <div class="acts">${btn("Modifier", "editdraft")}${btn(busy ? "Ajouter à la file" : "Lancer", "confirmnew", {p: 1, dis: offline() || (r.ok ? "" : "La simulation a refusé cet objectif.")})}</div>${r.ok ? busy ? '<p class="note">Une mission tourne déjà. Celle-ci attendra son tour.</p>' : "" : '<p class="note">Le lancement est indisponible : la simulation a refusé cet objectif.</p>'}</div></div>`;
+    <div class="acts">${btn("Modifier", "editdraft")}${btn(d.edit ? "Enregistrer" : busy ? "Ajouter à la file" : "Lancer", d.edit ? "saveq" : "confirmnew", {p: 1, dis: offline() || (r.ok ? "" : "La simulation a refusé cet objectif.")})}</div>${r.ok ? busy && !d.edit ? '<p class="note">Une mission tourne déjà. Celle-ci attendra son tour.</p>' : "" : '<p class="note">Le lancement est indisponible : la simulation a refusé cet objectif.</p>'}</div></div>`;
 };
 const modelKv = p => kv([["Développement", p.prof === "eco" ? "sonnet, moyen" : "opus, moyen"], ["Correction", "sonnet, bas"], ["Relecture et audit", p.prof === "critical" ? `${ASTRA}, bas` : `${SOL}, moyen`]]) + '<p class="note">Si le quota change l\'IA qui écrit, l\'autre relit. Personne n\'approuve son propre travail.</p>';
 
 /* GitHub */
 const prMissions = p => byDate(missions().filter(m => m.proj === p.proj && m.pr === p.n));
-const prRow = p => go("pr/" + p.key, `#${p.n} ${esc(p.title)}`, meta(PROJ[p.proj].name), st(PRST[prst(p)][1], PRST[prst(p)][2], PRST[prst(p)][0]));
+function prSay(p) {                             // [group, tone, icon, sentence]
+  const k = prst(p), g = gates(p);
+  if (k === "merged" || k === "closed") return ["end", "idle", PRST[k][2], k === "merged" ? "Fusionnée" : "Fermée sans fusion"];
+  if (k === "dev") return ["go", "good", "run", "Une mission y travaille"];
+  const bad = g.t?.tests.f ? "des tests échouent" : g.c && !g.c.ok ? "la CI a échoué" : g.ms[0] && ["blocked", "ci_failed"].includes(g.ms[0].state) ? "la relecture l'a refusée" : "";
+  if (bad || k === "blocked") return ["you", "crit", "x", "Bloquée : " + (bad || "à débloquer")];
+  if (g.dep.length) return [k === "draft" ? "draft" : "go", "idle", "wait", "Attend la " + g.dep.map(n => "#" + n).join(", ")];
+  if (k === "draft") return ["draft", "idle", "edit", "Encore en brouillon"];
+  if (g.list.every(x => x[1])) return ["you", "good", "ok", "Prête : à vous de la fusionner"];
+  return ["go", "idle", "na", g.ms.length ? "Développement à terminer" : "Pas encore développée"];
+}
+const prRow = p => { const y = prSay(p); return `<a class="row" href="#/pr/${p.key}"><span class="g"><b>#${p.n} ${esc(p.title)}</b><span class="mut">${PROJ[p.proj].name}</span><span style="display:block;margin-top:3px">${st(...y.slice(1))}</span></span>${ic("chev", "s chev")}</a>`; };
 P.prs = () => {
   const all = Object.values(PR).filter(inProj).sort((a, b) => (a.proj > b.proj) - (a.proj < b.proj) || b.n - a.n), kinds = Object.keys(PRST).filter(k => all.some(p => prst(p) === k)), shown = all.filter(p => !UI.prst || prst(p) === UI.prst);
   let body;
@@ -957,7 +969,11 @@ P.prs = () => {
     const kids = k => all.filter(p => p.dep[0] && p.proj + p.dep[0] === k && !["merged"].includes(p.st)), walk = (p, d) => `<li style="--d:${d}"><a class="row" style="padding-left:0" href="#/pr/${p.key}"><span class="g"><b>${d ? "" : ""}#${p.n} ${esc(p.title)}</b><span class="mut">${d ? `Attend #${p.dep[0]}` : "N'attend aucune PR ouverte"}</span></span>${st(PRST[prst(p)][1], PRST[prst(p)][2], PRST[prst(p)][0])}</a></li>` + kids(p.key).map(c => walk(c, d + 1)).join("");
     const roots = all.filter(p => !["merged", "closed"].includes(p.st) && !p.dep.some(n => PR[p.proj + n]?.st !== "merged"));
     body = `<ul class="grp tree">${roots.map(p => walk(p, 0)).join("")}</ul><p class="note" style="margin-top:10px">Une PR attend la fusion de celle dont elle dépend. L'ordre automatique entre projets est ${fut("V1.7")}.</p>`;
-  } else body = `${kinds.length > 1 ? sel("prst", "État", [["", `Tous (${all.length})`], ...kinds.map(k => [k, `${PRST[k][0]} (${all.filter(p => prst(p) === k).length})`])], UI.prst, "prst", UI.prst) : ""}<div style="margin-top:12px">${shown.length ? grp(shown.map(prRow)) : empty("Aucune PR dans cet état", "Choisissez un autre état ou un autre projet.")}</div>`;
+  } else {
+    const by = k => shown.filter(p => prSay(p)[0] === k), f = sel("prst", "Afficher", [["", "Tous les états"], ...kinds.map(k => [k, `${PRST[k][0]} (${all.filter(p => prst(p) === k).length})`])], UI.prst, "prst", UI.prst);
+    const box = (k, t) => by(k).length ? grp(fold("pg" + k, t, "", by(k).map(prRow).join(""), `<b class="num">${by(k).length}</b>`, !!UI.prst)) : "";
+    body = `<div class="col">${by("you").length ? sec("À vous de jouer", grp(by("you").map(prRow))) : UI.prst ? "" : empty("Rien à faire", "Aucune PR n'attend votre décision.")}${by("go").length ? sec("En route", grp(by("go").map(prRow))) : ""}${box("draft", "Brouillons")}${box("end", "Fusionnées et fermées")}${kinds.length > 1 ? f : ""}</div>`;
+  }
   return `<h1 tabindex="-1">Pull requests</h1>${seg("prtab", [["list", "PR"], ["branches", "Branches"], ["deps", "Dépendances"]], UI.prTab, "Vue GitHub")}<div>${body}</div>`;
 };
 function gates(p) {
@@ -968,11 +984,12 @@ function gates(p) {
 P.pr = key => {
   const p = PR[key]; if (!p) return back("prs", "Pull requests") + empty("PR introuvable", "Elle n'existe pas dans ces données.");
   const s = prst(p), g = gates(p), fin = ["merged", "closed"].includes(p.st), rev = g.ms.flatMap(m => m.ev.filter(e => e.done && e.verdict)).sort((a, b) => b.end - a.end), okAll = g.list.every(x => x[1]), kids = Object.values(PR).filter(x => x.proj === p.proj && x.dep.includes(p.n)), tk = tokens(g.ms.flatMap(m => m.ev));
-  const canDev = ["open", "draft", "blocked"].includes(s);
-  return `${back("prs", "Pull requests")}<h1 tabindex="-1">#${p.n} ${esc(p.title)}</h1><div>${st(PRST[s][1], PRST[s][2], PRST[s][0], 1)}</div>${meta(PROJ[p.proj].name, `<span style="overflow-wrap:anywhere">${p.branch}</span> vers main`)}
+  const canDev = ["open", "draft", "blocked"].includes(s), say = prSay(p), done = g.list.filter(x => x[1]).length;
+  return `${back("prs", "Pull requests")}<h1 tabindex="-1">#${p.n} ${esc(p.title)}</h1>${meta(PROJ[p.proj].name, PRST[s][0], `<span style="overflow-wrap:anywhere">${p.branch}</span>`)}
+  ${msg(say[1] === "crit" ? "crit" : say[1] === "good" ? "good" : "idle", say[2], `<p><b>${say[3]}</b></p>${fin ? "" : `<p>${say[0] === "you" && say[1] === "good" ? "Les conditions sont remplies. La fusion se fait sur GitHub : Orchestrator ne fusionne jamais." : say[0] === "you" ? "Ouvrez la dernière mission pour voir la cause." : g.dep.length ? "Elle pourra avancer quand cette PR sera fusionnée." : "Rien à faire pour l'instant."}</p>`}`)}
   <div class="two"><div class="col">
-  ${fin ? "" : sec("Conditions de fusion", grp(g.list.map(([n, ok, t]) => `<div class="row"><span class="g"><b>${n}</b><span class="mut">${t}</span></span>${ok === null ? st("idle", "na", "Manque") : ok ? st("good", "ok", "Rempli") : st("crit", "x", "Non rempli")}</div>`)) + `<p class="note" style="margin-top:10px">${okAll ? "Tout est rempli. La fusion vous revient, sur GitHub." : "Il reste des conditions à remplir."} Orchestrator ne fusionne jamais une PR.</p>`)}
-  ${canDev ? sec("Développer cette PR", `<div class="grp"><div class="pad"><p>${fut("V1.6")}</p><p>Lire le cahier de la PR, le vérifier sans IA, puis lancer la mission en un toucher.</p>${btn("Voir le futur parcours", "v16", {v: p.key, w: 1})}<p class="note">En attendant, une mission se crée avec un objectif écrit à la main.</p>${btn("Créer une mission pour cette PR", "newpr", {v: p.key, w: 1, dis: offline() || (POL[p.proj].length ? "" : "Aucune politique approuvée pour ce projet.")})}${POL[p.proj].length ? "" : '<p class="note">Indisponible : aucune politique approuvée pour ce projet.</p>'}</div></div>`) : ""}
+  ${canDev ? btn("Créer une mission pour cette PR", "newpr", {v: p.key, w: 1, p: say[0] !== "you" && !g.dep.length, dis: offline() || (POL[p.proj].length ? "" : "Rien n'est autorisé pour ce projet sur le PC.")}) : ""}${canDev && (offline() || !POL[p.proj].length) ? `<p class="note">Indisponible. ${offline() || "Rien n'est autorisé pour ce projet sur le PC."}</p>` : ""}
+  ${grp(fin ? "" : fold("gates", "Conditions de fusion", "", g.list.map(([n, ok, t]) => `<div class="row"><span class="g"><b>${n}</b><span class="mut">${t}</span></span>${ok === null ? st("idle", "na", "Manque") : ok ? st("good", "ok", "Rempli") : st("crit", "x", "Non rempli")}</div>`).join(""), `<span class="num mut">${done} sur ${g.list.length}</span>`), canDev ? fold("v16f", "Lancement en un toucher", "", `<div class="pad"><p>Orchestrator lira le cahier de la PR, le vérifiera sans IA, puis lancera la mission.</p>${btn("Voir le futur parcours", "v16", {v: p.key, w: 1})}</div>`, fut("V1.6")) : "")}
   </div><div class="col">
   ${sec("Dépendances", p.dep.length + kids.length ? grp(p.dep.map(n => PR[p.proj + n]).map(x => go("pr/" + x.key, `Dépend de #${x.n}`, esc(x.title), st(PRST[prst(x)][1], PRST[prst(x)][2], PRST[prst(x)][0]))), kids.map(x => go("pr/" + x.key, `Attendue par #${x.n}`, esc(x.title), st(PRST[prst(x)][1], PRST[prst(x)][2], PRST[prst(x)][0])))) : empty("Aucune dépendance", "Cette PR peut avancer seule."))}
   ${sec("Missions", g.ms.length ? grp(g.ms.map(mRow), `<button type="button" class="row" data-a="prstats" data-v="${p.key}"><span class="g"><b>Statistiques de la PR</b><span class="mut">${plur(tk.calls, "appel")} d'IA</span></span><span class="v num">${statsDown ? "Inconnu" : K(tk.total)}</span>${ic("chev", "s chev")}</button>`) : empty("Aucune mission", "Cette PR n'a pas encore été développée par Orchestrator."))}
@@ -1077,8 +1094,8 @@ P.more = sub => sub === "historique" ? P.history() : sub === "alertes" ? P.alert
   ${sec("Cette maquette", `<div class="grp"><div class="pad"><p>Missions, PR, quotas et statistiques sont fictifs. Rien n'est envoyé ni enregistré ailleurs que dans cette page.</p><p class="note">Seuls les relevés de la vue Coûts, section Économies, viennent du dépôt. Le sélecteur tout en haut change de situation ; « Avancer » termine l'étape en cours.</p></div></div>`)}`;
 const HK = {missions: "Missions et bilans", prs: "PR traitées", audits: "Audits et verdicts", errors: "Erreurs", fixes: "Corrections", stops: "Interruptions"};
 function histOf(k) {
-  const ms = missions().filter(inProj), ev = ms.flatMap(m => m.ev).filter(e => e.done), mk = (t, title, sub, href, tag) => ({t, title, sub, href, tag}), M = e => `Mission ${e.m.id}, ${e.m.title}`;
-  return ({missions: () => ms.filter(isOver).map(m => mk(m.ev.at(-1).end || m.start, m.title, `Mission ${m.id}, ${PROJ[m.proj].name}, ${D(times(m.ev).total)}, ${statsDown ? "tokens inconnus" : K(tokens(m.ev).total) + " tokens"}`, "missions/" + m.id, mst(m))),
+  const ms = missions().filter(inProj), ev = ms.flatMap(m => m.ev).filter(e => e.done), mk = (t, title, sub, href, tag) => ({t, title, sub, href, tag}), M = e => `mission ${e.m.id}, ${e.m.title}`;
+  return ({missions: () => ms.filter(isOver).map(m => mk(m.ev.at(-1).end || m.start, m.title, `${PROJ[m.proj].name}, mission ${m.id}`, "missions/" + m.id, mst(m))),
     prs: () => Object.values(PR).filter(p => inProj(p) && prMissions(p).length && prst(p) !== "dev").map(p => mk(prMissions(p)[0].ev.at(-1).end || prMissions(p)[0].start, `#${p.n} ${p.title}`, `${PROJ[p.proj].name}, ${plur(prMissions(p).length, "mission")}`, "pr/" + p.key, st(PRST[prst(p)][1], PRST[prst(p)][2], PRST[prst(p)][0]))),
     audits: () => ev.filter(e => e.verdict).map(e => mk(e.end, `${ROLE[e.role]} par ${AI[e.ai]}`, M(e), "missions/" + e.m.id, st(e.verdict === "PASS" ? "good" : "crit", e.verdict === "PASS" ? "ok" : "x", e.verdict === "PASS" ? "Accepté" : "Refusé"))),
     errors: () => ev.filter(e => e.tests?.f || e.ok === false || e.lost || e.verdict === "FAIL").map(e => mk(e.end, e.tests ? "2 tests en échec" : e.lost ? "Appel coupé, réponse perdue" : e.verdict ? e.why : "CI : « Tests Windows » en échec", M(e), "missions/" + e.m.id, st("crit", "x", e.verdict ? "Défaut" : "Échec"))),
@@ -1090,7 +1107,7 @@ P.history = () => {
   return `${back("plus", "Plus")}<h1 tabindex="-1">Historique</h1><div class="f2">${sel("hist", "Afficher", Object.entries(HK), UI.hist, "hist")}<label class="fld"><span>Rechercher</span><input class="in" type="search" id="hq" data-i="hq" value="${esc(UI.hq)}" placeholder="Titre ou numéro"></label></div>
   <div id="hrows">${histRows(rows, all.length)}</div>`;
 };
-const histRows = (rows, n) => rows.length ? `<p class="note" style="margin-bottom:8px">${rows.length} sur ${n}</p>` + grp(rows.map(r => go(r.href, esc(r.title), `${when(r.t)}. ${esc(r.sub)}`, r.tag))) : empty("Rien à afficher", "Aucun élément ne correspond, pour ce projet et cette recherche.");
+const histRows = (rows, n) => rows.length ? `<p class="note" style="margin-bottom:8px">${rows.length} sur ${n}</p>` + grp(rows.map(r => go(r.href, esc(r.title), `${sameDay(r.t, now()) ? "Aujourd'hui" : day(r.t)}, ${esc(r.sub)}`, r.tag))) : empty("Rien à afficher", "Aucun élément ne correspond, pour ce projet et cette recherche.");
 P.alerts = () => {
   const al = alerts.filter(inProjA), kinds = {all: "Toutes", ask: "À traiter", quota: "Quotas", link: "Connexion"}, f = {all: () => 1, ask: a => ["question", "blocked", "tests", "ci", "audit"].includes(a.type), quota: a => a.type.startsWith("quota"), link: a => a.type === "link" || a.type === "resume"}[UI.al], rows = al.filter(f);
   return `${back("home", "Accueil")}<div class="head"><h1 tabindex="-1">Alertes</h1>${al.some(a => !a.read) ? '<button type="button" class="lnk" data-a="readall">Tout marquer lu</button>' : ""}</div>${sel("al", "Afficher", Object.entries(kinds), UI.al, "al")}
@@ -1103,7 +1120,7 @@ P.projects = () => `${back("plus", "Plus")}<h1 tabindex="-1">Projets</h1>${grp(O
   ${sec("Prévu ensuite", grp(info("Lancer une PR depuis son cahier", "Une PR à la fois, avec votre accord", fut("V1.6")), info("Priorités entre projets", "Ordre de la file selon l'importance et les dépendances", fut("V1.7")), info("Budget partagé entre projets", "Éviter qu'un projet consomme tout le quota", fut("V1.7")), info("Supervision autonome", "Diagnostic et reprise dans les limites permises", fut("V1.8"))))}`;
 P.settings = () => `${back("plus", "Plus")}<h1 tabindex="-1">Réglages</h1>
   ${sec("Affichage", `<div class="grp"><div class="pad"><h3>Thème</h3>${seg("theme", [["auto", "Système"], ["light", "Clair"], ["dark", "Sombre"]], UI.theme, "Thème").replace('class="seg"', 'class="seg"')}</div></div>`)}
-  ${sec("Notifications de l'iPhone", grp([["done", "Mission terminée"], ["blocked", "Mission bloquée", "Tests, CI ou quota qui arrêtent la mission"], ["question", "Question de l'IA"]].map(([k, t, s]) => `<div class="row"><span class="g" id="n-${k}"><b>${t}</b>${s ? `<span class="mut">${s}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${UI.push[k]}" aria-labelledby="n-${k}" data-a="push" data-v="${k}"></button></div>`), `<div class="pad"><p class="note">Ce qui s'affiche sur l'écran verrouillé, toujours le même texte, sans détail privé :</p><div class="lock"><span class="app">${ic("list")}</span><div><b>Orchestrator</b><p class="sm">Une mission demande votre attention</p></div></div></div>`, fold("inpage", "Dans la page seulement", "Cinq événements sans notification", '<div class="pad"><p>Quota presque épuisé, audit refusé puis corrigé, connexion perdue ou rétablie, reprise automatique, attente courte du quota. Le moteur les traite seul.</p></div>'), info("Supervision autonome", "Alertes de diagnostic", fut("V1.8"))))}
+  ${sec("Notifications de l'iPhone", (UI.notif ? "" : `<div style="margin-bottom:10px">${msg("warn", "bell", `<p><b>Les alertes sont coupées</b></p><p>Vous ne serez pas prévenu d'un blocage ou d'une question.</p>${btn("Activer les alertes", "notif")}`)}</div>`) + grp([["done", "Mission terminée"], ["blocked", "Mission bloquée", "Tests, CI ou quota qui arrêtent la mission"], ["question", "Question de l'IA"]].map(([k, t, s]) => `<div class="row"><span class="g" id="n-${k}"><b>${t}</b>${s ? `<span class="mut">${s}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${UI.push[k]}" aria-labelledby="n-${k}" data-a="push" data-v="${k}"></button></div>`), `<div class="pad"><p class="note">Ce qui s'affiche sur l'écran verrouillé, toujours le même texte, sans détail privé :</p><div class="lock"><span class="app">${ic("list")}</span><div><b>Orchestrator</b><p class="sm">Une mission demande votre attention</p></div></div></div>`, fold("noalert", "Je ne reçois rien", "", '<div class="pad"><p>Ouvrez Orchestrator depuis son icône sur l\'écran d\'accueil, pas depuis Safari.</p><p>Vérifiez ensuite Réglages de l\'iPhone, Notifications, Orchestrator.</p></div>'), fold("inpage", "Dans la page seulement", "Cinq événements sans notification", '<div class="pad"><p>Quota presque épuisé, audit refusé puis corrigé, connexion perdue ou rétablie, reprise automatique, attente courte du quota. Le moteur les traite seul.</p></div>'), info("Supervision autonome", "Alertes de diagnostic", fut("V1.8"))))}
   ${sec("Connexion et IA", grp(
     fold("srv", "Serveur Windows", link === "ok" ? "Connecté par réseau privé" : offline(), `<div class="pad">${kv([["PC", link === "pc" ? "Déconnecté" : "En ligne"], ["Serveur", link === "ok" ? "Actif" : link === "pc" ? "Inconnu" : "Ne répond pas"], ["Accès", "Réseau privé seulement"], ["Port public", "Aucun"], ["Démarrage", "À l'ouverture de session"], ["Veille automatique", cur && !isOver(cur) ? "Bloquée pendant la mission" : "Permise"]])}</div>`),
     fold("dev", "Appareil autorisé", "Cet iPhone", `<div class="pad">${kv([["Associé le", "28 déc. 2026"], ["Dernier accès", when(now())], ["Droits", "Ordres fixes et lecture"]])}<p class="note">Ajouter ou retirer un appareil se fait seulement sur le PC.</p></div>`),
@@ -1111,6 +1128,15 @@ P.settings = () => `${back("plus", "Plus")}<h1 tabindex="-1">Réglages</h1>
   ${sec("Droits, en lecture seule", grp(
     fold("models", "Modèles autorisés", "Profil économique", `<div class="pad"><table><thead><tr><th>Phase</th><th>Claude</th><th>Codex</th></tr></thead><tbody>${[["Plan", "plan"], ["Développement", "dev"], ["Complexe", "complex"], ["Correction", "fix"], ["Relecture", "review"], ["Critique", "critical"]].map(([n, k]) => `<tr><th>${n}</th>${["claude", "codex"].map(a => `<td>${PICK[k][a][0].replace("gpt-", "")}<br><span class="mut">${EFF[PICK[k][a][1]].toLowerCase()}</span></td>`).join("")}</tr>`).join("")}</tbody></table><p class="note">Le moteur choisit dans cette liste. Elle se modifie sur le PC.</p></div>`),
     ...Object.keys(POL).filter(k => POL[k].length).map(k => fold("pl" + k, "Politiques de " + PROJ[k].name, plur(POL[k].length, "politique active", "politiques actives"), POL[k].map(p => `<div class="pad">${policyKv(p)}</div>`).join("")))) + `<p class="note" style="margin-top:10px;display:flex;gap:7px">${ic("lock", "s")}<span>Permissions, budgets et fichiers protégés ne se modifient que sur le PC, par le propriétaire.</span></p>`)}`;
+
+/* First connection: installed page, one-time code, then notifications. iOS only allows them on an installed page. */
+const CODE = "482915";
+function pairing() {
+  const n = UI.pair, top = `<div><p class="mut sm">Étape ${n} sur 3</p><h1 tabindex="-1">${["", "Ajouter Orchestrator à l'écran d'accueil", "Associer cet iPhone", "Recevoir les alertes"][n]}</h1></div>`;
+  if (n === 1) return `${top}<ol class="grp">${[["Touchez Partager", "Le carré avec une flèche, dans Safari"], ["Choisissez « Sur l'écran d'accueil »", "Puis « Ajouter »"], ["Ouvrez Orchestrator depuis son icône", "Les alertes de l'iPhone le demandent"]].map(([a, b], i) => `<li class="row"><b class="num">${i + 1}</b><span class="g"><b>${a}</b><span class="mut">${b}</span></span></li>`).join("")}</ol>${btn("C'est fait", "pair1", {p: 1, w: 1})}`;
+  if (n === 2) return `${top}<p>Sur le PC, ouvrez Orchestrator et demandez un code. Il ne sert qu'une fois.</p><label class="fld"><span>Code affiché sur le PC</span><input class="in num" id="paircode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" style="font-size:24px;letter-spacing:.12em"></label><p class="note" id="pairerr" role="alert"></p>${btn("Associer", "pair2", {p: 1, w: 1})}<p class="note">Code d'essai de la maquette : 482 915.</p>${msg("idle", "lock", "<p>Sans ce code, personne ne peut lire ni commander quoi que ce soit, même sur votre réseau. Vous pouvez retirer un iPhone à tout moment, depuis le PC.</p>")}`;
+  return `${top}<p>Trois cas seulement : une mission est terminée, elle est bloquée, ou l'IA vous pose une question.</p><div class="lock" style="background:var(--surface)"><span class="app">${ic("list")}</span><div><b>Orchestrator</b><p class="sm">Une mission demande votre attention</p></div></div><p class="note">Le texte est toujours le même : aucun détail sur l'écran verrouillé.</p>${btn("Activer les alertes", "pair3", {p: 1, w: 1, v: "1"})}${btn("Plus tard", "pair3", {w: 1, v: ""})}`;
+}
 
 /* ---------- Sheets ---------- */
 const dlg = $("#dlg");
@@ -1143,6 +1169,13 @@ function v16(p, step) {
 
 /* ---------- Actions ---------- */
 const A = {
+  result: v => { UI.mTab = "result"; location.hash = "#/missions/" + v; },
+  pair1: () => { UI.pair = 2; render(1); },
+  pair2: () => { const ok = $("#paircode").value.replace(/\D/g, "") === CODE; if (!ok) { $("#pairerr").textContent = "Ce code n'est pas le bon. Vérifiez celui du PC, ou demandez-en un nouveau."; return $("#paircode").focus(); } UI.pair = 3; render(1); },
+  pair3: v => { UI.notif = !!v; link = "ok"; $("#scn").value = scene = "normal"; location.hash = "#/home"; render(1); toast(v ? "iPhone associé, alertes activées." : "iPhone associé. Les alertes restent coupées."); },
+  notif: () => { UI.notif = true; render(); toast("Alertes activées."); },
+  editq: v => { const m = findM(v); UI.draft = {step: 1, edit: m.id, proj: m.proj, policy: m.policy, pr: m.pr || "", goal: m.goal}; location.hash = "#/nouvelle"; },
+  saveq: () => { const d = UI.draft, m = queue.find(x => x.id === d.edit); if (!m) { UI.draft = null; location.hash = "#/missions"; return toast("Trop tard : cette mission a déjà commencé."); } const g = d.goal.trim(); if (g !== m.goal) m.title = shortT(g); Object.assign(m, {proj: d.proj, policy: d.policy, pr: +d.pr || null, goal: g}); UI.draft = null; location.hash = "#/missions/" + m.id; toast("Modification enregistrée. Sa place dans la file ne change pas."); },
   close: closeSheet,
   advance: () => { advance(); render(); },
   scope: v => { UI.proj = v; closeSheet(); resetFilters(); render(); if (location.hash.includes("projets")) location.hash = "#/home"; },
@@ -1166,9 +1199,9 @@ const A = {
   dry: () => { if (UI.draft.goal.trim().length < 10) { $("#d-err").textContent = "Décrivez le résultat attendu en une phrase au moins."; return $("#d-goal").focus(); } UI.draft.step = 2; render(1); },
   editdraft: () => { UI.draft.step = 1; render(1); },
   confirmnew: () => { const d = UI.draft, r = dryRun(d), busy = cur && !isOver(cur); sheet(busy ? "Ajouter à la file ?" : "Lancer la mission ?", `<p>${esc(d.goal)}</p>${kv([["Projet", PROJ[d.proj].name], ["Destination", d.pr ? "PR #" + d.pr : "Sur le PC"], ["Appels d'IA au plus", r.p.calls], ["Dépense hors abonnement", "Refusée"]])}<div class="acts">${btn("Annuler", "close")}${btn(busy ? "Ajouter à la file" : "Lancer", "launch", {p: 1})}</div>`); },
-  launch: () => { const d = UI.draft; if (!d || offline()) return; const pol = POL[d.proj].find(p => p.id === d.policy), g = d.goal.trim(), m = {id: nextId++, proj: d.proj, pr: +d.pr || null, policy: d.policy, title: g.length > 70 ? g.slice(0, 67).trimEnd() + "..." : g.replace(/\.$/, ""), goal: g, lots: pol.lots > 1 ? Array.from({length: pol.lots}, (_, i) => `Étape ${i + 1} du plan`) : undefined};
+  launch: () => { const d = UI.draft; if (!d || offline()) return; const pol = POL[d.proj].find(p => p.id === d.policy), g = d.goal.trim(), m = {id: nextId++, proj: d.proj, pr: +d.pr || null, policy: d.policy, title: shortT(g), goal: g, lots: pol.lots > 1 ? Array.from({length: pol.lots}, (_, i) => `Étape ${i + 1} du plan`) : undefined};
     if (!m.lots) delete m.lots; UI.draft = null; closeSheet();
-    if (cur && !isOver(cur)) { queue.push(m); toast("Mission ajoutée à la file."); } else { if (cur) ledger.push(cur); begin(m, scriptFor(pol)); toast("Mission lancée. La simulation avance seule."); }
+    if (cur && !isOver(cur)) { queue.push(m); toast("Mission ajoutée à la file."); } else { if (cur) ledger.push(cur); begin(m, scriptFor(m)); toast("Mission lancée. La simulation avance seule."); }
     location.hash = "#/missions/" + m.id; render(1); },
   mtab: v => { UI.mTab = v; render(); }, prtab: v => { UI.prTab = v; render(); },
   logclear: () => { UI.lg = {step: "", level: "", ai: ""}; render(); },
@@ -1185,11 +1218,12 @@ const A = {
   push: v => { UI.push[v] = !UI.push[v]; render(); },
   v16: v => v16(PR[v], 1), v16b: v => v16(PR[v], 2), v16end: () => { closeSheet(); toast("Aperçu terminé. Rien n'a été lancé."); },
 };
-const resetFilters = () => { UI.f = {...F0(), period: UI.f.period === "cur" && !(cur && inProj(cur)) ? "d30" : UI.f.period}; UI.col = null; UI.mres = UI.prst = ""; if (!select(UI.f, UI.proj).length) UI.f.period = "all"; };
+const shortT = g => g.length > 70 ? g.slice(0, 67).trimEnd() + "..." : g.replace(/\.$/, "");
+const resetFilters = () => { UI.f = {...F0(), period: UI.f.period === "cur" && !(cur && inProj(cur)) ? "d30" : UI.f.period}; UI.col = null; UI.prst = ""; if (!select(UI.f, UI.proj).length) UI.f.period = "all"; };
 const C = {                                     // Changes of a field.
   filter: el => { UI.f[el.id.slice(2)] = el.value; UI.col = null; if (UI.f.from > UI.f.to) UI.f.to = UI.f.from; render(); },
   scope: el => A.scope(el.value), by: el => { UI.by = el.value; UI.open.allby = false; render(); }, csort: el => { UI.callSort = el.value; render(); }, exp: el => { UI.exp = el.value; render(); },
-  mres: el => { UI.mres = el.value; render(); }, prst: el => { UI.prst = el.value; render(); }, hist: el => { UI.hist = el.value; render(); }, al: el => { UI.al = el.value; render(); },
+  prst: el => { UI.prst = el.value; render(); }, hist: el => { UI.hist = el.value; render(); }, al: el => { UI.al = el.value; render(); },
   log: el => { UI.lg[el.id.slice(3)] = el.value; render(); },
   draft: el => { const k = el.id.slice(2), d = UI.draft; d[k] = el.value; if (k === "proj") { d.policy = ""; d.pr = ""; } render(); },
   ans: el => { UI.ans.i = el.value; $("#ansx").hidden = el.value != cur.ask.opts.length; $("#anse").textContent = ""; if (!$("#ansx").hidden) $("#anst").focus(); answerWarn(); },
@@ -1201,7 +1235,8 @@ const NAV = [["home", "Accueil", "home"], ["missions", "Missions", "list"], ["pr
 function render(moved) {
   const [r, arg] = (location.hash.replace(/^#\//, "") || "home").split("?")[0].split("/"), main = $("#main"), id = document.activeElement?.id, y = scrollY;
   const page = {home: P.home, missions: arg ? () => P.mission(arg) : P.missions, nouvelle: P.new, prs: P.prs, pr: () => P.pr(arg), stats: () => P.stats(arg), plus: () => P.more(arg)}[r] || P.home;
-  main.innerHTML = nb(page());
+  document.body.classList.toggle("pairing", link === "pair");
+  main.innerHTML = nb(link === "pair" ? pairing() : page());
   const tab = {nouvelle: "missions", pr: "prs"}[r] || r, n = alerts.filter(a => !a.read).length;
   $("#top").innerHTML = `<button type="button" class="scope" data-a="scopes" aria-label="Changer de projet : ${UI.proj === "all" ? "tous les projets" : PROJ[UI.proj].name}"><span>${UI.proj === "all" ? "Tous les projets" : PROJ[UI.proj].name}</span>${ic("down", "s")}</button><a class="icbtn" href="#/plus/alertes" aria-label="Alertes, ${n} non lues" style="color:inherit">${ic("bell")}${n ? `<span class="badge">${n}</span>` : ""}</a>`;
   $("#tabs").innerHTML = NAV.map(([k, t, i]) => `<a href="#/${k}"${k === tab ? ' aria-current="page"' : ""}>${ic(i)}<span>${t}</span></a>`).join("");

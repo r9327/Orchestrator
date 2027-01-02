@@ -1,6 +1,6 @@
 # Comparatif des maquettes iPhone : GPT et Claude
 
-Comparaison du 02/01/2027 entre [gpt.html](gpt.html) (commit `3ff5cd7`) et [claude.html](claude.html), troisième version.
+Comparaison du 02/01/2027 entre [gpt.html](gpt.html) (commit `3ff5cd7`) et [claude.html](claude.html), quatrième version.
 
 **À lire d'abord.** Ce comparatif est écrit par Claude, auteur d'une des deux maquettes. La version Claude a été commitée avant l'ouverture de la version GPT : l'ordre des commits le montre. Les notes restent un jugement.
 
@@ -52,7 +52,24 @@ Retour du mainteneur : trop complexe, et le premier bloc de l'accueil ne se comp
 | Statistiques ouvertes sur un écran de plus de 2 000 pixels | Une page de cinq lignes, un chiffre par sujet, le détail au toucher |
 | Pistes de couleur sur l'accueil | Déplacées dans l'onglet « Infos » de la mission, avec leur légende |
 
-Aucune fonction n'est retirée. Les notes et le détail ci-dessous portent sur la deuxième version, commit `269990f`.
+Aucune fonction n'est retirée.
+
+## Quatrième version, accordée par le mainteneur
+
+Le mainteneur juge la troisième version bien meilleure. La quatrième étend la simplification aux autres pages et ajoute trois manques. Elle n'est pas notée non plus.
+
+| Sujet | Changement |
+|---|---|
+| Mission terminée | Ce qui est fait, ce qui vous revient et la mission suivante, avec « Voir le résultat » |
+| Nouvelle mission | La demande d'abord, puis le projet. Le reste est dans « Options » |
+| Liste des PR | « À vous de jouer » et « En route » en premier. Brouillons et PR finies repliés |
+| Page d'une PR | Une phrase d'état en haut, les cinq conditions repliées |
+| Missions finies | Trois dernières seulement, puis l'historique |
+| Ajout : première connexion | Écran d'accueil, code à usage unique, alertes, comme le prévoit la #29 |
+| Ajout : alertes coupées | Signalées dans les réglages, avec l'aide à suivre |
+| Ajout : mission en attente | Modifiable sans perdre sa place, sauf si elle a déjà commencé |
+
+Les notes et le détail ci-dessous portent sur la deuxième version, commit `269990f`.
 
 ## Mesures identiques sur les deux fichiers
 
