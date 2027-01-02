@@ -52,7 +52,7 @@ svg{display:block;flex:none}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 /* Simulation strip: deliberately outside the product */
-.sim{display:flex;align-items:center;gap:8px;padding:6px 12px;padding-top:calc(6px + env(safe-area-inset-top));background:repeating-linear-gradient(135deg,#F6D77A 0 10px,#F2CD62 10px 20px);color:#2A2000;font-size:13px}
+.sim{display:flex;align-items:center;gap:8px;padding:3px 12px;padding-top:calc(3px + env(safe-area-inset-top));background:#F6DD8C;color:#2A2000;font-size:13px}
 .sim label{line-height:1.2;font-weight:650;flex:none}
 .sim select,.sim button{min-height:44px;border:1px solid #7a6420;border-radius:9px;background:#FFF8E0;color:#2A2000;font-size:16px;padding:0 8px}
 .sim select{flex:1;min-width:0}
@@ -101,6 +101,7 @@ details>summary .g .mut{display:block;font-weight:400;font-size:14px;margin-top:
 details>summary .chev{transition:transform .18s}
 details[open]>summary .chev{transform:rotate(90deg)}
 details>.pad{padding-top:2px}
+details>.row{border-top:1px solid var(--line)}
 .meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:14px;color:var(--ink2)}
 
 /* State: always icon plus words */
@@ -155,6 +156,9 @@ main>.seg{background:var(--surface)}
 /* Mission panel and relay: the signature of the product */
 .hero{background:var(--hero);color:var(--heroInk);border-radius:20px;padding:18px 16px 16px;--claude:#E8743A;--codex:#5B9BF0;--local:#8FA0B6;--focus:#8DBBFA}
 .hero>*+*{margin-top:14px}
+.hero details{border-top:1px solid var(--hero2);margin-bottom:-16px}.hero details>summary{padding-left:0;padding-right:0}.hero details .chk{border:0;padding:0 0 16px}
+.key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;color:var(--heroInk2);margin-top:8px!important}
+.key i{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:50%;background:#7FDD9C}.key i.n{border-radius:1px;background:#FF8B88}.key i.w{border-radius:2px;background:repeating-linear-gradient(135deg,#8FA0B6 0 2px,transparent 2px 4px);border:1px solid #8FA0B6}
 .hero .mut,.hero .meta,.hero .note{color:var(--heroInk2)}
 .hero h2{font-size:21px;line-height:1.22}
 .hero h2 button{border:0;background:none;padding:0;text-align:left;font:inherit;letter-spacing:inherit}
@@ -764,6 +768,10 @@ function checks(m) {
     ["Audit final", a ? a.verdict === "FAIL" ? ["crit", "x", "Refusé"] : ["good", "ok", "Accepté"] : ["idle", "na", "Pas commencé"]],
     ["CI", c ? c.ok ? ["good", "ok", "Réussie"] : ["crit", "x", "Échouée"] : m.ev.at(-1).step === "ci" && !m.ev.at(-1).done ? ["warn", "run", "En cours"] : ["idle", "na", "Pas lancée"]]];
 }
+function checkSum(m) {                          // The worst current result, in words.
+  const c = checks(m), bad = c.find(x => x[1][0] === "crit"), todo = c.find(x => x[1][0] === "warn"), ok = c.filter(x => x[1][0] === "good").length;
+  return bad ? st("crit", "x", `${bad[0]} : ${bad[1][2].toLowerCase()}`) : todo ? st("warn", todo[1][1], `${todo[0]} : ${todo[1][2].toLowerCase()}`) : ok ? st("good", "ok", `${ok} sur 4 réussis`) : st("idle", "na", "Pas commencés");
+}
 function actions(m) {
   const id = m.id;
   if (queue.includes(m)) return btn("Retirer de la file", "unqueue", {v: id, dis: offline(), d: 1});
@@ -792,7 +800,7 @@ function hero(m, full) {
     ${meta(PROJ[m.proj].name, prOf(m) ? `PR ${prL(prOf(m))}` : "Sans PR", prOf(m)?.branch)}
     ${link !== "ok" && m === cur ? `<p class="note">Dernier état connu à ${hm(BASE - MIN)}. ${link === "server" ? "La mission tourne dans son propre programme : elle peut continuer." : "Si le PC est en veille, la mission reprendra au réveil."}</p>` : ""}
     ${situation(m)}
-    ${relay(m)}
+    ${relay(m)}${full ? `<p class="key"><span>Largeur selon la durée</span>${m.ev.some(e => e.verdict === "PASS") ? "<span><i></i>Accepté</span>" : ""}${m.ev.some(e => e.verdict === "FAIL" || e.tests?.f || e.ok === false) ? '<span><i class="n"></i>Refusé ou échoué</span>' : ""}${m.ev.some(e => e.kind === "wait") ? '<span><i class="w"></i>Attente</span>' : ""}</p>` : ""}
     <dl class="now">
       <div><dt>${run ? "Étape en cours" : "Dernière étape"}</dt><dd>${stepNow(m)}<span>Lot ${m.lot} sur ${m.lots.length}</span></dd></div>
       <div><dt>${e.ai && run ? "IA au travail" : "Dernière IA"}</dt><dd>${(who || last) ? `${AI[(who || last).ai]}<span>${(who || last).model}, effort ${EFF[(who || last).effort].toLowerCase()}</span>` : "Aucune"}</dd></div>
@@ -800,16 +808,16 @@ function hero(m, full) {
       <div><dt>Tokens</dt><dd>${statsDown ? "Inconnu" : (tk.partial ? "Au moins " : "") + K(tk.total)}${tk.open && !statsDown ? "<span>sans l'appel en cours</span>" : ""}</dd></div>
     </dl>
     ${actions(m)}
-    <div class="chk">${checks(m).map(([n, s]) => `<span class="st ${s[0]}">${ic(s[1], "s")}<span><b>${n}</b>${s[2]}</span></span>`).join("")}</div>
+    ${fold("chk" + m.id, "Contrôles", "", `<div class="chk">${checks(m).map(([n, s]) => `<span class="st ${s[0]}">${ic(s[1], "s")}<span><b>${n}</b>${s[2]}</span></span>`).join("")}</div>`, checkSum(m))}
   </section>`;
 }
 const qState = w => w.none ? "na" : w.reset <= now() ? "stale" : w.used >= 100 ? "crit" : w.used >= 80 ? "warn" : "";
 function meter(w) {
   const s = qState(w), na = s === "na" || s === "stale";
-  return `<div class="pad"><div class="head"><b>${w.k}</b><span class="num"><b>${na ? "Inconnu" : w.used >= 100 ? "Plein" : 100 - w.used + " % restants"}</b></span></div>
+  return `<div class="pad"><div class="head"><b>${w.k}</b><span class="num"><b>${na ? "Inconnu" : w.used >= 100 ? "Plein" : w.used + " % utilisés"}</b></span></div>
     <div class="meter ${na ? "na" : s}" role="img" aria-label="${na ? "Valeur inconnue" : w.used + " % utilisés"}">${na ? "" : `<i style="width:${w.used}%"></i>`}</div>
     ${s === "na" ? '<p class="note">Ce fournisseur ne communique pas cette limite.</p>' : s === "stale" ? `<p class="note">Fenêtre réinitialisée à ${when(w.reset)}. Valeur à relire au prochain appel.</p>` :
-    `<div class="meta"><span class="num">${w.used} % utilisés</span><span>Réinitialisation ${sameDay(w.reset, now()) ? "à" : "le"} ${when(w.reset)}</span><span>Lu à ${when(w.seen)}</span></div>${s ? st(s, "warn", s === "crit" ? "Plafond atteint" : "Proche du plafond") : ""}`}</div>`;
+    `<div class="meta"><span class="num">${100 - w.used} % restants</span><span>Réinitialisation ${sameDay(w.reset, now()) ? "à" : "le"} ${when(w.reset)}</span><span>Lu à ${when(w.seen)}</span></div>${s ? st(s, "warn", s === "crit" ? "Plafond atteint" : "Proche du plafond") : ""}`}</div>`;
 }
 const tight = ai => Q[ai].filter(w => !["na", "stale"].includes(qState(w))).sort((a, b) => b.used - a.used)[0];
 
@@ -828,9 +836,8 @@ P.home = () => {
     ${btn("Nouvelle mission", "new", {w: 1, p: !cur || over, icon: "plus", dis: offline()})}
     ${link !== "ok" ? `<p class="note">Nouvelle mission est indisponible. ${offline()}</p>` : ""}
   </div><div class="col">
-    ${sec("Quotas", link !== "ok" || statsDown ? empty("Quotas inconnus", statsDown ? "Les compteurs ne sont pas lisibles pour l'instant." : "Ils seront relus au retour de la connexion.") : grp(["claude", "codex"].map(a => { const w = tight(a); return `<a class="row" href="#/stats/quotas" style="display:block"><span class="head"><b>${AI[a]}</b><span class="num"><b>${w ? w.used >= 100 ? "Plein" : 100 - w.used + " % restants" : "Inconnu"}</b></span></span>${w ? `<span class="meter ${qState(w)}" style="display:block;margin:8px 0 6px"><i style="width:${w.used}%"></i></span>` : ""}<span class="mut sm">${w ? `${w.k}. Retour ${sameDay(w.reset, now()) ? "à" : "le"} ${when(w.reset)}` : "À relire au prochain appel"}</span></a>`; })))}
-    ${sec(`En attente${q.length ? `, ${q.length}` : ""}`, q.length ? grp(q.map(m => go("missions/" + m.id, esc(m.title), meta(PROJ[m.proj].name, m.pr && "PR #" + m.pr, `Position ${queue.indexOf(m) + 1}`)))) + '<p class="note" style="margin-top:8px">Une mission à la fois. Les autres attendent leur tour.</p>' : empty("File vide", "Une mission créée pendant qu'une autre tourne attend ici."))}
-    ${sec("Aujourd'hui", statsDown ? empty("Statistiques indisponibles", "L'état des missions reste à jour.") : (() => { const ev = select({...F0(), period: "day"}, UI.proj), t = tokens(ev), q = quality(ev); return grp(`<button type="button" class="row" data-a="today"><span class="g"><b>Tokens</b><span class="mut">${plur(t.calls, "appel")} d'IA</span></span><span class="v num">${(t.partial ? "≥ " : "") + K(t.total)}</span>${ic("chev", "s chev")}</button>`, go("missions", "Missions terminées", `sur ${q.fin} finies`, N(q.m.delivered || 0))); })())}
+    ${link !== "ok" || statsDown ? empty("Quotas inconnus", statsDown ? "Les compteurs ne sont pas lisibles pour l'instant." : "Ils seront relus au retour de la connexion.") : grp(["claude", "codex"].map(a => { const w = tight(a); return `<a class="row" href="#/stats/quotas"><span class="g"><span class="head"><b>Quota ${AI[a]}</b><b class="num">${w ? w.used >= 100 ? "Plein" : w.used + " % utilisés" : "Inconnu"}</b></span>${w ? `<span class="meter ${qState(w)}" style="display:block;margin:6px 0 4px"><i style="width:${w.used}%"></i></span>` : ""}<span class="mut">${w ? `${w.min === 300 ? "Session" : "Semaine"}, retour ${sameDay(w.reset, now()) ? "à" : "le"} ${when(w.reset)}` : "À relire au prochain appel"}</span></span>${ic("chev", "s chev")}</a>`; }))}
+    ${q.length ? grp(fold("queue", "En attente", "Une mission à la fois", q.map(m => go("missions/" + m.id, esc(m.title), meta(PROJ[m.proj].name, m.pr && "PR #" + m.pr, `Position ${queue.indexOf(m) + 1}`))).join(""), `<b class="num">${q.length}</b>`)) : ""}
   </div></div>`;
 };
 const ALI = {question: ["warn", "ask"], blocked: ["crit", "warn"], tests: ["crit", "x"], ci: ["crit", "x"], audit: ["crit", "x"], quota: ["warn", "wait"], quotaLow: ["warn", "warn"], link: ["warn", "warn"], resume: ["good", "run"], done: ["good", "ok"]};
@@ -898,16 +905,16 @@ function resultView(m) {
   ${sec("Bilan", `<div class="grp"><div class="pad">${kv([["Lots acceptés", `${q.ok} sur ${m.lots.length}`], ["Acceptés au premier passage", q.first], ["Corrections", q.fixes], ["Défauts relevés", defs(q)], ["Appels d'IA", tk.calls], ["Tokens", statsDown ? "Inconnu" : (tk.partial ? "Au moins " : "") + N(tk.total)], ["Durée totale", D(times(m.ev).total)]])}</div></div>`)}
   ${rev.length ? sec("Relectures et audits", grp(rev.map(e => fold("v-" + e.id, `${ROLE[e.role]}, lot ${e.lot}`, `${AI[e.ai]}, ${when(e.end)}`, `<div class="pad">${e.why ? `<p>${esc(e.why)}.</p>` : "<p>Les sept sujets sont acceptés : objectif, conformité, régressions, code mort, doublons, complexité, performance.</p>"}${kv([["Critiques", e.def.crit], ["Majeurs", e.def.maj], ["Mineurs", e.def.min], ["Note", "Aucune, l'audit rend un verdict"]])}</div>`, st(e.verdict === "PASS" ? "good" : "crit", e.verdict === "PASS" ? "ok" : "x", e.verdict === "PASS" ? "Accepté" : "Refusé"))))) : ""}`;
 }
+const infoView = (m, pol) => `${grp(fold("goal" + m.id, "Objectif", "", `<div class="pad"><p>${esc(m.goal || m.title + ".")}</p>${m.answers ? m.answers.map(a => `<p class="note">Votre réponse, ajoutée à l'objectif : « ${esc(a)} »</p>`).join("") : ""}</div>`), m.lots.length > 1 ? fold("lots" + m.id, "Lots", `${m.lots.length} étapes prévues par la politique`, `<ol>${m.lots.map((l, i) => { const v = m.ev.filter(e => e.lot === i + 1 && ["review", "counter"].includes(e.role) && e.done).at(-1), s = m.ev.some(e => e.lot === i + 1); return `<li class="row"><span class="g"><b>Lot ${i + 1}</b><span class="mut">${esc(l)}</span></span>${v ? v.verdict === "PASS" ? st("good", "ok", "Accepté") : st("crit", "x", "Refusé") : st("idle", s ? "run" : "na", s ? "Commencé" : "À venir")}</li>`; }).join("")}</ol>`) : "", pol ? fold("pol" + m.id, "Configuration autorisée", pol.name, `<div class="pad">${policyKv(pol)}</div>`) : "", prOf(m) ? go("pr/" + prOf(m).key, "PR " + prL(prOf(m)), esc(prOf(m).title)) : "",
+      `<button type="button" class="row" data-a="mstats" data-v="${m.id}"><span class="g"><b>Statistiques de cette mission</b><span class="mut">Tokens, temps, qualité et coût</span></span>${ic("chev", "s chev")}</button>`)}`;
 P.mission = id => {
   const m = findM(id); if (!m) return back("missions", "Missions") + empty("Mission introuvable", "Elle n'existe pas dans ces données.");
   const pol = polOf(m);
   if (queue.includes(m)) return `${back("missions", "Missions")}<h1 tabindex="-1">${esc(m.title)}</h1>${meta("Mission " + m.id, PROJ[m.proj].name, m.pr && "PR #" + m.pr)}<div>${mst(m, 1)}</div>
     ${sec("Objectif", `<div class="grp"><div class="pad"><p>${esc(m.goal)}</p></div></div>`)}${sec("Configuration autorisée", policyBox(pol))}${actions(m)}<p class="note">Elle partira après ${queue.indexOf(m) ? "les missions qui la précèdent" : "la mission en cours"}. Changer l'ordre de la file selon des priorités est ${fut("V1.7")}.</p>`;
   return `${back("missions", "Missions")}<div class="two"><div class="col">${hero(m, 1)}
-    ${grp(fold("goal" + m.id, "Objectif", "", `<div class="pad"><p>${esc(m.goal || m.title + ".")}</p>${m.answers ? m.answers.map(a => `<p class="note">Votre réponse, ajoutée à l'objectif : « ${esc(a)} »</p>`).join("") : ""}</div>`), m.lots.length > 1 ? fold("lots" + m.id, "Lots", `${m.lots.length} étapes prévues par la politique`, `<ol>${m.lots.map((l, i) => { const v = m.ev.filter(e => e.lot === i + 1 && ["review", "counter"].includes(e.role) && e.done).at(-1), s = m.ev.some(e => e.lot === i + 1); return `<li class="row"><span class="g"><b>Lot ${i + 1}</b><span class="mut">${esc(l)}</span></span>${v ? v.verdict === "PASS" ? st("good", "ok", "Accepté") : st("crit", "x", "Refusé") : st("idle", s ? "run" : "na", s ? "Commencé" : "À venir")}</li>`; }).join("")}</ol>`) : "", pol ? fold("pol" + m.id, "Configuration autorisée", pol.name, `<div class="pad">${policyKv(pol)}</div>`) : "", prOf(m) ? go("pr/" + prOf(m).key, "PR " + prL(prOf(m)), esc(prOf(m).title)) : "",
-      `<button type="button" class="row" data-a="mstats" data-v="${m.id}"><span class="g"><b>Statistiques de cette mission</b><span class="mut">Tokens, temps, qualité et coût</span></span>${ic("chev", "s chev")}</button>`)}
-  </div><div class="col">${seg("mtab", [["steps", "Étapes"], ["log", "Journal"], ["result", "Résultat"]], UI.mTab, "Détail de la mission")}
-  ${UI.mTab === "steps" ? stepsView(m) : UI.mTab === "log" ? logView(m) : resultView(m)}</div></div>`;
+  </div><div class="col">${seg("mtab", [["steps", "Étapes"], ["log", "Journal"], ["result", "Résultat"], ["info", "Infos"]], UI.mTab, "Détail de la mission")}
+  ${UI.mTab === "steps" ? stepsView(m) : UI.mTab === "log" ? logView(m) : UI.mTab === "info" ? infoView(m, pol) : resultView(m)}</div></div>`;
 };
 const policyKv = p => kv([["Politique", p.name], ["Profil", PROF[p.prof]], ["Dossiers modifiables", p.paths.join("<br>")], ["Contrôles obligatoires", p.checks.join("<br>")], ["Appels d'IA au plus", p.calls], ["Envoi sur la PR", p.publish ? "Autorisé" : "Non"], ["Fusion", "Jamais"]]) + `<p class="note" style="display:flex;gap:7px">${ic("lock", "s")}<span>Ces droits se modifient seulement sur le PC.</span></p>`;
 const policyBox = p => `<div class="grp"><div class="pad">${policyKv(p)}</div></div>`;
@@ -1006,7 +1013,7 @@ function tokensView(ev) {
   return `<div class="two"><div class="col">
   <section class="grp"><div class="pad"><p class="mut sm">Tokens, entrée et sortie</p><p class="big num">${t.partial ? '<span style="font-size:18px;letter-spacing:0">au moins </span>' : ""}${N(t.total)}</p>
     <div class="stack" role="img" aria-label="Cache ${pct(t.cached / t.total)}, hors cache ${pct(t.fresh / t.total)}, sortie ${pct(t.out / t.total)}"><i style="--c:var(--t3);flex:${t.cached}"></i><i style="--c:var(--t2);flex:${t.fresh}"></i><i style="--c:var(--t1);flex:${t.out}"></i></div>
-    ${lg([["t3", "En cache"], ["t2", "Hors cache"], ["t1", "Sortie"]])}${tokTable(t)}${kv([["Taux de cache", pct(t.rate, 1)], ["Appels d'IA", N(t.calls)], ["Médiane par appel", N(med)]])}
+    ${lg([["t3", "En cache"], ["t2", "Hors cache"], ["t1", "Sortie"]])}${tokTable(t)}${kv([["Taux de cache", pct(t.rate, 1)], ["Appels d'IA", N(t.calls)]])}
     <p class="note">Le cache fait partie de l'entrée : il n'est compté qu'une fois.${t.partial ? ` ${plur(t.calls - t.known, "appel coupé", "appels coupés")} sur ${t.calls} sans compteur.` : ""}${t.open ? " L'appel en cours n'est pas encore compté." : ""}</p></div></section>
   ${sec("Évolution", `<div class="grp"><div class="pad"><div class="head">${lg([["claude", "Claude"], ["codex", "Codex"]])}</div>
     <div aria-live="polite"><b>${lab(pick)}</b><div class="meta num"><span>Claude ${N(pick.claude)}</span><span>Codex ${N(pick.codex)}</span><span>${plur(pick.calls, "appel")}</span></div></div>
@@ -1014,10 +1021,10 @@ function tokensView(ev) {
     <div class="xax"><span>${lab(s[0])}</span>${s.length > 1 ? `<span>${lab(s.at(-1))}</span>` : ""}</div><p class="note">Touchez une colonne pour lire ses valeurs.</p></div>
     ${fold("evt", "Voir le tableau", "", `<div class="pad"><table><thead><tr><th>${s[0].unit === "hour" ? "Heure" : s[0].unit === "day" ? "Jour" : "Semaine"}</th><th>Claude</th><th>Codex</th></tr></thead><tbody>${s.filter(x => x.calls).map(x => `<tr><th>${lab(x)}</th><td>${N(x.claude)}</td><td>${N(x.codex)}</td></tr>`).join("")}</tbody></table></div>`)}</div>`)}
   </div><div class="col">
-  ${cb ? sec("Répartition", `${by.length > 1 ? sel("by", "Classer par", by.map(([k]) => [k, GNAME[k][0].toUpperCase() + GNAME[k].slice(1)]), cb[0], "by") : ""}<div class="grp" style="margin-top:10px">${cb[1].slice(0, UI.open.allby ? 99 : 7).map(r => `<button type="button" class="bar" data-a="drill" data-k="${cb[0]}" data-v="${r.v}"><span class="t"><b>${esc(r.label)}</b><span class="num">${r.partial ? "≥ " : ""}${K(r.total)}</span></span><span class="b" style="width:${Math.max(2, r.total / cb[1][0].total * 100)}%"><i style="--c:var(--claude);flex:${r.claude};${r.claude ? "" : "display:none"}"></i><i style="--c:var(--codex);flex:${r.codex};${r.codex ? "" : "display:none"}"></i></span><span class="sub" style="display:block">${pct(r.total / t.total)} du total, ${plur(r.calls, "appel")}, cache ${pct(r.rate)}</span></button>`).join("")}${cb[1].length > 7 && !UI.open.allby ? `<button type="button" class="row" data-a="allby"><span class="g"><b>Afficher les ${cb[1].length}</b></span></button>` : ""}</div><p class="note" style="margin-top:8px">Orange : Claude. Bleu : Codex. Toucher une ligne filtre toute la page.</p>`) : ""}
-  ${sec("Où vont les tokens", grp([["Développement", ["plan", "dev"], "Planification comprise"], ["Relecture", ["review"], "Premier passage de chaque lot"], ["Audit final", ["audit"], ""], ["Corrections et contre-audits", ["fix", "counter"], "Le coût des refus"]].map(([n, k, s]) => info(n, s, `<span class="num">${K(share(k))}<br><span class="mut sm">${pct(share(k) / t.total, 1)}</span></span>`))))}
-  ${sec("Par IA", grp(["claude", "codex"].map(a => { const x = tokens(ev.filter(e => e.ai === a)); return x.calls ? `<button type="button" class="row" data-a="aisheet" data-v="${a}"><span class="g"><b>${AI[a]}</b><span class="mut">${plur(x.calls, "appel")}, cache ${pct(x.rate)}</span></span><span class="v num">${K(x.total)}</span>${ic("chev", "s chev")}</button>` : ""; })))}
-  ${sec("Par appel", `${calls.length > 1 ? sel("csort", "Trier", [["last", "Les plus récents"], ["big", "Les plus coûteux"]], UI.callSort, "csort") : ""}<div class="grp" style="margin-top:10px">${calls.slice(0, UI.callN).map(e => fold("k-" + e.id, `${ROLE[e.role]}`, `${AI[e.ai]}, mission ${e.m.id}, ${when(e.end)}`, `<div class="pad">${callFacts(e)}<a class="lnk" style="display:inline-flex;align-items:center" href="#/missions/${e.m.id}">Ouvrir la mission ${e.m.id}</a></div>`, `<b class="num">${e.lost ? "Inconnu" : K(callTotal(e))}</b>`)).join("")}${calls.length > UI.callN ? `<button type="button" class="row" data-a="morecalls"><span class="g"><b>Afficher plus d'appels</b><span class="mut">${UI.callN} sur ${calls.length}</span></span></button>` : ""}</div>`)}
+  ${cb ? sec("Répartition", `${by.length > 1 ? sel("by", "Classer par", by.map(([k]) => [k, GNAME[k][0].toUpperCase() + GNAME[k].slice(1)]), cb[0], "by") : ""}<div class="grp" style="margin-top:10px">${cb[1].slice(0, UI.open.allby ? 99 : 5).map(r => `<button type="button" class="bar" data-a="drill" data-k="${cb[0]}" data-v="${r.v}"><span class="t"><b>${esc(r.label)}</b><span class="num">${r.partial ? "≥ " : ""}${K(r.total)}</span></span><span class="b" style="width:${Math.max(2, r.total / cb[1][0].total * 100)}%"><i style="--c:var(--claude);flex:${r.claude};${r.claude ? "" : "display:none"}"></i><i style="--c:var(--codex);flex:${r.codex};${r.codex ? "" : "display:none"}"></i></span><span class="sub" style="display:block">${pct(r.total / t.total)} du total, ${plur(r.calls, "appel")}, cache ${pct(r.rate)}</span></button>`).join("")}${cb[1].length > 5 && !UI.open.allby ? `<button type="button" class="row" data-a="allby"><span class="g"><b>Afficher les ${cb[1].length}</b></span></button>` : ""}</div><p class="note" style="margin-top:8px">Orange : Claude. Bleu : Codex. Toucher une ligne filtre toute la page.</p>`) : ""}
+  ${grp(fold("t-where", "Développement, relecture, audit", `Refus : ${pct(rework / t.total)} des tokens`, [["Développement", ["plan", "dev"], "Planification comprise"], ["Relecture", ["review"], "Premier passage de chaque lot"], ["Audit final", ["audit"], ""], ["Corrections et contre-audits", ["fix", "counter"], "Le coût des refus"]].map(([n, k, s]) => info(n, s, `<span class="num">${K(share(k))}<br><span class="mut sm">${pct(share(k) / t.total, 1)}</span></span>`)).join("")),
+  fold("t-ai", "Fiches par IA", "Rôles, modèles et verdicts", ["claude", "codex"].map(a => { const x = tokens(ev.filter(e => e.ai === a)); return x.calls ? `<button type="button" class="row" data-a="aisheet" data-v="${a}"><span class="g"><b>${AI[a]}</b><span class="mut">${plur(x.calls, "appel")}, cache ${pct(x.rate)}</span></span><span class="v num">${K(x.total)}</span>${ic("chev", "s chev")}</button>` : ""; }).join("")),
+  fold("t-calls", "Appels", `${calls.length} terminés, médiane ${K(med)}`, `<div class="pad">${calls.length > 1 ? sel("csort", "Trier", [["last", "Les plus récents"], ["big", "Les plus coûteux"]], UI.callSort, "csort") : ""}</div><div class="grp" style="border-top:1px solid var(--line);border-radius:0">${calls.slice(0, UI.callN).map(e => fold("k-" + e.id, `${ROLE[e.role]}`, `${AI[e.ai]}, mission ${e.m.id}, ${when(e.end)}`, `<div class="pad">${callFacts(e)}<a class="lnk" style="display:inline-flex;align-items:center" href="#/missions/${e.m.id}">Ouvrir la mission ${e.m.id}</a></div>`, `<b class="num">${e.lost ? "Inconnu" : K(callTotal(e))}</b>`)).join("")}${calls.length > UI.callN ? `<button type="button" class="row" data-a="morecalls"><span class="g"><b>Afficher plus d'appels</b><span class="mut">${UI.callN} sur ${calls.length}</span></span></button>` : ""}</div>`))}
   </div></div>`;
 }
 function quotasView() {
@@ -1041,7 +1048,7 @@ function qualityView(ev) {
   const q = quality(ev), r = (a, b) => b ? `${a} sur ${b}` : "Hors filtre", tile = (b, s) => `<div><b class="num">${b}</b><span>${s}</span></div>`, tests = q.runs;
   return `<div class="two"><div class="col">${sec("Missions", `<div class="grp"><div class="pad"><p class="mut sm">Taux de réussite</p><p class="big num">${q.rate == null ? "Inconnu" : pct(q.rate)}</p><p class="note">${q.fin ? `${q.m.delivered || 0} livrées sur ${q.fin} finies.${q.fin < 20 ? " Petit nombre : à lire avec prudence." : ""}` : "Aucune mission finie dans cette sélection."}</p>${kv([["Terminées", q.m.delivered || 0], ["Bloquées", q.m.blocked || 0], ["CI échouée", q.m.ci_failed || 0], ["Arrêtées", q.m.stopped || 0], ["Abandonnées", q.m.abandoned || 0], ["En cours", q.m.active || 0]])}</div></div>`)}
   ${sec("Lots", q.lots ? `<div class="tiles">${tile(r(q.ok, q.lots), "Acceptés")}${tile(r(q.first, q.lots), "Acceptés au premier passage")}${tile(r(q.refusedLots, q.lots), "Refusés au moins une fois")}${tile(q.fixes, "Corrections demandées")}</div>` : empty("Hors du filtre", "Cette sélection ne contient aucune relecture de lot."))}</div>
-  <div class="col">${sec("Audits", q.judged ? `<div class="tiles">${tile(q.reviews, "Relectures")}${tile(q.counters, "Contre-audits")}${tile(r(q.auditOk, q.audits), "Audits finaux acceptés")}${tile(q.refusals, "Refus au total")}</div><div class="grp" style="margin-top:12px"><div class="pad"><h3>Défauts relevés</h3>${kv([["Critiques", q.crit], ["Majeurs", q.maj], ["Mineurs", q.min]])}</div></div>` : empty("Hors du filtre", "Cette sélection ne contient aucun audit."))}
+  <div class="col">${sec("Audits", q.judged ? `<div class="tiles">${tile(q.reviews, "Relectures")}${tile(q.counters, "Contre-audits")}${tile(r(q.auditOk, q.audits), "Audits finaux acceptés")}${tile(q.refusals, "Refus au total")}</div><div class="grp" style="margin-top:12px"><div class="pad"><h3>Défauts relevés</h3>${kv([["Critiques", q.crit], ["Majeurs", q.maj], ["Mineurs", q.min]])}<p class="note">À ajouter au moteur : il enregistre le verdict, pas encore la gravité.</p></div></div>` : empty("Hors du filtre", "Cette sélection ne contient aucun audit."))}
   ${sec("Tests et CI", tests || q.ci ? grp(tests ? `<div class="pad"><h3>Tests locaux</h3>${kv([["Passages réussis", r(q.runsOk, q.runs)], ["Tests réussis", N(q.p)], ["Tests échoués", N(q.f)], ["Tests ignorés", N(q.s)]])}</div>` : "", q.ci ? `<div class="pad"><h3>CI</h3>${kv([["Passages réussis", r(q.ciOk, q.ci)]])}</div>` : "") : empty("Hors du filtre", "Les tests et la CI n'appartiennent à aucune IA."))}
   ${grp(info("Notes sur 10", "Aucune note n'est enregistrée : les audits rendent un verdict, pas une note.", "Aucune"))}</div></div>`;
 }
@@ -1058,7 +1065,7 @@ function costView(ev) {
 }
 
 /* ---------- More: history, alerts, projects, settings ---------- */
-P.more = sub => sub === "historique" ? P.history() : sub === "alertes" ? P.alerts() : sub === "projets" ? P.projects() : sub === "reglages" ? P.settings() : `<h1 tabindex="-1">Plus</h1>${grp(go("plus/alertes", "Alertes", alerts.filter(a => !a.read).length ? plur(alerts.filter(a => !a.read).length, "non lue", "non lues") : "Tout est lu"), go("plus/historique", "Historique", "Bilans, audits, erreurs, corrections, interruptions"), go("plus/projets", "Projets", "État des développements et suite prévue"), go("plus/reglages", "Réglages", "Connexion, appareil, modèles, affichage, notifications"))}
+P.more = sub => sub === "historique" ? P.history() : sub === "alertes" ? P.alerts() : sub === "projets" ? P.projects() : sub === "reglages" ? P.settings() : `<h1 tabindex="-1">Plus</h1>${grp(go("plus/historique", "Historique", "Bilans, audits, erreurs, corrections, interruptions"), go("plus/projets", "Projets", "État des développements et suite prévue"), go("plus/reglages", "Réglages", "Connexion, appareil, modèles, affichage, notifications"))}
   ${sec("Cette maquette", `<div class="grp"><div class="pad"><p>Missions, PR, quotas et statistiques sont fictifs. Rien n'est envoyé ni enregistré ailleurs que dans cette page.</p><p class="note">Seuls les relevés de la vue Coûts, section Économies, viennent du dépôt. Le sélecteur tout en haut change de situation ; « Avancer » termine l'étape en cours.</p></div></div>`)}`;
 const HK = {missions: "Missions et bilans", prs: "PR traitées", audits: "Audits et verdicts", errors: "Erreurs", fixes: "Corrections", stops: "Interruptions"};
 function histOf(k) {
@@ -1078,7 +1085,7 @@ P.history = () => {
 const histRows = (rows, n) => rows.length ? `<p class="note" style="margin-bottom:8px">${rows.length} sur ${n}</p>` + grp(rows.map(r => go(r.href, esc(r.title), `${when(r.t)}. ${esc(r.sub)}`, r.tag))) : empty("Rien à afficher", "Aucun élément ne correspond, pour ce projet et cette recherche.");
 P.alerts = () => {
   const al = alerts.filter(inProjA), kinds = {all: "Toutes", ask: "À traiter", quota: "Quotas", link: "Connexion"}, f = {all: () => 1, ask: a => ["question", "blocked", "tests", "ci", "audit"].includes(a.type), quota: a => a.type.startsWith("quota"), link: a => a.type === "link" || a.type === "resume"}[UI.al], rows = al.filter(f);
-  return `${back("plus", "Plus")}<div class="head"><h1 tabindex="-1">Alertes</h1>${al.some(a => !a.read) ? '<button type="button" class="lnk" data-a="readall">Tout marquer lu</button>' : ""}</div>${sel("al", "Afficher", Object.entries(kinds), UI.al, "al")}
+  return `${back("home", "Accueil")}<div class="head"><h1 tabindex="-1">Alertes</h1>${al.some(a => !a.read) ? '<button type="button" class="lnk" data-a="readall">Tout marquer lu</button>' : ""}</div>${sel("al", "Afficher", Object.entries(kinds), UI.al, "al")}
   ${rows.length ? grp(rows.map(alertRow)) : empty("Aucune alerte", "Rien à traiter dans cette catégorie.")}
   ${sec("Plus tard", grp(info("Diagnostic des échecs répétés", "Repérer les relances sans progrès et proposer une suite", fut("V1.8")), info("Surveillance des projets et des outils", "Propositions de corrections testées", fut("V1.9"))))}`;
 };
@@ -1164,7 +1171,6 @@ const A = {
   mstats: v => { UI.f = {...F0(), period: "all", mission: v}; UI.view = "tokens"; if (UI.proj !== "all") UI.proj = findM(v).proj; UI.by = "role"; location.hash = "#/stats/tokens"; },
   prstats: v => { UI.f = {...F0(), period: "all", pr: v}; UI.view = "tokens"; if (UI.proj !== "all") UI.proj = PR[v].proj; location.hash = "#/stats/tokens"; },
   alert: v => { const a = alerts.find(x => x.id === v); a.read = true; if (a.type.startsWith("quota")) location.hash = "#/stats/quotas"; else if (a.mid && findM(a.mid)) { UI.mTab = a.type === "done" ? "result" : ["tests", "audit", "ci"].includes(a.type) ? "log" : "steps"; location.hash = "#/missions/" + a.mid; } else sheet(esc(a.title), `<p>${esc(a.text)}</p><p class="note">${when(a.t)}</p>`); render(); },
-  today: () => { UI.f = {...F0(), period: "day"}; UI.view = "tokens"; location.hash = "#/stats/tokens"; },
   readall: () => { alerts.filter(inProjA).forEach(a => a.read = true); render(); },
   theme: v => { UI.theme = v; store("theme", v); applyTheme(); render(); },
   push: v => { UI.push[v] = !UI.push[v]; render(); },
