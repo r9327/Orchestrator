@@ -71,9 +71,9 @@ Les nombres de fichiers, de lignes et de dépendances aident à repérer ce qui 
 - Aucun appel réel de campagne sans accord explicite, aucune dépense hors abonnement, aucune fusion automatique.
 - Livraison d'une PR : aucun défaut majeur ouvert, chaque défaut prouvé, contrôles verts. Une dégradation confirmée de la qualité, de la durée ou des tokens se corrige avant la fusion. Une seule CI Windows finale, sur le candidat exact.
 - Audit : un par lot cohérent si le risque le justifie, puis un audit transversal du candidat final. Codex le fait sans passer par Orchestrator et sans extension. Les défauts mineurs sont regroupés, sans nouvelle relecture. Si deux contre-audits de suite trouvent des défauts dans le même mécanisme, le simplifier ou le retirer.
-- `AGENTS.md` est le seul texte chargé d'office : il reste court, et un contrôle automatique remplace une règle dès que c'est possible.
+- `AGENTS.md` est le seul texte chargé d'office : il reste court, et un contrôle automatique remplace une règle dès que c'est possible. Essais des 01 et 02/01/2027, ancien texte contre texte court, 8 paires sur 3 tâches : 22 % de tokens et 15 % de coût au prix catalogue en moins. Le coût baisse dans 6 paires sur 8 seulement : l'économie est probable, pas confirmée (p = 0,145). Qualité équivalente : 19,25 contre 19,125 sur 20.
 - Les documents restent à un lien de `AGENTS.md`. Essai du 01/01/2027, une session par cas : quand un audit propose de rendre la relecture facultative, les IA qui ont ce document refusent (2 sur 2), celles qui ne l'ont pas ajoutent l'option (2 sur 2).
-- Les sept fiches restent, coupées par défaut. Seul `diagnosis` a montré un gain, de 14 à 18 sur 20 sur une tâche. Pour `limits`, `security` et `sqlite`, la tâche était trop facile : 20 sur 20 avec ou sans. `qt`, `windows` et `web_ui` ne sont pas mesurées.
+- Les sept fiches restent, coupées par défaut. Seul `diagnosis` a montré un gain, de 14 à 18 sur 20 sur une tâche. `security` passe de 15,7 à 20 sur une seule paire : encourageant, pas prouvé. Pour `limits`, `sqlite`, `qt`, `windows` et `web_ui`, l'IA réussit la tâche sans la fiche : aucun gain visible, ce qui ne prouve pas qu'elles sont inutiles. Les mots déclencheurs de `security` manquent une demande qui parle d'un site web et d'un identifiant venu du navigateur.
 
 ## Défauts connus, non corrigés
 
