@@ -74,7 +74,7 @@ Lu dans le code, pas essayé pour cet usage.
 
 ## Déploiement cible : mini-serveur Lenovo (homelab)
 
-Décision du 02/01/2027 : utiliser le petit PC Lenovo du mainteneur comme hôte dédié, disponible 24 h/24, indépendamment du PC principal. L'objectif est de centraliser le développement, les automatisations et les services personnels ; ce choix d'hébergement ne modifie ni le moteur, ni l'ordre des versions, ni la prise en charge exclusive de Windows par Orchestrator.
+Décision du 02/01/2027 : utiliser le petit PC Lenovo du mainteneur comme hôte dédié, disponible 24 h/24, indépendamment du PC principal. L'objectif exclusif est d'héberger Orchestrator et les moyens strictement nécessaires à son fonctionnement, à son pilotage et à sa fiabilité ; ce choix d'hébergement ne modifie ni le moteur, ni l'ordre des versions, ni la prise en charge exclusive de Windows par Orchestrator.
 
 ### Inventaire préalable et choix de l'hôte
 
@@ -82,17 +82,16 @@ Le modèle exact, le processeur, le stockage et la quantité de RAM ne sont pas 
 
 | Configuration constatée | Orientation, à valider par mesure |
 |---|---|
-| 8 Go | Windows natif et Orchestrator en priorité ; éviter la coexistence de plusieurs VM |
-| 16 Go | Proxmox envisageable si les tests Windows et un Linux léger tiennent sans pagination excessive ; sinon Windows natif |
-| 32 Go ou plus | Cible confortable pour une VM Windows et une VM Linux, si CPU, SSD et consommation le permettent |
+| 8 Go | Windows natif et Orchestrator ; éviter les VM sans besoin démontré |
+| 16 Go | Windows natif par défaut ; Proxmox uniquement si un besoin d'isolation est démontré et si les tests Windows tiennent sans pagination excessive |
+| 32 Go ou plus | Marge pour les tests, les outils de développement et les futurs modèles locaux, selon CPU, SSD et consommation |
 
-Proxmox est une option d'infrastructure, pas une dépendance d'Orchestrator. Choisir Windows natif si la virtualisation n'apporte pas de bénéfice ou compromet les tests, les outils natifs, la licence ou les performances. Ne pas imposer une augmentation de RAM ni promettre une capacité IA locale sans connaître le matériel.
+Windows natif est la solution de référence, car Orchestrator est le seul service prévu. Proxmox n'est à envisager que si un besoin concret d'Orchestrator justifie la virtualisation et sans compromettre les tests, les outils natifs, la licence ou les performances. Ne pas imposer une augmentation de RAM ni promettre une capacité IA locale sans connaître le matériel.
 
 ### Architecture envisagée
 
-- Lenovo relié en Ethernet, alimenté en permanence, avec accès local de secours. Si Proxmox est retenu, démarrer automatiquement la VM Windows et, plus tard, la VM Linux ; sinon garder Windows sur le matériel.
+- Lenovo relié en Ethernet, alimenté en permanence, avec accès local de secours. Démarrer Windows sur le matériel ; si un hyperviseur est finalement justifié, démarrer automatiquement la VM Windows.
 - Windows (natif ou invité) : Orchestrator, CLI officielles Claude/Codex, Git, PowerShell, Python, dépôts et worktrees autorisés, état et journaux locaux. Une seule instance active et une seule source de vérité pour les missions. L'iPhone et le PC principal utilisent la même interface privée ; aucune duplication de moteur, de base ou de quota.
-- Linux facultatif, isolé de Windows : Docker et services auxiliaires. Aucun accès aux secrets, au stockage des missions ou aux comptes IA par défaut. L'administration de l'hyperviseur n'est pas exposée publiquement.
 - Tailscale (ou réseau privé équivalent) : accès depuis iPhone et PC principal, sans redirection de ports ; association et révocation d'appareils selon la section Sécurité. Aucun accès public ni commande système arbitraire depuis Orchestrator.
 - Stockage persistant local et sauvegardes chiffrées sur un support distinct de l'hôte ; prévoir restauration testée, conservation bornée et exclusion des secrets des exportations. Ne jamais synchroniser une base de missions active, un worktree en cours ou les identifiants IA comme de simples fichiers partagés.
 
@@ -103,20 +102,19 @@ Proxmox est une option d'infrastructure, pas une dépendance d'Orchestrator. Cho
 | 1 | Inventaire, système hôte, accès distant privé, sauvegarde et restauration | Aucun achat ou réinstallation avant validation du matériel et sauvegarde |
 | 2 | Orchestrator permanent : missions, tests locaux, suivi, journaux, quotas, tokens et statistiques | Étapes 2 et 3 après la #26 ; même moteur et mêmes contrôles |
 | 3 | Lancer les PR et audits autorisés de Dofus Atlas ou d'autres projets depuis l'iPhone, puis automatiser les PR | V1.6 pour les PR, V1.7 pour les priorités multiprojets, V1.8/V1.9 pour la supervision et la maintenance ; pas de fusion automatique ni de dépense supplémentaire |
-| 4 | Supervision de l'hôte (Uptime Kuma ou équivalent), sauvegardes, Docker et synchronisation de fichiers choisis (Syncthing) | Facultatif ; ne pas concurrencer les tests ni créer un nouveau stockage de l'état Orchestrator |
-| 5 | Atlas Holding, cloud personnel (Nextcloud), coffre de mots de passe, DNS filtrant (Pi-hole), multimédia (Jellyfin), domotique (Home Assistant) | Projets et services indépendants, à installer un par un seulement si utiles ; aucune obligation de les développer ni de les intégrer à Orchestrator |
-| 6 | IA locales (Ollama ou équivalent) | Étudier en V1.4/V1.5 selon RAM, VRAM, CPU, qualité et vitesse mesurées ; modèles locaux non requis pour le moteur actuel |
+| 4 | Supervision du Lenovo et d'Orchestrator : disponibilité, ressources, espace disque, sauvegardes, mises à jour et reprise | Privilégier les moyens Windows et les mesures existantes ; ajouter un outil seulement si son utilité est démontrée |
+| 5 | IA locales pour Orchestrator (Ollama ou équivalent) | Étudier en V1.4/V1.5 selon RAM, VRAM, CPU, qualité et vitesse mesurées ; modèles locaux non requis pour le moteur actuel |
 
 ### Exploitation et critères d'acceptation du déploiement
 
 - Vérifier le retour après panne électrique et redémarrage (option BIOS de reprise d'alimentation si disponible, démarrage VM le cas échéant). Le démarrage de Windows ne suffit pas : la session utilisateur Windows requise par les CLI doit être ouverte ; ne pas contourner l'authentification ni activer de connexion automatique non approuvée. Tant que ce point n'est pas résolu, annoncer clairement « session requise » plutôt que promettre une reprise totalement autonome.
 - Désactiver la veille automatique du Lenovo lorsqu'il est utilisé comme serveur permanent, avec un réglage d'exploitation explicite et réversible ; la règle de veille du programme reste inchangée pour les PC ordinaires. Planifier les mises à jour hors mission et vérifier la reprise après ouverture de session.
 - Prouver qu'une mission simulée continue lorsque le PC principal et l'iPhone sont éteints, puis que le suivi et les commandes redeviennent disponibles depuis l'iPhone en 4G. Tester perte réseau, crash, redémarrage, révocation d'appareil et restauration sans lancement, appel ou publication en double.
-- Mesurer consommation électrique au repos et en mission, RAM, CPU, espace disque, températures, pagination et durée des mêmes tests Windows sur le Lenovo. Appliquer les objectifs du lot 2B au seul serveur Orchestrator ; distinguer la consommation de l'hôte, de la VM, des services auxiliaires et des IA. Ajuster ou retirer les services concurrents avant d'ajouter du matériel.
+- Mesurer consommation électrique au repos et en mission, RAM, CPU, espace disque, températures, pagination et durée des mêmes tests Windows sur le Lenovo. Appliquer les objectifs du lot 2B au seul serveur Orchestrator ; distinguer la consommation de l'hôte, de la VM éventuelle, du serveur et des IA. Optimiser sur les mesures avant d'ajouter du matériel.
 - Vérifier que les sauvegardes permettent de restaurer un état cohérent sur un hôte de secours, sans réactiver automatiquement des missions déjà terminées ni exposer de secrets. Une seule machine exécute les missions d'un dépôt à la fois, y compris pendant une migration.
 - Avant utilisation réelle, vérifier sur Windows les CLI et abonnements autorisés, la disponibilité des droits GitHub, les tests locaux, l'audit indépendant et la CI finale prévue. Aucun appel IA réel sans l'accord prévu par les règles du dépôt.
 
-Tout reste à préparer et à tester sur le Lenovo. Le homelab est un scénario de déploiement du serveur facultatif, pas un nouveau lot du moteur : ni Proxmox, ni Docker, ni les services personnels ne deviennent des dépendances ou des conditions de certification. La PR #26 reste prioritaire et son développement local ne doit pas être reconstruit.
+Tout reste à préparer et à tester sur le Lenovo. Le Lenovo est dédié exclusivement à Orchestrator ; aucun autre projet à héberger, aucun service personnel, aucun Docker ou Linux à installer par principe. Ce déploiement du serveur facultatif n'est pas un nouveau lot du moteur et ne change pas les conditions de certification. La PR #26 reste prioritaire et son développement local ne doit pas être reconstruit.
 
 ## Étape 3 : l'interface iPhone
 
@@ -184,7 +182,7 @@ Chaque lot est une PR qui attend la précédente. Les tests utilisent de fausses
 ## Hors périmètre
 
 - Accès public, plusieurs utilisateurs, application App Store, Telegram.
-- Réveil du PC à distance, démarrage avant l'ouverture de la session Windows ; configuration du BIOS, de l'hyperviseur et services personnels hors du code d'Orchestrator.
+- Réveil du PC à distance, démarrage avant l'ouverture de la session Windows ; configuration du BIOS et de l'éventuel hyperviseur hors du code d'Orchestrator. Aucun hébergement de services étrangers à Orchestrator.
 - Priorités entre projets (V1.7), diagnostic des échecs (V1.8), voix (V2.0).
 
 ## Reprise de la PR #21
