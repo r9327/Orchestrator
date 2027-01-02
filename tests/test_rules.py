@@ -1,3 +1,4 @@
+"""What the common instructions say to each agent."""
 import json
 from pathlib import Path
 import subprocess

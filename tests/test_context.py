@@ -1,3 +1,4 @@
+"""The rules of a project that an agent receives, and those that are never read."""
 import json
 from pathlib import Path
 import tempfile

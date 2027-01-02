@@ -179,6 +179,8 @@ class LongSession(Lot):
                 self.sync(quota_wait_seconds=0, ci_wait_seconds=0)
                 self.sync(**{name: value})
                 self.go()
+        self.sync(quota_wait_seconds=c.MAX_QUOTA_WAIT, ci_wait_seconds=3600)
+        self.assertEqual(self.go()["delivery"], "COMMITTED")  # The limits themselves are accepted.
 
     def test_the_budget_follows_the_lots_and_never_the_limit_of_the_user(self):
         self.sync(batches=list("abcdef"))

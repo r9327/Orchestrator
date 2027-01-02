@@ -1,3 +1,4 @@
+"""No child process outlives its command."""
 import os
 from pathlib import Path
 import sys

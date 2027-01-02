@@ -1,3 +1,4 @@
+"""Behaviour that was kept when a mechanism was removed."""
 import contextlib
 import json
 import os

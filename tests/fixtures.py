@@ -75,6 +75,8 @@ class WorkflowCase(unittest.TestCase):
         self.policy = dict(repo=self.repo, branch="work/demo", paths=["answer"], commit=True, quota_wait_seconds=0,
                            commands=[[sys.executable, "-c", "assert open('answer').read().strip() == 'yes'"]])
         self.enterContext(patch.dict(os.environ, ORCHESTRATOR_POLICY=json.dumps(self.policy)))
+        for name in settings.BILLING:  # Nor a paid access of the shell that runs the tests.
+            os.environ.pop(name, None)
         self.enterContext(patch.object(c.routing, "preflight", return_value="ready"))
         self.enterContext(patch.object(engine, "sandbox_starts", return_value=None))  # Never the installed Codex.
         self.enterContext(patch.dict(settings.TOOLS, dict.fromkeys(tools.NAMES, False)))  # Nor an installed tool.

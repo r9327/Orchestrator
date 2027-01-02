@@ -102,5 +102,8 @@
 {"role": "reviewer", "request": "Save the order", "files": ["orders.py"], "cards": ["sqlite"], "stack": ["sqlite3"], "diff": "+    db.execute('INSERT INTO orders VALUES (?)', row)\n+    db.commit()", "unseen": true},
 {"role": "reviewer", "request": "Add a title", "files": ["pdf.py"], "cards": [], "diff": "+    page.title = title", "unseen": true},
 {"role": "reviewer", "request": "Load the plugins", "files": ["plugins.py"], "cards": [], "diff": "+    except ImportError:\n+        pass", "unseen": true},
-{"role": "reviewer", "request": "Open the file with its program", "files": ["open.py"], "cards": ["security"], "diff": "+    os.system('start ' + name)", "unseen": true}
+{"role": "reviewer", "request": "Open the file with its program", "files": ["open.py"], "cards": ["security"], "diff": "+    os.system('start ' + name)", "unseen": true},
+{"role": "developer", "request": "Document that an empty list raises ValueError", "files": ["docs/usage.md"], "cards": []},
+{"role": "developer", "request": "Document the PowerShell installer", "files": ["docs/windows.md"], "cards": []},
+{"role": "developer", "request": "Document the css variables", "files": ["docs/theme.md"], "cards": []}
 ]

@@ -16,7 +16,7 @@
 
 ## Checklist
 
-- [ ] Tests pass, and new behaviour comes with a test.
-- [ ] `README.md` describes its current behavior.
+- [ ] `python scripts/check.py` passes, and new behaviour comes with a test.
+- [ ] `README.md` and the guides of `docs/` describe the current behavior.
 - [ ] `CHANGELOG.md` has an entry, if the change is visible to a user.
 - [ ] No new dependency without a reason written down next to it.

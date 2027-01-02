@@ -48,7 +48,7 @@ Le résultat validé est indexé dans Git, sans commit ni envoi, sauf si la poli
 - Les deux IA sont nécessaires. Si l'une manque, le travail validé attend.
 - La bascule entre IA, le retour après un reset, la livraison d'une PR distante et un gros projet n'ont été vérifiés qu'avec des IA simulées.
 - Un worktree sépare les fichiers, ce n'est pas un bac à sable : vos commandes de test doivent être fiables.
-- Les fiches de conseils sont coupées par défaut : leur bénéfice n'est pas démontré.
+- Les fiches de conseils sont coupées par défaut : seule celle de diagnostic a montré un gain, sur une tâche.
 
 ## Documentation
 

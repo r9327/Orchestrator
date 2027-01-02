@@ -281,7 +281,7 @@ L'essai est réservé avant de partir et tant qu'il tourne : un programme tué p
 
 ## Fiches de conseils
 
-`"skills": "auto"` envoie de courtes fiches de ce dépôt (`src/skill_cards/`) avec le travail qui leur correspond : sécurité, diagnostic et lenteur, limites et erreurs, et quatre fiches propres à une technologie : SQLite, Qt, Windows, interface web. Coupé par défaut (`off`) : un essai partiel avec de vraies IA n'a pas prouvé de gain. À activer pour l'essai d'une tâche. Les fiches s'adressent de la même façon à Claude et à Codex.
+`"skills": "auto"` envoie de courtes fiches de ce dépôt (`src/skill_cards/`) avec le travail qui leur correspond : sécurité, diagnostic et lenteur, limites et erreurs, et quatre fiches propres à une technologie : SQLite, Qt, Windows, interface web. Coupé par défaut (`off`) : [les essais](#quand-les-activer) ne prouvent pas encore un gain général. À activer pour une tâche qui s'y prête. Les fiches s'adressent de la même façon à Claude et à Codex.
 
 Des règles locales choisissent, sans appel : de courtes listes de mots français et anglais, un indice et non une analyse. `CARDS` dans `src/skills.py` contient les listes exactes. Une fiche utile peut être manquée, et le travail continue comme sans `skills`. Seule une négation juste avant le mot, comme « ne pas optimiser », est comprise.
 
@@ -294,5 +294,19 @@ Des règles locales choisissent, sans appel : de courtes listes de mots françai
 Une fiche est un texte vérifié par une empreinte dans le code. Elle n'ouvre ni outil ni permission, et la demande et les règles du projet passent avant. Une fiche modifiée, absente, en ligne seulement ou qui est un lien n'est pas envoyée, et le travail continue.
 
 `-DryRun` montre `skills` pour chaque étape : nom, version, taille, raison et fiches écartées. `-Status ID` garde le reçu du développeur dans `skills` et celui de la dernière relecture dans `review_skills`. Avec plusieurs étapes, `skills_by_batch` garde les deux pour chacune. ADVISORY atteste l'envoi du texte, pas son effet. Les sources et la décision pour chaque fiche sont dans le [cahier #22](archive/roadmap/22-intelligent-skills.md#fiches-retenues).
+
+### Quand les activer
+
+`auto` vaut pour les sept : on ne choisit pas une fiche. Vérifier avec `-DryRun` que celle attendue part. Les notes sont sur 20, avec très peu de sessions : elles orientent, elles ne prouvent pas.
+
+| Fiche | Essayer quand | Essais, sans puis avec la fiche |
+|---|---|---|
+| `diagnosis` | La cause d'un bug ou d'une lenteur n'est pas connue | 14 puis 18, sur une tâche. Encourageant |
+| `security` | Une valeur venue d'un tiers atteint une commande, un chemin, une requête ou une page | 15,7 puis 20, sur une paire. Encourageant. Ses mots manquent [des demandes web](README.md#défauts-connus-non-corrigés) |
+| `limits` | Des bornes, des arrondis, des reprises ou des échecs partiels comptent | 20 puis 20. Tâche trop facile, utilité à démontrer |
+| `sqlite` | Écritures simultanées, migration ou sauvegarde | 20 puis 20. Tâche trop facile, utilité à démontrer |
+| `qt` | Threads, fermeture de fenêtre ou longues listes | Réussie sans la fiche, utilité à démontrer |
+| `windows` | Script PowerShell, encodage, remplacement ou suppression de fichiers | Réussie sans la fiche, utilité à démontrer |
+| `web_ui` | États de chargement et d'erreur, clavier, réponses tardives | Réussie sans la fiche, utilité à démontrer |
 
 L'ancienne option `ecc` est retirée : les fiches contiennent ses conseils. `"ecc": "off"` reste accepté, une autre valeur est refusée et renvoie à `skills`.

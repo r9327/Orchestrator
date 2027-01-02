@@ -4,6 +4,14 @@ All notable changes to Agent Orchestrator. Versions are ordered newest first.
 
 ## [Unreleased]
 
+### Changed
+
+- `python scripts/check.py` runs every check of the repository, the same as CI. The rules that a program can check are now lints and tests, and `AGENTS.md` holds only ten short rules.
+
+### Removed
+
+- `src/README.md` and `tests/README.md`: they repeated the architecture, CONTRIBUTING and a test.
+
 ## [0.5.1] - 2026-12-31
 
 ### Changed

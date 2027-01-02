@@ -1,3 +1,4 @@
+"""The local checks: selection, order, results and reuse."""
 import json
 import sys
 import tempfile

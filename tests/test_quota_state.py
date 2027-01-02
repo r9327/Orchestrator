@@ -1,3 +1,4 @@
+"""Subscription windows, accounts and refusals that are saved."""
 import os
 import sqlite3
 import tempfile
