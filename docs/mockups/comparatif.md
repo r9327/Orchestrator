@@ -1,6 +1,6 @@
 # Comparatif des maquettes iPhone : GPT et Claude
 
-Comparaison du 02/01/2027 entre [gpt.html](gpt.html) (commit `3ff5cd7`) et [claude.html](claude.html), deuxième version.
+Comparaison du 02/01/2027 entre [gpt.html](gpt.html) (commit `3ff5cd7`) et [claude.html](claude.html), troisième version.
 
 **À lire d'abord.** Ce comparatif est écrit par Claude, auteur d'une des deux maquettes. La version Claude a été commitée avant l'ouverture de la version GPT : l'ordre des commits le montre. Les notes restent un jugement.
 
@@ -39,6 +39,20 @@ Le total ne désigne pas un gagnant à lui seul : les huit critères pèsent aut
 | Gravité des défauts présentée comme acquise | Mention « À ajouter au moteur » | Roadmap |
 
 La complexité garde sa note : le fichier n'a pas maigri.
+
+## Troisième version, après l'essai du mainteneur
+
+Retour du mainteneur : trop complexe, et le premier bloc de l'accueil ne se comprend pas. Ce retour contredit la note de 8 que Claude s'était donnée en simplicité. **La troisième version n'est donc pas notée par Claude : c'est à l'essai d'en juger.**
+
+| Avant | Maintenant |
+|---|---|
+| Un tableau de quatre états en haut de l'accueil | Une phrase : « Tout fonctionne », ou ce qui ne va pas |
+| Trois pistes de couleur et quatre chiffres dans la mission | Une phrase, « Claude corrige le code », puis « Avant » et « Ensuite » |
+| Modèle, effort, tokens, branche et contrôles toujours visibles | Repliés dans « Détails techniques » |
+| Statistiques ouvertes sur un écran de plus de 2 000 pixels | Une page de cinq lignes, un chiffre par sujet, le détail au toucher |
+| Pistes de couleur sur l'accueil | Déplacées dans l'onglet « Infos » de la mission, avec leur légende |
+
+Aucune fonction n'est retirée. Les notes et le détail ci-dessous portent sur la deuxième version, commit `269990f`.
 
 ## Mesures identiques sur les deux fichiers
 

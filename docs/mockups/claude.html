@@ -147,29 +147,21 @@ main>.seg{background:var(--surface)}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--surface);transition:left .15s}
 .sw[aria-checked=true]{background:var(--good)}.sw[aria-checked=true]::after{left:23px}
 
-/* Links row: PC, server, providers */
-.links{display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-radius:var(--r);overflow:hidden}
-.links button{min-height:58px;border:0;background:none;padding:8px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px;min-width:0}
-.links button+button{border-left:1px solid var(--line)}
-.links .st{font-size:13px;gap:3px}
-
 /* Mission panel and relay: the signature of the product */
 .hero{background:var(--hero);color:var(--heroInk);border-radius:20px;padding:18px 16px 16px;--claude:#E8743A;--codex:#5B9BF0;--local:#8FA0B6;--focus:#8DBBFA}
 .hero>*+*{margin-top:14px}
-.hero details{border-top:1px solid var(--hero2);margin-bottom:-16px}.hero details>summary{padding-left:0;padding-right:0}.hero details .chk{border:0;padding:0 0 16px}
+.hero details{border-top:1px solid var(--hero2);margin-bottom:-16px}.hero details>summary{padding-left:0;padding-right:0}.tech{padding-bottom:16px}.tech .kv dt{color:var(--heroInk2)}.tech .st{justify-content:flex-end}
+.say{font-size:26px;line-height:1.15;font-weight:700;letter-spacing:-.02em}
+.story{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:15px;line-height:1.35}.story dt{color:var(--heroInk2)}.story dd{min-width:0}
+.strip{background:var(--hero);color:var(--heroInk);border-radius:12px;padding:14px 12px;--claude:#E8743A;--codex:#5B9BF0;--local:#8FA0B6}
 .key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;color:var(--heroInk2);margin-top:8px!important}
 .key i{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:50%;background:#7FDD9C}.key i.n{border-radius:1px;background:#FF8B88}.key i.w{border-radius:2px;background:repeating-linear-gradient(135deg,#8FA0B6 0 2px,transparent 2px 4px);border:1px solid #8FA0B6}
 .hero .mut,.hero .meta,.hero .note{color:var(--heroInk2)}
-.hero h2{font-size:21px;line-height:1.22}
+.hero h2,.hero h1{font-size:16px;line-height:1.35;font-weight:550;letter-spacing:0}
 .hero h2 button{border:0;background:none;padding:0;text-align:left;font:inherit;letter-spacing:inherit}
 .hero .st.good{color:#7FDD9C}.hero .st.warn{color:#FFCB6B}.hero .st.crit{color:#FFA3A0}.hero .st.idle{color:var(--heroInk2)}
 .hero .btn{border-color:#6A7F9C}.hero .btn.p{background:#F2F6FB;color:#14202F;border-color:#F2F6FB}.hero .btn.d{border-color:#FFA3A0;color:#FFB5B2}
 .hero .btn[aria-disabled=true]{background:none;color:var(--heroInk2);border-color:#6A7F9C}
-.now{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
-.now div{min-width:0}
-.now dt{font-size:13px;color:var(--heroInk2)}
-.now dd{font-weight:650;font-size:16px;line-height:1.3}
-.now dd span:not(.num){display:block;font-weight:400;font-size:14px;color:var(--heroInk2)}
 .relay{display:grid;grid-template-columns:auto 1fr;gap:0 10px;width:100%;border:0;background:none;padding:0;color:inherit;text-align:left}
 .relay .lab{display:grid;grid-template-rows:repeat(3,22px);font-size:13px;font-weight:600;align-items:center}
 .relay .trk{position:relative;display:flex;gap:2px;height:66px;min-width:0;padding-right:6px;background:linear-gradient(var(--hero2),var(--hero2)) 0 10.5px/100% 1px no-repeat,linear-gradient(var(--hero2),var(--hero2)) 0 32.5px/100% 1px no-repeat,linear-gradient(var(--hero2),var(--hero2)) 0 54.5px/100% 1px no-repeat}
@@ -180,9 +172,6 @@ main>.seg{background:var(--surface)}
 .relay i.run{outline:2px solid #F2F6FB;outline-offset:1px}
 @media (prefers-reduced-motion:no-preference){.relay i.run{animation:pulse 1.8s ease-in-out infinite}}
 @keyframes pulse{50%{opacity:.5}}
-.chk{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;border-top:1px solid var(--hero2);padding-top:12px}
-.chk .st{font-size:14px;align-items:flex-start}
-.chk .st b{display:block;font-weight:500;color:var(--heroInk2);font-size:13px}
 
 /* Data */
 .big{font-size:34px;line-height:1.05;font-weight:700;letter-spacing:-.025em}
@@ -768,9 +757,23 @@ function checks(m) {
     ["Audit final", a ? a.verdict === "FAIL" ? ["crit", "x", "Refusé"] : ["good", "ok", "Accepté"] : ["idle", "na", "Pas commencé"]],
     ["CI", c ? c.ok ? ["good", "ok", "Réussie"] : ["crit", "x", "Échouée"] : m.ev.at(-1).step === "ci" && !m.ev.at(-1).done ? ["warn", "run", "En cours"] : ["idle", "na", "Pas lancée"]]];
 }
-function checkSum(m) {                          // The worst current result, in words.
-  const c = checks(m), bad = c.find(x => x[1][0] === "crit"), todo = c.find(x => x[1][0] === "warn"), ok = c.filter(x => x[1][0] === "good").length;
-  return bad ? st("crit", "x", `${bad[0]} : ${bad[1][2].toLowerCase()}`) : todo ? st("warn", todo[1][1], `${todo[0]} : ${todo[1][2].toLowerCase()}`) : ok ? st("good", "ok", `${ok} sur 4 réussis`) : st("idle", "na", "Pas commencés");
+/* What happens, in plain words. "Ensuite" follows the rules of the engine, never an estimate. */
+const other = a => a === "claude" ? "Codex" : "Claude";
+const DOES = {plan: "prépare le plan", dev: "écrit le code", review: "relit le code", fix: "corrige le code", counter: "vérifie la correction", audit: "fait l'audit final"};
+const PC = {prep: "Le PC prépare la mission", tests: "Le PC lance les tests", ci: "GitHub lance la CI", deliver: "Le PC enregistre le résultat", resume: "La mission reprend"};
+const doing = e => e.ai ? `${AI[e.ai]} ${DOES[e.role]}` : PC[e.step];
+function did(e) {
+  if (e.lost) return `L'appel de ${AI[e.ai]} a été coupé`;
+  if (e.verdict) return e.verdict === "PASS" ? `${AI[e.ai]} a accepté ${e.role === "audit" ? "l'ensemble" : "le lot " + e.lot}` : `${AI[e.ai]} a refusé ${e.role === "audit" ? "l'ensemble" : "le lot " + e.lot} : ${e.why[0].toLowerCase() + e.why.slice(1)}`;
+  if (e.tests) return e.tests.f ? `${e.tests.f} tests ont échoué` : "Les tests sont réussis";
+  return {plan: "Le plan est prêt", dev: `${AI[e.ai]} a écrit le code`, fix: `${AI[e.ai]} a corrigé le code`}[e.role] || {prep: "La mission est prête", ci: e.ok ? "La CI est réussie" : "La CI a échoué", deliver: "Le résultat est enregistré", resume: "La mission a repris"}[e.step] || `${PAUSE[e.step]} terminée`;
+}
+const then = (m, e) => ({plan: "Claude ou Codex écrit le code", dev: "Le PC lance les tests", fix: "Le PC lance les tests", review: "Lot suivant, ou corrections en cas de refus", counter: "Lot suivant, ou corrections en cas de refus", audit: "Dernières vérifications, ou corrections"}[e.role] ||
+  {prep: "Une IA commence le travail", tests: `${other(m.dev)} relit le code`, ci: "Le résultat est enregistré", deliver: "Mission terminée", resume: "Le travail continue où il s'était arrêté"}[e.step]);
+function story(m) {
+  const e = m.ev.at(-1), prev = m.ev.filter(x => x.done && x !== e).at(-1), live = m.state === "running";
+  const rows = live ? [["Avant", prev && did(prev)], ["Ensuite", m.wantPause ? "La mission se met en pause" : then(m, e)]] : [["Dernière action", m.ev.filter(x => x.done && x.kind !== "wait").at(-1) && did(m.ev.filter(x => x.done && x.kind !== "wait").at(-1))]];
+  return `${live ? `<p class="say">${doing(e)}</p>` : ""}<dl class="story">${rows.filter(x => x[1]).map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join("")}</dl>`;
 }
 function actions(m) {
   const id = m.id;
@@ -793,22 +796,14 @@ function situation(m) {
     blocked: `<p>${esc(m.why)}</p>`, ci_failed: `<p>${esc(m.why)}</p>`, abandoned: `<p>${esc(m.why)}</p>`}[m.state] || (m.wantPause ? "<p>L'appel en cours se termine et sa réponse est gardée, puis la mission attend.</p>" : "");
 }
 function hero(m, full) {
-  const e = m.ev.at(-1), tk = tokens(m.ev), run = !isOver(m), last = lastOf(m, x => x.ai), who = e.ai ? e : m.state === "running" ? null : last, tt = times(m.ev);
+  const e = m.ev.at(-1), tk = tokens(m.ev), run = !isOver(m), who = e.ai ? e : lastOf(m, x => x.ai), tt = times(m.ev), pr = prOf(m);
   return `<section class="hero" aria-label="Mission ${full ? m.id : "actuelle"}">
-    <div class="head">${mst(m)}<span class="mut sm">Mission ${m.id}</span></div>
-    ${full ? `<h1>${esc(m.title)}</h1>` : `<h2><a href="#/missions/${m.id}" style="color:inherit;text-decoration:none">${esc(m.title)}</a></h2>`}
-    ${meta(PROJ[m.proj].name, prOf(m) ? `PR ${prL(prOf(m))}` : "Sans PR", prOf(m)?.branch)}
-    ${link !== "ok" && m === cur ? `<p class="note">Dernier état connu à ${hm(BASE - MIN)}. ${link === "server" ? "La mission tourne dans son propre programme : elle peut continuer." : "Si le PC est en veille, la mission reprendra au réveil."}</p>` : ""}
-    ${situation(m)}
-    ${relay(m)}${full ? `<p class="key"><span>Largeur selon la durée</span>${m.ev.some(e => e.verdict === "PASS") ? "<span><i></i>Accepté</span>" : ""}${m.ev.some(e => e.verdict === "FAIL" || e.tests?.f || e.ok === false) ? '<span><i class="n"></i>Refusé ou échoué</span>' : ""}${m.ev.some(e => e.kind === "wait") ? '<span><i class="w"></i>Attente</span>' : ""}</p>` : ""}
-    <dl class="now">
-      <div><dt>${run ? "Étape en cours" : "Dernière étape"}</dt><dd>${stepNow(m)}<span>Lot ${m.lot} sur ${m.lots.length}</span></dd></div>
-      <div><dt>${e.ai && run ? "IA au travail" : "Dernière IA"}</dt><dd>${(who || last) ? `${AI[(who || last).ai]}<span>${(who || last).model}, effort ${EFF[(who || last).effort].toLowerCase()}</span>` : "Aucune"}</dd></div>
-      <div><dt>Temps écoulé</dt><dd>${m === cur && run && link === "ok" ? tick("cur", D(tt.total)) : D(tt.total)}${tt.wait ? `<span>dont ${D(tt.wait)} d'attente</span>` : ""}</dd></div>
-      <div><dt>Tokens</dt><dd>${statsDown ? "Inconnu" : (tk.partial ? "Au moins " : "") + K(tk.total)}${tk.open && !statsDown ? "<span>sans l'appel en cours</span>" : ""}</dd></div>
-    </dl>
+    <div class="head">${mst(m)}<span class="mut sm">Lot ${m.lot} sur ${m.lots.length}, ${m === cur && run && link === "ok" ? tick("cur", D(tt.total)) : D(tt.total)}</span></div>
+    ${full ? `<h1>${esc(m.title)}</h1>` : `<h2><a href="#/missions/${m.id}" style="color:inherit;text-decoration:none;display:flex;align-items:center;min-height:44px">${esc(m.title)}</a></h2>`}
+    ${link !== "ok" && m === cur ? `<p class="note">Dernier état connu à ${hm(BASE - MIN)}. ${link === "server" ? "La mission peut continuer seule sur le PC." : "Si le PC est en veille, la mission reprendra au réveil."}</p>` : ""}
+    ${situation(m)}${story(m)}
     ${actions(m)}
-    ${fold("chk" + m.id, "Contrôles", "", `<div class="chk">${checks(m).map(([n, s]) => `<span class="st ${s[0]}">${ic(s[1], "s")}<span><b>${n}</b>${s[2]}</span></span>`).join("")}</div>`, checkSum(m))}
+    ${fold("tech" + m.id, "Détails techniques", "", `<div class="tech">${kv([["Projet", PROJ[m.proj].name], ["PR", pr ? prL(pr) : "Aucune"], pr && ["Branche", `<span style="overflow-wrap:anywhere">${pr.branch}</span>`], ["Étape", stepNow(m)], who && [e.ai && run ? "IA au travail" : "Dernière IA", AI[who.ai]], who && ["Modèle", who.model], who && ["Effort", EFF[who.effort]], ["Tokens", statsDown ? "Inconnu" : (tk.partial ? "Au moins " : "") + K(tk.total)], ...checks(m).map(([n, c]) => [n, st(...c)])])}${tk.open && !statsDown ? '<p class="note">L\'appel en cours n\'est pas encore compté.</p>' : ""}</div>`)}
   </section>`;
 }
 const qState = w => w.none ? "na" : w.reset <= now() ? "stale" : w.used >= 100 ? "crit" : w.used >= 80 ? "warn" : "";
@@ -823,12 +818,15 @@ const tight = ai => Q[ai].filter(w => !["na", "stale"].includes(qState(w))).sort
 
 /* ---------- Pages ---------- */
 const P = {};
+/* One sentence for the whole chain. The four elements are behind it. */
+function health() {
+  const low = ["claude", "codex"].map(a => [a, tight(a)]).filter(([, w]) => w && w.used >= 80).sort((a, b) => b[1].used - a[1].used)[0], full = low && low[1].used >= 100;
+  return `<button type="button" class="row" data-a="health"><span class="st ${low ? full ? "crit" : "warn" : "good"}">${ic(low ? "warn" : "ok")}</span><span class="g"><b>${low ? full ? `Le quota de ${AI[low[0]]} est épuisé` : `Le quota de ${AI[low[0]]} est bientôt épuisé` : "Tout fonctionne"}</b><span class="mut">${low ? full ? `Retour ${sameDay(low[1].reset, now()) ? "à" : "le"} ${when(low[1].reset)}` : "PC et serveur connectés" : "PC, serveur, Claude et Codex sont prêts"}</span></span>${ic("chev", "s chev")}</button>`;
+}
 P.home = () => {
-  const over = cur && isOver(cur), act = alerts.filter(a => !a.read && inProj(a) && ["question", "blocked", "tests", "ci", "quota", "link"].includes(a.type)), q = queue.filter(inProj);
-  const lk = [["pc", "PC", link === "pc" ? ["crit", "x", "Absent"] : ["good", "ok", "En ligne"]], ["server", "Serveur", link === "ok" ? ["good", "ok", "Actif"] : link === "pc" ? ["idle", "na", "Inconnu"] : ["crit", "x", "Muet"]],
-    ...["claude", "codex"].map(a => { const w = tight(a), s = w ? qState(w) : "stale"; return [a, AI[a], link !== "ok" ? ["idle", "na", "Inconnu"] : s === "crit" ? ["crit", "warn", "Plein"] : s === "warn" ? ["warn", "warn", "Limite"] : ["good", "ok", "Prêt"]]; })];
+  const over = cur && isOver(cur), act = alerts.filter(a => !a.read && inProj(a) && a.mid !== cur?.id && ["question", "blocked", "tests", "ci"].includes(a.type)), q = queue.filter(inProj);
   return `<h1 class="vh" tabindex="-1">Accueil</h1>
-  <div class="links">${lk.map(([k, n, s]) => `<button type="button" data-a="link" data-v="${k}"><b>${n}</b>${st(...s)}</button>`).join("")}</div>
+  ${link === "ok" ? grp(health()) : ""}
   ${link !== "ok" ? msg("crit", "warn", `<p><b>${link === "pc" ? "PC déconnecté" : "Serveur indisponible"}</b></p><p>${link === "pc" ? "Le PC est éteint, en veille ou sans réseau. Cette page montre le dernier état connu." : "Le PC répond, mais pas Orchestrator. Le Planificateur de tâches Windows doit le relancer seul."} Les actions sont coupées.</p>${btn("Réessayer", "retry")}`) : ""}
   ${link === "ok" && act.length ? sec("Demande votre attention", grp(act.slice(0, 3).map(a => alertRow(a)))) : ""}
   <div class="two"><div class="col">
@@ -905,7 +903,7 @@ function resultView(m) {
   ${sec("Bilan", `<div class="grp"><div class="pad">${kv([["Lots acceptés", `${q.ok} sur ${m.lots.length}`], ["Acceptés au premier passage", q.first], ["Corrections", q.fixes], ["Défauts relevés", defs(q)], ["Appels d'IA", tk.calls], ["Tokens", statsDown ? "Inconnu" : (tk.partial ? "Au moins " : "") + N(tk.total)], ["Durée totale", D(times(m.ev).total)]])}</div></div>`)}
   ${rev.length ? sec("Relectures et audits", grp(rev.map(e => fold("v-" + e.id, `${ROLE[e.role]}, lot ${e.lot}`, `${AI[e.ai]}, ${when(e.end)}`, `<div class="pad">${e.why ? `<p>${esc(e.why)}.</p>` : "<p>Les sept sujets sont acceptés : objectif, conformité, régressions, code mort, doublons, complexité, performance.</p>"}${kv([["Critiques", e.def.crit], ["Majeurs", e.def.maj], ["Mineurs", e.def.min], ["Note", "Aucune, l'audit rend un verdict"]])}</div>`, st(e.verdict === "PASS" ? "good" : "crit", e.verdict === "PASS" ? "ok" : "x", e.verdict === "PASS" ? "Accepté" : "Refusé"))))) : ""}`;
 }
-const infoView = (m, pol) => `${grp(fold("goal" + m.id, "Objectif", "", `<div class="pad"><p>${esc(m.goal || m.title + ".")}</p>${m.answers ? m.answers.map(a => `<p class="note">Votre réponse, ajoutée à l'objectif : « ${esc(a)} »</p>`).join("") : ""}</div>`), m.lots.length > 1 ? fold("lots" + m.id, "Lots", `${m.lots.length} étapes prévues par la politique`, `<ol>${m.lots.map((l, i) => { const v = m.ev.filter(e => e.lot === i + 1 && ["review", "counter"].includes(e.role) && e.done).at(-1), s = m.ev.some(e => e.lot === i + 1); return `<li class="row"><span class="g"><b>Lot ${i + 1}</b><span class="mut">${esc(l)}</span></span>${v ? v.verdict === "PASS" ? st("good", "ok", "Accepté") : st("crit", "x", "Refusé") : st("idle", s ? "run" : "na", s ? "Commencé" : "À venir")}</li>`; }).join("")}</ol>`) : "", pol ? fold("pol" + m.id, "Configuration autorisée", pol.name, `<div class="pad">${policyKv(pol)}</div>`) : "", prOf(m) ? go("pr/" + prOf(m).key, "PR " + prL(prOf(m)), esc(prOf(m).title)) : "",
+const infoView = (m, pol) => `${grp(fold("relay" + m.id, "Qui a travaillé, et quand", "", `<div class="pad"><div class="strip">${relay(m)}<p class="key"><span>Largeur selon la durée</span><span><i></i>Accepté</span><span><i class="n"></i>Refusé ou échoué</span><span><i class="w"></i>Attente</span></p></div></div>`), fold("goal" + m.id, "Objectif", "", `<div class="pad"><p>${esc(m.goal || m.title + ".")}</p>${m.answers ? m.answers.map(a => `<p class="note">Votre réponse, ajoutée à l'objectif : « ${esc(a)} »</p>`).join("") : ""}</div>`), m.lots.length > 1 ? fold("lots" + m.id, "Lots", `${m.lots.length} étapes prévues par la politique`, `<ol>${m.lots.map((l, i) => { const v = m.ev.filter(e => e.lot === i + 1 && ["review", "counter"].includes(e.role) && e.done).at(-1), s = m.ev.some(e => e.lot === i + 1); return `<li class="row"><span class="g"><b>Lot ${i + 1}</b><span class="mut">${esc(l)}</span></span>${v ? v.verdict === "PASS" ? st("good", "ok", "Accepté") : st("crit", "x", "Refusé") : st("idle", s ? "run" : "na", s ? "Commencé" : "À venir")}</li>`; }).join("")}</ol>`) : "", pol ? fold("pol" + m.id, "Configuration autorisée", pol.name, `<div class="pad">${policyKv(pol)}</div>`) : "", prOf(m) ? go("pr/" + prOf(m).key, "PR " + prL(prOf(m)), esc(prOf(m).title)) : "",
       `<button type="button" class="row" data-a="mstats" data-v="${m.id}"><span class="g"><b>Statistiques de cette mission</b><span class="mut">Tokens, temps, qualité et coût</span></span>${ic("chev", "s chev")}</button>`)}`;
 P.mission = id => {
   const m = findM(id); if (!m) return back("missions", "Missions") + empty("Mission introuvable", "Elle n'existe pas dans ces données.");
@@ -997,11 +995,21 @@ function filterBar() {
   ${on.length ? `<div class="chips">${on.map(k => `<button type="button" class="chip" data-a="unfilter" data-v="${k}" aria-label="Retirer le filtre ${DIMNAME[k]}"><span>${esc(DIM[k][1](DIM[k][0] && (k === "mission" ? +f[k] : f[k])))}</span>${ic("x", "s")}</button>`).join("")}${on.length > 1 ? '<button type="button" class="lnk" data-a="unfilter" data-v="">Tout effacer</button>' : ""}</div>` : ""}`;
 }
 P.stats = v => {
-  if (TABS.some(t => t[0] === v)) UI.view = v;
-  const ev = select(UI.f, UI.proj), tabs = seg("stab", TABS, UI.view, "Vue des statistiques"), body = {quotas: quotasView, tokens: tokensView, time: timeView, quality: qualityView, cost: costView}[UI.view];
-  if (statsDown) return `<h1 tabindex="-1">Statistiques</h1>${tabs}${msg("warn", "warn", "<p><b>Statistiques indisponibles</b></p><p>La base de mesures ne répond pas. L'état des missions, lui, reste à jour. Aucun chiffre n'est remplacé par un zéro.</p>" + btn("Réessayer", "retrystats"))}`;
-  return `<h1 tabindex="-1">Statistiques</h1>${tabs}${UI.view === "quotas" ? "" : filterBar()}${UI.view !== "quotas" && !ev.length ? empty("Aucune donnée", "Aucun événement ne correspond à cette période et à ces filtres.", btn("Effacer les filtres", "unfilter", {v: ""})) : body(ev)}`;
+  const down = msg("warn", "warn", "<p><b>Statistiques indisponibles</b></p><p>La base de mesures ne répond pas. L'état des missions, lui, reste à jour. Aucun chiffre n'est remplacé par un zéro.</p>" + btn("Réessayer", "retrystats")), ev = select(UI.f, UI.proj);
+  if (!TABS.some(t => t[0] === v)) return `<h1 tabindex="-1">Statistiques</h1>${statsDown ? down : overview(ev)}`;
+  UI.view = v;
+  const body = {quotas: quotasView, tokens: tokensView, time: timeView, quality: qualityView, cost: costView}[v], head = `${back("stats", "Statistiques")}<h1 tabindex="-1">${TABS.find(t => t[0] === v)[1]}</h1>`;
+  if (statsDown) return head + down;
+  return `${head}${v === "quotas" ? "" : filterBar()}${v !== "quotas" && !ev.length ? empty("Aucune donnée", "Aucun événement ne correspond à cette période et à ces filtres.", btn("Effacer les filtres", "unfilter", {v: ""})) : body(ev)}`;
 };
+function overview(ev) {
+  const t = tokens(ev), q = quality(ev), tm = times(ev), c = tokens(ev.filter(e => e.ai === "claude")), x = tokens(ev.filter(e => e.ai === "codex")), low = ["claude", "codex"].map(a => [a, tight(a)]).filter(y => y[1]).sort((a, b) => b[1].used - a[1].used)[0], on = Object.keys(DIM).filter(k => UI.f[k]).length, ge = t.partial ? "≥ " : "";
+  const per = Object.entries(PERIOD).filter(([k]) => k !== "cur" || cur && inProj(cur));
+  return `${sel("f-period", "Période", per, UI.f.period, "filter")}${on ? `<div class="chips"><button type="button" class="chip" data-a="unfilter" data-v=""><span>Retirer ${plur(on, "filtre")}</span>${ic("x", "s")}</button></div>` : ""}
+  ${ev.length ? grp(go("stats/tokens", "Tokens", t.total ? `Claude ${pct(c.total / t.total)}, Codex ${pct(x.total / t.total)}` : "Aucun appel", `<span class="num">${ge}${K(t.total)}</span>`), go("stats/quality", "Qualité", q.fin ? `${q.m.delivered || 0} missions livrées sur ${q.fin}` : "Aucune mission finie", q.rate == null ? "Inconnu" : pct(q.rate)), go("stats/time", "Temps", `dont ${D(tm.wait)} d'attente`, `<span class="num">${D(tm.total)}</span>`), go("stats/cost", "Coûts", "Théorique. Montant facturé inconnu", `<span class="num">${ge}${usd(t.cost)}</span>`)) : empty("Aucune donnée", "Rien sur cette période.")}
+  ${grp(go("stats/quotas", "Quotas", link !== "ok" || !low ? "Lecture impossible" : `Le plus entamé : ${AI[low[0]]}`, link !== "ok" || !low ? "Inconnu" : low[1].used + " %"))}
+  <p class="note">Touchez une ligne pour le détail, les filtres et les graphiques.</p>`;
+}
 const tokTable = t => kv([["Entrée totale", N(t.in)], ["dont en cache", N(t.cached), "ind"], ["dont hors cache", N(t.fresh), "ind"], ["Sortie", N(t.out)], ["Total", N(t.total), "tot"]]);
 const noAI = ev => !ev.some(e => e.kind === "ai" && e.done);
 function tokensView(ev) {
@@ -1139,6 +1147,7 @@ const A = {
   advance: () => { advance(); render(); },
   scope: v => { UI.proj = v; closeSheet(); resetFilters(); render(); if (location.hash.includes("projets")) location.hash = "#/home"; },
   scopes: () => sheet("Projet", grp([["all", {name: "Tous les projets", dev: plur(missions().length, "mission")}], ...Object.entries(PROJ)].map(([k, p]) => `<button type="button" class="row" data-a="scope" data-v="${k}"${UI.proj === k ? ' aria-current="true"' : ""}><span class="g"><b>${p.name}</b><span class="mut">${p.dev}</span></span>${UI.proj === k ? st("good", "ok", "Choisi") : cur && cur.proj === k && !isOver(cur) ? st("good", "run", "Actif") : ""}</button>`)) + '<p class="note">Ce choix s\'applique à tous les écrans.</p>'),
+  health: () => sheet("Connexions", grp([["pc", "PC Windows", ["good", "ok", "Connecté"]], ["server", "Serveur Orchestrator", ["good", "ok", "Actif"]], ...["claude", "codex"].map(a => { const w = tight(a), k = w ? qState(w) : ""; return [a, AI[a], k === "crit" ? ["crit", "warn", "Quota épuisé"] : k === "warn" ? ["warn", "warn", w.used + " % utilisés"] : ["good", "ok", "Prêt"]]; })].map(([k, n, x]) => `<button type="button" class="row" data-a="link" data-v="${k}"><span class="g"><b>${n}</b></span>${st(...x)}${ic("chev", "s chev")}</button>`))),
   link: v => v === "claude" || v === "codex" ? aiSheet(v) : sheet(v === "pc" ? "PC Windows" : "Serveur Orchestrator", v === "pc" ? kv([["État", link === "pc" ? "Déconnecté" : "En ligne"], ["Dernière réponse", link === "pc" ? hm(BASE - MIN) : "À l'instant"], ["Veille automatique", link === "pc" ? "Inconnue" : cur && !isOver(cur) ? "Bloquée pendant la mission" : "Permise"]]) + '<p class="note">Fermer le capot met toujours le PC en veille. La mission reprend au réveil.</p>' : kv([["État", link === "ok" ? "Actif" : link === "pc" ? "Inconnu" : "Ne répond pas"], ["Mission en cours", cur && !isOver(cur) ? cur.id : "Aucune"], ["File", plur(queue.length, "mission")]]) + '<p class="note">Si le serveur tombe, la mission continue dans son propre programme.</p>'),
   retry: () => { link = "ok"; $("#scn").value = scene = "normal"; alertAdd("link", "Connexion rétablie", "Le serveur répond de nouveau."); alerts[0].read = true; render(); toast("Connexion rétablie."); },
   retrystats: () => { statsDown = false; $("#scn").value = scene = "normal"; render(); toast("Statistiques de nouveau lisibles."); },
@@ -1161,7 +1170,7 @@ const A = {
     if (!m.lots) delete m.lots; UI.draft = null; closeSheet();
     if (cur && !isOver(cur)) { queue.push(m); toast("Mission ajoutée à la file."); } else { if (cur) ledger.push(cur); begin(m, scriptFor(pol)); toast("Mission lancée. La simulation avance seule."); }
     location.hash = "#/missions/" + m.id; render(1); },
-  mtab: v => { UI.mTab = v; render(); }, prtab: v => { UI.prTab = v; render(); }, stab: v => { UI.view = v; history_replace("#/stats/" + v); render(); },
+  mtab: v => { UI.mTab = v; render(); }, prtab: v => { UI.prTab = v; render(); },
   logclear: () => { UI.lg = {step: "", level: "", ai: ""}; render(); },
   unfilter: v => { if (v) UI.f[v] = ""; else { const p = UI.f.period; UI.f = F0(); if (select({...UI.f, period: p}, UI.proj).length) UI.f.period = p; else UI.f.period = "all"; } UI.col = null; render(); },
   drill: (v, el) => { const k = el.dataset.k; if (k === "project") UI.proj = v; else if (k === "lot") UI.f.mission = v.split(".")[0]; else UI.f[k] = v; UI.col = null; if (k === "lot") UI.by = "lot"; render(); toast("Filtre ajouté : " + (k === "project" ? PROJ[v].name : k === "lot" ? "mission " + v.split(".")[0] : DIM[k][1](k === "mission" ? +v : v))); },
@@ -1177,7 +1186,6 @@ const A = {
   v16: v => v16(PR[v], 1), v16b: v => v16(PR[v], 2), v16end: () => { closeSheet(); toast("Aperçu terminé. Rien n'a été lancé."); },
 };
 const resetFilters = () => { UI.f = {...F0(), period: UI.f.period === "cur" && !(cur && inProj(cur)) ? "d30" : UI.f.period}; UI.col = null; UI.mres = UI.prst = ""; if (!select(UI.f, UI.proj).length) UI.f.period = "all"; };
-const history_replace = h => { try { window.history.replaceState(null, "", h); } catch { location.hash = h; } };
 const C = {                                     // Changes of a field.
   filter: el => { UI.f[el.id.slice(2)] = el.value; UI.col = null; if (UI.f.from > UI.f.to) UI.f.to = UI.f.from; render(); },
   scope: el => A.scope(el.value), by: el => { UI.by = el.value; UI.open.allby = false; render(); }, csort: el => { UI.callSort = el.value; render(); }, exp: el => { UI.exp = el.value; render(); },
